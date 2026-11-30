@@ -20,10 +20,11 @@
 ## Connect an AI client
 
 - Claude Desktop: download `kotor-mcp.mcpb` or set `"mcpServers": { "kq": { "command": "kq", "args": ["mcp"], "env": { "KQ_INSTALL": "/path/to/game" } } }`
-- Claude Code: `/plugin marketplace add kolto-labs/kotor-mcp` then `/plugin install kq@kolto-labs` (or `claude mcp add kq -e KQ_INSTALL="/path/to/game" -- kq mcp`)
-- Gemini CLI: `gemini extensions install https://github.com/kolto-labs/kotor-mcp` (or `gemini mcp add kq -e KQ_INSTALL="/path/to/game" kq mcp`)
+- Claude Code: `/plugin marketplace add kolto-labs/kotor-mcp` then `/plugin install kq@kolto-labs` (or `claude mcp add -s user kq -e KQ_INSTALL="/path/to/game" -- kq mcp`)
+- Gemini CLI: `gemini extensions install https://github.com/kolto-labs/kotor-mcp` (or `gemini mcp add -s user kq -e KQ_INSTALL="/path/to/game" kq mcp`)
 - ChatGPT / Codex CLI: `codex mcp add kq --env KQ_INSTALL="/path/to/game" -- kq mcp`
-- Universal (`npx add-mcp`): `npx add-mcp "kq mcp -i \"/path/to/game\"" --name kq -g`
+- ChatGPT Web / Claude.ai Web (Streamable HTTP + Quick Tunnel): `kq mcp --tunnel -i "/path/to/game"` (or `kq mcp --http -i "/path/to/game"` with your own HTTPS tunnel)
+- Universal (`npx add-mcp`): `npx -y add-mcp 'kq mcp' --name kq --env 'KQ_INSTALL=/path/to/game' -g`
 
 ## 7 Read-Only MCP Tools
 

@@ -56,7 +56,49 @@ pub fn resolve_target(explicit: Option<&PathBuf>) -> Result<Target> {
     }
 }
 
+fn expand_path(p: &Path) -> PathBuf {
+    let Some(raw) = p.to_str() else {
+        return p.to_path_buf();
+    };
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    if raw == "~" {
+        if let Some(h) = home {
+            return h;
+        }
+    } else if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        if let Some(h) = home {
+            return h.join(rest);
+        }
+    } else if let Some(rest) = raw
+        .strip_prefix("$HOME/")
+        .or_else(|| raw.strip_prefix("$HOME\\"))
+    {
+        if let Some(h) = home {
+            return h.join(rest);
+        }
+    } else {
+        let lower = raw.to_ascii_lowercase();
+        for (prefix, var) in [
+            ("%userprofile%\\", "USERPROFILE"),
+            ("%userprofile%/", "USERPROFILE"),
+            ("%localappdata%\\", "LOCALAPPDATA"),
+            ("%localappdata%/", "LOCALAPPDATA"),
+        ] {
+            if lower.starts_with(prefix) {
+                if let Some(val) = std::env::var_os(var) {
+                    return PathBuf::from(val).join(&raw[prefix.len()..]);
+                }
+            }
+        }
+    }
+    p.to_path_buf()
+}
+
 fn resolve_explicit(p: &Path) -> Result<Target> {
+    let expanded = expand_path(p);
+    let p = expanded.as_path();
     if kq_index::discover::is_install_root(p) {
         return Ok(Target::Install(p.to_path_buf()));
     }
@@ -64,6 +106,26 @@ fn resolve_explicit(p: &Path) -> Result<Target> {
         if let Some(steam) = kq_index::discover::child(p, "steamassets") {
             if kq_index::discover::is_install_root(&steam) {
                 return Ok(Target::Install(steam));
+            }
+        }
+        for bundle_sub in [
+            ["Knights of the Old Republic.app", "Contents", "KOTOR Data"],
+            ["KOTOR2.app", "Contents", "GameData"],
+            ["KOTOR2.app", "Contents", "Assets"],
+        ] {
+            let mut cur = p.to_path_buf();
+            let mut ok = true;
+            for part in bundle_sub {
+                match kq_index::discover::child(&cur, part) {
+                    Some(next) => cur = next,
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok && kq_index::discover::is_install_root(&cur) {
+                return Ok(Target::Install(cur));
             }
         }
         if let Some(found) = kq_index::discover::find_upward(p) {

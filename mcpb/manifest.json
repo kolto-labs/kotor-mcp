@@ -1,4 +1,5 @@
 {
+  "$schema": "https://raw.githubusercontent.com/modelcontextprotocol/mcpb/main/schemas/mcpb-manifest-v0.3.schema.json",
   "manifest_version": "0.3",
   "name": "kotor-mcp",
   "display_name": "kotor-mcp (kq)",
@@ -14,7 +15,11 @@
   },
   "homepage": "https://kolto-labs.github.io/kotor-mcp/",
   "license": "MIT",
-  "icon": "icon.svg",
+  "icon": "icon.png",
+  "compatibility": {
+    "claude_desktop": ">=0.10.0",
+    "platforms": ["darwin", "win32", "linux"]
+  },
   "server": {
     "type": "node",
     "entry_point": "server/index.js",

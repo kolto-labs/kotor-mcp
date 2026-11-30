@@ -11,9 +11,10 @@
   },
   "packages": [
     {
-      "registryType": "cargo",
-      "identifier": "kq",
+      "registryType": "mcpb",
+      "identifier": "https://kolto-labs.github.io/kotor-mcp/downloads/kotor-mcp.mcpb",
       "version": "0.5.0",
+      "fileSha256": "ca831dc50238d5414df91d9ecf60db40a80d7dda87cac00772757d9699fa5285",
       "transport": {
         "type": "stdio"
       },

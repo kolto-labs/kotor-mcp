@@ -4,8 +4,14 @@ import {
   TOOLS,
   FORMATS,
   VERIFY_PROMPTS,
+  CLAUDE_CONNECTORS_URL,
+  CHATGPT_CONNECTORS_URL,
   buildBridgeCommand,
+  buildHttpBridgeCommand,
   buildLaunchpadCards,
+  isValidHttpEndpoint,
+  isValidPublicHttpsUrl,
+  resolveBinCmd,
   shellQuotePosix
 } from './data.js';
 
@@ -13,8 +19,11 @@ const STORAGE_KEYS = {
   theme: 'kq-theme',
   os: 'kq-os',
   fullPath: 'kq-full-path',
+  binPathPrefix: 'kq-bin-path-',
   bridgeUrl: 'kq-bridge-url'
 };
+
+const DEFAULT_BRIDGE_PORT = 8765;
 
 function detectOs() {
   const ua = (navigator.userAgent || '').toLowerCase();
@@ -90,6 +99,7 @@ async function copyText(text, btn, liveRegion, customCopiedLabel) {
   if (liveRegion && ok) {
     liveRegion.textContent = 'Copied to clipboard.';
   }
+  return ok;
 }
 
 function downloadJson(filename, content) {
@@ -104,8 +114,8 @@ function downloadJson(filename, content) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const FILTER_TABS = [
-  { id: 'all', label: 'All (12)' },
+const FILTER_DEFS = [
+  { id: 'all', label: 'All' },
   { id: 'oneclick', label: '1-Click Dialog' },
   { id: 'claude', label: 'Claude' },
   { id: 'chatgpt', label: 'ChatGPT' },
@@ -117,17 +127,34 @@ document.addEventListener('DOMContentLoaded', () => {
   const params = new URLSearchParams(window.location.search);
   const qOs = params.get('os');
   const qFilter = params.get('filter');
+  const qBridgePort = Number(params.get('bridgePort'));
+  const bridgePort =
+    Number.isInteger(qBridgePort) && qBridgePort > 0 && qBridgePort <= 65535
+      ? qBridgePort
+      : DEFAULT_BRIDGE_PORT;
+  const localStatusUrl = `http://127.0.0.1:${bridgePort}/status`;
 
-  const initialOs = OS_META[qOs] ? qOs : OS_META[safeGet(STORAGE_KEYS.os)] ? safeGet(STORAGE_KEYS.os) : detectOs();
-  const initialFilter = FILTER_TABS.some((f) => f.id === qFilter) ? qFilter : 'all';
+  const initialOs = OS_META[qOs]
+    ? qOs
+    : OS_META[safeGet(STORAGE_KEYS.os)]
+      ? safeGet(STORAGE_KEYS.os)
+      : detectOs();
+  const initialFilter = FILTER_DEFS.some((f) => f.id === qFilter) ? qFilter : 'all';
+
+  const savedBridge = safeGet(STORAGE_KEYS.bridgeUrl) || '';
+  const initialBridge = isValidPublicHttpsUrl(savedBridge) ? savedBridge : '';
 
   const state = {
     os: initialOs,
     gamePath: OS_META[initialOs].presets[0].path,
     useFullPath: safeGet(STORAGE_KEYS.fullPath) === 'true',
+    binPath: safeGet(`${STORAGE_KEYS.binPathPrefix}${initialOs}`) || OS_META[initialOs].defaultFullBinPath,
     filter: initialFilter,
     prereqDismissed: false,
-    bridgeUrl: safeGet(STORAGE_KEYS.bridgeUrl) || ''
+    bridgeUrl: initialBridge,
+    localBridgeUrl: null,
+    activeGuide: null,
+    waitingForBridge: false
   };
 
   const els = {
@@ -139,6 +166,9 @@ document.addEventListener('DOMContentLoaded', () => {
     pathInput: document.getElementById('game-path-input'),
     presetRow: document.getElementById('path-presets'),
     fullPathToggle: document.getElementById('full-path-toggle'),
+    binPathRow: document.getElementById('bin-path-row'),
+    binPathInput: document.getElementById('bin-path-input'),
+    binWhichBtn: document.getElementById('bin-which-btn'),
     prereqCmd: document.getElementById('prereq-cmd'),
     prereqCopy: document.getElementById('prereq-copy'),
     prereqCargo: document.getElementById('prereq-cargo'),
@@ -147,11 +177,20 @@ document.addEventListener('DOMContentLoaded', () => {
     prereqDone: document.getElementById('prereq-done'),
     filterRow: document.getElementById('filter-row'),
     cardsGrid: document.getElementById('cards-grid'),
+    bridgeSection: document.getElementById('web-bridge'),
     bridgeCmdPre: document.getElementById('bridge-cmd-pre'),
     bridgeCmdCopy: document.getElementById('bridge-cmd-copy'),
+    bridgeHttpCopy: document.getElementById('bridge-http-copy'),
+    bridgeCfInstall: document.getElementById('bridge-cf-install'),
+    bridgeHttpInline: document.getElementById('bridge-http-inline'),
     bridgeUrlInput: document.getElementById('bridge-url-input'),
+    bridgeDetectBtn: document.getElementById('bridge-detect-btn'),
+    bridgeTestBtn: document.getElementById('bridge-test-btn'),
+    bridgeStatus: document.getElementById('bridge-status'),
     bridgeClaudeBtn: document.getElementById('bridge-claude-btn'),
     bridgeChatgptBtn: document.getElementById('bridge-chatgpt-btn'),
+    guideClaude: document.getElementById('guide-claude'),
+    guideChatgpt: document.getElementById('guide-chatgpt'),
     verifyPills: document.getElementById('verify-pills'),
     verifyClaudeLink: document.getElementById('verify-claude-link'),
     verifyChatgptLink: document.getElementById('verify-chatgpt-link'),
@@ -160,6 +199,11 @@ document.addEventListener('DOMContentLoaded', () => {
     refToolsGrid: document.getElementById('ref-tools-grid'),
     formatsBody: document.getElementById('formats-body')
   };
+
+  function setBridgeStatus(html, kind = '') {
+    els.bridgeStatus.className = `bridge-status${kind ? ` is-${kind}` : ''}`;
+    els.bridgeStatus.innerHTML = html;
+  }
 
   /* Theme & mobile menu */
   function syncThemeAria() {
@@ -193,6 +237,16 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  function currentCards() {
+    return buildLaunchpadCards({
+      osId: state.os,
+      gamePath: state.gamePath,
+      useFullPath: state.useFullPath,
+      binPath: state.binPath,
+      bridgeUrl: state.bridgeUrl
+    });
+  }
+
   function renderOsAndPresets() {
     els.osPills.innerHTML = '';
     OS_LIST.forEach((os) => {
@@ -210,6 +264,9 @@ document.addEventListener('DOMContentLoaded', () => {
           state.gamePath = OS_META[state.os].presets[0].path;
           els.pathInput.value = state.gamePath;
         }
+        state.binPath =
+          safeGet(`${STORAGE_KEYS.binPathPrefix}${state.os}`) || OS_META[state.os].defaultFullBinPath;
+        els.binPathInput.value = state.binPath;
         renderAllDynamic();
       });
       els.osPills.appendChild(btn);
@@ -230,41 +287,54 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     const osMeta = OS_META[state.os];
+    els.binPathRow.hidden = !state.useFullPath;
+    els.binWhichBtn.textContent = `Copy ${osMeta.whichBinCmd}`;
     els.prereqCmd.textContent = osMeta.defaultInstallCmd;
     els.prereqContent.hidden = state.prereqDismissed;
     els.prereqDone.hidden = !state.prereqDismissed;
     els.prereqToggle.textContent = state.prereqDismissed ? 'Show installer' : 'Already installed';
   }
 
-  function renderFilters() {
+  function renderFilters(cards) {
     els.filterRow.innerHTML = '';
-    FILTER_TABS.forEach((f) => {
+    FILTER_DEFS.forEach((f) => {
+      const count =
+        f.id === 'all' ? cards.length : cards.filter((c) => c.categories.includes(f.id)).length;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'filter-btn';
       btn.setAttribute('aria-pressed', String(f.id === state.filter));
-      btn.textContent = f.label;
+      btn.textContent = f.id === 'all' || f.id === 'oneclick' ? `${f.label} (${count})` : f.label;
       btn.addEventListener('click', () => {
         state.filter = f.id;
-        renderFilters();
+        renderFilters(currentCards());
         renderCards();
       });
       els.filterRow.appendChild(btn);
     });
   }
 
-  function renderCards() {
-    const cards = buildLaunchpadCards({
-      osId: state.os,
-      gamePath: state.gamePath,
-      useFullPath: state.useFullPath,
-      bridgeUrl: state.bridgeUrl
-    });
+  function focusBridgePanel(provider, copyBtn, cmdText) {
+    state.activeGuide = provider;
+    state.waitingForBridge = true;
+    renderBridgeAndSmoke();
+    if (copyBtn && cmdText) {
+      copyText(cmdText, copyBtn, els.live, 'Bridge Copied ↓');
+    }
+    els.bridgeSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setBridgeStatus(
+      '1-command bridge copied. Paste and run it in your terminal, then click <strong>Detect local kq</strong>.',
+      ''
+    );
+    window.setTimeout(() => {
+      els.bridgeDetectBtn.focus({ preventScroll: true });
+    }, 350);
+  }
 
+  function renderCards(cardsArg) {
+    const cards = cardsArg || currentCards();
     const visible =
-      state.filter === 'all'
-        ? cards
-        : cards.filter((c) => c.categories.includes(state.filter));
+      state.filter === 'all' ? cards : cards.filter((c) => c.categories.includes(state.filter));
 
     els.cardsGrid.innerHTML = '';
     visible.forEach((card) => {
@@ -313,6 +383,15 @@ document.addEventListener('DOMContentLoaded', () => {
           });
         }
         actions.appendChild(a);
+      } else if (card.primary.kind === 'start-bridge') {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn accent card-primary';
+        btn.textContent = card.primary.label;
+        btn.addEventListener('click', () => {
+          focusBridgePanel(card.primary.targetProvider, btn, card.primary.copyText);
+        });
+        actions.appendChild(btn);
       } else {
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -397,22 +476,219 @@ document.addEventListener('DOMContentLoaded', () => {
   function renderBridgeAndSmoke() {
     const osMeta = OS_META[state.os];
     const cleanPath = state.gamePath.trim() || osMeta.presets[0].path;
-    const cmd = state.useFullPath ? osMeta.fullBinPath : 'kq';
-    const activeBridge = (state.bridgeUrl || '').trim() || 'https://your-tunnel.trycloudflare.com/mcp';
-
-    els.bridgeCmdPre.textContent = buildBridgeCommand({
+    const cmd = resolveBinCmd({
+      osId: state.os,
+      useFullPath: state.useFullPath,
+      binPath: state.binPath
+    });
+    const tunnelCmd = buildBridgeCommand({
       osId: state.os,
       gamePath: cleanPath,
-      useFullPath: state.useFullPath
+      useFullPath: state.useFullPath,
+      binPath: state.binPath
+    });
+    const httpCmd = buildHttpBridgeCommand({
+      osId: state.os,
+      gamePath: cleanPath,
+      useFullPath: state.useFullPath,
+      binPath: state.binPath
     });
 
-    els.bridgeClaudeBtn.href = `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=kotor-mcp&connectorUrl=${encodeURIComponent(activeBridge)}`;
-    els.bridgeChatgptBtn.dataset.copyUrl = activeBridge;
+    els.bridgeCmdPre.textContent = tunnelCmd;
+    els.bridgeCfInstall.textContent = osMeta.cloudflaredInstall;
+    els.bridgeHttpInline.textContent = httpCmd;
+    els.bridgeHttpCopy.dataset.copyCmd = httpCmd;
 
+    const validPublic = isValidPublicHttpsUrl(state.bridgeUrl);
+    const hasEndpoint = Boolean(validPublic);
+
+    if (hasEndpoint) {
+      els.bridgeClaudeBtn.href = CLAUDE_CONNECTORS_URL;
+      els.bridgeChatgptBtn.href = CHATGPT_CONNECTORS_URL;
+      els.bridgeClaudeBtn.removeAttribute('role');
+      els.bridgeChatgptBtn.removeAttribute('role');
+      els.bridgeClaudeBtn.removeAttribute('tabindex');
+      els.bridgeChatgptBtn.removeAttribute('tabindex');
+    } else {
+      els.bridgeClaudeBtn.removeAttribute('href');
+      els.bridgeChatgptBtn.removeAttribute('href');
+      els.bridgeClaudeBtn.setAttribute('role', 'button');
+      els.bridgeChatgptBtn.setAttribute('role', 'button');
+      els.bridgeClaudeBtn.setAttribute('tabindex', '0');
+      els.bridgeChatgptBtn.setAttribute('tabindex', '0');
+    }
+    els.bridgeClaudeBtn.setAttribute('aria-disabled', String(!hasEndpoint));
+    els.bridgeChatgptBtn.setAttribute('aria-disabled', String(!hasEndpoint));
+    els.bridgeClaudeBtn.dataset.copyUrl = validPublic || '';
+    els.bridgeChatgptBtn.dataset.copyUrl = validPublic || '';
+
+    els.guideClaude.classList.toggle('is-highlighted', state.activeGuide === 'claude');
+    els.guideChatgpt.classList.toggle('is-highlighted', state.activeGuide === 'chatgpt');
+
+    const smokeCmd = cmd.includes(' ')
+      ? state.os === 'windows'
+        ? `& "${cmd}"`
+        : shellQuotePosix(cmd)
+      : cmd;
     els.smokePre.textContent =
       state.os === 'windows'
-        ? `@'\n{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"cli","version":"0"}}}\n{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kq_info","arguments":{}}}\n'@ | ${cmd} mcp -i "${cleanPath}"`
-        : `printf '%s\\n' \\\n  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"cli","version":"0"}}}' \\\n  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kq_info","arguments":{}}}' \\\n  | ${cmd} mcp -i ${shellQuotePosix(cleanPath)}`;
+        ? `@'\n{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"cli","version":"0"}}}\n{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kq_info","arguments":{}}}\n'@ | ${smokeCmd} mcp -i "${cleanPath}"`
+        : `printf '%s\\n' \\\n  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"cli","version":"0"}}}' \\\n  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kq_info","arguments":{}}}' \\\n  | ${smokeCmd} mcp -i ${shellQuotePosix(cleanPath)}`;
+  }
+
+  async function probeMcpEndpoint(rawUrl) {
+    const endpoint = isValidHttpEndpoint(rawUrl);
+    if (!endpoint) {
+      setBridgeStatus(
+        'Enter a valid <code>https://.../mcp</code> URL (or <code>http://127.0.0.1:8765/mcp</code> for local testing).',
+        'warn'
+      );
+      return false;
+    }
+
+    setBridgeStatus(`Testing MCP handshake at <code>${escapeHtml(endpoint)}</code>…`, '');
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 5000);
+    try {
+      const initRes = await fetch(endpoint, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream'
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-11-25',
+            capabilities: {},
+            clientInfo: { name: 'kotor-mcp-launchpad', version: '0.5.0' }
+          }
+        })
+      });
+
+      if (!initRes.ok) {
+        setBridgeStatus(
+          `Endpoint returned HTTP ${initRes.status}. Verify the URL ends with <code>/mcp</code> and <code>kq mcp</code> is running.`,
+          'warn'
+        );
+        return false;
+      }
+
+      const sessionId = initRes.headers.get('Mcp-Session-Id');
+      await initRes.text().catch(() => {});
+      const headers = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream'
+      };
+      if (sessionId) {
+        headers['Mcp-Session-Id'] = sessionId;
+      }
+
+      const notifRes = await fetch(endpoint, {
+        method: 'POST',
+        signal: controller.signal,
+        headers,
+        body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })
+      });
+      await notifRes.text().catch(() => {});
+
+      const listRes = await fetch(endpoint, {
+        method: 'POST',
+        signal: controller.signal,
+        headers,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
+      });
+
+      if (!listRes.ok) {
+        setBridgeStatus(`<code>tools/list</code> returned HTTP ${listRes.status}.`, 'warn');
+        return false;
+      }
+
+      const rawText = await listRes.text();
+      const jsonText = rawText.startsWith('event:') || rawText.includes('\ndata:')
+        ? rawText
+            .split('\n')
+            .filter((l) => l.startsWith('data:'))
+            .map((l) => l.slice(5).trim())
+            .join('\n')
+        : rawText;
+      const listJson = JSON.parse(jsonText);
+      const tools = listJson?.result?.tools || [];
+      if (!tools.length) {
+        setBridgeStatus('Connected, but <code>tools/list</code> returned 0 tools.', 'warn');
+        return false;
+      }
+
+      setBridgeStatus(
+        `<strong>LIVE · ${tools.length} read-only tools verified</strong> at <code>${escapeHtml(endpoint)}</code>. Click a connector button below.`,
+        'ok'
+      );
+      return true;
+    } catch (err) {
+      setBridgeStatus(
+        `Could not reach <code>${escapeHtml(endpoint)}</code> (${escapeHtml(err.message || 'network error')}).`,
+        'warn'
+      );
+      return false;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  async function detectLocalBridge({ silent = false } = {}) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 2000);
+    if (!silent) {
+      setBridgeStatus(`Checking <code>${escapeHtml(localStatusUrl)}</code>…`, '');
+    }
+    try {
+      const res = await fetch(localStatusUrl, { signal: controller.signal });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      state.localBridgeUrl = data.localUrl || `http://127.0.0.1:${bridgePort}/mcp`;
+
+      const publicUrl = isValidPublicHttpsUrl(data.publicUrl);
+      if (publicUrl) {
+        state.bridgeUrl = publicUrl;
+        state.waitingForBridge = false;
+        els.bridgeUrlInput.value = publicUrl;
+        safeSet(STORAGE_KEYS.bridgeUrl, publicUrl);
+        renderAllDynamic();
+        await probeMcpEndpoint(publicUrl);
+        return true;
+      }
+
+      if (data.tunnelError) {
+        setBridgeStatus(
+          `Local <code>kq</code> is running at <code>${escapeHtml(state.localBridgeUrl)}</code>, but the tunnel reported: ${escapeHtml(data.tunnelError)}`,
+          'warn'
+        );
+        return false;
+      }
+
+      setBridgeStatus(
+        `Local <code>kq</code> detected at <code>${escapeHtml(state.localBridgeUrl)}</code> (no public HTTPS tunnel yet). Run with <code>--tunnel</code> or paste your ngrok/Tailscale <code>https://.../mcp</code> URL.`,
+        'warn'
+      );
+      return false;
+    } catch {
+      state.localBridgeUrl = null;
+      if (!silent) {
+        setBridgeStatus(
+          `No local <code>kq mcp --tunnel</code> or <code>--http</code> bridge detected on <code>127.0.0.1:${bridgePort}</code> yet. Run Step 1 first.`,
+          'warn'
+        );
+      }
+      return false;
+    } finally {
+      window.clearTimeout(timer);
+    }
   }
 
   function renderStatic() {
@@ -449,35 +725,65 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function renderAllDynamic() {
+    const cards = currentCards();
     renderOsAndPresets();
-    renderFilters();
-    renderCards();
+    renderFilters(cards);
+    renderCards(cards);
     renderBridgeAndSmoke();
   }
 
   /* Bind controls */
   els.pathInput.value = state.gamePath;
   els.fullPathToggle.checked = state.useFullPath;
+  els.binPathInput.value = state.binPath;
   els.bridgeUrlInput.value = state.bridgeUrl;
 
   els.pathInput.addEventListener('input', () => {
     state.gamePath = els.pathInput.value;
-    renderOsAndPresets();
-    renderCards();
-    renderBridgeAndSmoke();
+    renderAllDynamic();
   });
 
   els.fullPathToggle.addEventListener('change', () => {
     state.useFullPath = els.fullPathToggle.checked;
     safeSet(STORAGE_KEYS.fullPath, String(state.useFullPath));
-    renderCards();
-    renderBridgeAndSmoke();
+    renderAllDynamic();
+  });
+
+  els.binPathInput.addEventListener('input', () => {
+    state.binPath = els.binPathInput.value;
+    safeSet(`${STORAGE_KEYS.binPathPrefix}${state.os}`, state.binPath);
+    renderAllDynamic();
+  });
+
+  els.binWhichBtn.addEventListener('click', () => {
+    copyText(OS_META[state.os].whichBinCmd, els.binWhichBtn, els.live);
   });
 
   els.bridgeUrlInput.addEventListener('input', () => {
     state.bridgeUrl = els.bridgeUrlInput.value;
-    safeSet(STORAGE_KEYS.bridgeUrl, state.bridgeUrl);
-    renderCards();
+    const valid = isValidPublicHttpsUrl(state.bridgeUrl);
+    if (valid) {
+      safeSet(STORAGE_KEYS.bridgeUrl, valid);
+      setBridgeStatus(
+        `HTTPS URL ready: <code>${escapeHtml(valid)}</code>. Click <strong>Test endpoint</strong> or a connector button below.`,
+        'ok'
+      );
+    } else if (!state.bridgeUrl.trim()) {
+      safeSet(STORAGE_KEYS.bridgeUrl, '');
+      setBridgeStatus(
+        'Waiting for a live HTTPS tunnel URL. Run Step 1, then click <strong>Detect local kq</strong>.',
+        ''
+      );
+    } else {
+      safeSet(STORAGE_KEYS.bridgeUrl, '');
+      setBridgeStatus(
+        'Cloud web chats require a public <code>https://.../mcp</code> URL (not localhost or a placeholder).',
+        'warn'
+      );
+    }
+    const cards = currentCards();
+    renderFilters(cards);
+    renderCards(cards);
     renderBridgeAndSmoke();
   });
 
@@ -492,17 +798,75 @@ document.addEventListener('DOMContentLoaded', () => {
     renderOsAndPresets();
   });
 
-  els.bridgeCmdCopy.addEventListener('click', () =>
-    copyText(els.bridgeCmdPre.textContent, els.bridgeCmdCopy, els.live)
-  );
-  els.bridgeChatgptBtn.addEventListener('click', () => {
-    const url = els.bridgeChatgptBtn.dataset.copyUrl || '';
-    copyText(url, els.bridgeChatgptBtn, els.live, 'URL Copied — Opening');
+  els.bridgeCmdCopy.addEventListener('click', () => {
+    state.waitingForBridge = true;
+    copyText(els.bridgeCmdPre.textContent, els.bridgeCmdCopy, els.live);
   });
+  els.bridgeHttpCopy.addEventListener('click', () => {
+    state.waitingForBridge = true;
+    copyText(els.bridgeHttpCopy.dataset.copyCmd || '', els.bridgeHttpCopy, els.live);
+  });
+  els.bridgeDetectBtn.addEventListener('click', () => detectLocalBridge({ silent: false }));
+  els.bridgeTestBtn.addEventListener('click', () => {
+    const target = els.bridgeUrlInput.value.trim() || state.localBridgeUrl || '';
+    probeMcpEndpoint(target);
+  });
+
+  function handleProtectedBridgeClick(ev, btn) {
+    const url = btn.dataset.copyUrl || '';
+    if (!url) {
+      ev.preventDefault();
+      setBridgeStatus(
+        'Start Step 1 (or paste a real <code>https://.../mcp</code> URL) before opening the cloud connector.',
+        'warn'
+      );
+      els.bridgeUrlInput.focus();
+      return;
+    }
+    copyText(url, btn, els.live, 'URL Copied — Opening');
+  }
+
+  els.bridgeClaudeBtn.addEventListener('click', (ev) =>
+    handleProtectedBridgeClick(ev, els.bridgeClaudeBtn)
+  );
+  els.bridgeChatgptBtn.addEventListener('click', (ev) =>
+    handleProtectedBridgeClick(ev, els.bridgeChatgptBtn)
+  );
+  [els.bridgeClaudeBtn, els.bridgeChatgptBtn].forEach((btn) => {
+    btn.addEventListener('keydown', (ev) => {
+      if ((ev.key === 'Enter' || ev.key === ' ') && !btn.dataset.copyUrl) {
+        handleProtectedBridgeClick(ev, btn);
+      }
+    });
+  });
+
   els.smokeCopy.addEventListener('click', () =>
     copyText(els.smokePre.textContent, els.smokeCopy, els.live)
   );
 
+  window.addEventListener('focus', () => {
+    if (state.waitingForBridge && !isValidPublicHttpsUrl(state.bridgeUrl)) {
+      detectLocalBridge({ silent: true });
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (
+      document.visibilityState === 'visible' &&
+      state.waitingForBridge &&
+      !isValidPublicHttpsUrl(state.bridgeUrl)
+    ) {
+      detectLocalBridge({ silent: true });
+    }
+  });
+
   renderStatic();
   renderAllDynamic();
+  if (state.bridgeUrl) {
+    setBridgeStatus(
+      `Saved HTTPS URL loaded: <code>${escapeHtml(state.bridgeUrl)}</code>. Click <strong>Test endpoint</strong> to verify.`,
+      'ok'
+    );
+  } else if (params.has('bridgePort')) {
+    detectLocalBridge({ silent: true });
+  }
 });

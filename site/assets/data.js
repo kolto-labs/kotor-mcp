@@ -4,6 +4,9 @@ export const INSTALL_SH_URL =
 export const INSTALL_PS1_URL =
   'https://raw.githubusercontent.com/kolto-labs/kotor-mcp/main/scripts/install.ps1';
 export const MCPB_DOWNLOAD_PATH = 'downloads/kotor-mcp.mcpb';
+export const CLAUDE_CONNECTORS_URL =
+  'https://claude.ai/settings/connectors?modal=add-custom-connector';
+export const CHATGPT_CONNECTORS_URL = 'https://chatgpt.com/#settings/Connectors';
 
 export const OS_LIST = [
   { id: 'windows', label: 'Windows' },
@@ -16,7 +19,10 @@ export const OS_META = {
     label: 'Windows',
     defaultInstallCmd: `powershell -ExecutionPolicy ByPass -c "irm ${INSTALL_PS1_URL} | iex"`,
     altInstallCmd: `cargo install --git ${REPO_URL} --locked`,
-    fullBinPath: '%USERPROFILE%\\.local\\bin\\kq.exe',
+    defaultFullBinPath: 'C:\\Users\\you\\.local\\bin\\kq.exe',
+    whichBinCmd: 'where.exe kq',
+    cloudflaredInstall: 'winget install Cloudflare.cloudflared',
+    gooseConfigPath: '%APPDATA%\\Block\\goose\\config\\config.yaml',
     presets: [
       {
         label: 'KotOR I (Steam)',
@@ -40,7 +46,10 @@ export const OS_META = {
     label: 'macOS',
     defaultInstallCmd: `curl -LsSf ${INSTALL_SH_URL} | sh`,
     altInstallCmd: `cargo install --git ${REPO_URL} --locked`,
-    fullBinPath: '~/.local/bin/kq',
+    defaultFullBinPath: '/Users/you/.local/bin/kq',
+    whichBinCmd: 'which kq',
+    cloudflaredInstall: 'brew install cloudflared',
+    gooseConfigPath: '~/.config/goose/config.yaml',
     presets: [
       {
         label: 'KotOR I (Steam)',
@@ -56,7 +65,10 @@ export const OS_META = {
     label: 'Linux',
     defaultInstallCmd: `curl -LsSf ${INSTALL_SH_URL} | sh`,
     altInstallCmd: `cargo install --git ${REPO_URL} --locked`,
-    fullBinPath: '~/.local/bin/kq',
+    defaultFullBinPath: '/home/you/.local/bin/kq',
+    whichBinCmd: 'which kq',
+    cloudflaredInstall: 'sudo apt install cloudflared (or developers.cloudflare.com)',
+    gooseConfigPath: '~/.config/goose/config.yaml',
     presets: [
       {
         label: 'KotOR I (Steam)',
@@ -82,6 +94,10 @@ export function tomlBasicString(s) {
   return `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
+export function yamlDoubleString(s) {
+  return `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
 export function toBase64Utf8(str) {
   const bytes = new TextEncoder().encode(str);
   let bin = '';
@@ -89,6 +105,60 @@ export function toBase64Utf8(str) {
     bin += String.fromCharCode(bytes[i]);
   }
   return btoa(bin);
+}
+
+const PLACEHOLDER_HOSTS = new Set([
+  'localhost',
+  '127.0.0.1',
+  '0.0.0.0',
+  '::1',
+  '[::1]',
+  'example.com',
+  'example.trycloudflare.com',
+  'your-tunnel.trycloudflare.com'
+]);
+
+export function isValidPublicHttpsUrl(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return null;
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:') return null;
+  const host = parsed.hostname.toLowerCase();
+  if (!host || PLACEHOLDER_HOSTS.has(host)) return null;
+  if (host.endsWith('.example') || host.endsWith('.invalid') || host.endsWith('.localhost')) {
+    return null;
+  }
+  return parsed.toString();
+}
+
+export function isValidHttpEndpoint(raw) {
+  const pub = isValidPublicHttpsUrl(raw);
+  if (pub) return pub;
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return null;
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:') return null;
+  const host = parsed.hostname.toLowerCase();
+  if (host === '127.0.0.1' || host === 'localhost' || host === '[::1]') {
+    return parsed.toString();
+  }
+  return null;
+}
+
+export function resolveBinCmd({ osId, useFullPath, binPath }) {
+  const os = OS_META[osId] || OS_META.windows;
+  if (!useFullPath) return 'kq';
+  return (binPath || '').trim() || os.defaultFullBinPath;
 }
 
 export function buildMcpServerObj(command, gamePath) {
@@ -101,24 +171,24 @@ export function buildMcpServerObj(command, gamePath) {
   };
 }
 
-export function buildBridgeCommand({ osId, gamePath, useFullPath }) {
-  const cmd = useFullPath ? OS_META[osId].fullBinPath : 'kq';
+export function buildBridgeCommand({ osId, gamePath, useFullPath, binPath }) {
+  const cmd = resolveBinCmd({ osId, useFullPath, binPath });
   if (osId === 'windows') {
-    return [
-      '# Terminal 1 — expose read-only kq mcp locally on port 8765',
-      `npx -y supergateway --stdio "${cmd} mcp -i \\"${gamePath}\\"" --port 8765 --outputTransport streamableHttp`,
-      '',
-      '# Terminal 2 — temporary HTTPS tunnel',
-      'cloudflared tunnel --url http://localhost:8765'
-    ].join('\n');
+    const cmdPart = cmd.includes(' ') ? `& "${cmd}"` : cmd;
+    return `${cmdPart} mcp --tunnel -i "${gamePath}"`;
   }
-  return [
-    '# Terminal 1 — expose read-only kq mcp locally on port 8765',
-    `npx -y supergateway --stdio ${shellQuotePosix(`${cmd} mcp -i ${shellQuoteDouble(gamePath)}`)} --port 8765 --outputTransport streamableHttp`,
-    '',
-    '# Terminal 2 — temporary HTTPS tunnel',
-    'cloudflared tunnel --url http://localhost:8765'
-  ].join('\n');
+  const cmdPart = cmd.includes(' ') ? shellQuotePosix(cmd) : cmd;
+  return `${cmdPart} mcp --tunnel -i ${shellQuotePosix(gamePath)}`;
+}
+
+export function buildHttpBridgeCommand({ osId, gamePath, useFullPath, binPath }) {
+  const cmd = resolveBinCmd({ osId, useFullPath, binPath });
+  if (osId === 'windows') {
+    const cmdPart = cmd.includes(' ') ? `& "${cmd}"` : cmd;
+    return `${cmdPart} mcp --http -i "${gamePath}"`;
+  }
+  const cmdPart = cmd.includes(' ') ? shellQuotePosix(cmd) : cmd;
+  return `${cmdPart} mcp --http -i ${shellQuotePosix(gamePath)}`;
 }
 
 export const VERIFY_PROMPTS = [
@@ -139,11 +209,27 @@ export const VERIFY_PROMPTS = [
   }
 ];
 
-export function buildLaunchpadCards({ osId, gamePath, useFullPath, bridgeUrl }) {
+function buildGooseUri({ cmd, cleanPath }) {
+  const pairs = [
+    ['cmd', cmd],
+    ['arg', 'mcp'],
+    ['arg', '-i'],
+    ['arg', cleanPath],
+    ['id', 'kq'],
+    ['name', 'kotor-mcp'],
+    ['description', 'Query KotOR I & II installs in place (read-only)'],
+    ['timeout', '300']
+  ];
+  return `goose://extension?${pairs
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join('&')}`;
+}
+
+export function buildLaunchpadCards({ osId, gamePath, useFullPath, binPath, bridgeUrl }) {
   const os = OS_META[osId] || OS_META.windows;
-  const cmd = useFullPath ? os.fullBinPath : 'kq';
-  const cleanPath = gamePath.trim() || os.presets[0].path;
-  const cleanBridgeUrl = (bridgeUrl || '').trim() || 'https://your-tunnel.trycloudflare.com/mcp';
+  const cmd = resolveBinCmd({ osId, useFullPath, binPath });
+  const cleanPath = (gamePath || '').trim() || os.presets[0].path;
+  const validBridgeUrl = isValidPublicHttpsUrl(bridgeUrl);
 
   const stdioConfig = buildMcpServerObj(cmd, cleanPath);
   const stdioJsonStr = JSON.stringify(stdioConfig);
@@ -178,59 +264,54 @@ export function buildLaunchpadCards({ osId, gamePath, useFullPath, bridgeUrl }) 
     2
   );
 
-  // Cursor deeplinks
+  // Cursor deeplinks (canonical /install-mcp web redirect without /en/ 308)
   const cursorDirectUrl = `cursor://anysphere.cursor-deeplink/mcp/install?name=kq&config=${stdioB64}`;
-  const cursorWebUrl = `https://cursor.com/en/install-mcp?name=kq&config=${stdioB64}`;
+  const cursorWebUrl = `https://cursor.com/install-mcp?name=kq&config=${stdioB64}`;
 
-  // LM Studio deeplinks
+  // LM Studio deeplinks (official /add-mcp web page)
   const lmStudioDirectUrl = `lmstudio://add_mcp?name=kq&config=${stdioB64}`;
-  const lmStudioWebUrl = `https://lmstudio.ai/install-mcp?name=kq&config=${stdioB64}`;
+  const lmStudioWebUrl = `https://lmstudio.ai/add-mcp?name=kq&config=${stdioB64}`;
 
-  // Goose deeplink
-  const gooseParams = new URLSearchParams();
-  gooseParams.set('cmd', cmd);
-  gooseParams.append('arg', 'mcp');
-  gooseParams.append('arg', '-i');
-  gooseParams.append('arg', cleanPath);
-  gooseParams.set('id', 'kq');
-  gooseParams.set('name', 'kotor-mcp');
-  gooseParams.set('description', 'Query KotOR I & II installs in place (read-only)');
-  gooseParams.set('timeout', '300');
-  const gooseUrl = `goose://extension?${gooseParams.toString()}`;
+  // Goose deeplink (RFC 3986 %20 encoding, never +) + config.yaml
+  const gooseUrl = buildGooseUri({ cmd, cleanPath });
+  const gooseYaml = [
+    'extensions:',
+    '  kq:',
+    '    name: kotor-mcp',
+    '    type: stdio',
+    `    cmd: ${yamlDoubleString(cmd)}`,
+    '    args:',
+    '      - "mcp"',
+    '      - "-i"',
+    `      - ${yamlDoubleString(cleanPath)}`,
+    '    enabled: true',
+    '    timeout: 300',
+    '    description: "Query KotOR I & II installs in place (read-only)"'
+  ].join('\n');
 
-  // Raycast deeplink
-  const raycastArgs = encodeURIComponent(
-    JSON.stringify({ name: 'kq', command: cmd, args: ['mcp', '-i', cleanPath] })
-  );
-  const raycastUrl = `raycast://extensions/raycast/mcp/install-server?arguments=${raycastArgs}`;
-
-  // Claude.ai custom connector modal deeplink
-  const claudeModalUrl = `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=kotor-mcp&connectorUrl=${encodeURIComponent(cleanBridgeUrl)}`;
+  // Claude.ai & ChatGPT prompts
   const claudeTestUrl = `https://claude.ai/new?q=${encodeURIComponent(VERIFY_PROMPTS[0].prompt)}`;
-
-  // ChatGPT connectors + test prompt
-  const chatgptConnectorsUrl = 'https://chatgpt.com/#settings/Connectors';
   const chatgptTestUrl = `https://chatgpt.com/?q=${encodeURIComponent(VERIFY_PROMPTS[0].prompt)}`;
 
-  // Claude Code commands
+  // Claude Code commands (-s user so kq works across workspaces)
   const claudeCodePlugin = `/plugin marketplace add kolto-labs/kotor-mcp\n/plugin install kq@kolto-labs`;
   const claudeCodeCli =
     osId === 'windows'
-      ? `claude mcp add kq -e KQ_INSTALL="${cleanPath}" -- ${cmd} mcp`
-      : `claude mcp add kq -e KQ_INSTALL=${shellQuotePosix(cleanPath)} -- ${cmd} mcp`;
+      ? `claude mcp add -s user kq -e "KQ_INSTALL=${cleanPath}" -- ${cmd.includes(' ') ? `"${cmd}"` : cmd} mcp`
+      : `claude mcp add -s user kq -e ${shellQuotePosix(`KQ_INSTALL=${cleanPath}`)} -- ${cmd.includes(' ') ? shellQuotePosix(cmd) : cmd} mcp`;
 
-  // Gemini CLI commands
+  // Gemini CLI commands (-s user so kq works everywhere)
   const geminiExtCmd = `gemini extensions install ${REPO_URL}`;
   const geminiAddCmd =
     osId === 'windows'
-      ? `gemini mcp add kq -e KQ_INSTALL="${cleanPath}" ${cmd} mcp`
-      : `gemini mcp add kq -e KQ_INSTALL=${shellQuotePosix(cleanPath)} ${cmd} mcp`;
+      ? `gemini mcp add -s user kq -e "KQ_INSTALL=${cleanPath}" ${cmd.includes(' ') ? `"${cmd}"` : cmd} mcp`
+      : `gemini mcp add -s user kq -e ${shellQuotePosix(`KQ_INSTALL=${cleanPath}`)} ${cmd.includes(' ') ? shellQuotePosix(cmd) : cmd} mcp`;
 
   // Codex CLI + TOML
   const codexAddCmd =
     osId === 'windows'
-      ? `codex mcp add kq --env KQ_INSTALL="${cleanPath}" -- ${cmd} mcp`
-      : `codex mcp add kq --env KQ_INSTALL=${shellQuotePosix(cleanPath)} -- ${cmd} mcp`;
+      ? `codex mcp add kq --env "KQ_INSTALL=${cleanPath}" -- ${cmd.includes(' ') ? `"${cmd}"` : cmd} mcp`
+      : `codex mcp add kq --env ${shellQuotePosix(`KQ_INSTALL=${cleanPath}`)} -- ${cmd.includes(' ') ? shellQuotePosix(cmd) : cmd} mcp`;
   const codexToml = [
     '[mcp_servers.kq]',
     `command = ${tomlBasicString(cmd)}`,
@@ -238,15 +319,119 @@ export function buildLaunchpadCards({ osId, gamePath, useFullPath, bridgeUrl }) 
     `env = { KQ_INSTALL = ${tomlBasicString(cleanPath)} }`
   ].join('\n');
 
-  // Universal npx add-mcp + agent self-setup prompt
+  // Universal npx add-mcp (--env avoids space-splitting bug) + agent self-setup prompt
   const addMcpCmd =
     osId === 'windows'
-      ? `npx add-mcp "${cmd} mcp -i \\"${cleanPath}\\"" --name kq -g`
-      : `npx add-mcp ${shellQuotePosix(`${cmd} mcp -i ${shellQuoteDouble(cleanPath)}`)} --name kq -g`;
+      ? `npx -y add-mcp "${cmd.includes(' ') ? `"${cmd}"` : cmd} mcp" --name kq --env "KQ_INSTALL=${cleanPath}" -g`
+      : `npx -y add-mcp ${shellQuotePosix(`${cmd.includes(' ') ? shellQuoteDouble(cmd) : cmd} mcp`)} --name kq --env ${shellQuotePosix(`KQ_INSTALL=${cleanPath}`)} -g`;
 
   const selfSetupPrompt = `Install kotor-mcp (kq 0.5.0+) from ${REPO_URL}, register its stdio MCP server \`kq mcp\` with KQ_INSTALL=${cleanPath}, and verify with kq_info.`;
 
-  const bridgeCmd = buildBridgeCommand({ osId, gamePath: cleanPath, useFullPath });
+  const bridgeCmd = buildBridgeCommand({ osId, gamePath: cleanPath, useFullPath, binPath });
+
+  const claudeWebCard = validBridgeUrl
+    ? {
+        id: 'claude-web',
+        name: 'Claude.ai (Web)',
+        sub: 'Custom Connector Ready',
+        glyph: 'CW',
+        categories: ['oneclick', 'claude'],
+        badge: 'BRIDGE READY',
+        badgeKind: 'oneclick',
+        desc: 'Copies your live HTTPS MCP URL and opens Claude.ai’s Add custom connector modal.',
+        primary: {
+          kind: 'link-copy',
+          label: 'Copy URL & Add in Claude.ai',
+          href: CLAUDE_CONNECTORS_URL,
+          copyText: validBridgeUrl,
+          external: true
+        },
+        secondaries: [
+          { kind: 'anchor', label: 'Bridge Panel ↓', href: '#web-bridge' },
+          { kind: 'link', label: 'Test Prompt', href: claudeTestUrl, external: true }
+        ],
+        snippetLabel: 'Active MCP endpoint (copied on click)',
+        snippet: `${validBridgeUrl}\n\n# In Claude.ai modal:\n# Name: kotor-mcp\n# Remote MCP server URL: ${validBridgeUrl}\n# Auth: None`
+      }
+    : {
+        id: 'claude-web',
+        name: 'Claude.ai (Web)',
+        sub: '1-Command HTTPS Bridge',
+        glyph: 'CW',
+        categories: ['claude'],
+        badge: '1-CMD BRIDGE',
+        badgeKind: 'web',
+        desc: 'Cloud web chats need a live HTTPS URL. Click to copy the 1-command bridge and auto-detect your URL below.',
+        primary: {
+          kind: 'start-bridge',
+          targetProvider: 'claude',
+          label: '1. Start Bridge for Claude.ai',
+          copyText: bridgeCmd
+        },
+        secondaries: [
+          {
+            kind: 'link',
+            label: 'Open Claude.ai Connectors',
+            href: CLAUDE_CONNECTORS_URL,
+            external: true
+          },
+          { kind: 'link', label: 'Test Prompt', href: claudeTestUrl, external: true }
+        ],
+        snippetLabel: '1-command HTTPS bridge for Claude.ai',
+        snippet: bridgeCmd
+      };
+
+  const chatgptWebCard = validBridgeUrl
+    ? {
+        id: 'chatgpt-web',
+        name: 'ChatGPT (Web)',
+        sub: 'Connectors & Developer Mode',
+        glyph: 'GP',
+        categories: ['oneclick', 'chatgpt'],
+        badge: 'BRIDGE READY',
+        badgeKind: 'oneclick',
+        desc: 'Copies your live HTTPS MCP URL and opens ChatGPT Connectors (requires Developer Mode on Plus/Pro/Business/Edu).',
+        primary: {
+          kind: 'link-copy',
+          label: 'Copy URL & Open ChatGPT',
+          href: CHATGPT_CONNECTORS_URL,
+          copyText: validBridgeUrl,
+          external: true
+        },
+        secondaries: [
+          { kind: 'anchor', label: 'Bridge Panel ↓', href: '#web-bridge' },
+          { kind: 'link', label: 'Test Prompt', href: chatgptTestUrl, external: true }
+        ],
+        snippetLabel: 'Active MCP endpoint (copied on click)',
+        snippet: `${validBridgeUrl}\n\n# In ChatGPT (Developer Mode enabled):\n# Name: kotor-mcp\n# MCP Server URL: ${validBridgeUrl}\n# Authentication: No Auth`
+      }
+    : {
+        id: 'chatgpt-web',
+        name: 'ChatGPT (Web)',
+        sub: 'Connectors & Developer Mode',
+        glyph: 'GP',
+        categories: ['chatgpt'],
+        badge: '1-CMD BRIDGE',
+        badgeKind: 'web',
+        desc: 'Requires Developer Mode (Plus/Pro/Business/Edu) and a live HTTPS bridge — zero setup placeholders.',
+        primary: {
+          kind: 'start-bridge',
+          targetProvider: 'chatgpt',
+          label: '1. Start Bridge for ChatGPT',
+          copyText: bridgeCmd
+        },
+        secondaries: [
+          {
+            kind: 'link',
+            label: 'Open ChatGPT Settings',
+            href: CHATGPT_CONNECTORS_URL,
+            external: true
+          },
+          { kind: 'link', label: 'Test Prompt', href: chatgptTestUrl, external: true }
+        ],
+        snippetLabel: '1-command HTTPS bridge for ChatGPT',
+        snippet: bridgeCmd
+      };
 
   return [
     {
@@ -324,51 +509,8 @@ export function buildLaunchpadCards({ osId, gamePath, useFullPath, bridgeUrl }) 
             : '~/.config/Claude/claude_desktop_config.json',
       snippet: mcpServersJson
     },
-    {
-      id: 'claude-web',
-      name: 'Claude.ai (Web)',
-      sub: 'Custom Connector Modal',
-      glyph: 'CW',
-      categories: ['oneclick', 'claude'],
-      badge: 'WEB MODAL',
-      badgeKind: 'web',
-      desc: 'Opens Claude.ai’s "Add custom connector?" modal pre-filled with your active HTTPS bridge URL.',
-      primary: {
-        kind: 'link',
-        label: 'Add Connector in Claude.ai',
-        href: claudeModalUrl,
-        external: true
-      },
-      secondaries: [
-        { kind: 'anchor', label: 'Start Bridge ↓', href: '#web-bridge' },
-        { kind: 'link', label: 'Test Prompt', href: claudeTestUrl, external: true }
-      ],
-      snippetLabel: 'Modal deeplink URL',
-      snippet: claudeModalUrl
-    },
-    {
-      id: 'chatgpt-web',
-      name: 'ChatGPT (Web)',
-      sub: 'Connectors & Developer Mode',
-      glyph: 'GP',
-      categories: ['chatgpt'],
-      badge: 'WEB CONNECTOR',
-      badgeKind: 'web',
-      desc: 'Copies your active /mcp bridge URL to the clipboard and opens ChatGPT’s Connectors settings page.',
-      primary: {
-        kind: 'link-copy',
-        label: 'Open ChatGPT Connectors',
-        href: chatgptConnectorsUrl,
-        copyText: cleanBridgeUrl,
-        external: true
-      },
-      secondaries: [
-        { kind: 'copy', label: 'Copy Bridge Cmd', text: bridgeCmd },
-        { kind: 'link', label: 'Test Prompt', href: chatgptTestUrl, external: true }
-      ],
-      snippetLabel: 'Local HTTPS bridge (read-only)',
-      snippet: bridgeCmd
-    },
+    claudeWebCard,
+    chatgptWebCard,
     {
       id: 'chatgpt-codex',
       name: 'ChatGPT / Codex CLI',
@@ -404,7 +546,7 @@ export function buildLaunchpadCards({ osId, gamePath, useFullPath, bridgeUrl }) 
       },
       secondaries: [{ kind: 'copy', label: 'Copy claude mcp add', text: claudeCodeCli }],
       snippetLabel: 'Claude Code commands',
-      snippet: `${claudeCodePlugin}\n\n# Or MCP server only:\n${claudeCodeCli}`
+      snippet: `${claudeCodePlugin}\n\n# Or user-scoped MCP server only:\n${claudeCodeCli}`
     },
     {
       id: 'gemini-cli',
@@ -425,7 +567,7 @@ export function buildLaunchpadCards({ osId, gamePath, useFullPath, bridgeUrl }) 
         { kind: 'copy', label: 'Copy Antigravity JSON', text: mcpServersJson }
       ],
       snippetLabel: 'Gemini CLI & ~/.gemini/antigravity/mcp_config.json',
-      snippet: `${geminiExtCmd}\n\n# Or add MCP directly:\n${geminiAddCmd}`
+      snippet: `${geminiExtCmd}\n\n# Or user-scoped MCP server:\n${geminiAddCmd}`
     },
     {
       id: 'lmstudio',
@@ -462,25 +604,35 @@ export function buildLaunchpadCards({ osId, gamePath, useFullPath, bridgeUrl }) 
         label: 'Install in Goose',
         href: gooseUrl
       },
-      secondaries: [{ kind: 'copy', label: 'Copy goose:// URI', text: gooseUrl }],
-      snippetLabel: 'goose://extension URI',
-      snippet: gooseUrl
+      secondaries: [
+        { kind: 'copy', label: 'Copy goose:// URI', text: gooseUrl },
+        { kind: 'copy', label: 'Copy config.yaml', text: gooseYaml }
+      ],
+      snippetLabel: os.gooseConfigPath,
+      snippet: gooseYaml
     },
     {
       id: 'raycast',
       name: 'Raycast',
       sub: 'Raycast AI (macOS / Win)',
       glyph: 'RC',
-      categories: ['oneclick', 'editors'],
-      badge: '1-CLICK DIALOG',
-      badgeKind: 'oneclick',
-      desc: 'Opens Raycast’s Install MCP Server command pre-populated with kq mcp -i <your folder>.',
+      categories: ['editors'],
+      badge: 'CONFIG JSON',
+      badgeKind: 'std',
+      desc: 'Open Raycast → Manage MCP Servers → Show Config File in Finder (or Install MCP Server) and paste this JSON.',
       primary: {
-        kind: 'link',
-        label: 'Install in Raycast',
-        href: raycastUrl
+        kind: 'copy',
+        label: 'Copy mcp-config.json',
+        text: mcpServersJson
       },
-      secondaries: [{ kind: 'copy', label: 'Copy mcp-config.json', text: mcpServersJson }],
+      secondaries: [
+        {
+          kind: 'download',
+          label: 'Download JSON',
+          filename: 'mcp-config.json',
+          content: mcpServersJson
+        }
+      ],
       snippetLabel: 'Raycast mcp-config.json',
       snippet: mcpServersJson
     },

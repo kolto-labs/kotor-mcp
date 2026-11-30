@@ -1,15 +1,15 @@
 # kq standalone installer (Windows).
 #
-#   powershell -ExecutionPolicy ByPass -c "irm https://github.com/kolto-labs/kq/releases/latest/download/install.ps1 | iex"
+#   powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/kolto-labs/kotor-mcp/main/scripts/install.ps1 | iex"
 #
 # Optional env:
-#   KQ_VERSION      release tag, e.g. v0.1.0 (default: latest)
+#   KQ_VERSION      release tag, e.g. v0.5.0 (default: latest)
 #   KQ_INSTALL_DIR  install directory (default: $env:USERPROFILE\.local\bin)
-#   KQ_REPO         GitHub repo (default: kolto-labs/kq)
+#   KQ_REPO         GitHub repo (default: kolto-labs/kotor-mcp)
 
 $ErrorActionPreference = "Stop"
 
-$Repo = if ($env:KQ_REPO) { $env:KQ_REPO } else { "kolto-labs/kq" }
+$Repo = if ($env:KQ_REPO) { $env:KQ_REPO } else { "kolto-labs/kotor-mcp" }
 $Version = if ($env:KQ_VERSION) { $env:KQ_VERSION } else { "latest" }
 $BinDir = if ($env:KQ_INSTALL_DIR) { $env:KQ_INSTALL_DIR } else { Join-Path $env:USERPROFILE ".local\bin" }
 

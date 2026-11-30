@@ -113,6 +113,10 @@
                   <span>Use full binary path (GUI fix)</span>
                 </label>
               </div>
+              <div id="bin-path-row" class="bin-path-row" hidden>
+                <input id="bin-path-input" class="path-input path-input-sm" type="text" spellcheck="false" autocomplete="off" aria-label="Full path to kq binary" />
+                <button id="bin-which-btn" class="btn-xs" type="button">Copy which kq</button>
+              </div>
             </div>
           </div>
 
@@ -150,30 +154,61 @@
         <div class="bridge-panel">
           <div class="bridge-head">
             <h2>Using ChatGPT Web or Claude.ai Web?</h2>
-            <span>Cloud web chats require an HTTPS URL. Run this 2-command local bridge, paste the URL, and launch the connector modal.</span>
+            <span>Cloud web chats require a live HTTPS URL. Run this 1-command bridge, click Detect, and connect with zero placeholders.</span>
           </div>
 
           <div class="bridge-grid">
             <div class="bridge-box">
-              <div class="bridge-step-label">1. Start temporary read-only HTTPS bridge</div>
+              <div class="bridge-step-label">1. Start the 1-command read-only HTTPS bridge</div>
               <pre><code id="bridge-cmd-pre"></code></pre>
-              <div>
-                <button id="bridge-cmd-copy" class="btn-xs" type="button">Copy bridge commands</button>
+              <div class="bridge-btn-row">
+                <button id="bridge-cmd-copy" class="btn-xs" type="button">Copy 1-command bridge</button>
+                <button id="bridge-http-copy" class="btn-xs" type="button">Copy local --http cmd</button>
               </div>
+              <details class="bridge-alt">
+                <summary>Need cloudflared or a different tunnel?</summary>
+                <div class="bridge-alt-body">
+                  <p>Install <code>cloudflared</code> once: <code id="bridge-cf-install"></code></p>
+                  <p>Or run <code id="bridge-http-inline"></code> and expose port <code>8765</code> with ngrok, Tailscale Funnel, or OpenAI Secure MCP Tunnel.</p>
+                </div>
+              </details>
             </div>
 
             <div class="bridge-box">
-              <label class="bridge-step-label" for="bridge-url-input">2. Paste your https://*.trycloudflare.com/mcp URL</label>
+              <label class="bridge-step-label" for="bridge-url-input">2. Detect or paste your live https://.../mcp URL</label>
               <div class="bridge-url-row">
-                <input id="bridge-url-input" class="path-input" type="url" placeholder="https://example.trycloudflare.com/mcp" spellcheck="false" autocomplete="off" />
+                <input id="bridge-url-input" class="path-input" type="url" placeholder="Run Step 1, then click Detect local kq" spellcheck="false" autocomplete="off" />
+                <button id="bridge-detect-btn" class="btn-xs" type="button">Detect local kq</button>
+                <button id="bridge-test-btn" class="btn-xs" type="button">Test endpoint</button>
+              </div>
+              <div id="bridge-status" class="bridge-status" aria-live="polite">
+                Waiting for a live HTTPS tunnel URL. Run Step 1, then click <strong>Detect local kq</strong>.
               </div>
               <div class="bridge-ctas">
-                <a id="bridge-claude-btn" class="btn accent" href="https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=kotor-mcp" target="_blank" rel="noopener noreferrer">
-                  Add Connector in Claude.ai
+                <a id="bridge-claude-btn" class="btn accent" href="https://claude.ai/settings/connectors?modal=add-custom-connector" target="_blank" rel="noopener noreferrer" aria-disabled="true">
+                  Copy URL &amp; Add in Claude.ai
                 </a>
-                <a id="bridge-chatgpt-btn" class="btn secondary" href="https://chatgpt.com/#settings/Connectors" target="_blank" rel="noopener noreferrer">
-                  Copy URL &amp; Open ChatGPT Connectors
+                <a id="bridge-chatgpt-btn" class="btn secondary" href="https://chatgpt.com/#settings/Connectors" target="_blank" rel="noopener noreferrer" aria-disabled="true">
+                  Copy URL &amp; Open ChatGPT
                 </a>
+              </div>
+              <div class="bridge-guides">
+                <div id="guide-claude" class="bridge-guide">
+                  <strong>Claude.ai Web</strong>
+                  <ol>
+                    <li>Click <em>Copy URL &amp; Add in Claude.ai</em> above.</li>
+                    <li>Name: <code>kotor-mcp</code> &middot; Paste URL &middot; Auth: None.</li>
+                    <li>Enable <code>kotor-mcp</code> in your chat connector menu.</li>
+                  </ol>
+                </div>
+                <div id="guide-chatgpt" class="bridge-guide">
+                  <strong>ChatGPT Web (Plus / Pro / Business / Edu)</strong>
+                  <ol>
+                    <li>Turn on <em>Settings &rarr; Connectors &rarr; Advanced &rarr; Developer Mode</em>.</li>
+                    <li>Click <em>Copy URL &amp; Open ChatGPT</em> above &rarr; <em>Add custom MCP server</em>.</li>
+                    <li>Name: <code>kotor-mcp</code> &middot; Paste URL &middot; Auth: <em>No Auth</em> &rarr; enable in chat.</li>
+                  </ol>
+                </div>
               </div>
             </div>
           </div>
@@ -221,7 +256,7 @@
               <div class="troubleshoot-list">
                 <div class="trouble-card">
                   <strong>GUI app says <code>spawn kq ENOENT</code>?</strong>
-                  <p>Check <em>Use full binary path (GUI fix)</em> at the top (or use our <code>.mcpb</code> bundle for Claude Desktop, which auto-searches <code>~/.local/bin</code> and <code>~/.cargo/bin</code>).</p>
+                  <p>Check <em>Use full binary path (GUI fix)</em> at the top and paste the output of <code>which kq</code> / <code>where.exe kq</code> (or use our <code>.mcpb</code> bundle for Claude Desktop, which auto-searches <code>~/.local/bin</code> and <code>~/.cargo/bin</code>).</p>
                 </div>
                 <div class="trouble-card">
                   <strong>Exit code 4 (no install resolved)?</strong>

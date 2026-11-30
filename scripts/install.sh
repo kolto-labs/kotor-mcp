@@ -1,16 +1,16 @@
 #!/bin/sh
 # kq standalone installer (macOS / Linux).
 #
-#   curl -LsSf https://github.com/kolto-labs/kq/releases/latest/download/install.sh | sh
-#   wget -qO- https://github.com/kolto-labs/kq/releases/latest/download/install.sh | sh
+#   curl -LsSf https://raw.githubusercontent.com/kolto-labs/kotor-mcp/main/scripts/install.sh | sh
+#   wget -qO- https://raw.githubusercontent.com/kolto-labs/kotor-mcp/main/scripts/install.sh | sh
 #
 # Optional:
-#   KQ_VERSION=v0.1.0     pin a release tag (default: latest)
+#   KQ_VERSION=v0.5.0     pin a release tag (default: latest)
 #   KQ_INSTALL_DIR=DIR    where to put the binary (default: ~/.local/bin)
-#   KQ_REPO=owner/name    GitHub repo (default: kolto-labs/kq)
+#   KQ_REPO=owner/name    GitHub repo (default: kolto-labs/kotor-mcp)
 set -eu
 
-REPO="${KQ_REPO:-kolto-labs/kq}"
+REPO="${KQ_REPO:-kolto-labs/kotor-mcp}"
 VERSION="${KQ_VERSION:-latest}"
 BIN_DIR="${KQ_INSTALL_DIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}"
 

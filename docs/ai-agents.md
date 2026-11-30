@@ -13,11 +13,13 @@ kq reaches agents in three layers. Use as many as your tool supports:
 ## The MCP server
 
 ```bash
-kq mcp                      # default install from KQ_INSTALL or the working directory
-kq mcp -i /path/to/game     # pin a default install
+kq mcp                      # stdio server (KQ_INSTALL or cwd)
+kq mcp -i /path/to/game     # stdio server pinned to an install
+kq mcp --http -i /path/to/game    # local Streamable HTTP server (http://127.0.0.1:8765/mcp)
+kq mcp --tunnel -i /path/to/game  # 1-command HTTPS Cloudflare Quick Tunnel for ChatGPT/Claude.ai Web
 ```
 
-The server speaks MCP over stdio (protocol revisions 2024-11-05 through 2025-11-25). Every tool is
+The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revisions 2024-11-05 through 2025-11-25). Every tool is
 read-only and accepts an optional `install` argument that overrides the default for that call.
 
 | Tool | CLI equivalent | Use it to |
@@ -50,8 +52,10 @@ gemini extensions install https://github.com/kolto-labs/kotor-mcp
 **Claude Code**: install the plugin (below), or register the server alone:
 
 ```bash
-claude mcp add kq -- kq mcp
+claude mcp add -s user kq -e KQ_INSTALL="/path/to/game" -- kq mcp
 ```
+
+**ChatGPT Web / Claude.ai Web**: run the 1-command HTTPS bridge (`kq mcp --tunnel -i /path/to/game`), then use the launchpad at **[kolto-labs.github.io/kotor-mcp](https://kolto-labs.github.io/kotor-mcp/#web-bridge)** to auto-detect your live `https://.../mcp` URL and open the connector modal.
 
 **Cursor** (`.cursor/mcp.json`), **VS Code** (`.vscode/mcp.json`, top-level key `servers`), and
 most other clients accept the same shape:

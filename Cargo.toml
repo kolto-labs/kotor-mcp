@@ -8,7 +8,7 @@ exclude = ["vendor/kotor-formats"]
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.82"
-repository = "https://github.com/kolto-labs/kq"
+repository = "https://github.com/kolto-labs/kotor-mcp"
 
 [workspace.dependencies]
 anyhow = "1"

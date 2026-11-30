@@ -14,6 +14,7 @@ mod side;
 
 mod live;
 mod mcp;
+mod mcp_http;
 
 mod cmd {
     pub mod cache;

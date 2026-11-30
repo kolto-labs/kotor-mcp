@@ -44,7 +44,20 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 
 #[derive(clap::Args)]
-pub struct Args {}
+pub struct Args {
+    /// Serve MCP over Streamable HTTP at http://<ADDR>/mcp instead of stdio.
+    #[arg(long, value_name = "ADDR", num_args = 0..=1, default_missing_value = "127.0.0.1:8765")]
+    pub http: Option<String>,
+
+    /// Expose a local Streamable HTTP bridge over a temporary HTTPS Cloudflare
+    /// Quick Tunnel (`cloudflared`) for ChatGPT Web and Claude.ai Web. Implies --http.
+    #[arg(long)]
+    pub tunnel: bool,
+
+    /// Optional Bearer token required in `Authorization: Bearer <SECRET>` on /mcp.
+    #[arg(long, env = "KQ_MCP_TOKEN", value_name = "SECRET")]
+    pub token: Option<String>,
+}
 
 /// Server-wide defaults taken from the `kq mcp` invocation's global flags.
 #[derive(Clone, Debug, Default)]
@@ -54,7 +67,11 @@ pub struct Defaults {
     pub no_cache: bool,
 }
 
-pub fn run(defaults: Defaults, _args: Args) -> Result<i32> {
+pub fn run(defaults: Defaults, args: Args) -> Result<i32> {
+    if args.tunnel || args.http.is_some() {
+        let addr = args.http.unwrap_or_else(|| "127.0.0.1:8765".to_string());
+        return crate::mcp_http::run(defaults, addr, args.tunnel, args.token);
+    }
     let exe = std::env::current_exe()?;
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -152,6 +169,10 @@ and `limit` before widening.";
 
 fn success(id: Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+pub(crate) fn make_error(id: Value, code: i64, message: &str) -> Value {
+    error(id, code, message)
 }
 
 fn error(id: Value, code: i64, message: &str) -> Value {
@@ -644,6 +665,10 @@ fn truncate(mut text: String) -> String {
         "\n[output truncated at {cut} of {total} bytes; narrow with limit, type, module, or a more specific name]"
     ));
     text
+}
+
+pub(crate) fn run_kq_exe(exe: &std::path::Path, argv: &[String]) -> Result<Run> {
+    run_kq(exe, argv)
 }
 
 /// Run this binary with `argv`, with a timeout. stdout and stderr are drained
