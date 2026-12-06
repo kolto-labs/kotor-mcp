@@ -18,6 +18,14 @@
 * accept `cat --module ROOT --tag TAG --type EXT` for typed placed GIT objects
 * accept standalone resource/archive paths in `cat --from` without installation discovery
 
+## [0.5.0](https://github.com/kolto-labs/kotor-mcp/compare/v0.4.0...v0.5.0) (2026-12-06)
+
+
+### Features
+
+* add kq MCP server and restructure AI plugin, skills, and agent docs ([#9](https://github.com/kolto-labs/kotor-mcp/issues/9)) ([b94099a](https://github.com/kolto-labs/kotor-mcp/commit/b94099a2b78c00cce7fc3ad7821e71ca7bb655d7))
+* **mcp,site:** add Streamable HTTP/tunnel bridge, fix .mcpb and connector launchpad ([bc37063](https://github.com/kolto-labs/kotor-mcp/commit/bc370637a861762c8896a184daee2ff9097579cb))
+
 ## [0.4.0](https://github.com/kolto-labs/kq/compare/v0.3.0...v0.4.0) (2026-10-24)
 
 
