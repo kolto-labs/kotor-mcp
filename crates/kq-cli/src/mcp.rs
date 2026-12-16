@@ -290,6 +290,7 @@ fn tool(
             | "kq_generate_patch"
             | "kq_key_pack"
             | "kq_layout_build"
+            | "kq_walkmesh_build"
             | "kq_layout_check"
             | "kq_texture_convert"
     ) {
@@ -815,6 +816,19 @@ same ResRef across installs (`other`).",
             &["game","output"],
         ),
         tool(
+            "kq_walkmesh_build",
+            "Build an Odyssey area walkmesh",
+            ToolKind::Write,
+            "Build a native .wok from a typed JSON file with an automatic backup on overwrite; pass dry_run first to preview.",
+            json!({
+                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position. Each triangle provides vertices, material, and optional walkable and transitions fields." },
+                "output": { "type": "string", "description": "Output area walkmesh path (.wok)." },
+                "dry_run": { "type": "boolean", "description": "Validate and report the encoded size without writing." },
+                "no_backup": { "type": "boolean", "description": "Skip backing up an existing walkmesh." }
+            }),
+            &["file", "output"],
+        ),
+        tool(
             "kq_texture_convert",
             "Convert a 2D texture",
             ToolKind::Write,
@@ -1224,6 +1238,17 @@ pub fn build_argv(
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
+        "kq_walkmesh_build" => {
+            argv.push("walkmesh-build".into());
+            let file = a.str("file")?;
+            if file == Some("-") {
+                return Err("`file` must be a JSON file path".into());
+            }
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(file.map(str::to_string));
+        }
         "kq_texture_convert" => {
             argv.push("texture-convert".into());
             opt(&mut argv, "to", a.str("to")?);
@@ -1562,6 +1587,7 @@ mod tests {
             "kq_waypoint_add",
             "kq_key_pack",
             "kq_layout_build",
+            "kq_walkmesh_build",
             "kq_texture_convert",
             "kq_import",
             "kq_pack",
@@ -1607,6 +1633,7 @@ mod tests {
                         | "kq_generate_patch"
                         | "kq_key_pack"
                         | "kq_layout_build"
+                        | "kq_walkmesh_build"
                         | "kq_layout_check"
                         | "kq_texture_convert"
                 )
@@ -1619,6 +1646,7 @@ mod tests {
         let ro_tools = tool_definitions_for(false);
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_layout_check"));
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_set"));
+        assert!(!ro_tools.iter().any(|t| t["name"] == "kq_walkmesh_build"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_get"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_export"));
         assert!(ro_tools
