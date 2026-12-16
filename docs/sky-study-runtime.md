@@ -4,7 +4,7 @@ Sky Study uses Odyssey data formats for both KotOR editions. Generate each game 
 
 ```sh
 cargo install --git https://github.com/kolto-labs/kotor-mcp \
-  --rev 0d35096c17f79f4cf5d0f2824d42ab18fc9d5cfe --locked kq-cli
+  --rev 2e58548f800f49bc641cde9259c8aa88c5eabd44 --locked kq-cli
 kq init-game --game k1 --output "$PWD/sky-study-k1"
 kq init-game --game k2 --output "$PWD/sky-study-k2"
 ```
@@ -25,6 +25,30 @@ cmake -S sky-study-reone -B sky-study-reone/build -G Ninja \
   -DBUILD_GFF2JSON=OFF -DBUILD_UNERF=OFF
 cmake --build sky-study-reone/build --target engine create_shaderpack
 ```
+
+## Start from the title screen
+
+Install kq from this checkout and add the original title screen when generating the root.
+
+```sh
+cargo install --path "$KQ_SOURCE/crates/kq-cli" --locked
+kq init-game --game k1 --output "$PWD/sky-study-menu-k1" --menu
+kq init-game --game k2 --output "$PWD/sky-study-menu-k2" --menu
+```
+
+Apply the [project menu patch](reone-project-menu.patch) to the reone checkout after the edition detection patch. The project menu patch is available under reone's GPL-3.0-or-later terms. Rebuild the engine and start it from the directory containing `shaderpack.erf`. Set `study_root` to the absolute path of either generated root.
+
+```sh
+git -C sky-study-reone apply "$KQ_SOURCE/docs/reone-project-menu.patch"
+cmake --build sky-study-reone/build --target engine
+(
+  cd sky-study-reone/build/bin
+  ./engine --game "$study_root" --start-module study \
+    --width 800 --height 600 --pbr false --ssao false --ssr false --fxaa false
+)
+```
+
+Select **Start** to play as the module's original character or **Exit** to quit from the title screen. The generated menu uses original artwork and synthesized hover and click sounds. Both Start and Exit were exercised in the patched Linux runtime for each edition.
 
 ## Enter the room
 

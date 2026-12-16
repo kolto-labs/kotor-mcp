@@ -748,6 +748,7 @@ same ResRef across installs (`other`).",
             json!({
                 "game": { "type": "string", "enum": ["k1","k2"], "description": "Game edition." },
                 "output": { "type": "string", "description": "New directory in an existing parent." },
+                "menu": { "type": "boolean", "description": "Include the original title screen for compatible runtimes." },
                 "dry_run": { "type": "boolean", "description": "List the files and directories to create." },
                 "no_backup": { "type": "boolean", "description": "Accepted for write-tool compatibility. This operation only creates a fresh root." }
             }),
@@ -777,6 +778,7 @@ same ResRef across installs (`other`).",
             json!({
                 "dir": { "type": "string", "description": "Source directory of resource files." },
                 "output": { "type": "string", "description": "Output archive path (`.mod`, `.erf`, `.rim`, `.sav`)." },
+                "kind": { "type": "string", "enum": ["erf", "mod", "sav", "hak", "rim"], "description": "Explicit archive header kind. Defaults to the output extension." },
                 "dry_run": { "type": "boolean", "description": "Preview packed count without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up an existing archive." },
             }),
@@ -1111,6 +1113,7 @@ pub fn build_argv(
             }
             opt(&mut argv, "game", game);
             opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "menu", a.bool("menu")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
@@ -1143,6 +1146,7 @@ pub fn build_argv(
         "kq_pack" => {
             argv.push("pack".into());
             opt(&mut argv, "output", a.str("output")?);
+            opt(&mut argv, "kind", a.str("kind")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             positionals.extend(a.str("dir")?.map(str::to_string));

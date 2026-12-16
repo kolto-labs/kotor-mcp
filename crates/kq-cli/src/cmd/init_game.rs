@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use anyhow::Result;
-use kq_edit::template::init_game;
+use kq_edit::template::{init_game_with_options, GameRootOptions};
 use kq_index::Game;
 
 use crate::{exit, Ctx};
@@ -14,6 +14,9 @@ pub struct Args {
     /// New root directory in an existing parent.
     #[arg(long, value_name = "DIR")]
     output: PathBuf,
+    /// Add an original title screen for compatible runtimes.
+    #[arg(long)]
+    menu: bool,
     /// List the paths that would be created.
     #[arg(long)]
     dry_run: bool,
@@ -24,7 +27,14 @@ pub struct Args {
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let game = Game::parse(&args.game).ok_or_else(|| anyhow::anyhow!("unknown game edition"))?;
-    let report = init_game(game, &args.output, args.dry_run)?;
+    let report = init_game_with_options(
+        game,
+        &args.output,
+        &GameRootOptions {
+            menu: args.menu,
+            dry_run: args.dry_run,
+        },
+    )?;
     if ctx.out.text {
         println!(
             "{} {} Sky Study root at {}",

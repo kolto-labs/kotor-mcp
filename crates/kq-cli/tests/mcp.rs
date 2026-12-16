@@ -33,6 +33,46 @@ fn call(id: u64, name: &str, arguments: Value) -> Value {
 }
 
 #[test]
+fn mcp_init_game_previews_and_creates_original_menu_assets() {
+    let dir = tempfile::tempdir().unwrap();
+    for (game, layout) in [
+        ("k1", "override/mainmenu16x12.gui"),
+        ("k2", "override/mainmenu8x6_p.gui"),
+    ] {
+        let root = dir.path().join(game);
+        let preview = session(
+            dir.path(),
+            &[call(
+                1,
+                "kq_init_game",
+                json!({"game": game, "output": root, "menu": true, "dry_run": true}),
+            )],
+        );
+        let preview = &preview[0]["result"];
+        assert_eq!(preview["isError"], false, "{preview}");
+        assert!(!root.exists());
+        let files = preview["structuredContent"]["files"].as_array().unwrap();
+        assert!(files.contains(&json!(layout)));
+        assert!(files.contains(&json!("override/study_sky.tga")));
+        assert!(files.contains(&json!("streamsounds/study_click.wav")));
+
+        let creation = session(
+            dir.path(),
+            &[call(
+                2,
+                "kq_init_game",
+                json!({"game": game, "output": root, "menu": true}),
+            )],
+        );
+        let creation = &creation[0]["result"];
+        assert_eq!(creation["isError"], false, "{creation}");
+        assert_eq!(creation["structuredContent"]["files"], json!(files));
+        assert!(root.join(layout).is_file());
+        assert!(root.join("override/study_sky.tga").is_file());
+    }
+}
+
+#[test]
 fn full_session_against_a_loose_folder() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("hello.nss"), "void main() { int x = 1; }\n").unwrap();
