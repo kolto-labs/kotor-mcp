@@ -8,13 +8,13 @@ on:
         type: boolean
         default: false
       release:
-        description: Release tag to test, or latest for the README URLs
+        description: Release tag to test, or latest for the current release assets
         type: string
         default: latest
   workflow_dispatch:
     inputs:
       release:
-        description: Release tag to test, or latest for the README URLs
+        description: Release tag to test, or latest for the current release assets
         type: string
         default: latest
 
@@ -41,7 +41,7 @@ jobs:
         shell: pwsh
         run: |
           "KQ_INSTALL_DIR=$env:RUNNER_TEMP/kq-install/bin" >> $env:GITHUB_ENV
-          "CARGO_INSTALL_ROOT=$env:RUNNER_TEMP/kq-install" >> $env:GITHUB_ENV
+          "CARGO_INSTALL_ROOT=$env:RUNNER_TEMP/kq-cargo-default" >> $env:GITHUB_ENV
       - name: Validate installer sources
         shell: pwsh
         run: |
