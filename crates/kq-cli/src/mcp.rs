@@ -1256,10 +1256,14 @@ pub fn build_argv(
         }
         "kq_path_build" => {
             argv.push("path-build".into());
+            let file = a.str("file")?;
+            if file == Some("-") {
+                return Err("`file` must be a JSON file path".into());
+            }
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
-            positionals.extend(a.str("file")?.map(str::to_string));
+            positionals.extend(file.map(str::to_string));
         }
         "kq_walkmesh_build" => {
             argv.push("walkmesh-build".into());
