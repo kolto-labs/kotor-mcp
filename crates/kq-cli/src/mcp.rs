@@ -477,7 +477,8 @@ fn all_tool_definitions() -> Vec<Value> {
     new_p.insert("columns".into(), json!({ "type": "string", "description": "Comma-separated column labels when creating a 2da." }));
 
     let mut import_p = write_props(false);
-    import_p.insert("file".into(), json!({ "type": "string", "description": "Input file path (`kq-typed-1` JSON, `.csv`, or native binary)." }));
+    import_p.insert("validate_timeline".into(), json!({ "type": "boolean", "description": "Validate LIP duration and ordered keyframe times before writing (default: false, preserving stock timing)." }));
+    import_p.insert("file".into(), json!({ "type": "string", "description": "Input file path (`kq-typed-1` JSON including LIP tracks, `.csv`, or native binary)." }));
     import_p.insert("as".into(), json!({ "type": "string", "description": "Target `<resref>.<ext>` name when importing into install." }));
     import_p.insert("format".into(), json!({ "type": "string", "enum": ["auto", "typed", "csv", "native"], "description": "Input format (default: auto)." }));
 
@@ -620,7 +621,7 @@ same ResRef across installs (`other`).",
             "kq_export",
             "Export resource text",
             ToolKind::Read,
-            "Export a resource as lossless `kq-typed-1` JSON (`typed`), decoded JSON (`json`), or 2DA CSV (`csv`).",
+            "Export a resource as `kq-typed-1` JSON (`typed`), including LIP tracks, decoded JSON (`json`), or 2DA CSV (`csv`).",
             json!({
                 "target": { "type": "string", "description": "ResRef or resource file to export." },
                 "format": { "type": "string", "enum": ["typed", "json", "csv"], "description": "Output format (default: typed)." },
@@ -1233,6 +1234,7 @@ pub fn build_argv(
         }
         "kq_import" => {
             argv.push("import".into());
+            flag(&mut argv, "validate-timeline", a.bool("validate_timeline")?);
             opt(&mut argv, "as", a.str("as")?);
             if let Some(f) = a.str("format")? {
                 if !matches!(f, "auto" | "typed" | "csv" | "native") {

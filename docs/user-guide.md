@@ -362,7 +362,7 @@ A 2DA that kq cannot read is always an error; kq never guesses at its rows.
 
 ## Limits (honest)
 
-- **Editable formats.** `kq` writes GFF-family files (including K1/K2 templates, dialogues, areas, and modules), 2DA tables (including NUL-separated `global.rim` K1 tables, though 0-row empty `iprp_*.2da` stubs are skipped by upstream `2DA-28`), `dialog.tlk`, SSF soundsets, and ERF/MOD/RIM/SAV archives. Writers for KEY/BIF, LIP, LTR, MDL, TPC, WAV, and NWScript compilation are tracked in the project's parity roadmap.
+- **Editable formats.** `kq` writes GFF-family files (including K1/K2 templates, dialogues, areas, and modules), 2DA tables (including NUL-separated `global.rim` K1 tables, though 0-row empty `iprp_*.2da` stubs are skipped by upstream `2DA-28`), `dialog.tlk`, SSF soundsets, and ERF/MOD/RIM/SAV archives. LIP tracks use whole-file import and export. Writers for KEY/BIF, LTR, MDL, TPC, WAV, and NWScript compilation are tracked in the project's parity roadmap.
 - **NCS is disassembly.** You will see `CONSTS "cdx_il"` and
   `ACTION GetObjectByTag`, not the original `.nss`.
 - **MDL is a full model tree.** ASCII, JSON, and binary (paired with the same-ResRef `.mdx`) share one IR: nodes, meshes, controllers, animations. There is no binary writer yet.
@@ -392,6 +392,24 @@ Every editing verb follows `kq <verb> <TARGET> [PATH] [VALUE] [flags]` and accep
 ### Lossless export & import (`kq-typed-1`)
 
 Use `kq export <TARGET> --format typed` and `kq import <FILE>` for full-file round-trips without losing GFF integer widths or `ExoString`/`ResRef` distinctions. For 2DA tables, `--format csv` exports RFC-4180 CSV that `kq import` converts straight back into native `.2da`.
+
+For an Odyssey LIP track, export `kq export signal.lip -o signal.json`, edit the duration and keyframes, and run `kq import signal.json -o signal.lip`. For MCP, use `kq_export` to read the typed JSON and `kq_import` with the path to the edited JSON file.
+
+```json
+{
+  "schema": "kq-typed-1",
+  "format": "LIP",
+  "length": 1.25,
+  "keyframes": [
+    { "time": 0.0, "shape": 0 },
+    { "time": 0.5, "shape": 7 },
+    { "time": 1.0, "shape": 0 }
+  ]
+}
+```
+
+Set `length` to the duration in seconds of the matching voice-over. Each `time` is a second offset from the start. Import preserves keyframe order and timing by default, including stock tracks outside authoring rules. For authored tracks, pass `--validate-timeline` (MCP `validate_timeline: true`) to require a nonnegative duration and nondecreasing keyframe times within that duration. Shape IDs are raw bytes from 0 through 255. The same optional check applies to typed and native imports. Empty or truncated native files remain invalid.
+
 
 ### Coming from Unity / Unreal / Roblox / Minecraft
 

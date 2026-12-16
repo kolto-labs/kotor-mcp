@@ -632,6 +632,86 @@ fn mcp_layout_build_previews_publishes_and_rejects_existing_or_invalid_output() 
 }
 
 #[test]
+fn mcp_import_and_export_odyssey_lip() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("signal.json");
+    let output = dir.path().join("signal.lip");
+    let preview = dir.path().join("preview.lip");
+    let invalid = dir.path().join("invalid.json");
+    let track = json!({
+        "schema": "kq-typed-1",
+        "format": "LIP",
+        "length": 1.25,
+        "keyframes": [
+            { "time": 0.0, "shape": 0 },
+            { "time": 0.5, "shape": 255 },
+            { "time": 0.5, "shape": 7 },
+            { "time": 0.25, "shape": 9 }
+        ]
+    });
+    std::fs::write(&source, track.to_string()).unwrap();
+    let mut bad_track = track.clone();
+    bad_track["keyframes"][1]["time"] = json!(1.5);
+    std::fs::write(&invalid, bad_track.to_string()).unwrap();
+
+    let replies = session(
+        dir.path(),
+        &[
+            call(
+                1,
+                "kq_import",
+                json!({ "file": source, "output": preview, "dry_run": true }),
+            ),
+            call(
+                2,
+                "kq_import",
+                json!({ "file": source, "output": output, "no_backup": true }),
+            ),
+            call(
+                3,
+                "kq_import",
+                json!({ "file": invalid, "output": output, "validate_timeline": true }),
+            ),
+            call(4, "kq_export", json!({ "target": output })),
+            call(
+                5,
+                "kq_import",
+                json!({ "file": source, "output": preview, "validate_timeline": true }),
+            ),
+        ],
+    );
+    assert_eq!(replies.len(), 5);
+    for index in [0, 1, 3] {
+        assert_eq!(replies[index]["result"]["isError"], false, "{replies:?}");
+    }
+    assert!(!preview.exists());
+    assert_eq!(replies[2]["result"]["isError"], true);
+    assert!(replies[2]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("outside the duration"));
+
+    assert_eq!(replies[4]["result"]["isError"], true);
+    assert!(replies[4]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("out of time order"));
+
+    let decoded: Value =
+        serde_json::from_str(replies[3]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(decoded, track);
+
+    let mut expected = b"LIP V1.0".to_vec();
+    expected.extend(1.25f32.to_le_bytes());
+    expected.extend(4u32.to_le_bytes());
+    for (time, shape) in [(0.0f32, 0), (0.5, 255), (0.5, 7), (0.25, 9)] {
+        expected.extend(time.to_le_bytes());
+        expected.push(shape);
+    }
+    assert_eq!(std::fs::read(output).unwrap(), expected);
+}
+
+#[test]
 fn mcp_texture_conversion_uses_the_same_native_pixels_as_cli() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("color.tga");
