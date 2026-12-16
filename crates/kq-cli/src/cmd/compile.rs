@@ -87,9 +87,19 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let includes = stage.path().join("includes");
     fs::create_dir(&includes)?;
     stage_includes(&index, nss, &includes)?;
-    let nwscript = includes.join("nwscript.nss");
+    if source_path.is_file() {
+        let source_file = source_path.canonicalize()?;
+        let source_dir = source_file
+            .parent()
+            .context("source file has no parent directory")?;
+        stage_sibling_includes(source_dir, stage.path())?;
+    }
+
+    let mut nwscript = includes.join("nwscript.nss");
     if let Some(path) = &ctx.nwscript {
         fs::copy(path, &nwscript).with_context(|| format!("cannot read {}", path.display()))?;
+    } else if !nwscript.is_file() {
+        nwscript = stage.path().join("nwscript.nss");
     }
     ensure!(
         nwscript.is_file(),
@@ -175,9 +185,58 @@ fn stage_includes(index: &Index, nss: ResType, includes: &Path) -> Result<()> {
     Ok(())
 }
 
+fn stage_sibling_includes(source: &Path, destination: &Path) -> Result<()> {
+    let mut staged = BTreeSet::new();
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let path = entry.path();
+        let Some(stem) = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .filter(|stem| is_resref(stem))
+        else {
+            continue;
+        };
+        if !path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("nss"))
+            || !entry.file_type()?.is_file()
+        {
+            continue;
+        }
+        let filename = format!("{}.nss", stem.to_ascii_lowercase());
+        ensure!(
+            staged.insert(filename.clone()),
+            "ambiguous sibling NWScript header {filename}"
+        );
+        fs::copy(&path, destination.join(filename))
+            .with_context(|| format!("cannot stage NWScript header {}", path.display()))?;
+    }
+    Ok(())
+}
+
 fn is_resref(name: &str) -> bool {
     (1..=16).contains(&name.len())
         && name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stages_loose_headers_with_canonical_names() {
+        let source = tempfile::tempdir().unwrap();
+        let stage = tempfile::tempdir().unwrap();
+        fs::write(source.path().join("Helper.NSS"), "int helper();").unwrap();
+        fs::write(source.path().join("notes.txt"), "unrelated file").unwrap();
+        stage_sibling_includes(source.path(), stage.path()).unwrap();
+        assert_eq!(
+            fs::read_to_string(stage.path().join("helper.nss")).unwrap(),
+            "int helper();"
+        );
+        assert_eq!(fs::read_dir(stage.path()).unwrap().count(), 1);
+    }
 }
