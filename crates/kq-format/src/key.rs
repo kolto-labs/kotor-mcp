@@ -8,8 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::container::Entry;
-use crate::error::Result;
-use crate::reader::{decode_cstr, Reader};
+use crate::error::{FormatError, Result};
 use crate::restype::ResType;
 
 /// A BIF referenced by a KEY file.
@@ -46,70 +45,39 @@ impl Key {
     /// Parse a KEY file. `root` is the install directory the BIF paths are
     /// relative to.
     pub fn parse(data: &[u8], path: &Path, root: &Path) -> Result<Key> {
-        let mut r = Reader::new(data, path);
-        r.expect_signature("KEY V1  ")?;
-        r.seek(8)?;
-
-        let bif_count = r.u32()? as usize;
-        let key_count = r.u32()? as usize;
-        let file_table_offset = r.u32()? as usize;
-        let key_table_offset = r.u32()? as usize;
-        let build_year = r.u32()?;
-        let build_day = r.u32()?;
-
-        let mut bifs = Vec::with_capacity(bif_count);
-        for i in 0..bif_count {
-            r.seek(file_table_offset + i * 12)?;
-            let declared_size = r.u32()? as u64;
-            let name_offset = r.u32()? as usize;
-            let name_len = r.u16()? as usize;
-            let _drives = r.u16()?;
-
-            // The recorded length includes the NUL on some builds and not on
-            // others, so read to the NUL and use the length only as a bound.
-            let raw = r.slice_at(name_offset, name_len.min(data.len() - name_offset))?;
-            let name = decode_cstr(raw, 0);
-            let name = if name.is_empty() {
-                decode_cstr(data, name_offset)
-            } else {
-                name
-            };
-            let normalized = name.replace('\\', "/");
-            bifs.push(BifRef {
-                path: resolve_relative(root, &normalized),
-                name: normalized,
-                declared_size,
-            });
-        }
-
-        let mut keys = Vec::with_capacity(key_count);
-        for i in 0..key_count {
-            r.seek(key_table_offset + i * 22)?;
-            let resref = r.fixed_string(16)?;
-            let restype = ResType(r.u16()?);
-            let res_id = r.u32()?;
-            let bif_index = (res_id >> 20) as usize;
-            let resource_index = (res_id & 0x000F_FFFF) as usize;
-            if bif_index >= bifs.len() {
-                return Err(r.malformed(format!(
-                    "key entry {i} ({resref}) points at BIF #{bif_index} but only {} are declared",
-                    bifs.len()
-                )));
-            }
-            keys.push(KeyEntry {
-                resref,
-                restype,
-                bif_index,
-                resource_index,
-            });
-        }
-
+        let parsed =
+            odyssey_formats::keybif::read_key(data).map_err(|err| FormatError::Malformed {
+                path: path.to_path_buf(),
+                message: err.to_string(),
+            })?;
+        let bifs = parsed
+            .files
+            .into_iter()
+            .map(|file| {
+                let name = file.name.replace('\\', "/");
+                BifRef {
+                    path: resolve_relative(root, &name),
+                    name,
+                    declared_size: u64::from(file.declared_size),
+                }
+            })
+            .collect();
+        let keys = parsed
+            .resources
+            .into_iter()
+            .map(|resource| KeyEntry {
+                resref: resource.resref.trim().to_ascii_lowercase(),
+                restype: ResType(resource.resource_type),
+                bif_index: resource.bif_index(),
+                resource_index: resource.resource_index(),
+            })
+            .collect();
         Ok(Key {
             path: path.to_path_buf(),
             bifs,
             keys,
-            build_year,
-            build_day,
+            build_year: parsed.build_year,
+            build_day: parsed.build_day,
         })
     }
 }

@@ -6,8 +6,7 @@
 
 use std::path::Path;
 
-use crate::error::Result;
-use crate::reader::Reader;
+use crate::error::{FormatError, Result};
 use crate::restype::ResType;
 
 /// One row of a BIF's variable resource table.
@@ -25,26 +24,20 @@ pub struct BifResource {
 /// Read only the header and resource table. The payload is left on disk so
 /// indexing a 400 MB BIF costs a few kilobytes of reads.
 pub fn read_table(data: &[u8], path: &Path) -> Result<Vec<BifResource>> {
-    let mut r = Reader::new(data, path);
-    r.expect_signature("BIFF")?;
-    r.seek(8)?;
-    let variable_count = r.u32()? as usize;
-    let _fixed_count = r.u32()?;
-    let table_offset = r.u32()? as usize;
-
-    let mut out = Vec::with_capacity(variable_count);
-    for i in 0..variable_count {
-        r.seek(table_offset + i * 16)?;
-        let id = r.u32()?;
-        let offset = r.u32()?;
-        let size = r.u32()?;
-        let restype = ResType(r.u32()? as u16);
-        out.push(BifResource {
-            id,
-            offset,
-            size,
-            restype,
-        });
-    }
-    Ok(out)
+    let directory = odyssey_formats::keybif::read_bif_directory(data).map_err(|err| {
+        FormatError::Malformed {
+            path: path.to_path_buf(),
+            message: err.to_string(),
+        }
+    })?;
+    Ok(directory
+        .variable
+        .into_iter()
+        .map(|resource| BifResource {
+            id: resource.id,
+            offset: resource.offset,
+            size: resource.size,
+            restype: ResType(resource.resource_type as u16),
+        })
+        .collect())
 }
