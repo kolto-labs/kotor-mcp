@@ -291,6 +291,8 @@ fn tool(
             | "kq_key_pack"
             | "kq_layout_build"
             | "kq_path_build"
+            | "kq_walkmesh_build"
+            | "kq_layout_check"
             | "kq_texture_convert"
     ) {
         properties.insert("install".into(), install_prop());
@@ -478,11 +480,20 @@ fn all_tool_definitions() -> Vec<Value> {
     new_p.insert("columns".into(), json!({ "type": "string", "description": "Comma-separated column labels when creating a 2da." }));
 
     let mut import_p = write_props(false);
-    import_p.insert("file".into(), json!({ "type": "string", "description": "Input file path (`kq-typed-1` JSON, `.csv`, or native binary)." }));
+    import_p.insert("validate_timeline".into(), json!({ "type": "boolean", "description": "Validate LIP duration and ordered keyframe times before writing (default: false, preserving stock timing)." }));
+    import_p.insert("file".into(), json!({ "type": "string", "description": "Input file path (`kq-typed-1` JSON including LIP tracks, `.csv`, or native binary)." }));
     import_p.insert("as".into(), json!({ "type": "string", "description": "Target `<resref>.<ext>` name when importing into install." }));
     import_p.insert("format".into(), json!({ "type": "string", "enum": ["auto", "typed", "csv", "native"], "description": "Input format (default: auto)." }));
 
     vec![
+        tool(
+            "kq_layout_check",
+            "Check room references",
+            ToolKind::Read,
+            "Check room references from explicit local Odyssey LYT and VIS files. Returns counts and up to 100 missing references.",
+            json!({"lyt": {"type": "string", "description": "Local LYT file path"}, "vis": {"type": "string", "description": "Local VIS file path"}}),
+            &["lyt", "vis"],
+        ),
         tool(
             "kq_info",
             "Summarize install",
@@ -621,7 +632,7 @@ same ResRef across installs (`other`).",
             "kq_export",
             "Export resource text",
             ToolKind::Read,
-            "Export a resource as lossless `kq-typed-1` JSON (`typed`), decoded JSON (`json`), or 2DA CSV (`csv`).",
+            "Export a resource as `kq-typed-1` JSON (`typed`), including LIP tracks, decoded JSON (`json`), or 2DA CSV (`csv`).",
             json!({
                 "target": { "type": "string", "description": "ResRef or resource file to export." },
                 "format": { "type": "string", "enum": ["typed", "json", "csv"], "description": "Output format (default: typed)." },
@@ -721,16 +732,18 @@ same ResRef across installs (`other`).",
             "kq_generate_patch",
             "Generate a TSLPatcher package",
             ToolKind::Write,
-            "Compare explicitly selected resources from two installations of the same game. Writes a new package directory; pass dry_run first to preview.",
+            "Compare selected resources or scan for changes in two installations of the same game. Set module to compare within one .mod archive. Writes a new package directory; pass dry_run first to preview.",
             json!({
                 "base": { "type": "string", "description": "Original installation root." },
                 "modified": { "type": "string", "description": "Modified installation root." },
                 "output": { "type": "string", "description": "New package directory." },
-                "resources": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Resource names with extensions." },
+                "resources": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Resource names with extensions. Omit when scan is true." },
+                "module": { "type": "string", "description": "Compare GFF changes inside this .mod archive, such as study.mod." },
+                "scan": { "type": "boolean", "description": "Discover resources in the selected archive or in Override and the root talk table. Omit resources when enabled." },
                 "dry_run": { "type": "boolean" },
                 "no_backup": { "type": "boolean", "description": "Accepted for write-tool compatibility. Package output is always a fresh directory." },
             }),
-            &["base", "modified", "output", "resources"],
+            &["base", "modified", "output"],
         ),
         tool(
             "kq_set",
@@ -814,6 +827,19 @@ same ResRef across installs (`other`).",
                 "output": { "type": "string", "description": "Output .pth path." },
                 "dry_run": { "type": "boolean", "description": "Validate without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up an existing output." }
+            }),
+            &["file", "output"],
+        ),
+        tool(
+            "kq_walkmesh_build",
+            "Build an Odyssey area walkmesh",
+            ToolKind::Write,
+            "Build a native .wok from a typed JSON file with an automatic backup on overwrite; pass dry_run first to preview.",
+            json!({
+                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position. Each triangle provides vertices, material, and optional walkable and transitions fields." },
+                "output": { "type": "string", "description": "Output area walkmesh path (.wok)." },
+                "dry_run": { "type": "boolean", "description": "Validate and report the encoded size without writing." },
+                "no_backup": { "type": "boolean", "description": "Skip backing up an existing walkmesh." }
             }),
             &["file", "output"],
         ),
@@ -1001,6 +1027,12 @@ pub fn build_argv(
     let mut positionals: Vec<String> = Vec::new();
 
     match name {
+        "kq_layout_check" => {
+            argv.push("layout-check".into());
+            for key in ["lyt", "vis"] {
+                positionals.extend(a.str(key)?.map(str::to_owned));
+            }
+        }
         "kq_info" => {
             argv.push("info".into());
             flag(&mut argv, "by-type", a.bool("by_type")?);
@@ -1148,6 +1180,8 @@ pub fn build_argv(
         }
         "kq_generate_patch" => {
             argv.push("generate-patch".into());
+            opt(&mut argv, "module", a.str("module")?);
+            flag(&mut argv, "scan", a.bool("scan")?);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
@@ -1227,6 +1261,17 @@ pub fn build_argv(
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             positionals.extend(a.str("file")?.map(str::to_string));
         }
+        "kq_walkmesh_build" => {
+            argv.push("walkmesh-build".into());
+            let file = a.str("file")?;
+            if file == Some("-") {
+                return Err("`file` must be a JSON file path".into());
+            }
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(file.map(str::to_string));
+        }
         "kq_texture_convert" => {
             argv.push("texture-convert".into());
             opt(&mut argv, "to", a.str("to")?);
@@ -1252,6 +1297,7 @@ pub fn build_argv(
         }
         "kq_import" => {
             argv.push("import".into());
+            flag(&mut argv, "validate-timeline", a.bool("validate_timeline")?);
             opt(&mut argv, "as", a.str("as")?);
             if let Some(f) = a.str("format")? {
                 if !matches!(f, "auto" | "typed" | "csv" | "native") {
@@ -1565,6 +1611,7 @@ mod tests {
             "kq_key_pack",
             "kq_layout_build",
             "kq_path_build",
+            "kq_walkmesh_build",
             "kq_texture_convert",
             "kq_import",
             "kq_pack",
@@ -1611,6 +1658,8 @@ mod tests {
                         | "kq_key_pack"
                         | "kq_layout_build"
                         | "kq_path_build"
+                        | "kq_walkmesh_build"
+                        | "kq_layout_check"
                         | "kq_texture_convert"
                 )
             );
@@ -1620,8 +1669,9 @@ mod tests {
     #[test]
     fn read_only_mode_hides_and_blocks_write_tools() {
         let ro_tools = tool_definitions_for(false);
-        assert_eq!(ro_tools.len(), 12);
+        assert!(ro_tools.iter().any(|t| t["name"] == "kq_layout_check"));
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_set"));
+        assert!(!ro_tools.iter().any(|t| t["name"] == "kq_walkmesh_build"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_get"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_export"));
         assert!(ro_tools
@@ -1638,7 +1688,7 @@ mod tests {
             &no_exec,
         )
         .unwrap();
-        assert_eq!(list_reply["result"]["tools"].as_array().unwrap().len(), 12);
+        assert_eq!(list_reply["result"]["tools"], json!(ro_tools));
 
         let call_reply = handle_line(
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kq_set","arguments":{"target":"hero.utc","path":"Tag","value":"x"}}}"#,
