@@ -375,6 +375,7 @@ dependencies = [
  "kq-index",
  "kq-ncs",
  "memmap2",
+ "odyssey-formats",
  "rayon",
  "regex",
  "serde",

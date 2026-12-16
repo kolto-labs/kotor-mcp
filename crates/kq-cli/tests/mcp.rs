@@ -103,6 +103,32 @@ fn full_session_against_a_loose_folder() {
 }
 
 #[test]
+fn mcp_check_txi_reports_validity_and_line_numbers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("texture.txi");
+    std::fs::write(&path, "mipmap 1\nupperleftcoords 1\n0 0 0\n").unwrap();
+    let replies = session(
+        dir.path(),
+        &[call(1, "kq_check_txi", json!({"target": path}))],
+    );
+    assert_eq!(replies[0]["result"]["structuredContent"]["valid"], true);
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["upper_left_coordinates"],
+        1
+    );
+    std::fs::write(&path, "mipmap 3\n").unwrap();
+    let replies = session(
+        dir.path(),
+        &[call(2, "kq_check_txi", json!({"target": path}))],
+    );
+    assert_eq!(replies[0]["result"]["isError"], true);
+    assert!(replies[0]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("expected 0 or 1"));
+}
+
+#[test]
 fn mcp_get_set_dry_run_and_write_to_output() {
     let dir = tempfile::tempdir().unwrap();
     let utc = dir.path().join("hero.utc");

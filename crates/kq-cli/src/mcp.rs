@@ -587,6 +587,14 @@ same ResRef across installs (`other`).",
             &["target"],
         ),
         tool(
+            "kq_check_txi",
+            "Check TXI metadata",
+            ToolKind::Read,
+            "Validate an indexed TXI resource or sidecar, including coordinate blocks and supported rendering settings.",
+            json!({"target": {"type":"string", "description":"TXI resource name or file path."}}),
+            &["target"],
+        ),
+        tool(
             "kq_mod_install",
             "Install a KotOR mod",
             ToolKind::Write,
@@ -906,6 +914,10 @@ pub fn build_argv(
                 }
                 argv.push(format!("--format={f}"));
             }
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_check_txi" => {
+            argv.push("check-txi".into());
             positionals.extend(a.str("target")?.map(str::to_string));
         }
         "kq_mod_install" => {
@@ -1286,7 +1298,7 @@ mod tests {
             "kq_rm",
         ];
         let tools = tool_definitions();
-        assert_eq!(tools.len(), 20);
+        assert_eq!(tools.len(), 21);
         for t in &tools {
             let name = t["name"].as_str().unwrap();
             if write_names.contains(&name) {
@@ -1315,7 +1327,7 @@ mod tests {
     #[test]
     fn read_only_mode_hides_and_blocks_write_tools() {
         let ro_tools = tool_definitions_for(false);
-        assert_eq!(ro_tools.len(), 9);
+        assert_eq!(ro_tools.len(), 10);
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_set"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_get"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_export"));
@@ -1330,7 +1342,7 @@ mod tests {
             &no_exec,
         )
         .unwrap();
-        assert_eq!(list_reply["result"]["tools"].as_array().unwrap().len(), 9);
+        assert_eq!(list_reply["result"]["tools"].as_array().unwrap().len(), 10);
 
         let call_reply = handle_line(
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kq_set","arguments":{"target":"hero.utc","path":"Tag","value":"x"}}}"#,
