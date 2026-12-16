@@ -1,0 +1,149 @@
+//! Minimal original 800×600 panels. Named widgets satisfy the runtime's HUD
+//! interface; each occupies one pixel so the world view stays unobstructed.
+
+use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
+
+use crate::Result;
+
+const ROOT: &str = "STUDY_PANEL";
+
+pub(super) const RETICLES: &[&str] = &[
+    "override/friendlyreticle.tga",
+    "override/friendlyreticle2.tga",
+    "override/hostilereticle.tga",
+    "override/hostilereticle2.tga",
+    "override/lbl_miscroll_f.tga",
+    "override/lbl_miscroll_h.tga",
+    "override/lbl_miscroll_hi.tga",
+    "override/lbl_miarr_1.tga",
+    "override/lbl_miarr_2.tga",
+];
+
+fn control(kind: i32, tag: &str, rect: [i32; 4]) -> GffStruct {
+    let mut extent = GffStruct::new();
+    for (field, value) in ["LEFT", "TOP", "WIDTH", "HEIGHT"].into_iter().zip(rect) {
+        extent.add_field(GffField::new(field, F::Int(value)));
+    }
+    let mut control = GffStruct::new();
+    control.add_field(GffField::new("CONTROLTYPE", F::Int(kind)));
+    control.add_field(GffField::new("TAG", F::ExoString(tag.into())));
+    control.add_field(GffField::new("EXTENT", F::Struct(extent)));
+    control
+}
+
+pub(super) fn panel(widgets: &[(&str, i32)]) -> Result<Vec<u8>> {
+    let mut file = GffFile::new_file("GUI ", "panel.gui");
+    file.root = control(2, ROOT, [0, 0, 800, 600]);
+    file.root.type_id = u32::MAX;
+    let mut controls = Vec::with_capacity(widgets.len());
+    for (index, &(tag, kind)) in widgets.iter().enumerate() {
+        let i = index as i32;
+        let mut widget = control(kind, tag, [i % 32 * 2, 550 + i / 32 * 2, 1, 1]);
+        widget.add_field(GffField::new("ID", F::Int(i + 1)));
+        widget.add_field(GffField::new("Obj_Parent", F::ExoString(ROOT.into())));
+        controls.push(widget);
+    }
+    file.root
+        .add_field(GffField::new("CONTROLS", F::List(controls)));
+    Ok(file.to_bytes()?)
+}
+
+// Named public control contracts read by reone's HUD. The layout and widget
+// records above were authored numerically for this scene.
+pub(super) const HUD: &[(&str, i32)] = &[
+    ("BTN_ABI", 6),
+    ("BTN_CHAR", 6),
+    ("BTN_CHAR1", 6),
+    ("BTN_CHAR2", 6),
+    ("BTN_CHAR3", 6),
+    ("BTN_CLEARALL", 6),
+    ("BTN_CLEARONE", 6),
+    ("BTN_CLEARONE2", 6),
+    ("BTN_EQU", 6),
+    ("BTN_INV", 6),
+    ("BTN_JOU", 6),
+    ("BTN_MAP", 6),
+    ("BTN_MINIMAP", 6),
+    ("BTN_MSG", 6),
+    ("BTN_OPT", 6),
+    ("BTN_SWAPWEAPONS", 7),
+    ("BTN_TARGET0", 6),
+    ("BTN_TARGET1", 6),
+    ("BTN_TARGET2", 6),
+    ("BTN_TARGETDOWN0", 6),
+    ("BTN_TARGETDOWN1", 6),
+    ("BTN_TARGETDOWN2", 6),
+    ("BTN_TARGETUP0", 6),
+    ("BTN_TARGETUP1", 6),
+    ("BTN_TARGETUP2", 6),
+    ("LBL_ARROW", 4),
+    ("LBL_ARROW_MARGIN", 4),
+    ("LBL_BACK1", 4),
+    ("LBL_BACK2", 4),
+    ("LBL_BACK3", 4),
+    ("LBL_CASH", 4),
+    ("LBL_CHAR1", 4),
+    ("LBL_CHAR2", 4),
+    ("LBL_CHAR3", 4),
+    ("LBL_CMBTEFCTINC1", 4),
+    ("LBL_CMBTEFCTINC2", 4),
+    ("LBL_CMBTEFCTINC3", 4),
+    ("LBL_CMBTEFCTRED1", 4),
+    ("LBL_CMBTEFCTRED2", 4),
+    ("LBL_CMBTEFCTRED3", 4),
+    ("LBL_CMBTMODEMSG", 4),
+    ("LBL_CMBTMSGBG", 4),
+    ("LBL_COMBATBG1", 4),
+    ("LBL_COMBATBG2", 4),
+    ("LBL_COMBATBG3", 4),
+    ("LBL_DARKSHIFT", 4),
+    ("LBL_DEBILATATED1", 4),
+    ("LBL_DEBILATATED2", 4),
+    ("LBL_DEBILATATED3", 4),
+    ("LBL_DISABLE1", 4),
+    ("LBL_DISABLE2", 4),
+    ("LBL_DISABLE3", 4),
+    ("LBL_HEALTHBG", 4),
+    ("LBL_ITEMLOST", 4),
+    ("LBL_ITEMRCVD", 4),
+    ("LBL_JOURNAL", 4),
+    ("LBL_LEVELUP1", 4),
+    ("LBL_LEVELUP2", 4),
+    ("LBL_LEVELUP3", 4),
+    ("LBL_LIGHTSHIFT", 4),
+    ("LBL_LVLUPBG1", 4),
+    ("LBL_LVLUPBG2", 4),
+    ("LBL_LVLUPBG3", 4),
+    ("LBL_MAP", 4),
+    ("LBL_MAPBORDER", 4),
+    ("LBL_MAPVIEW", 4),
+    ("LBL_MENUBG", 4),
+    ("LBL_MOULDING1", 4),
+    ("LBL_MOULDING2", 4),
+    ("LBL_MOULDING3", 4),
+    ("LBL_NAME", 4),
+    ("LBL_NAMEBG", 4),
+    ("LBL_PLOTXP", 4),
+    ("LBL_QUEUE0", 4),
+    ("LBL_QUEUE1", 4),
+    ("LBL_QUEUE2", 4),
+    ("LBL_QUEUE3", 4),
+    ("LBL_STEALTHXP", 4),
+    ("LBL_TARGET0", 6),
+    ("LBL_TARGET1", 6),
+    ("LBL_TARGET2", 6),
+    ("PB_FORCE1", 10),
+    ("PB_FORCE2", 10),
+    ("PB_FORCE3", 10),
+    ("PB_HEALTH", 10),
+    ("PB_VIT1", 10),
+    ("PB_VIT2", 10),
+    ("PB_VIT3", 10),
+    ("TB_PAUSE", 7),
+    ("TB_SOLO", 7),
+    ("TB_STEALTH", 7),
+    ("LBL_ACTIONDESC", 4),
+    ("LBL_ACTIONDESCBG", 4),
+    ("BTN_ACTIONUP5", 6),
+    ("BTN_ACTIONDOWN5", 6),
+];

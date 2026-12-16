@@ -1,0 +1,14 @@
+--- a/src/libs/resource/gameprobe.cpp
++++ b/src/libs/resource/gameprobe.cpp
+@@ -39,2 +39,11 @@
++    // Original-data installations can explicitly select their compatibility profile.
++    if (findFileIgnoreCase(_gamePath, "chitin.key")) {
++        const bool k1Config = findFileIgnoreCase(_gamePath, "swkotor.ini").has_value();
++        const bool k2Config = findFileIgnoreCase(_gamePath, "swkotor2.ini").has_value();
++        if (k1Config != k2Config) {
++            return k1Config ? GameID::KotOR : GameID::TSL;
++        }
++    }
++
+     throw std::runtime_error("Unable to determine game ID: " + _gamePath.string());
+ }

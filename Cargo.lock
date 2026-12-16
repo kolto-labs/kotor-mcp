@@ -341,6 +341,7 @@ dependencies = [
  "anyhow",
  "base64",
  "dirs",
+ "kotor-ncs-isa",
  "kq-format",
  "kq-index",
  "odyssey-formats",

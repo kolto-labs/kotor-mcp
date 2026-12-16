@@ -7,6 +7,7 @@ pub mod error;
 pub mod install;
 pub mod ops;
 pub mod path;
+pub mod template;
 pub mod typed_json;
 
 pub use doc::{new_doc, pack_directory, Doc, GffType};
