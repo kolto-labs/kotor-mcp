@@ -1,7 +1,7 @@
 //! Edit individual KotOR LTR name-generation probabilities.
 
 use kq_format::ltr::LETTERS;
-use odyssey_formats::ltr::{Alphabet, Context, LtrFile, Position};
+use odyssey_formats::ltr::{Alphabet, Context, LtrError, LtrFile, Position};
 use serde::{Deserialize, Serialize};
 
 use crate::{EditError, Result};
@@ -54,7 +54,16 @@ pub fn edit_probabilities(
     bytes: &[u8],
     edits: &[ProbabilityEdit],
 ) -> Result<(Vec<u8>, Vec<ProbabilityChange>)> {
-    let mut table = LtrFile::parse(bytes).map_err(|error| EditError::Format(error.to_string()))?;
+    // KQ's LTR reader accepts bytes after the complete probability table.
+    // Keep that suffix intact when editing a file that the reader accepts.
+    let (table, suffix) = match LtrFile::parse(bytes) {
+        Err(LtrError::WrongSize { expected, actual }) if actual > expected => {
+            let (prefix, suffix) = bytes.split_at(expected);
+            (LtrFile::parse(prefix), suffix)
+        }
+        parsed => (parsed, &[][..]),
+    };
+    let mut table = table.map_err(|error| EditError::Format(error.to_string()))?;
     if table.alphabet() != Alphabet::KnightsOfTheOldRepublic {
         return Err(EditError::Format("expected a KotOR 28-letter LTR".into()));
     }
@@ -104,5 +113,7 @@ pub fn edit_probabilities(
             chance,
         });
     }
-    Ok((table.to_bytes(), changes))
+    let mut encoded = table.to_bytes();
+    encoded.extend_from_slice(suffix);
+    Ok((encoded, changes))
 }
