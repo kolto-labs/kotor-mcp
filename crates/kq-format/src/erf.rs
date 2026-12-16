@@ -6,12 +6,14 @@
 //! u32 build_day, u32 description_strref, 116 reserved bytes.
 //! Key entries are 24 bytes; resource entries are 8.
 
+use odyssey_formats::erf::ArchiveDirectory;
 use std::path::Path;
 
 use crate::container::Entry;
 use crate::error::{FormatError, Result};
-use crate::reader::Reader;
+use crate::reader::{decode_fixed, Reader};
 use crate::restype::ResType;
+use crate::shared::format_error;
 
 pub const SIGNATURES: [&str; 4] = ["ERF ", "MOD ", "SAV ", "HAK "];
 
@@ -21,7 +23,7 @@ pub fn sniff(data: &[u8]) -> bool {
 }
 
 pub fn read_entries(data: &[u8], path: &Path) -> Result<Vec<Entry>> {
-    let mut r = Reader::new(data, path);
+    let r = Reader::new(data, path);
     let sig = r.slice_at(0, 4)?;
     if !SIGNATURES.iter().any(|s| sig == s.as_bytes()) {
         return Err(FormatError::BadSignature {
@@ -39,32 +41,20 @@ pub fn read_entries(data: &[u8], path: &Path) -> Result<Vec<Entry>> {
         });
     }
 
-    r.seek(8)?;
-    let _language_count = r.u32()?;
-    let _localized_string_size = r.u32()?;
-    let entry_count = r.u32()? as usize;
-    let _offset_to_localized_string = r.u32()?;
-    let key_list_offset = r.u32()? as usize;
-    let resource_list_offset = r.u32()? as usize;
+    directory_entries(data, path)
+}
 
-    let mut out = Vec::with_capacity(entry_count);
-    for i in 0..entry_count {
-        r.seek(key_list_offset + i * 24)?;
-        let resref = r.fixed_string(16)?;
-        let _res_id = r.u32()?;
-        let restype = ResType(r.u16()?);
-
-        r.seek(resource_list_offset + i * 8)?;
-        let offset = r.u32()? as u64;
-        let size = r.u32()? as u64;
-
-        out.push(Entry {
-            resref,
-            restype,
+pub(crate) fn directory_entries(data: &[u8], path: &Path) -> Result<Vec<Entry>> {
+    let directory = ArchiveDirectory::parse(data, &path.to_string_lossy())
+        .map_err(|error| format_error(error, path))?;
+    Ok(directory
+        .entries()
+        .map(|entry| Entry {
+            resref: decode_fixed(entry.resref),
+            restype: ResType(entry.res_type),
             file: path.to_path_buf(),
-            offset,
-            size,
-        });
-    }
-    Ok(out)
+            offset: u64::from(entry.offset),
+            size: u64::from(entry.size),
+        })
+        .collect())
 }
