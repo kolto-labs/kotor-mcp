@@ -210,6 +210,25 @@ Positions are in area coordinates. For an embedded English name or map note,
 use `name` or `map_note`. Use `template` for an existing UTW ResRef. Remove
 `--dry-run` to apply the change through the normal backup and write path.
 
+## Build KEY/BIF archives
+
+Put each archive's resources directly under its own directory. For example,
+`members/scripts/hello.nss` and `members/textures/sky.tga` produce
+`data/scripts.bif` and `data/textures.bif`, indexed by `chitin.key`.
+
+```sh
+kq key-pack --input members --output packed --dry-run
+kq key-pack --input members --output packed
+```
+
+The destination must be a new directory in an existing parent outside the
+input tree. Archive and member names are sorted before encoding. Symlinks,
+nested resources, unknown extensions and duplicate resource identities across
+archives are rejected. Empty archives and zero-byte resources are supported.
+The MCP tool `kq_key_pack` accepts `input`, `output`, and optional `dry_run`
+and `no_backup`. Output is published as a complete directory.
+
+
 ## Commands
 
 ### `kq info`
