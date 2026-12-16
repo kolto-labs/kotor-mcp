@@ -25,6 +25,7 @@ mod cmd {
     pub mod compile;
     pub mod delta;
     pub mod export;
+    pub mod generate_patch;
     pub mod get;
     pub mod graph;
     pub mod grep;
@@ -191,6 +192,8 @@ enum Command {
     New(cmd::new::Args),
     /// Export a resource as kq-typed-1 JSON, decoded JSON, 2DA CSV, or native binary.
     Export(cmd::export::Args),
+    /// Generate a TSLPatcher package for selected installation changes.
+    GeneratePatch(cmd::generate_patch::Args),
     /// Import kq-typed-1 JSON, 2DA CSV, or native bytes into native KotOR format.
     Import(cmd::import::Args),
     /// Pack a directory of resource files into a .mod/.erf/.rim/.sav archive.
@@ -256,6 +259,7 @@ fn main() -> ExitCode {
         Command::Add(a) => cmd::add::run(&ctx, a),
         Command::New(a) => cmd::new::run(&ctx, a),
         Command::Export(a) => cmd::export::run(&ctx, a),
+        Command::GeneratePatch(a) => cmd::generate_patch::run(&ctx, a),
         Command::Import(a) => cmd::import::run(&ctx, a),
         Command::Pack(a) => cmd::pack::run(&ctx, a),
         Command::Unpack(a) => cmd::unpack::run(&ctx, a),

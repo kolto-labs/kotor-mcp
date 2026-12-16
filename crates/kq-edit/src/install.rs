@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::hash::Hasher;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -13,6 +13,58 @@ use serde::Serialize;
 
 use crate::doc::{split_resref_ext, Doc};
 use crate::error::{EditError, Result};
+
+/// Publish a staged directory atomically and fail if the destination exists.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_vendor = "apple",
+    target_os = "redox"
+))]
+pub fn publish_new_directory(source: &Path, destination: &Path) -> io::Result<()> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    Ok(renameat_with(
+        CWD,
+        source,
+        CWD,
+        destination,
+        RenameFlags::NOREPLACE,
+    )?)
+}
+
+#[cfg(windows)]
+pub fn publish_new_directory(source: &Path, destination: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileW;
+    let wide = |p: &Path| {
+        p.as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect::<Vec<_>>()
+    };
+    let source = wide(source);
+    let destination = wide(destination);
+    // SAFETY: both UTF-16 paths are NUL-terminated and live for this call.
+    // MoveFileW fails if any entry already occupies the destination.
+    if unsafe { MoveFileW(source.as_ptr(), destination.as_ptr()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(any(
+    windows,
+    target_os = "linux",
+    target_os = "android",
+    target_vendor = "apple",
+    target_os = "redox"
+)))]
+pub fn publish_new_directory(_: &Path, _: &Path) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "this platform has no supported no-replace directory rename",
+    ))
+}
 
 /// Target destination for a write operation.
 #[derive(Debug, Clone, PartialEq, Eq)]

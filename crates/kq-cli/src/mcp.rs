@@ -284,7 +284,7 @@ fn tool(
     required: &[&str],
 ) -> Value {
     let mut properties = props.as_object().cloned().unwrap_or_default();
-    if name != "kq_init_game" {
+    if !matches!(name, "kq_init_game" | "kq_generate_patch") {
         properties.insert("install".into(), install_prop());
     }
     let (read_only_hint, destructive_hint, idempotent_hint) = match kind {
@@ -640,6 +640,21 @@ same ResRef across installs (`other`).",
             &["target"],
         ),
         tool(
+            "kq_generate_patch",
+            "Generate a TSLPatcher package",
+            ToolKind::Write,
+            "Compare explicitly selected resources from two installations of the same game. Writes a new package directory; pass dry_run first to preview.",
+            json!({
+                "base": { "type": "string", "description": "Original installation root." },
+                "modified": { "type": "string", "description": "Modified installation root." },
+                "output": { "type": "string", "description": "New package directory." },
+                "resources": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Resource names with extensions." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean", "description": "Accepted for write-tool compatibility. Package output is always a fresh directory." },
+            }),
+            &["base", "modified", "output", "resources"],
+        ),
+        tool(
             "kq_set",
             "Edit a resource value",
             ToolKind::Write,
@@ -962,6 +977,17 @@ pub fn build_argv(
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_generate_patch" => {
+            argv.push("generate-patch".into());
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            for resource in a.strs("resources")? {
+                opt(&mut argv, "resource", Some(resource));
+            }
+            positionals.extend(a.str("base")?.map(str::to_string));
+            positionals.extend(a.str("modified")?.map(str::to_string));
         }
         "kq_set" => {
             argv.push("set".into());
@@ -1334,9 +1360,10 @@ mod tests {
             "kq_pack",
             "kq_unpack",
             "kq_rm",
+            "kq_generate_patch",
         ];
         let tools = tool_definitions();
-        assert_eq!(tools.len(), 22);
+        assert_eq!(tools.len(), 23);
         for t in &tools {
             let name = t["name"].as_str().unwrap();
             if write_names.contains(&name) {
@@ -1357,7 +1384,7 @@ mod tests {
             assert_eq!(t["inputSchema"]["additionalProperties"], false, "{name}");
             assert_eq!(
                 t["inputSchema"]["properties"]["install"].is_object(),
-                name != "kq_init_game"
+                !matches!(name, "kq_init_game" | "kq_generate_patch")
             );
         }
     }
