@@ -587,6 +587,33 @@ same ResRef across installs (`other`).",
             &["target"],
         ),
         tool(
+            "kq_mod_install",
+            "Install a KotOR mod",
+            ToolKind::Write,
+            "Install a tslpatchdata package with the server's installed OdyPatcher. The preview uses a temporary copy of the game and mod; pass dry_run first to preview.",
+            json!({
+                "package": {"type":"string","description":"Mod folder or tslpatchdata directory."},
+                "namespace": {"type":"integer","minimum":0},
+                "dry_run": {"type":"boolean"},
+                "no_backup": {"type":"boolean"},
+            }),
+            &["package"],
+        ),
+        tool(
+            "kq_compile",
+            "Compile NWScript",
+            ToolKind::Write,
+            "Compile an NSS resource with the server's installed odynsscomp. Writes an NCS to Override or a requested output path; pass dry_run first to preview.",
+            json!({
+                "target": {"type":"string", "description":"Indexed NSS resource or local source file."},
+                "game": {"type":"string", "enum":["k1", "k2"]},
+                "output": {"type":"string", "description":"NCS destination file."},
+                "dry_run": {"type":"boolean"},
+                "no_backup": {"type":"boolean"},
+            }),
+            &["target"],
+        ),
+        tool(
             "kq_set",
             "Edit a resource value",
             ToolKind::Write,
@@ -881,6 +908,23 @@ pub fn build_argv(
             }
             positionals.extend(a.str("target")?.map(str::to_string));
         }
+        "kq_mod_install" => {
+            argv.extend(["mod".into(), "install".into()]);
+            if let Some(namespace) = a.uint("namespace")? {
+                argv.push(format!("--namespace={namespace}"));
+            }
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("package")?.map(str::to_string));
+        }
+        "kq_compile" => {
+            argv.push("compile".into());
+            opt(&mut argv, "game", a.str("game")?);
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
         "kq_set" => {
             argv.push("set".into());
             opt(&mut argv, "type", a.str("type")?);
@@ -1122,8 +1166,13 @@ pub(crate) fn run_kq_exe(exe: &std::path::Path, argv: &[String]) -> Result<Run> 
 /// Run this binary with `argv`, with a timeout. stdout and stderr are drained
 /// on their own threads so a large result cannot deadlock on a full pipe.
 fn run_kq(exe: &std::path::Path, argv: &[String]) -> Result<Run> {
-    let mut child = Command::new(exe)
-        .args(argv)
+    let mut command = Command::new(exe);
+    command.args(argv);
+    run_process(command, CALL_TIMEOUT)
+}
+
+pub(crate) fn run_process(mut command: Command, timeout: Duration) -> Result<Run> {
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1141,7 +1190,7 @@ fn run_kq(exe: &std::path::Path, argv: &[String]) -> Result<Run> {
         buf
     });
 
-    let deadline = Instant::now() + CALL_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break Some(status);
@@ -1161,7 +1210,7 @@ fn run_kq(exe: &std::path::Path, argv: &[String]) -> Result<Run> {
             stdout,
             stderr,
         }),
-        None => anyhow::bail!("timed out after {}s", CALL_TIMEOUT.as_secs()),
+        None => anyhow::bail!("timed out after {}s", timeout.as_secs()),
     }
 }
 
@@ -1224,6 +1273,8 @@ mod tests {
     #[test]
     fn read_and_write_tool_annotations_and_schemas_are_closed() {
         let write_names = [
+            "kq_compile",
+            "kq_mod_install",
             "kq_set",
             "kq_unset",
             "kq_add",
@@ -1235,7 +1286,7 @@ mod tests {
             "kq_rm",
         ];
         let tools = tool_definitions();
-        assert_eq!(tools.len(), 18);
+        assert_eq!(tools.len(), 20);
         for t in &tools {
             let name = t["name"].as_str().unwrap();
             if write_names.contains(&name) {

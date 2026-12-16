@@ -73,6 +73,8 @@ fn full_session_against_a_loose_folder() {
         "kq_get",
         "kq_export",
         "kq_set",
+        "kq_compile",
+        "kq_mod_install",
         "kq_unset",
         "kq_add",
         "kq_new",
@@ -208,5 +210,7 @@ fn mcp_read_only_flag_hides_writes() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     assert!(!names.contains(&"kq_set"));
+    assert!(!names.contains(&"kq_compile"));
+    assert!(!names.contains(&"kq_mod_install"));
     assert!(names.contains(&"kq_get"));
 }
