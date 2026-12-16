@@ -1,8 +1,8 @@
 //! Original Sky Study module resources. Empty script and list fields are intentional:
 //! editors can populate them without changing their native Odyssey types.
 
-use kotor_formats::gff::{ExoLocString, FieldValue as F, GffField, GffFile, GffStruct};
 use kq_index::Game;
+use odyssey_formats::gff::{ExoLocString, FieldValue as F, GffField, GffFile, GffStruct};
 use std::fs;
 use std::path::Path;
 

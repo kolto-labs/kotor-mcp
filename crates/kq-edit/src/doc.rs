@@ -3,12 +3,12 @@
 use std::path::Path;
 use std::str::FromStr;
 
-use kotor_formats::erf::{ArchiveKind, ErfFile, Resource as ErfResource};
-use kotor_formats::gff::{FieldValue, GffFile, GffParseOptions};
-use kotor_formats::ssf::SsfFile;
-use kotor_formats::tlk::{TlkEntry, TlkFile};
-use kotor_formats::twoda::{self, TwoDaFile};
 use kq_format::ResType;
+use odyssey_formats::erf::{ArchiveKind, ErfFile, Resource as ErfResource};
+use odyssey_formats::gff::{FieldValue, GffFile, GffParseOptions};
+use odyssey_formats::ssf::SsfFile;
+use odyssey_formats::tlk::{TlkEntry, TlkFile};
+use odyssey_formats::twoda::{self, TwoDaFile};
 
 use crate::error::{EditError, Result};
 
@@ -265,7 +265,7 @@ impl Doc {
             });
         };
         let (stem, ext) = split_resref_ext(resref_ext)?;
-        let res_type = kotor_formats::erf::extension_to_res_type(&format!(".{ext}"));
+        let res_type = odyssey_formats::erf::extension_to_res_type(&format!(".{ext}"));
         if res_type == 0xFFFF {
             return Err(EditError::Unsupported {
                 ext: ext.to_string(),
@@ -396,7 +396,7 @@ pub fn pack_directory(dir: &Path, archive_path: &Path) -> Result<(Vec<u8>, usize
             .unwrap_or_default();
         if file_ext.is_empty()
             || ResType::from_extension(file_ext).is_none()
-            || kotor_formats::erf::extension_to_res_type(file_ext) == 0xFFFF
+            || odyssey_formats::erf::extension_to_res_type(file_ext) == 0xFFFF
         {
             warnings.push(format!("skipped unrecognized file `{file_name}`"));
             continue;

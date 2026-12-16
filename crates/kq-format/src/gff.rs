@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use kotor_formats::gff::{
+use odyssey_formats::gff::{
     FieldValue, GffFile as SharedGff, GffParseOptions, GffStruct as SharedStruct,
 };
 
@@ -159,7 +159,7 @@ pub fn cp1252_char(b: u8) -> char {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kotor_formats::gff::{
+    use odyssey_formats::gff::{
         ExoLocString, FieldValue as Fv, GffField, GffFile as Shared, GffStruct,
     };
 

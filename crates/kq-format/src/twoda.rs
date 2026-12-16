@@ -62,7 +62,7 @@ pub fn read(data: &[u8], path: &Path) -> Result<TwoDa> {
     let data = tabbed.as_deref().unwrap_or(data);
     reject_unterminated_header(data, path)?;
 
-    let table = kotor_formats::twoda::TwoDaFile::parse(data, &path.to_string_lossy())
+    let table = odyssey_formats::twoda::TwoDaFile::parse(data, &path.to_string_lossy())
         .map_err(|err| format_error(err, path))?;
 
     let cell = |text: &str| cp1252_display(text);

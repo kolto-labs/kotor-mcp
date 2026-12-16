@@ -7,10 +7,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use kotor_formats::keybif::{self, BifArchive, BifResource};
-use kotor_formats::tlk::{TlkEntry, TlkFile, FLAG_TEXT_PRESENT};
-use kotor_formats::twoda;
 pub use kq_index::Game;
+use odyssey_formats::keybif::{self, BifArchive, BifResource};
+use odyssey_formats::tlk::{TlkEntry, TlkFile, FLAG_TEXT_PRESENT};
+use odyssey_formats::twoda;
 use serde::Serialize;
 
 use crate::{EditError, Result};

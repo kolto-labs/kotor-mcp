@@ -1,7 +1,7 @@
 //! Minimal original 800×600 panels. Named widgets satisfy the runtime's HUD
 //! interface; each occupies one pixel so the world view stays unobstructed.
 
-use kotor_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
+use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
 
 use crate::Result;
 

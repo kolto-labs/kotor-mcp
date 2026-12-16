@@ -13,5 +13,5 @@ base64 = "0.22"
 encoding_rs = "0.8"
 kotor-ncs-isa = { workspace = true }
 kotor-ncs = { workspace = true }
-kotor-formats = { workspace = true }
+odyssey-formats = { workspace = true }
 kotor-diff = { workspace = true }
