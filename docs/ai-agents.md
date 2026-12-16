@@ -40,7 +40,7 @@ The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revi
 | `kq_waypoint_add` | `kq waypoint-add` | Write | Place a named waypoint in an area GIT with a position, bearing and optional map note |
 | `kq_new` | `kq new` | Write | Create a blank or cloned GFF, 2DA, TLK, SSF, or archive |
 | `kq_import` | `kq import` | Write | Import `kq-typed-1` JSON, 2DA CSV, or native bytes into native format |
-| `kq_pack` | `kq pack` | Write | Pack a directory into `.mod`, `.erf`, `.rim`, or `.sav` |
+| `kq_pack` | `kq pack` | Write | Pack a directory into an archive. An optional `kind` overrides the output extension |
 | `kq_unpack` | `kq unpack` | Write | Extract resources from `.mod`, `.erf`, `.rim`, `.sav`, or `.bif` |
 | `kq_rm` | `kq rm` | Write | Remove a resource from `override` or a writable container |
 
