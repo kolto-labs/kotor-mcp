@@ -396,6 +396,21 @@ kq rm custom.utc --from override
 
 See the [Editing](docs/user-guide.md#editing) section for path syntax, destination defaults, backups, and `kq-typed-1` JSON.
 
+### `kq dialogue`
+
+List DLG links and identify dangling targets. Use a link path from the graph
+or a path such as `StartingList[0]` to retarget one link. Entry and reply
+indices are zero-based.
+
+```bash
+kq dialogue graph conversation.dlg
+kq dialogue redirect conversation.dlg 'StartingList[0]' 1 --dry-run
+kq dialogue redirect ./conversation.dlg 'StartingList[0]' 1 --output ./edited.dlg
+```
+
+The MCP tools are `kq_dialogue_graph` and `kq_dialogue_redirect`. Redirect
+uses the same destination, backup, and write permissions as `kq set`.
+
 ### `kq cache`
 
 ```bash
