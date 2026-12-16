@@ -70,6 +70,45 @@ Hold **W** until you pass the threshold, then cross it again with **S**. The run
 
 [Public reone source](https://github.com/OpenKotOR/reone/tree/020b32fd9eee169c51fb9540a66ad2c1c96e44b7)
 
+## Inspect and edit the study module
+
+Use a fresh Sky Study root for this exercise. Set `study_root` to its absolute
+path. Use either edition. Find the area instance list in `study.mod`, then
+preview and save an original waypoint in that module.
+
+```sh
+kq -i "$study_root" ls --module study --type git
+waypoint='{"tag":"study_arrival","position":[1.25,-2.5,0],"bearing_degrees":90,"name":"Arrival","map_note":"Arrival point"}'
+kq -i "$study_root" waypoint-add atrium.git "$waypoint" --to module:study --dry-run
+kq -i "$study_root" waypoint-add atrium.git "$waypoint" --to module:study
+kq -i "$study_root" get atrium.git 'WaypointList[0].Tag'
+```
+
+The final command returns `study_arrival`. The write report includes the path
+to the backup of `study.mod`.
+
+To follow the same steps from an MCP client, pass the absolute root as
+`install` to each tool.
+
+| Tool | Other arguments |
+| --- | --- |
+| `kq_ls` | `module: ["study"]`, `type: ["git"]` |
+| `kq_waypoint_add` | `target: "atrium.git"`, `waypoint: {…}` using the object above, `to: "module:study"`, `dry_run: true` |
+| `kq_waypoint_add` | The same arguments with `dry_run: false` |
+| `kq_get` | `target: "atrium.git"`, `path: "WaypointList[0].Tag"` |
+
+To check the authored object in reone, use the direct-entry launch above with
+both commands in the same commands file.
+
+```text
+warp study
+selectobjectbytag study_arrival
+```
+
+Both editions loaded and resolved the waypoint by tag in reone. PyKotor also
+read the resulting GIT resources and recovered the coordinates, bearing, and
+map-note flags. See [waypoint placement](https://github.com/kolto-labs/kotor-mcp/pull/31).
+
 ## Build a layout and visibility pair
 
 `kq layout-build @layout.json -o ./new-layout --dry-run` validates a JSON
