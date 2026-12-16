@@ -17,7 +17,7 @@ memmap2 = "0.9"
 rayon = "1"
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 
-kotor-ncs-isa = { git = "https://github.com/kolto-labs/kotor-formats", rev = "398a2410af0889ce440621c96c98c2cb8c88481b" }
-kotor-ncs = { git = "https://github.com/kolto-labs/kotor-formats", rev = "398a2410af0889ce440621c96c98c2cb8c88481b" }
-kotor-formats = { git = "https://github.com/kolto-labs/kotor-formats", rev = "398a2410af0889ce440621c96c98c2cb8c88481b" }
-kotor-diff = { git = "https://github.com/kolto-labs/kotor-formats", rev = "398a2410af0889ce440621c96c98c2cb8c88481b", features = ["json"] }
+kotor-ncs-isa = { git = "https://github.com/kolto-labs/kotor-formats", tag = "v0.3.0" }
+kotor-ncs = { git = "https://github.com/kolto-labs/kotor-formats", tag = "v0.3.0" }
+odyssey-formats = { git = "https://github.com/kolto-labs/kotor-formats", tag = "v0.3.0" }
+kotor-diff = { git = "https://github.com/kolto-labs/kotor-formats", tag = "v0.3.0", features = ["json"] }

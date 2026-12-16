@@ -2,12 +2,12 @@
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
-use kotor_formats::gff::{ExoLocString, FieldValue, GffField, GffFile, GffStruct};
-use kotor_formats::latin1;
-use kotor_formats::tlk::{
+use odyssey_formats::gff::{ExoLocString, FieldValue, GffField, GffFile, GffStruct};
+use odyssey_formats::latin1;
+use odyssey_formats::tlk::{
     TlkEntry, FLAG_SOUND_LENGTH_PRESENT, FLAG_SOUND_PRESENT, FLAG_TEXT_PRESENT,
 };
-use kotor_formats::twoda::TwoDaFile;
+use odyssey_formats::twoda::TwoDaFile;
 use serde_json::{json, Map, Value};
 
 use crate::doc::{Doc, GffType};
@@ -38,7 +38,7 @@ pub fn get(doc: &Doc, path: &str) -> Result<Value> {
             Ok(json!({
                 "resref": member.resref,
                 "res_type": member.res_type,
-                "ext": kotor_formats::erf::res_type_to_extension(member.res_type),
+                "ext": odyssey_formats::erf::res_type_to_extension(member.res_type),
                 "size": member.data.len(),
             }))
         }
@@ -167,7 +167,7 @@ pub fn unset(doc: &mut Doc, path: &str) -> Result<()> {
             let (row_ref, col_name) = parsed.require_cell(path)?;
             let row = resolve_twoda_row(twoda, row_ref, path)?;
             let col = twoda.column_by_label(col_name)?;
-            twoda.set_cell(row, col, kotor_formats::twoda::default_cell())?;
+            twoda.set_cell(row, col, odyssey_formats::twoda::default_cell())?;
             Ok(())
         }
         Doc::Ssf(ssf) => {
@@ -227,7 +227,7 @@ pub fn add(doc: &mut Doc, path: &str, payload: Value) -> Result<Value> {
                     Value::String(s) => s.clone(),
                     Value::Number(n) => n.to_string(),
                     Value::Bool(b) => if *b { "1" } else { "0" }.to_string(),
-                    Value::Null => kotor_formats::twoda::default_cell().to_string(),
+                    Value::Null => odyssey_formats::twoda::default_cell().to_string(),
                     _ => {
                         return Err(EditError::Schema(format!(
                             "2DA cell value for column `{k}` must be scalar"
@@ -443,7 +443,7 @@ fn set_gff(
             }
         }
 
-        // Pitfall guard: `kotor_formats::GffFile::change_field_value` silently
+        // Pitfall guard: `odyssey_formats::GffFile::change_field_value` silently
         // ignores unparseable values and still returns `Ok(true)`. Re-read and
         // confirm the field either changed or already matched the normalized target.
         let after = gff
@@ -608,7 +608,7 @@ fn validate_gff_text_input(
             normalize_tuple_floats(t, 3, path, "Position (3 floats: x|y|z or x,y,z)")
         }
         GffType::Void => {
-            if kotor_formats::gff::parse_void_bytes(t).is_none() {
+            if odyssey_formats::gff::parse_void_bytes(t).is_none() {
                 return Err(err("Void (base64, 0xHEX, or bitstring)"));
             }
             Ok(t.to_string())
@@ -740,9 +740,9 @@ fn build_new_field_value(
                 GffType::Float => FieldValue::Float(norm.parse().unwrap_or(0.0)),
                 GffType::Double => FieldValue::Double(norm.parse().unwrap_or(0.0)),
                 GffType::ExoString => FieldValue::ExoString(norm),
-                GffType::ResRef => FieldValue::ResRef(kotor_formats::gff::normalize_resref(&norm)),
+                GffType::ResRef => FieldValue::ResRef(odyssey_formats::gff::normalize_resref(&norm)),
                 GffType::Void => FieldValue::Void(
-                    kotor_formats::gff::parse_void_bytes(&norm).unwrap_or_default(),
+                    odyssey_formats::gff::parse_void_bytes(&norm).unwrap_or_default(),
                 ),
                 GffType::Orientation => {
                     let vals = parse_norm_floats::<4>(&norm);
@@ -795,7 +795,7 @@ fn field_matches_text(val: &FieldValue, norm_input: &str, selector: Option<&str>
             .ok()
             .is_some_and(|x| x.to_bits() == v.to_bits()),
         FieldValue::ExoString(s) => s == norm_input,
-        FieldValue::ResRef(s) => s == &kotor_formats::gff::normalize_resref(norm_input),
+        FieldValue::ResRef(s) => s == &odyssey_formats::gff::normalize_resref(norm_input),
         FieldValue::ExoLocString(loc) => match selector {
             Some("(strref)") => {
                 if norm_input == "-1" {
@@ -817,7 +817,7 @@ fn field_matches_text(val: &FieldValue, norm_input: &str, selector: Option<&str>
             None => false,
         },
         FieldValue::Void(bytes) => {
-            kotor_formats::gff::parse_void_bytes(norm_input).as_deref() == Some(bytes.as_slice())
+            odyssey_formats::gff::parse_void_bytes(norm_input).as_deref() == Some(bytes.as_slice())
         }
         FieldValue::Orientation(q) => {
             let parts: Vec<f32> = norm_input
@@ -884,7 +884,7 @@ fn resolve_twoda_row(twoda: &TwoDaFile, row_ref: &TwoDaRowRef, raw: &str) -> Res
     }
 }
 
-fn get_tlk(tlk: &kotor_formats::tlk::TlkFile, raw_path: &str) -> Result<Value> {
+fn get_tlk(tlk: &odyssey_formats::tlk::TlkFile, raw_path: &str) -> Result<Value> {
     let parsed = TlkPath::parse(raw_path)?;
     let entry = tlk
         .entry(parsed.strref)

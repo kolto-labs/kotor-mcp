@@ -15,7 +15,7 @@ use std::path::Path;
 use encoding_rs::{
     Encoding, BIG5, EUC_KR, GBK, SHIFT_JIS, WINDOWS_1250, WINDOWS_1251, WINDOWS_1252,
 };
-use kotor_formats::tlk::TlkFile;
+use odyssey_formats::tlk::TlkFile;
 
 use crate::error::Result;
 use crate::shared::format_error;

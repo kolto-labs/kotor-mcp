@@ -7,12 +7,12 @@
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
-use kotor_formats::erf::{ArchiveKind, ErfFile, LocString as ErfLocString};
-use kotor_formats::gff::{ExoLocString, FieldValue, GffField, GffFile, GffStruct};
-use kotor_formats::latin1;
-use kotor_formats::ssf::{SsfFile, ENTRY_LABELS};
-use kotor_formats::tlk::TlkFile;
-use kotor_formats::twoda;
+use odyssey_formats::erf::{ArchiveKind, ErfFile, LocString as ErfLocString};
+use odyssey_formats::gff::{ExoLocString, FieldValue, GffField, GffFile, GffStruct};
+use odyssey_formats::latin1;
+use odyssey_formats::ssf::{SsfFile, ENTRY_LABELS};
+use odyssey_formats::tlk::TlkFile;
+use odyssey_formats::twoda;
 use serde_json::{json, Map, Value};
 
 use crate::doc::{normalize_gff_type_tag, Doc, GffType};
@@ -96,7 +96,7 @@ pub fn to_typed_json(doc: &Doc) -> Value {
                 .resources()
                 .iter()
                 .map(|r| {
-                    let ext = kotor_formats::erf::res_type_to_extension(r.res_type);
+                    let ext = odyssey_formats::erf::res_type_to_extension(r.res_type);
                     json!({
                         "resref": r.resref,
                         "res_type": r.res_type,
@@ -336,7 +336,7 @@ fn field_value_from_json(ty: GffType, raw: &Value, label: &str) -> Result<FieldV
             let s = raw
                 .as_str()
                 .ok_or_else(|| EditError::Schema(format!("`{label}` must be a string")))?;
-            Ok(FieldValue::ResRef(kotor_formats::gff::normalize_resref(s)))
+            Ok(FieldValue::ResRef(odyssey_formats::gff::normalize_resref(s)))
         }
         GffType::ExoLocString => {
             let obj = raw.as_object().ok_or_else(|| {
@@ -657,7 +657,7 @@ fn archive_from_json(obj: &Map<String, Value>) -> Result<Doc> {
                     r_obj
                         .get("res_type")
                         .and_then(Value::as_u64)
-                        .map(|id| kotor_formats::erf::res_type_to_extension(id as u16).to_string())
+                        .map(|id| odyssey_formats::erf::res_type_to_extension(id as u16).to_string())
                 })
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| EditError::Schema(format!("archive resource {idx} missing ext")))?;
