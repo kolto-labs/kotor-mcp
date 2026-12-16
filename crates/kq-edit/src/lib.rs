@@ -8,6 +8,7 @@ mod fresh_root;
 pub mod install;
 pub mod key_pack;
 pub mod layout_build;
+pub mod model_build;
 pub mod ops;
 pub mod path;
 pub mod template;

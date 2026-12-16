@@ -38,6 +38,7 @@ mod cmd {
     pub mod ls;
     pub mod merge;
     pub mod mod_install;
+    pub mod model_build;
     pub mod new;
     pub mod pack;
     pub mod patch;
@@ -167,6 +168,8 @@ enum Command {
     KeyPack(cmd::key_pack::Args),
     /// Build native layout and directed visibility resources from JSON.
     LayoutBuild(cmd::layout_build::Args),
+    /// Build a static PC Odyssey MDL and MDX pair from typed JSON.
+    ModelBuild(cmd::model_build::Args),
     /// Convert a standalone Odyssey texture between TGA and TPC
     TextureConvert(cmd::texture_convert::Args),
     /// Summarize the installation.
@@ -259,6 +262,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::KeyPack(a) => cmd::key_pack::run(&ctx, a),
         Command::LayoutBuild(a) => cmd::layout_build::run(&ctx, a),
+        Command::ModelBuild(a) => cmd::model_build::run(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::TextureConvert(a) => cmd::texture_convert::run(&ctx, a),

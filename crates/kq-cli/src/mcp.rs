@@ -290,6 +290,7 @@ fn tool(
             | "kq_generate_patch"
             | "kq_key_pack"
             | "kq_layout_build"
+            | "kq_model_build"
             | "kq_texture_convert"
     ) {
         properties.insert("install".into(), install_prop());
@@ -804,6 +805,20 @@ same ResRef across installs (`other`).",
             &["game","output"],
         ),
         tool(
+            "kq_model_build",
+            "Build a static Odyssey model",
+            ToolKind::Write,
+            "Encode a textured mesh from JSON to paired MDL/MDX files in a fresh directory; pass dry_run first to preview.",
+            json!({
+                "game": { "type": "string", "enum": ["k1", "k2"] },
+                "input": { "type": "string", "description": "Mesh JSON with name, texture, vertices, triangles and optional lightmap." },
+                "output": { "type": "string", "description": "Fresh directory under an existing parent." },
+                "dry_run": { "type": "boolean", "description": "Validate and report encoded sizes without writing." },
+                "no_backup": { "type": "boolean", "description": "Compatibility flag for fresh output." }
+            }),
+            &["game", "input", "output"],
+        ),
+        tool(
             "kq_texture_convert",
             "Convert a 2D texture",
             ToolKind::Write,
@@ -1206,6 +1221,18 @@ pub fn build_argv(
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
+        "kq_model_build" => {
+            argv.push("model-build".into());
+            let game = a.str("game")?;
+            if !matches!(game, Some("k1" | "k2")) {
+                return Err("`game` must be k1 or k2".into());
+            }
+            opt(&mut argv, "game", game);
+            opt(&mut argv, "input", a.str("input")?);
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+        }
         "kq_texture_convert" => {
             argv.push("texture-convert".into());
             opt(&mut argv, "to", a.str("to")?);
@@ -1543,6 +1570,7 @@ mod tests {
             "kq_waypoint_add",
             "kq_key_pack",
             "kq_layout_build",
+            "kq_model_build",
             "kq_texture_convert",
             "kq_import",
             "kq_pack",
@@ -1588,6 +1616,7 @@ mod tests {
                         | "kq_generate_patch"
                         | "kq_key_pack"
                         | "kq_layout_build"
+                        | "kq_model_build"
                         | "kq_texture_convert"
                 )
             );
