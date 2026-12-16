@@ -31,6 +31,57 @@ fn control(kind: i32, tag: &str, rect: [i32; 4]) -> GffStruct {
     control
 }
 
+pub(super) fn menu() -> Result<Vec<u8>> {
+    let mut file = GffFile::new_file("GUI ", "menu.gui");
+    file.root = control(2, ROOT, [0, 0, 800, 600]);
+    file.root.type_id = u32::MAX;
+    set_texture(&mut file.root, "BORDER", "study_sky");
+    let widgets = [
+        ("BTN_NEWGAME", 6, super::menu::START_RECT),
+        ("BTN_EXIT", 6, super::menu::EXIT_RECT),
+        ("BTN_LOADGAME", 6, [0; 4]),
+        ("BTN_MOVIES", 6, [0; 4]),
+        ("BTN_MUSIC", 6, [0; 4]),
+        ("BTN_OPTIONS", 6, [0; 4]),
+        ("BTN_WARP", 6, [0; 4]),
+        ("LBL_3DVIEW", 4, [0, 0, 1, 1]),
+        ("LBL_BW", 4, [0; 4]),
+        ("LBL_GAMELOGO", 4, [0; 4]),
+        ("LBL_LUCAS", 4, [0; 4]),
+        ("LBL_MENUBG", 4, [0; 4]),
+        ("LBL_NEWCONTENT", 4, [0; 4]),
+        ("LB_MODULES", 11, [0; 4]),
+    ];
+    let mut controls = Vec::with_capacity(widgets.len());
+    for (index, (tag, kind, rect)) in widgets.into_iter().enumerate() {
+        let mut widget = control(kind, tag, rect);
+        widget.add_field(GffField::new("ID", F::Int(index as i32 + 1)));
+        widget.add_field(GffField::new("Obj_Parent", F::ExoString(ROOT.into())));
+        match tag {
+            "BTN_NEWGAME" => {
+                set_texture(&mut widget, "BORDER", "study_start");
+                set_texture(&mut widget, "HILIGHT", "study_start_h");
+            }
+            "BTN_EXIT" => {
+                set_texture(&mut widget, "BORDER", "study_exit");
+                set_texture(&mut widget, "HILIGHT", "study_exit_h");
+            }
+            _ => {}
+        }
+        controls.push(widget);
+    }
+    file.root
+        .add_field(GffField::new("CONTROLS", F::List(controls)));
+    Ok(file.to_bytes()?)
+}
+
+fn set_texture(widget: &mut GffStruct, field: &str, texture: &str) {
+    let mut border = GffStruct::new();
+    border.add_field(GffField::new("FILL", F::ResRef(texture.into())));
+    border.add_field(GffField::new("COLOR", F::Position([1.0; 3])));
+    widget.add_field(GffField::new(field, F::Struct(border)));
+}
+
 pub(super) fn panel(widgets: &[(&str, i32)]) -> Result<Vec<u8>> {
     let mut file = GffFile::new_file("GUI ", "panel.gui");
     file.root = control(2, ROOT, [0, 0, 800, 600]);

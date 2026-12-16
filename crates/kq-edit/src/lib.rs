@@ -4,17 +4,20 @@
 pub mod csv;
 pub mod doc;
 pub mod error;
+mod fresh_root;
 pub mod install;
+pub mod key_pack;
 pub mod ops;
 pub mod path;
 pub mod template;
 pub mod typed_json;
 pub mod waypoint;
 
-pub use doc::{new_doc, pack_directory, Doc, GffType};
+pub use doc::{archive_kind, new_doc, pack_directory, pack_directory_as, Doc, GffType};
 pub use error::{EditError, Result};
 pub use install::{
     remove_from_override, resolve_module_mod_path, write_resource_to_install, write_to_file,
     write_to_install, Dest, ResRefIdentity, WriteReport,
 };
+pub use odyssey_formats::erf::ArchiveKind;
 pub use typed_json::{from_typed_json, is_typed_json, to_typed_json, SCHEMA_VERSION};

@@ -284,7 +284,7 @@ fn tool(
     required: &[&str],
 ) -> Value {
     let mut properties = props.as_object().cloned().unwrap_or_default();
-    if !matches!(name, "kq_init_game" | "kq_generate_patch") {
+    if !matches!(name, "kq_init_game" | "kq_generate_patch" | "kq_key_pack") {
         properties.insert("install".into(), install_prop());
     }
     let (read_only_hint, destructive_hint, idempotent_hint) = match kind {
@@ -687,6 +687,19 @@ same ResRef across installs (`other`).",
             &["target", "waypoint"],
         ),
         tool(
+            "kq_key_pack",
+            "Build KEY and BIF archives",
+            ToolKind::Write,
+            "Build chitin.key and data/*.bif from one directory per BIF in a new output root; pass dry_run first to preview.",
+            json!({
+                "input": { "type": "string", "description": "Directory containing BIF stem subdirectories of resref.ext files." },
+                "output": { "type": "string", "description": "New directory outside the input tree in an existing parent." },
+                "dry_run": { "type": "boolean", "description": "Validate and report sizes without creating files." },
+                "no_backup": { "type": "boolean", "description": "Compatibility flag for fresh output." }
+            }),
+            &["input","output"],
+        ),
+        tool(
             "kq_init_game",
             "Create a Sky Study game root",
             ToolKind::Write,
@@ -694,6 +707,7 @@ same ResRef across installs (`other`).",
             json!({
                 "game": { "type": "string", "enum": ["k1","k2"], "description": "Game edition." },
                 "output": { "type": "string", "description": "New directory in an existing parent." },
+                "menu": { "type": "boolean", "description": "Include the original title screen for compatible runtimes." },
                 "dry_run": { "type": "boolean", "description": "List the files and directories to create." },
                 "no_backup": { "type": "boolean", "description": "Accepted for write-tool compatibility. This operation only creates a fresh root." }
             }),
@@ -723,6 +737,7 @@ same ResRef across installs (`other`).",
             json!({
                 "dir": { "type": "string", "description": "Source directory of resource files." },
                 "output": { "type": "string", "description": "Output archive path (`.mod`, `.erf`, `.rim`, `.sav`)." },
+                "kind": { "type": "string", "enum": ["erf", "mod", "sav", "hak", "rim"], "description": "Explicit archive header kind. Defaults to the output extension." },
                 "dry_run": { "type": "boolean", "description": "Preview packed count without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up an existing archive." },
             }),
@@ -1024,6 +1039,13 @@ pub fn build_argv(
             positionals.extend(a.str("target")?.map(str::to_string));
             positionals.push(waypoint.to_string());
         }
+        "kq_key_pack" => {
+            argv.push("key-pack".into());
+            opt(&mut argv, "input", a.str("input")?);
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+        }
         "kq_init_game" => {
             argv.push("init-game".into());
             let game = a.str("game")?;
@@ -1032,6 +1054,7 @@ pub fn build_argv(
             }
             opt(&mut argv, "game", game);
             opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "menu", a.bool("menu")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
@@ -1064,6 +1087,7 @@ pub fn build_argv(
         "kq_pack" => {
             argv.push("pack".into());
             opt(&mut argv, "output", a.str("output")?);
+            opt(&mut argv, "kind", a.str("kind")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             positionals.extend(a.str("dir")?.map(str::to_string));
@@ -1356,6 +1380,7 @@ mod tests {
             "kq_new",
             "kq_init_game",
             "kq_waypoint_add",
+            "kq_key_pack",
             "kq_import",
             "kq_pack",
             "kq_unpack",
@@ -1363,7 +1388,7 @@ mod tests {
             "kq_generate_patch",
         ];
         let tools = tool_definitions();
-        assert_eq!(tools.len(), 23);
+        assert_eq!(tools.len(), 24);
         for t in &tools {
             let name = t["name"].as_str().unwrap();
             if write_names.contains(&name) {
@@ -1384,7 +1409,7 @@ mod tests {
             assert_eq!(t["inputSchema"]["additionalProperties"], false, "{name}");
             assert_eq!(
                 t["inputSchema"]["properties"]["install"].is_object(),
-                !matches!(name, "kq_init_game" | "kq_generate_patch")
+                !matches!(name, "kq_init_game" | "kq_generate_patch" | "kq_key_pack")
             );
         }
     }
