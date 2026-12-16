@@ -10,10 +10,12 @@ name = "kq"
 path = "src/main.rs"
 
 [dependencies]
+kq-edit = { path = "../kq-edit" }
 kq-format = { path = "../kq-format" }
 kq-index = { path = "../kq-index" }
 kq-ncs = { path = "../kq-ncs" }
 anyhow = { workspace = true }
+base64 = "0.22"
 clap = { workspace = true }
 rayon = { workspace = true }
 serde = { workspace = true }

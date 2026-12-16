@@ -25,8 +25,18 @@ Confirm live flags with `kq --help` and `kq <command> --help`. This file tracks 
 | `delta LEFT [RIGHT]` | `--from`, `--against`, `--shadow`, `--other INSTALL`, `--envelope`, `-o FILE` |
 | `patch TARGET DELTA` | `--from`, `--envelope`, `-o FILE` |
 | `merge BASE OURS THEIRS` | `--from`, `--from-ours`, `--from-theirs`, `--prefer ours\|theirs\|base`, `--envelope`, `-o FILE` |
+| `get TARGET [PATH]` | `--from NAME\|ARCHIVE` |
+| `set TARGET PATH VALUE` | `--type T`, `--from`, `-o FILE`, `--to override\|module:<name>`, `--in-place`, `--dry-run`, `--no-backup` |
+| `unset TARGET PATH` | `--from`, `-o FILE`, `--to`, `--in-place`, `--dry-run`, `--no-backup` (`delete-field` alias) |
+| `add TARGET PATH JSON` | `--from`, `-o FILE`, `--to`, `--in-place`, `--dry-run`, `--no-backup` (`append` alias) |
+| `new TYPE RESREF` | `--from TARGET`, `--file-type XXXX`, `--columns a,b,c`, `-o FILE`, `--to`, `--dry-run`, `--no-backup` |
+| `export TARGET` | `-f/--format typed\|json\|csv\|native`, `--from`, `-o FILE`, `--no-backup` |
+| `import FILE` | `--as RESREF.EXT`, `-f/--format auto\|typed\|csv\|native`, `-o FILE`, `--to`, `--in-place`, `--dry-run`, `--no-backup` |
+| `pack DIR -o OUT` | `--dry-run`, `--no-backup` |
+| `unpack ARCHIVE -o DIR` | `--dry-run` |
+| `rm RESREF --from NAME\|override` | `--dry-run`, `--no-backup` |
 | `cache status\|clear` | — |
-| `mcp` | Serves the read-only commands over MCP stdio; global `-i` sets the default install |
+| `mcp` | Serves all 17 query & edit tools (`--read-only` disables writes on stdio; `--http`/`--tunnel` default read-only unless `--allow-writes`) |
 
 ## Source kinds (`-s`)
 

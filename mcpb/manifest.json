@@ -4,7 +4,7 @@
   "name": "kotor-mcp",
   "display_name": "kotor-mcp (kq)",
   "version": "0.5.0",
-  "description": "Query a Knights of the Old Republic I or II install in place (read-only).",
+  "description": "Query and edit a Knights of the Old Republic I or II install in place.",
   "author": {
     "name": "Kolto Labs",
     "url": "https://kolto-labs.org"
@@ -67,6 +67,46 @@
     {
       "name": "kq_delta",
       "description": "Compare two resources, a loaded copy against what it shadows, or across installs."
+    },
+    {
+      "name": "kq_get",
+      "description": "Read a specific GFF field, 2DA cell, TLK field, SSF slot, or full resource."
+    },
+    {
+      "name": "kq_export",
+      "description": "Export a resource as lossless kq-typed-1 JSON, decoded JSON, or 2DA CSV."
+    },
+    {
+      "name": "kq_set",
+      "description": "Edit a GFF field, 2DA cell, TLK field, or SSF slot (Override by default, with backup)."
+    },
+    {
+      "name": "kq_unset",
+      "description": "Delete a GFF field/list item, reset a 2DA cell, clear an SSF slot, or remove an archive member."
+    },
+    {
+      "name": "kq_add",
+      "description": "Append a GFF list struct, 2DA row, TLK entry, or archive member."
+    },
+    {
+      "name": "kq_new",
+      "description": "Create a blank or cloned GFF, 2DA, TLK, SSF, or archive resource."
+    },
+    {
+      "name": "kq_import",
+      "description": "Import kq-typed-1 JSON, 2DA CSV, or native bytes into native KotOR format."
+    },
+    {
+      "name": "kq_pack",
+      "description": "Pack a directory of resource files into a .mod, .erf, .rim, or .sav archive."
+    },
+    {
+      "name": "kq_unpack",
+      "description": "Extract all resources from an archive into a directory."
+    },
+    {
+      "name": "kq_rm",
+      "description": "Remove a resource from Override or a writable container archive."
     }
   ]
 }

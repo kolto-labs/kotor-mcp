@@ -436,23 +436,27 @@ fn route_request(stream: &mut TcpStream, req: HttpRequest, state: &BridgeState) 
     }
 
     match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/") | ("GET", "/healthz") => write_json_response(
-            stream,
-            200,
-            "OK",
-            &[],
-            &json!({
-                "ok": true,
-                "server": "kq",
-                "version": env!("CARGO_PKG_VERSION"),
-                "mcp": "/mcp",
-                "readOnly": true,
-                "tools": 7,
-            }),
-        ),
+        ("GET", "/") | ("GET", "/healthz") => {
+            let tool_count = mcp::tool_definitions_for(state.defaults.writes).len();
+            write_json_response(
+                stream,
+                200,
+                "OK",
+                &[],
+                &json!({
+                    "ok": true,
+                    "server": "kq",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "mcp": "/mcp",
+                    "readOnly": !state.defaults.writes,
+                    "tools": tool_count,
+                }),
+            )
+        }
         ("GET", "/status") => {
             let public_url = state.public_url.lock().ok().and_then(|g| g.clone());
             let tunnel_error = state.tunnel_error.lock().ok().and_then(|g| g.clone());
+            let tool_count = mcp::tool_definitions_for(state.defaults.writes).len();
             write_json_response(
                 stream,
                 200,
@@ -467,7 +471,8 @@ fn route_request(stream: &mut TcpStream, req: HttpRequest, state: &BridgeState) 
                     "tunnelError": tunnel_error,
                     "install": state.install,
                     "authRequired": state.token.is_some(),
-                    "tools": 7,
+                    "readOnly": !state.defaults.writes,
+                    "tools": tool_count,
                 }),
             )
         }

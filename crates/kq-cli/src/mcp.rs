@@ -1,9 +1,12 @@
-//! `kq mcp` — a Model Context Protocol server over stdio.
+//! `kq mcp` — a Model Context Protocol server over stdio and Streamable HTTP.
 //!
-//! Each tool is one read-only `kq` subcommand. A call re-runs this same
-//! binary as a child process with the matching argv, so the MCP surface can
-//! never drift from the CLI: same flags, same JSON, same exit codes, same
-//! on-disk index cache.
+//! Each tool is one `kq` subcommand. A call re-runs this same binary as a
+//! child process with the matching argv, so the MCP surface can never drift
+//! from the CLI: same flags, same JSON, same exit codes, same on-disk index
+//! cache.
+//!
+//! Write tools are enabled on stdio by default unless `--read-only` is passed,
+//! and disabled on `--http` / `--tunnel` unless `--allow-writes` is passed.
 //!
 //! The transport is newline-delimited JSON-RPC 2.0 on stdin/stdout, as the
 //! MCP stdio transport specifies. Diagnostics go to stderr only; stdout
@@ -57,18 +60,45 @@ pub struct Args {
     /// Optional Bearer token required in `Authorization: Bearer <SECRET>` on /mcp.
     #[arg(long, env = "KQ_MCP_TOKEN", value_name = "SECRET")]
     pub token: Option<String>,
+
+    /// Expose read-only tools only (hides write tools on stdio).
+    #[arg(long, conflicts_with = "allow_writes")]
+    pub read_only: bool,
+
+    /// Expose write tools over `--http` / `--tunnel` (HTTP defaults to read-only).
+    #[arg(long, conflicts_with = "read_only")]
+    pub allow_writes: bool,
 }
 
 /// Server-wide defaults taken from the `kq mcp` invocation's global flags.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Defaults {
     pub install: Option<PathBuf>,
     pub nwscript: Option<PathBuf>,
     pub no_cache: bool,
+    pub writes: bool,
 }
 
-pub fn run(defaults: Defaults, args: Args) -> Result<i32> {
-    if args.tunnel || args.http.is_some() {
+impl Default for Defaults {
+    fn default() -> Self {
+        Self {
+            install: None,
+            nwscript: None,
+            no_cache: false,
+            writes: true,
+        }
+    }
+}
+
+pub fn run(mut defaults: Defaults, args: Args) -> Result<i32> {
+    let is_http = args.tunnel || args.http.is_some();
+    defaults.writes = if is_http {
+        args.allow_writes && !args.read_only
+    } else {
+        !args.read_only
+    };
+
+    if is_http {
         let addr = args.http.unwrap_or_else(|| "127.0.0.1:8765".to_string());
         return crate::mcp_http::run(defaults, addr, args.tunnel, args.token);
     }
@@ -134,7 +164,10 @@ pub fn handle_line(
     Some(match method {
         "initialize" => success(id, initialize(&params)),
         "ping" => success(id, json!({})),
-        "tools/list" => success(id, json!({ "tools": tool_definitions() })),
+        "tools/list" => success(
+            id,
+            json!({ "tools": tool_definitions_for(defaults.writes) }),
+        ),
         "tools/call" => match call_tool(&params, defaults, exec) {
             Ok(result) => success(id, result),
             Err(message) => error(id, INVALID_PARAMS, &message),
@@ -153,19 +186,19 @@ fn initialize(params: &Value) -> Value {
         "capabilities": { "tools": { "listChanged": false } },
         "serverInfo": {
             "name": "kq",
-            "title": "kq — KotOR install query",
+            "title": "kq — KotOR install query and edit",
             "version": env!("CARGO_PKG_VERSION"),
         },
         "instructions": INSTRUCTIONS,
     })
 }
 
-const INSTRUCTIONS: &str = "Read-only queries over a Knights of the Old Republic (KotOR / TSL) \
-install, decoded in place without extracting archives. Typical flow: kq_which to see which copy \
-of a ResRef the game loads, kq_cat to read it, kq_grep to find every resource mentioning a tag, \
-StrRef, or script routine. Every tool takes an optional `install` path; without it the server's \
-default (`kq mcp -i PATH` or KQ_INSTALL) applies. Narrow broad searches with `type`, `module`, \
-and `limit` before widening.";
+const INSTRUCTIONS: &str = "Query and edit a Knights of the Old Republic (KotOR / TSL) \
+install in place without extracting archives. Typical read flow: kq_which to see which copy \
+of a ResRef the game loads, kq_cat/kq_get to read it, kq_grep to search decoded contents. \
+Typical edit flow: preview edits with dry_run=true (returns a kq-delta-1 diff), then apply; \
+install writes go to Override by default with automatic backups and report whether the result \
+is effective or shadowed. Narrow broad queries with `type`, `module`, and `limit` before widening.";
 
 fn success(id: Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
@@ -233,9 +266,29 @@ fn limit_prop(default: u64, what: &str) -> Value {
     })
 }
 
-fn tool(name: &str, title: &str, description: &str, props: Value, required: &[&str]) -> Value {
+/// Whether an MCP tool only reads or mutates files on disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolKind {
+    Read,
+    Write,
+}
+
+const WRITE_SUFFIX: &str = " Writes into the install (Override by default) with an automatic backup; pass dry_run first to preview.";
+
+fn tool(
+    name: &str,
+    title: &str,
+    kind: ToolKind,
+    description: &str,
+    props: Value,
+    required: &[&str],
+) -> Value {
     let mut properties = props.as_object().cloned().unwrap_or_default();
     properties.insert("install".into(), install_prop());
+    let (read_only_hint, destructive_hint, idempotent_hint) = match kind {
+        ToolKind::Read => (true, false, true),
+        ToolKind::Write => (false, true, false),
+    };
     json!({
         "name": name,
         "title": title,
@@ -248,19 +301,147 @@ fn tool(name: &str, title: &str, description: &str, props: Value, required: &[&s
         },
         "annotations": {
             "title": title,
-            "readOnlyHint": true,
-            "destructiveHint": false,
-            "idempotentHint": true,
+            "readOnlyHint": read_only_hint,
+            "destructiveHint": destructive_hint,
+            "idempotentHint": idempotent_hint,
             "openWorldHint": false,
         },
     })
 }
 
 pub fn tool_definitions() -> Vec<Value> {
+    tool_definitions_for(true)
+}
+
+pub fn tool_definitions_for(allow_writes: bool) -> Vec<Value> {
+    let mut tools = all_tool_definitions();
+    if !allow_writes {
+        tools.retain(|t| t["annotations"]["readOnlyHint"] == true);
+    }
+    tools
+}
+
+pub fn is_write_tool(name: &str) -> bool {
+    all_tool_definitions()
+        .iter()
+        .find(|t| t["name"] == name)
+        .is_some_and(|t| t["annotations"]["readOnlyHint"] == false)
+}
+
+fn write_props(with_from: bool) -> Map<String, Value> {
+    let mut m = Map::new();
+    if with_from {
+        m.insert(
+            "from".into(),
+            json!({ "type": "string", "description": "Read the starting copy from this container label." }),
+        );
+    }
+    m.insert(
+        "to".into(),
+        json!({ "type": "string", "description": "Install destination: `override` (default) or `module:<name>`." }),
+    );
+    m.insert(
+        "output".into(),
+        json!({ "type": "string", "description": "Write encoded bytes to this file path instead of the install." }),
+    );
+    m.insert(
+        "in_place".into(),
+        json!({ "type": "boolean", "description": "Overwrite a file target directly instead of passing `output`." }),
+    );
+    m.insert(
+        "dry_run".into(),
+        json!({ "type": "boolean", "description": "Preview changes as a `kq-delta-1` diff without writing anything." }),
+    );
+    m.insert(
+        "no_backup".into(),
+        json!({ "type": "boolean", "description": "Skip backing up an overwritten file." }),
+    );
+    m
+}
+
+fn all_tool_definitions() -> Vec<Value> {
+    let set_desc = format!(
+        "Update a GFF field, 2DA cell, TLK field, or SSF slot. Use `--type` (`type`) to create a missing GFF field.{WRITE_SUFFIX}"
+    );
+    let unset_desc = format!(
+        "Delete a GFF field/list item, reset a 2DA cell to ****, clear an SSF slot, or remove an archive member.{WRITE_SUFFIX}"
+    );
+    let add_desc = format!(
+        "Append a GFF list struct (typed JSON), 2DA row, TLK entry, or archive member.{WRITE_SUFFIX}"
+    );
+    let new_desc = format!(
+        "Create a new blank GFF, 2DA, TLK, SSF, or archive resource, or clone an existing template.{WRITE_SUFFIX}"
+    );
+    let import_desc = format!(
+        "Encode `kq-typed-1` JSON, 2DA CSV, or native bytes into native KotOR format and write to disk or install.{WRITE_SUFFIX}"
+    );
+    let pack_desc = format!(
+        "Pack a directory of resource files into a `.mod`, `.erf`, `.rim`, or `.sav` archive.{WRITE_SUFFIX}"
+    );
+    let unpack_desc = format!(
+        "Extract all resources from an archive (`.mod`, `.erf`, `.rim`, `.sav`, `.bif`) into a directory.{WRITE_SUFFIX}"
+    );
+    let rm_desc = format!(
+        "Remove a resource from `override` or from a writable container archive.{WRITE_SUFFIX}"
+    );
+
+    let mut set_p = write_props(true);
+    set_p.insert(
+        "target".into(),
+        json!({ "type": "string", "description": "ResRef, file path, or `kq-typed-1` JSON." }),
+    );
+    set_p.insert("path".into(), json!({ "type": "string", "description": "Field/cell/entry path (`A.B[3].C`, `row.col`, `@label.col`, `0.text`, `Battlecry 1`)." }));
+    set_p.insert(
+        "value".into(),
+        json!({ "type": "string", "description": "Value to assign." }),
+    );
+    set_p.insert("type".into(), json!({ "type": "string", "description": "Explicit GFF field type when creating a missing field (Byte, Short, Int, Float, ExoString, ResRef, ...)." }));
+
+    let mut unset_p = write_props(true);
+    unset_p.insert(
+        "target".into(),
+        json!({ "type": "string", "description": "ResRef or file path." }),
+    );
+    unset_p.insert(
+        "path".into(),
+        json!({ "type": "string", "description": "Path to remove or clear." }),
+    );
+
+    let mut add_p = write_props(true);
+    add_p.insert(
+        "target".into(),
+        json!({ "type": "string", "description": "ResRef or file path." }),
+    );
+    add_p.insert("path".into(), json!({ "type": "string", "description": "GFF list path, 2DA `@label`, empty string for TLK, or `member.ext` for archives." }));
+    add_p.insert(
+        "json".into(),
+        json!({ "type": "string", "description": "JSON payload to append." }),
+    );
+
+    let mut new_p = write_props(false);
+    new_p.remove("in_place");
+    new_p.insert("type".into(), json!({ "type": "string", "description": "Resource type extension (utc, uti, dlg, 2da, tlk, ssf, mod, erf)." }));
+    new_p.insert(
+        "resref".into(),
+        json!({ "type": "string", "description": "ResRef stem without extension." }),
+    );
+    new_p.insert("from".into(), json!({ "type": "string", "description": "Clone an existing resource instead of starting blank." }));
+    new_p.insert(
+        "file_type".into(),
+        json!({ "type": "string", "description": "Explicit 4-char GFF header type tag." }),
+    );
+    new_p.insert("columns".into(), json!({ "type": "string", "description": "Comma-separated column labels when creating a 2da." }));
+
+    let mut import_p = write_props(false);
+    import_p.insert("file".into(), json!({ "type": "string", "description": "Input file path (`kq-typed-1` JSON, `.csv`, or native binary)." }));
+    import_p.insert("as".into(), json!({ "type": "string", "description": "Target `<resref>.<ext>` name when importing into install." }));
+    import_p.insert("format".into(), json!({ "type": "string", "enum": ["auto", "typed", "csv", "native"], "description": "Input format (default: auto)." }));
+
     vec![
         tool(
             "kq_info",
             "Summarize install",
+            ToolKind::Read,
             "Summarize a KotOR install, capsule, or folder: detected game, resource counts by \
 source (or by type), module count. Start here to confirm the target resolves.",
             json!({
@@ -271,6 +452,7 @@ source (or by type), module count. Start here to confirm the target resolves.",
         tool(
             "kq_ls",
             "List resources",
+            ToolKind::Read,
             "List resources by name. A bare pattern is a substring match; `*` and `?` are globs. \
 Returns one JSON object per line with name, type, source, container, and module.",
             json!({
@@ -286,6 +468,7 @@ Returns one JSON object per line with name, type, source, container, and module.
         tool(
             "kq_which",
             "Resolve a ResRef",
+            ToolKind::Read,
             "Show every copy of a ResRef in load order. The entry marked as loaded is the one \
 the game uses; the rest are overshadowed. Use before kq_cat when Override may shadow chitin.",
             json!({
@@ -297,6 +480,7 @@ the game uses; the rest are overshadowed. Use before kq_cat when Override may sh
         tool(
             "kq_cat",
             "Read a resource",
+            ToolKind::Read,
             "Decode one resource to text: GFF (utc, dlg, git, ...) as a field tree, 2DA as rows, \
 TLK entries, NCS as decompiled NSS (or disassembly with `disasm`). Reads the loaded copy unless \
 `from` or `module` selects another.",
@@ -318,6 +502,7 @@ TLK entries, NCS as decompiled NSS (or disassembly with `disasm`). Reads the loa
         tool(
             "kq_grep",
             "Search decoded contents",
+            ToolKind::Read,
             "Regex search over decoded resource text (GFF fields, 2DA cells, TLK strings, NCS, \
 plain text). Each hit carries the resource and the field path that matched.",
             json!({
@@ -338,6 +523,7 @@ plain text). Each hit carries the resource and the field path that matched.",
         tool(
             "kq_graph",
             "Reference graph",
+            ToolKind::Read,
             "Report used, unused, and overshadowed resources reachable from the game's live \
 reference graph. With `name`, show one ResRef or module: who references it and what it references.",
             json!({
@@ -360,6 +546,7 @@ reference graph. With `name`, show one ResRef or module: who references it and w
         tool(
             "kq_delta",
             "Compare two resources",
+            ToolKind::Read,
             "Structured diff of two decoded resources. Compare two ResRefs or files, two copies \
 of one ResRef (`from`/`against`), the loaded copy against what it shadows (`shadow`), or the \
 same ResRef across installs (`other`).",
@@ -372,6 +559,108 @@ same ResRef across installs (`other`).",
                 "other": { "type": "string", "description": "Look up `right` (or the same ResRef) in this other install." },
             }),
             &["left"],
+        ),
+        tool(
+            "kq_get",
+            "Read a field or resource",
+            ToolKind::Read,
+            "Read a typed value at `path` (GFF `A.B[3].C`, 2DA `row.col` or `@label.col`, TLK `strref.field`, SSF `LABEL`). Without `path`, behaves like `kq_cat`.",
+            json!({
+                "target": { "type": "string", "description": "ResRef, resource file, or `kq-typed-1` JSON." },
+                "path": { "type": "string", "description": "Optional field/cell/entry path." },
+                "from": { "type": "string", "description": "Read from this container label or archive path." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_export",
+            "Export resource text",
+            ToolKind::Read,
+            "Export a resource as lossless `kq-typed-1` JSON (`typed`), decoded JSON (`json`), or 2DA CSV (`csv`).",
+            json!({
+                "target": { "type": "string", "description": "ResRef or resource file to export." },
+                "format": { "type": "string", "enum": ["typed", "json", "csv"], "description": "Output format (default: typed)." },
+                "from": { "type": "string", "description": "Read from this container label or archive path." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_set",
+            "Edit a resource value",
+            ToolKind::Write,
+            &set_desc,
+            Value::Object(set_p),
+            &["target", "path", "value"],
+        ),
+        tool(
+            "kq_unset",
+            "Delete a field or clear a slot",
+            ToolKind::Write,
+            &unset_desc,
+            Value::Object(unset_p),
+            &["target", "path"],
+        ),
+        tool(
+            "kq_add",
+            "Append list struct, row, entry, or member",
+            ToolKind::Write,
+            &add_desc,
+            Value::Object(add_p),
+            &["target", "path", "json"],
+        ),
+        tool(
+            "kq_new",
+            "Create blank or cloned resource",
+            ToolKind::Write,
+            &new_desc,
+            Value::Object(new_p),
+            &["type", "resref"],
+        ),
+        tool(
+            "kq_import",
+            "Import typed JSON, CSV, or native bytes",
+            ToolKind::Write,
+            &import_desc,
+            Value::Object(import_p),
+            &["file"],
+        ),
+        tool(
+            "kq_pack",
+            "Pack directory into archive",
+            ToolKind::Write,
+            &pack_desc,
+            json!({
+                "dir": { "type": "string", "description": "Source directory of resource files." },
+                "output": { "type": "string", "description": "Output archive path (`.mod`, `.erf`, `.rim`, `.sav`)." },
+                "dry_run": { "type": "boolean", "description": "Preview packed count without writing." },
+                "no_backup": { "type": "boolean", "description": "Skip backing up an existing archive." },
+            }),
+            &["dir", "output"],
+        ),
+        tool(
+            "kq_unpack",
+            "Unpack archive to directory",
+            ToolKind::Write,
+            &unpack_desc,
+            json!({
+                "archive": { "type": "string", "description": "Archive file path or install container label." },
+                "output": { "type": "string", "description": "Destination directory for extracted files." },
+                "dry_run": { "type": "boolean", "description": "List entries without extracting." },
+            }),
+            &["archive", "output"],
+        ),
+        tool(
+            "kq_rm",
+            "Remove resource from Override or container",
+            ToolKind::Write,
+            &rm_desc,
+            json!({
+                "resref": { "type": "string", "description": "Resource `<resref>.<ext>` to remove." },
+                "from": { "type": "string", "description": "Target container label, archive path, or `override`." },
+                "dry_run": { "type": "boolean", "description": "Preview removal without deleting." },
+                "no_backup": { "type": "boolean", "description": "Skip automatic backup before removing." },
+            }),
+            &["resref", "from"],
         ),
     ]
 }
@@ -560,6 +849,93 @@ pub fn build_argv(
             positionals.extend(a.str("left")?.map(str::to_string));
             positionals.extend(a.str("right")?.map(str::to_string));
         }
+        "kq_get" => {
+            argv.push("get".into());
+            opt(&mut argv, "from", a.str("from")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.extend(a.str("path")?.map(str::to_string));
+        }
+        "kq_export" => {
+            argv.push("export".into());
+            opt(&mut argv, "from", a.str("from")?);
+            if let Some(f) = a.str("format")? {
+                if !matches!(f, "typed" | "json" | "csv") {
+                    return Err(format!("`format` must be typed, json, or csv (got {f})"));
+                }
+                argv.push(format!("--format={f}"));
+            }
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_set" => {
+            argv.push("set".into());
+            opt(&mut argv, "type", a.str("type")?);
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.extend(a.str("path")?.map(str::to_string));
+            positionals.extend(a.str("value")?.map(str::to_string));
+        }
+        "kq_unset" => {
+            argv.push("unset".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.extend(a.str("path")?.map(str::to_string));
+        }
+        "kq_add" => {
+            argv.push("add".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.extend(a.str("path")?.map(str::to_string));
+            positionals.extend(a.str("json")?.map(str::to_string));
+        }
+        "kq_new" => {
+            argv.push("new".into());
+            opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "file-type", a.str("file_type")?);
+            opt(&mut argv, "columns", a.str("columns")?);
+            opt(&mut argv, "to", a.str("to")?);
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("type")?.map(str::to_string));
+            positionals.extend(a.str("resref")?.map(str::to_string));
+        }
+        "kq_import" => {
+            argv.push("import".into());
+            opt(&mut argv, "as", a.str("as")?);
+            if let Some(f) = a.str("format")? {
+                if !matches!(f, "auto" | "typed" | "csv" | "native") {
+                    return Err(format!(
+                        "`format` must be auto, typed, csv, or native (got {f})"
+                    ));
+                }
+                argv.push(format!("--format={f}"));
+            }
+            write_flags(&mut argv, &a)?;
+            positionals.extend(a.str("file")?.map(str::to_string));
+        }
+        "kq_pack" => {
+            argv.push("pack".into());
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("dir")?.map(str::to_string));
+        }
+        "kq_unpack" => {
+            argv.push("unpack".into());
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            positionals.extend(a.str("archive")?.map(str::to_string));
+        }
+        "kq_rm" => {
+            argv.push("rm".into());
+            opt(&mut argv, "from", a.str("from")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("resref")?.map(str::to_string));
+        }
         _ => return Err(format!("unknown tool: {name}")),
     }
 
@@ -568,6 +944,24 @@ pub fn build_argv(
         argv.extend(positionals);
     }
     Ok(argv)
+}
+
+fn write_flags(argv: &mut Vec<String>, a: &ToolArgs) -> Result<(), String> {
+    for flag_name in ["to", "output"] {
+        if let Some(v) = a.str(flag_name)? {
+            argv.push(format!("--{flag_name}={v}"));
+        }
+    }
+    for (arg_name, flag_name) in [
+        ("in_place", "in-place"),
+        ("dry_run", "dry-run"),
+        ("no_backup", "no-backup"),
+    ] {
+        if a.bool(arg_name)? {
+            argv.push(format!("--{flag_name}"));
+        }
+    }
+    Ok(())
 }
 
 /// `--type`, `--module`, `--source`, shared by ls/grep/graph.
@@ -605,6 +999,14 @@ fn call_tool(
     if !tool_definitions().iter().any(|t| t["name"] == name) {
         return Err(format!("unknown tool: {name}"));
     }
+    if !defaults.writes && is_write_tool(name) {
+        return Ok(tool_result(
+            format!(
+                "tool `{name}` is disabled in read-only mode (omit `--read-only`, or pass `--allow-writes` on `--http`)"
+            ),
+            true,
+        ));
+    }
     let empty = Map::new();
     let args = match params.get("arguments") {
         None | Some(Value::Null) => &empty,
@@ -627,7 +1029,17 @@ fn call_tool(
 pub fn interpret(run: Run) -> Value {
     let stderr = run.stderr.trim();
     match run.code {
-        exit::OK | exit::DIFFER => tool_result(truncate(run.stdout), false),
+        exit::OK | exit::DIFFER => {
+            let trimmed = run.stdout.trim();
+            let structured = serde_json::from_str::<Value>(trimmed).ok().map(|v| {
+                if v.is_object() {
+                    v
+                } else {
+                    json!({ "result": v })
+                }
+            });
+            tool_result_with_structured(truncate(run.stdout), false, structured)
+        }
         exit::NO_MATCH => tool_result("No matches.".into(), false),
         exit::NO_INSTALL => tool_result(
             format!(
@@ -648,7 +1060,17 @@ pub fn interpret(run: Run) -> Value {
 }
 
 fn tool_result(text: String, is_error: bool) -> Value {
-    json!({ "content": [{ "type": "text", "text": text }], "isError": is_error })
+    tool_result_with_structured(text, is_error, None)
+}
+
+fn tool_result_with_structured(text: String, is_error: bool, structured: Option<Value>) -> Value {
+    let mut obj = Map::new();
+    obj.insert("content".into(), json!([{ "type": "text", "text": text }]));
+    if let Some(sc) = structured {
+        obj.insert("structuredContent".into(), sc);
+    }
+    obj.insert("isError".into(), json!(is_error));
+    Value::Object(obj)
 }
 
 fn truncate(mut text: String) -> String {
@@ -774,16 +1196,100 @@ mod tests {
     }
 
     #[test]
-    fn every_tool_is_read_only_and_closed() {
-        for t in tool_definitions() {
-            assert_eq!(t["annotations"]["readOnlyHint"], true, "{}", t["name"]);
-            assert_eq!(
-                t["inputSchema"]["additionalProperties"], false,
-                "{}",
-                t["name"]
-            );
+    fn read_and_write_tool_annotations_and_schemas_are_closed() {
+        let write_names = [
+            "kq_set",
+            "kq_unset",
+            "kq_add",
+            "kq_new",
+            "kq_import",
+            "kq_pack",
+            "kq_unpack",
+            "kq_rm",
+        ];
+        let tools = tool_definitions();
+        assert_eq!(tools.len(), 17);
+        for t in &tools {
+            let name = t["name"].as_str().unwrap();
+            if write_names.contains(&name) {
+                assert_eq!(t["annotations"]["readOnlyHint"], false, "{name}");
+                assert_eq!(t["annotations"]["destructiveHint"], true, "{name}");
+                assert!(
+                    t["description"]
+                        .as_str()
+                        .unwrap()
+                        .ends_with("pass dry_run first to preview."),
+                    "{name} missing safety suffix"
+                );
+            } else {
+                assert_eq!(t["annotations"]["readOnlyHint"], true, "{name}");
+                assert_eq!(t["annotations"]["destructiveHint"], false, "{name}");
+                assert_eq!(t["annotations"]["idempotentHint"], true, "{name}");
+            }
+            assert_eq!(t["inputSchema"]["additionalProperties"], false, "{name}");
             assert!(t["inputSchema"]["properties"]["install"].is_object());
         }
+    }
+
+    #[test]
+    fn read_only_mode_hides_and_blocks_write_tools() {
+        let ro_tools = tool_definitions_for(false);
+        assert_eq!(ro_tools.len(), 9);
+        assert!(!ro_tools.iter().any(|t| t["name"] == "kq_set"));
+        assert!(ro_tools.iter().any(|t| t["name"] == "kq_get"));
+        assert!(ro_tools.iter().any(|t| t["name"] == "kq_export"));
+
+        let ro_defaults = Defaults {
+            writes: false,
+            ..Default::default()
+        };
+        let list_reply = handle_line(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+            &ro_defaults,
+            &no_exec,
+        )
+        .unwrap();
+        assert_eq!(list_reply["result"]["tools"].as_array().unwrap().len(), 9);
+
+        let call_reply = handle_line(
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kq_set","arguments":{"target":"hero.utc","path":"Tag","value":"x"}}}"#,
+            &ro_defaults,
+            &no_exec,
+        )
+        .unwrap();
+        assert_eq!(call_reply["result"]["isError"], true);
+        assert!(call_reply["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("read-only mode"));
+    }
+
+    #[test]
+    fn write_tools_build_argv_with_hyphenated_values() {
+        let d = Defaults::default();
+        let get_argv = build_argv(
+            "kq_get",
+            &args(json!({"target": "hero.utc", "path": "Tag"})),
+            &d,
+        )
+        .unwrap();
+        let dd = get_argv.iter().position(|x| x == "--").unwrap();
+        assert_eq!(&get_argv[dd + 1..], ["hero.utc", "Tag"]);
+
+        let set_argv = build_argv(
+            "kq_set",
+            &args(json!({
+                "target": "hero.utc",
+                "path": "PlotIndex",
+                "value": "-1",
+                "dry_run": true
+            })),
+            &d,
+        )
+        .unwrap();
+        assert!(set_argv.contains(&"--dry-run".to_string()));
+        let dd = set_argv.iter().position(|x| x == "--").unwrap();
+        assert_eq!(&set_argv[dd + 1..], ["hero.utc", "PlotIndex", "-1"]);
     }
 
     #[test]

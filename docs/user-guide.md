@@ -42,8 +42,12 @@ cargo install --git https://github.com/kolto-labs/kq --locked
 From a checkout: `cargo build --release`. Cargo/source builds need
 [Rust](https://rustup.rs/) 1.82+.
 
-`kq` never writes into the game folder. The only thing it writes is an
-optional index cache (see [Caching](#caching)).
+Query commands never modify the game folder (except maintaining an optional
+index cache; see [Caching](#caching)). Write commands (`set`, `unset`, `add`,
+`new`, `import`, `rm`) target `Override` by default, back up any overwritten
+file under your local data directory (`kq/backups/<install-id>/<UTC>/`) unless
+`--no-backup` is passed, support `--dry-run` previews, and report whether the
+written file is effective or shadowed (see [Editing](#editing)).
 
 ## Point it at something
 
@@ -358,14 +362,49 @@ A 2DA that kq cannot read is always an error; kq never guesses at its rows.
 
 ## Limits (honest)
 
-- **Read-only.** There is no `kq write`, packer, or compiler.
+- **Editable formats.** `kq` writes GFF-family files (including K1/K2 templates, dialogues, areas, and modules), 2DA tables (including NUL-separated `global.rim` K1 tables, though 0-row empty `iprp_*.2da` stubs are skipped by upstream `2DA-28`), `dialog.tlk`, SSF soundsets, and ERF/MOD/RIM/SAV archives. Writers for KEY/BIF, LIP, LTR, MDL, TPC, WAV, and NWScript compilation are tracked in the project's parity roadmap.
 - **NCS is disassembly.** You will see `CONSTS "cdx_il"` and
   `ACTION GetObjectByTag`, not the original `.nss`.
-- **MDL is a full model tree.** ASCII, JSON, and binary (paired with the same-ResRef `.mdx`) share one IR: nodes, meshes, controllers, animations. There is no binary writer.
+- **MDL is a full model tree.** ASCII, JSON, and binary (paired with the same-ResRef `.mdx`) share one IR: nodes, meshes, controllers, animations. There is no binary writer yet.
 - **TPC / WAV are metadata.** No PNG or PCM export.
 - **TGA / DDS / MVE / BIK** have no decoder yet.
 - **TSL ACTION names** are used as a superset of K1. Shared routine ids
   (0–767) match; TSL-only ids exist only in TSL.
+
+## Editing
+
+Every editing verb follows `kq <verb> <TARGET> [PATH] [VALUE] [flags]` and accepts ResRefs inside an install, standalone files, or `--from <CONTAINER>`.
+
+### Path syntax
+
+- **GFF**: dot-bracket `ClassList[0].ClassLevel` or TSLPatcher backslash `ClassList\0\ClassLevel`, with optional trailing `(strref)` or `(lang0)` for `ExoLocString` fields. Creating a missing field requires `--type` (`Byte`, `Short`, `Int`, `Float`, `ExoString`, `ResRef`, etc.).
+- **2DA**: `<row>.<column>` (`0.cost`) or `@<rowlabel>.<column>` (`@0.cost`). `unset` clears a cell to `****`.
+- **TLK**: `<strref>.<field>` (`text`, `sound`, `sound_length`, `volume_variance`, `pitch_variance`, `flags`).
+- **SSF**: exact `ENTRY_LABELS` name, case-insensitive (`Battlecry 1`, `Low health`).
+
+### Destinations, backups, dry-run, and precedence
+
+- **Default destination**: editing a ResRef in an install writes to `Override/` (`--to override`) unless `--to module:<name>` or `-o FILE` is specified. Editing a standalone file requires `--in-place` or `-o` so encoded binary is never dumped to your terminal.
+- **Atomic writes & backups**: writes go through a temporary file in the destination directory and atomically replace the target. Existing files are backed up to `<data_local_dir>/kq/backups/<install-id>/<UTC>/` unless `--no-backup` is passed.
+- **`--dry-run`**: previews changes as a `kq-delta-1` diff of old vs new values without touching disk.
+- **`effective` vs `shadowed_by`**: after writing into an install, `kq` updates the index cache and checks `which` precedence, warning if a copy elsewhere (such as `Override/` when you wrote `--to module:<name>`) shadows your edit.
+
+### Lossless export & import (`kq-typed-1`)
+
+Use `kq export <TARGET> --format typed` and `kq import <FILE>` for full-file round-trips without losing GFF integer widths or `ExoString`/`ResRef` distinctions. For 2DA tables, `--format csv` exports RFC-4180 CSV that `kq import` converts straight back into native `.2da`.
+
+### Coming from Unity / Unreal / Roblox / Minecraft
+
+| Engine concept | `kq` equivalent |
+|---|---|
+| Unity Inspector edits | `kq cat` / `kq set` |
+| Prefab | UTC/UTP template, `kq new --from` |
+| AssetBundle / Package | `.mod` / `.erf` via `kq pack` |
+| Unreal Content Browser | `kq ls` / `kq which` |
+| uasset import / export | `kq import` / `kq export` |
+| Roblox `Instance.new` / Properties | `kq new` / `kq set` |
+| Minecraft resource pack override | `Override/` folder |
+| Minecraft `/data modify` | `kq set` |
 
 ## Environment reference
 

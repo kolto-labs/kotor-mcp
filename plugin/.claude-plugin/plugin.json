@@ -1,7 +1,7 @@
 {
   "name": "kq",
-  "version": "0.5.0",
-  "description": "Query a Knights of the Old Republic install in place. Ships the kq MCP server, skills for querying and reading decoded resources, mod review and merge workflows, and an explorer agent.",
+  "version": "0.5.1",
+  "description": "Query and edit a Knights of the Old Republic install in place. Ships the kq MCP server, skills for querying, reading formats, editing resources, mod review and merge workflows, and an explorer agent.",
   "author": {
     "name": "Arren Kaetris",
     "url": "https://github.com/kolto-labs/kotor-mcp"

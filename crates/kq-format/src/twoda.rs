@@ -109,7 +109,7 @@ pub fn read(data: &[u8], path: &Path) -> Result<TwoDa> {
 /// have the NUL-separated shape; the TAB reader then reports what is wrong.
 /// Only separator bytes change, one for one, so every offset in the file
 /// stays valid and the strict reader still checks the rest.
-fn nul_separators_as_tabs(data: &[u8]) -> Option<Vec<u8>> {
+pub fn nul_separators_as_tabs(data: &[u8]) -> Option<Vec<u8>> {
     let start = header_start(data)?;
     let header_end = start + data.get(start..)?.iter().position(|&b| b == 0)?;
     if header_end == start || data[start..header_end].contains(&b'\t') {
