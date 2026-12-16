@@ -4,7 +4,7 @@ Sky Study uses Odyssey data formats for both KotOR editions. Generate each game 
 
 ```sh
 cargo install --git https://github.com/kolto-labs/kotor-mcp \
-  --rev 0d35096c17f79f4cf5d0f2824d42ab18fc9d5cfe --locked kq-cli
+  --rev 2e58548f800f49bc641cde9259c8aa88c5eabd44 --locked kq-cli
 kq init-game --game k1 --output "$PWD/sky-study-k1"
 kq init-game --game k2 --output "$PWD/sky-study-k2"
 ```
