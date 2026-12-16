@@ -162,6 +162,18 @@ kq --install ./sky-study cat module.ifo --module study
 
 Use `--game k2` for The Sith Lords. The root contains native KEY/BIF resources, a talk table, editable 2DA tables and the `study` module. The edition-specific INI records the edition and entry module under `[Sky Study]`. To play the scene, [build and launch the tested reone runtime](docs/sky-study-runtime.md).
 
+## Place an area waypoint
+
+```bash
+kq --install ./sky-study waypoint-add atrium.git \
+  '{"tag":"study_arrival","position":[0,0,0],"bearing_degrees":90,"map_note":"Arrival"}' \
+  --from study.mod --to module:study --dry-run
+```
+
+Positions are in area coordinates. For an embedded English name or map note,
+use `name` or `map_note`. Use `template` for an existing UTW ResRef. Remove
+`--dry-run` to apply the change through the normal backup and write path.
+
 ## Commands
 
 ### `kq info`

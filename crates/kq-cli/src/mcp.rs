@@ -399,6 +399,24 @@ fn all_tool_definitions() -> Vec<Value> {
     );
     set_p.insert("type".into(), json!({ "type": "string", "description": "Explicit GFF field type when creating a missing field (Byte, Short, Int, Float, ExoString, ResRef, ...)." }));
 
+    let mut waypoint_p = write_props(true);
+    waypoint_p.insert(
+        "target".into(),
+        json!({ "type": "string", "description": "Area GIT path or ResRef." }),
+    );
+    waypoint_p.insert("waypoint".into(), json!({
+        "type": "object",
+        "properties": {
+            "tag": { "type": "string", "description": "Waypoint tag used by scripts." },
+            "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+            "bearing_degrees": { "type": "number", "default": 0 },
+            "template": { "type": "string", "description": "Optional UTW template ResRef." },
+            "name": { "type": "string", "description": "Optional English display name." },
+            "map_note": { "type": "string", "description": "Optional English map note." }
+        },
+        "required": ["tag", "position"],
+        "additionalProperties": false
+    }));
     let mut unset_p = write_props(true);
     unset_p.insert(
         "target".into(),
@@ -617,6 +635,14 @@ same ResRef across installs (`other`).",
             &add_desc,
             Value::Object(add_p),
             &["target", "path", "json"],
+        ),
+        tool(
+            "kq_waypoint_add",
+            "Place a named waypoint",
+            ToolKind::Write,
+            "Append a native waypoint to an area GIT; pass dry_run first to preview.",
+            Value::Object(waypoint_p),
+            &["target", "waypoint"],
         ),
         tool(
             "kq_init_game",
@@ -916,6 +942,17 @@ pub fn build_argv(
             positionals.extend(a.str("target")?.map(str::to_string));
             positionals.extend(a.str("path")?.map(str::to_string));
             positionals.extend(a.str("json")?.map(str::to_string));
+        }
+        "kq_waypoint_add" => {
+            argv.push("waypoint-add".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let waypoint = args
+                .get("waypoint")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`waypoint` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.push(waypoint.to_string());
         }
         "kq_init_game" => {
             argv.push("init-game".into());
@@ -1241,6 +1278,7 @@ mod tests {
             "kq_add",
             "kq_new",
             "kq_init_game",
+            "kq_waypoint_add",
             "kq_import",
             "kq_pack",
             "kq_unpack",
