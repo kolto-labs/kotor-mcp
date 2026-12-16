@@ -531,6 +531,32 @@ fn mcp_generate_patch_previews_and_writes_an_override_change() {
     assert_eq!(write[0]["result"]["isError"], false);
     let ini = std::fs::read_to_string(output.join("tslpatchdata/changes.ini")).unwrap();
     assert!(ini.contains("distance=9"));
+
+    let scan_output = dir.path().join("scanned");
+    let notice = modified.join("override/notice.txt");
+    std::fs::write(&notice, b"Original patch data").unwrap();
+    let scan = json!({
+        "base": base, "modified": modified, "output": scan_output, "scan": true,
+    });
+    let scan_write = session(dir.path(), &[call(6, "kq_generate_patch", scan.clone())]);
+    let scan_result = &scan_write[0]["result"];
+    assert_eq!(scan_result["isError"], false, "{scan_result}");
+    assert_eq!(
+        scan_result["structuredContent"]["changed"],
+        json!(["camerastyle.2da", "notice.txt"]),
+    );
+    assert_eq!(
+        std::fs::read(scan_output.join("tslpatchdata/notice.txt")).unwrap(),
+        b"Original patch data"
+    );
+
+    std::fs::remove_file(modified.join("override/camerastyle.2da")).unwrap();
+    let rejected = dir.path().join("rejected");
+    let mut scan = scan;
+    scan["output"] = json!(rejected);
+    let error = session(dir.path(), &[call(7, "kq_generate_patch", scan)]);
+    assert_eq!(error[0]["result"]["isError"], true);
+    assert!(!rejected.exists());
 }
 
 #[test]
