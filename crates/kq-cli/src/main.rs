@@ -32,6 +32,7 @@ mod cmd {
     pub mod import;
     pub mod info;
     pub mod init_game;
+    pub mod key_pack;
     pub mod ls;
     pub mod merge;
     pub mod mod_install;
@@ -159,6 +160,8 @@ enum Command {
     InitGame(cmd::init_game::Args),
     /// Place a named waypoint in an area GIT.
     WaypointAdd(cmd::waypoint_add::Args),
+    /// Build a new chitin.key and data/*.bif from resource directories.
+    KeyPack(cmd::key_pack::Args),
     /// Summarize the installation.
     Info(cmd::info::Args),
     /// List resources.
@@ -245,6 +248,7 @@ fn main() -> ExitCode {
     };
 
     let result = match cli.command {
+        Command::KeyPack(a) => cmd::key_pack::run(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::Info(a) => cmd::info::run(&ctx, a),
