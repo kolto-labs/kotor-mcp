@@ -459,6 +459,26 @@ Dry runs show whether conversion needs FFmpeg without invoking it.
 Output uses the normal backup and atomic write behavior. The equivalent
 `kq_sound_convert` MCP tool requires write access.
 
+### `kq save`
+
+List and edit named boolean, number, string, and location globals in a KotOR
+save. Pass a save folder, a loose `GLOBALVARS.res`, or a `SAVEGAME.sav` that
+contains that resource. A loose global variable table takes precedence when
+both files are present.
+
+```bash
+kq save globals ./saves/slot1
+kq save set-global ./saves/slot1 SAMPLE_FLAG true --dry-run
+kq save set-global ./saves/slot1 SAMPLE_FLAG true --in-place
+```
+
+The new value uses JSON. Quote strings and use an object with three-number
+`position` and `orientation` arrays for locations. For instance,
+`'{"position":[1,2,3],"orientation":[0,1,0]}'` describes one location.
+An edit writes to an explicit output file or updates the input atomically
+with an automatic backup. The MCP equivalents are `kq_save_globals` and
+`kq_save_set_global`.
+
 ### `kq generate-patch`
 
 Generate a package for selected differences between two installations of the

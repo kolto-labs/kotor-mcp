@@ -522,3 +522,60 @@ fn mcp_layout_build_previews_publishes_and_rejects_existing_or_invalid_output() 
         assert!(!bad.exists());
     }
 }
+
+#[test]
+fn mcp_save_globals_previews_and_updates_a_named_boolean() {
+    use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("GLOBALVARS.RES");
+    let output = dir.path().join("copy.res");
+
+    let mut name = GffStruct::new();
+    name.add_field(GffField::new("Name", FieldValue::ExoString("FLAG".into())));
+    let mut table = GffFile::new_file("GVT ", "globalvars.res");
+    table
+        .root
+        .add_field(GffField::new("CatBoolean", FieldValue::List(vec![name])));
+    table
+        .root
+        .add_field(GffField::new("ValBoolean", FieldValue::Void(vec![0x81])));
+    let original = table.to_bytes().unwrap();
+    std::fs::write(&input, &original).unwrap();
+
+    let requests = [
+        call(1, "kq_save_globals", json!({"target": dir.path()})),
+        call(
+            2,
+            "kq_save_set_global",
+            json!({
+                "target": dir.path(), "name": "flag", "value": false, "dry_run": true, "output": output,
+            }),
+        ),
+    ];
+    let replies = session(dir.path(), &requests);
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["globals"][0]["value"],
+        true
+    );
+    assert_eq!(replies[1]["result"]["structuredContent"]["changes"], 1);
+    assert!(!output.exists());
+
+    let applied = session(
+        dir.path(),
+        &[call(
+            3,
+            "kq_save_set_global",
+            json!({
+                "target": dir.path(), "name": "flag", "value": false, "output": output,
+            }),
+        )],
+    );
+    assert_eq!(applied[0]["result"]["isError"], false);
+    let copy = GffFile::parse(&std::fs::read(output).unwrap(), "copy.res").unwrap();
+    assert_eq!(
+        copy.root.field("ValBoolean").unwrap().value,
+        FieldValue::Void(vec![0x01])
+    );
+    assert_eq!(std::fs::read(input).unwrap(), original);
+}
