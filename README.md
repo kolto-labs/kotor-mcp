@@ -479,6 +479,19 @@ An edit writes to an explicit output file or updates the input atomically
 with an automatic backup. The MCP equivalents are `kq_save_globals` and
 `kq_save_set_global`.
 
+Use `kq save party` to inspect party credits, experience, roster, and
+companion slots in `PARTYTABLE.res`. KotOR II saves can also carry components,
+chemicals, and companion influence. Pass a save folder, a loose party table,
+or a capsule containing the table.
+
+```bash
+kq save party ./saves/slot1
+kq save set-party ./saves/slot1 credits 1200 --dry-run
+kq save set-party ./saves/slot1 influence 60 --npc-slot 2 --in-place
+```
+
+The MCP equivalents are `kq_save_party` and `kq_save_set_party`.
+
 ### `kq generate-patch`
 
 Generate a package for selected differences between two installations of the

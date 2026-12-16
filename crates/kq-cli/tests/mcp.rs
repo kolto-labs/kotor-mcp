@@ -579,3 +579,73 @@ fn mcp_save_globals_previews_and_updates_a_named_boolean() {
     );
     assert_eq!(std::fs::read(input).unwrap(), original);
 }
+
+#[test]
+fn mcp_save_party_keeps_member_and_experience_field_types() {
+    use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("PARTYTABLE.RES");
+    let output = dir.path().join("copy.res");
+    let mut table = GffFile::new_file("PT  ", "partytable.res");
+    let mut member = GffStruct::new();
+    member.add_field(GffField::new("PT_MEMBER_ID", FieldValue::Int(-1)));
+    member.add_field(GffField::new("PT_IS_LEADER", FieldValue::Byte(1)));
+    table
+        .root
+        .add_field(GffField::new("PT_GOLD", FieldValue::Dword(20)));
+    table
+        .root
+        .add_field(GffField::new("PT_XP_POOL", FieldValue::Int(1200)));
+    table
+        .root
+        .add_field(GffField::new("PT_NUM_MEMBERS", FieldValue::Byte(1)));
+    table
+        .root
+        .add_field(GffField::new("PT_MEMBERS", FieldValue::List(vec![member])));
+    let original = table.to_bytes().unwrap();
+    std::fs::write(&input, &original).unwrap();
+
+    let requests = [
+        call(1, "kq_save_party", json!({"target": dir.path()})),
+        call(
+            2,
+            "kq_save_set_party",
+            json!({
+                "target": dir.path(), "field": "credits", "value": 50, "dry_run": true, "output": output,
+            }),
+        ),
+    ];
+    let replies = session(dir.path(), &requests);
+    let party = &replies[0]["result"]["structuredContent"]["party"];
+    assert_eq!(party["credits"], 20);
+    assert_eq!(party["members"][0]["npc_slot"], -1);
+    assert_eq!(replies[1]["result"]["structuredContent"]["changes"], 1);
+    assert!(!output.exists());
+
+    let applied = session(
+        dir.path(),
+        &[call(
+            3,
+            "kq_save_set_party",
+            json!({
+                "target": dir.path(), "field": "credits", "value": 50, "output": output,
+            }),
+        )],
+    );
+    assert_eq!(applied[0]["result"]["isError"], false);
+    let copy = GffFile::parse(&std::fs::read(output).unwrap(), "copy.res").unwrap();
+    assert_eq!(
+        copy.root.field("PT_GOLD").unwrap().value,
+        FieldValue::Dword(50)
+    );
+    assert_eq!(
+        copy.root.field("PT_XP_POOL").unwrap().value,
+        FieldValue::Int(1200)
+    );
+    assert_eq!(
+        copy.root.field("PT_NUM_MEMBERS").unwrap().value,
+        FieldValue::Byte(1)
+    );
+    assert_eq!(std::fs::read(input).unwrap(), original);
+}
