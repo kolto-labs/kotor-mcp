@@ -36,6 +36,7 @@ mod cmd {
     pub mod key_pack;
     pub mod layout_build;
     pub mod ls;
+    pub mod ltr_edit;
     pub mod merge;
     pub mod mod_install;
     pub mod new;
@@ -167,6 +168,8 @@ enum Command {
     KeyPack(cmd::key_pack::Args),
     /// Build native layout and directed visibility resources from JSON.
     LayoutBuild(cmd::layout_build::Args),
+    /// Edit KotOR LTR name-generation probabilities from JSON.
+    LtrEdit(cmd::ltr_edit::Args),
     /// Convert a standalone Odyssey texture between TGA and TPC
     TextureConvert(cmd::texture_convert::Args),
     /// Summarize the installation.
@@ -259,6 +262,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::KeyPack(a) => cmd::key_pack::run(&ctx, a),
         Command::LayoutBuild(a) => cmd::layout_build::run(&ctx, a),
+        Command::LtrEdit(a) => cmd::ltr_edit::run(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::TextureConvert(a) => cmd::texture_convert::run(&ctx, a),

@@ -362,7 +362,7 @@ A 2DA that kq cannot read is always an error; kq never guesses at its rows.
 
 ## Limits (honest)
 
-- **Editable formats.** `kq` writes GFF-family files (including K1/K2 templates, dialogues, areas, and modules), 2DA tables (including NUL-separated `global.rim` K1 tables, though 0-row empty `iprp_*.2da` stubs are skipped by upstream `2DA-28`), `dialog.tlk`, SSF soundsets, and ERF/MOD/RIM/SAV archives. Writers for KEY/BIF, LIP, LTR, MDL, TPC, WAV, and NWScript compilation are tracked in the project's parity roadmap.
+- **Editable formats.** `kq` writes GFF-family files (including K1/K2 templates, dialogues, areas, and modules), 2DA tables (including NUL-separated `global.rim` K1 tables, though 0-row empty `iprp_*.2da` stubs are skipped by upstream `2DA-28`), `dialog.tlk`, SSF soundsets, and ERF/MOD/RIM/SAV archives. Use `ltr-edit` to change selected name-generation probabilities in a native KotOR LTR.
 - **NCS is disassembly.** You will see `CONSTS "cdx_il"` and
   `ACTION GetObjectByTag`, not the original `.nss`.
 - **MDL is a full model tree.** ASCII, JSON, and binary (paired with the same-ResRef `.mdx`) share one IR: nodes, meshes, controllers, animations. There is no binary writer yet.
@@ -388,6 +388,16 @@ Every editing verb follows `kq <verb> <TARGET> [PATH] [VALUE] [flags]` and accep
 - **Atomic writes & backups**: writes go through a temporary file in the destination directory and atomically replace the target. Existing files are backed up to `<data_local_dir>/kq/backups/<install-id>/<UTC>/` unless `--no-backup` is passed.
 - **`--dry-run`**: previews changes as a `kq-delta-1` diff of old vs new values without touching disk.
 - **`effective` vs `shadowed_by`**: after writing into an install, `kq` updates the index cache and checks `which` precedence, warning if a copy elsewhere (such as `Override/` when you wrote `--to module:<name>`) shadows your edit.
+
+### Name-generation probabilities
+
+```sh
+kq ltr-edit names.ltr '[{"position":"start","letter":"a","chance":0.25},{"context":"ab","position":"end","letter":"e","chance":0.75}]' -o updated.ltr --dry-run
+```
+
+Omit `context` for the single-letter table. One preceding character selects the double-letter table. Two preceding characters select the triple-letter table. Each entry specifies `start`, `middle`, or `end`, a resulting letter from the KotOR alphabet (`a` through `z`, apostrophe and hyphen), and a chance from 0 to 1. Edits apply in list order and every other probability keeps its original bits. Remove `--dry-run` to write the destination. To overwrite an existing destination without a backup, pass `--no-backup`.
+
+The CLI also accepts `@FILE` or `-` in place of the JSON array. The MCP tool `kq_ltr_edit` accepts that same array as `edits`, plus `input`, `output`, `dry_run`, and `no_backup`.
 
 ### Lossless export & import (`kq-typed-1`)
 
