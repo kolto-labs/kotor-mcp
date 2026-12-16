@@ -2,7 +2,9 @@
 
 mod twine;
 
-use anyhow::{bail, Result};
+use std::{fs, path::PathBuf};
+
+use anyhow::{bail, Context, Result};
 use kq_edit::{path::GffPath, to_typed_json, Doc};
 use odyssey_formats::dlg::{redirect_link, DialogueGraph, Link, LinkSite, Node};
 use serde_json::{json, Value};
@@ -22,6 +24,8 @@ enum Action {
     Graph(Input),
     /// Export the dialogue graph as PyKotor-compatible Twine JSON.
     TwineExport(Input),
+    /// Apply passage text and retarget existing links from an edited Twine export.
+    TwineApply(TwineApply),
     /// Point an existing link to another node.
     Redirect(Redirect),
 }
@@ -33,6 +37,16 @@ struct Input {
     /// Read an indexed resource from this container.
     #[arg(long)]
     from: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct TwineApply {
+    #[command(flatten)]
+    input: Input,
+    /// Edited Twine JSON from kq dialogue twine-export.
+    story: PathBuf,
+    #[command(flatten)]
+    write: WriteFlags,
 }
 
 #[derive(clap::Args)]
@@ -76,30 +90,50 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             ctx.out
                 .json_value(&twine::export(file, &loaded.filename)?)?;
         }
+        Action::TwineApply(args) => {
+            edit(ctx, args.input, &args.write, |file| {
+                let bytes = fs::read(&args.story)
+                    .with_context(|| format!("cannot read {}", args.story.display()))?;
+                let story = serde_json::from_slice(&bytes)
+                    .with_context(|| format!("invalid Twine JSON in {}", args.story.display()))?;
+                twine::apply(file, &story)
+            })?;
+        }
         Action::Redirect(args) => {
             let site = parse_site(&args.link)?;
             let target = match site {
                 LinkSite::EntryReply { .. } => Node::Reply(args.index),
                 LinkSite::Start(_) | LinkSite::ReplyEntry { .. } => Node::Entry(args.index),
             };
-            let mut loaded = load_doc(ctx, &args.input.target, args.input.from.as_deref())?;
-            let before = to_typed_json(&loaded.doc);
-            let Doc::Gff(file) = &mut loaded.doc else {
-                bail!("expected a DLG resource");
-            };
-            redirect_link(file, site, target)?;
-            commit_doc_write(
-                ctx,
-                &mut loaded.doc,
-                &before,
-                &loaded.filename,
-                &loaded.origin,
-                &args.write,
-                &loaded.label,
-            )?;
+            edit(ctx, args.input, &args.write, |file| {
+                Ok(redirect_link(file, site, target)?)
+            })?;
         }
     }
     Ok(exit::OK)
+}
+
+fn edit(
+    ctx: &Ctx,
+    input: Input,
+    write: &WriteFlags,
+    change: impl FnOnce(&mut odyssey_formats::gff::GffFile) -> Result<()>,
+) -> Result<()> {
+    let mut loaded = load_doc(ctx, &input.target, input.from.as_deref())?;
+    let before = to_typed_json(&loaded.doc);
+    let Doc::Gff(file) = &mut loaded.doc else {
+        bail!("expected a DLG resource");
+    };
+    change(file)?;
+    commit_doc_write(
+        ctx,
+        &mut loaded.doc,
+        &before,
+        &loaded.filename,
+        &loaded.origin,
+        write,
+        &loaded.label,
+    )
 }
 
 fn link_json(link: Link, target_count: usize) -> Value {
