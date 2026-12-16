@@ -3,16 +3,18 @@
 //! Unlike `kq_format`'s lossy display projection (which collapses GFF integer
 //! widths and `ExoString`/`ResRef`), `kq-typed-1` records exact `kotor-formats`
 //! field types, ordering, struct IDs, TLK `language_id`/`size`, 2DA row labels
-//! and cell strings, SSF entries, and archive member metadata/bytes.
+//! and cell strings, SSF entries, LIP keyframes, and archive member metadata/bytes.
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use odyssey_formats::erf::{ArchiveKind, ErfFile, LocString as ErfLocString};
 use odyssey_formats::gff::{ExoLocString, FieldValue, GffField, GffFile, GffStruct};
 use odyssey_formats::latin1;
+use odyssey_formats::lip::{Keyframe, LipFile, Shape};
 use odyssey_formats::ssf::{SsfFile, ENTRY_LABELS};
 use odyssey_formats::tlk::TlkFile;
 use odyssey_formats::twoda;
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::doc::{normalize_gff_type_tag, Doc, GffType};
@@ -85,6 +87,12 @@ pub fn to_typed_json(doc: &Doc) -> Value {
                 "entries": entries,
             })
         }
+        Doc::Lip(lip) => {
+            let mut track = kq_format::text::lip_to_json(lip);
+            track["schema"] = json!(SCHEMA_VERSION);
+            track["format"] = json!("LIP");
+            track
+        }
         Doc::Archive(erf) => {
             let kind = archive_kind_str(erf.kind);
             let loc_strings: Vec<Value> = erf
@@ -144,6 +152,7 @@ pub fn from_typed_json(val: &Value) -> Result<Doc> {
         "2DA" => twoda_from_json(obj),
         "TLK" => tlk_from_json(obj),
         "SSF" => ssf_from_json(obj),
+        "LIP" => lip_from_json(val),
         "ARCHIVE" | "ERF" | "MOD" | "RIM" | "SAV" => archive_from_json(obj),
         other => Err(EditError::Schema(format!("unsupported format `{other}`"))),
     }
@@ -578,6 +587,35 @@ fn tlk_from_json(obj: &Map<String, Value>) -> Result<Doc> {
     }
 
     Ok(Doc::Tlk(TlkFile::parse(&out, "from-typed.tlk")?))
+}
+
+fn lip_from_json(value: &Value) -> Result<Doc> {
+    #[derive(Deserialize)]
+    struct Track {
+        length: f32,
+        keyframes: Vec<Frame>,
+    }
+
+    #[derive(Deserialize)]
+    struct Frame {
+        time: f32,
+        shape: u8,
+    }
+
+    let track =
+        Track::deserialize(value).map_err(|err| EditError::Schema(format!("LIP: {err}")))?;
+    let lip = LipFile {
+        length: track.length,
+        keyframes: track
+            .keyframes
+            .into_iter()
+            .map(|frame| Keyframe {
+                time: frame.time,
+                shape: Shape(frame.shape),
+            })
+            .collect(),
+    };
+    Ok(Doc::Lip(lip))
 }
 
 fn ssf_from_json(obj: &Map<String, Value>) -> Result<Doc> {

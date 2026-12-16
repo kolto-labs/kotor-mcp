@@ -6,6 +6,7 @@ use std::str::FromStr;
 use kq_format::ResType;
 use odyssey_formats::erf::{ArchiveKind, ErfFile, Resource as ErfResource};
 use odyssey_formats::gff::{FieldValue, GffFile, GffParseOptions};
+use odyssey_formats::lip::{self, LipFile};
 use odyssey_formats::ssf::SsfFile;
 use odyssey_formats::tlk::{TlkEntry, TlkFile};
 use odyssey_formats::twoda::{self, TwoDaFile};
@@ -125,6 +126,7 @@ pub enum Doc {
     TwoDa(TwoDaFile),
     Tlk(TlkFile),
     Ssf(SsfFile),
+    Lip(LipFile),
     Archive(ErfFile),
 }
 
@@ -134,6 +136,9 @@ impl Doc {
     /// Uses `kq-format`'s resource-type table (and header sniffing fallback)
     /// rather than duplicating format lists.
     pub fn parse(bytes: &[u8], restype_or_ext: &str, path_label: &str) -> Result<Self> {
+        if lip::sniff(bytes) {
+            return Ok(Self::Lip(LipFile::parse(bytes, path_label)?));
+        }
         let rt = resolve_restype(bytes, restype_or_ext);
         let ext_label = rt
             .and_then(|t| t.extension())
@@ -158,6 +163,7 @@ impl Doc {
             }
             Some("tlk") => Ok(Self::Tlk(TlkFile::parse(bytes, path_label)?)),
             Some("ssf") => Ok(Self::Ssf(SsfFile::parse(bytes, path_label)?)),
+            Some("lip") => Ok(Self::Lip(LipFile::parse(bytes, path_label)?)),
             Some("erf" | "mod" | "sav" | "hak" | "rim") => {
                 Ok(Self::Archive(ErfFile::parse(bytes, path_label)?))
             }
@@ -178,17 +184,19 @@ impl Doc {
             Self::TwoDa(twoda) => Ok(twoda.to_bytes()?),
             Self::Tlk(tlk) => Ok(tlk.to_bytes()?),
             Self::Ssf(ssf) => Ok(ssf.to_bytes()?),
+            Self::Lip(lip) => Ok(lip.to_bytes()?),
             Self::Archive(erf) => Ok(erf.to_bytes()?),
         }
     }
 
-    /// Short uppercase format name (`"GFF"`, `"2DA"`, `"TLK"`, `"SSF"`, `"ARCHIVE"`).
+    /// Short uppercase format name (`"GFF"`, `"2DA"`, `"TLK"`, `"SSF"`, `"LIP"`, `"ARCHIVE"`).
     pub fn format_name(&self) -> &'static str {
         match self {
             Self::Gff(_) => "GFF",
             Self::TwoDa(_) => "2DA",
             Self::Tlk(_) => "TLK",
             Self::Ssf(_) => "SSF",
+            Self::Lip(_) => "LIP",
             Self::Archive(_) => "ARCHIVE",
         }
     }
@@ -207,6 +215,7 @@ impl Doc {
             Self::TwoDa(_) => "2da".into(),
             Self::Tlk(_) => "tlk".into(),
             Self::Ssf(_) => "ssf".into(),
+            Self::Lip(_) => "lip".into(),
             Self::Archive(a) => match a.kind {
                 ArchiveKind::Erf => "erf",
                 ArchiveKind::Mod => "mod",
