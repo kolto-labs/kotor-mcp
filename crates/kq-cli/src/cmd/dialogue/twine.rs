@@ -1,11 +1,15 @@
 //! A dialogue graph projection using PyKotor's Twine JSON interchange.
 
+mod apply;
+
+pub(super) use apply::apply;
+
 use std::fmt::Write as _;
 
 use anyhow::{ensure, Result};
 use odyssey_formats::{
     dlg::{DialogueGraph, LinkSite, Node},
-    gff::{FieldValue, GffFile, GffStruct},
+    gff::{ExoLocString, FieldValue, GffFile, GffStruct, SubString},
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -70,12 +74,7 @@ fn passage(
     let mut custom = serde_json::Map::new();
     if let Some(FieldValue::ExoLocString(localized)) = node.field("Text").map(|field| &field.value)
     {
-        if let Some(line) = localized
-            .substrings
-            .iter()
-            .find(|line| line.string_id == 0)
-            .or_else(|| localized.substrings.first())
-        {
+        if let Some(line) = projected_line(localized) {
             ensure!(
                 !line.text.contains("[["),
                 "{kind} {index}: dialogue text contains the Twine link delimiter [["
@@ -115,6 +114,14 @@ fn passage(
         "text": text,
         "metadata": { "position": "0,0", "size": "100,100", "custom": custom },
     }))
+}
+
+fn projected_line(localized: &ExoLocString) -> Option<&SubString> {
+    localized
+        .substrings
+        .iter()
+        .find(|line| line.string_id == 0)
+        .or_else(|| localized.substrings.first())
 }
 
 fn stable_ifid(bytes: &[u8]) -> Result<String, std::fmt::Error> {
