@@ -411,6 +411,21 @@ Dry runs show whether conversion needs FFmpeg without invoking it.
 Output uses the normal backup and atomic write behavior. The equivalent
 `kq_sound_convert` MCP tool requires write access.
 
+### `kq generate-patch`
+
+Generate a package for selected differences between two installations of the
+same game. Select loose GFF, 2DA or SSF resources already present in both
+Override directories, new Override files, or appended entries in the root
+`dialog.tlk`. The command reports unsupported edits before writing.
+
+```bash
+kq generate-patch ./clean ./modified --resource camerastyle.2da \
+  --resource dialog.tlk --output ./my-patch --dry-run
+```
+
+Remove `--dry-run` to write the package into a new directory. The equivalent
+MCP tool is `kq_generate_patch` and requires write access.
+
 ### `kq cache`
 
 ```bash

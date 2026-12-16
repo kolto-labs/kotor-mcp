@@ -24,5 +24,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 memmap2 = { workspace = true }
 regex = "1"
+kotor-diff = { workspace = true }
 tempfile = "3"
 sha2 = "0.10"

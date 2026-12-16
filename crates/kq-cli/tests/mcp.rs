@@ -275,3 +275,50 @@ fn mcp_sound_convert_previews_and_wraps_indexed_mp3_without_transcoding() {
         [b"BMU V1.0".as_slice(), &payload].concat()
     );
 }
+
+#[test]
+fn mcp_generate_patch_previews_and_writes_an_override_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    let modified = dir.path().join("modified");
+    let output = dir.path().join("mod");
+    let args = json!({
+        "base": base,
+        "modified": modified,
+        "output": output,
+        "resources": ["camerastyle.2da"]
+    });
+
+    let prepared = session(
+        dir.path(),
+        &[
+            call(1, "kq_init_game", json!({"game": "k1", "output": base})),
+            call(2, "kq_init_game", json!({"game": "k1", "output": modified})),
+            call(
+                3,
+                "kq_set",
+                json!({
+                    "target": modified.join("override/camerastyle.2da"),
+                    "path": "0.distance",
+                    "value": "9",
+                    "in_place": true,
+                    "no_backup": true
+                }),
+            ),
+        ],
+    );
+    assert!(prepared
+        .iter()
+        .all(|reply| reply["result"]["isError"] == false));
+
+    let mut dry = args.clone();
+    dry["dry_run"] = json!(true);
+    let preview = session(dir.path(), &[call(4, "kq_generate_patch", dry)]);
+    assert_eq!(preview[0]["result"]["isError"], false);
+    assert!(!output.exists());
+
+    let write = session(dir.path(), &[call(5, "kq_generate_patch", args)]);
+    assert_eq!(write[0]["result"]["isError"], false);
+    let ini = std::fs::read_to_string(output.join("tslpatchdata/changes.ini")).unwrap();
+    assert!(ini.contains("distance=9"));
+}

@@ -371,6 +371,7 @@ dependencies = [
  "aurora-formats",
  "base64",
  "clap",
+ "kotor-diff",
  "kq-edit",
  "kq-format",
  "kq-index",
