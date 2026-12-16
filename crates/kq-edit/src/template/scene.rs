@@ -3,6 +3,9 @@
 
 use kq_index::Game;
 use odyssey_formats::gff::{ExoLocString, FieldValue as F, GffField, GffFile, GffStruct};
+use odyssey_formats::mdl::{
+    encode_static_mesh, encode_static_mesh_with_lightmap, Edition, Lightmap, ModelBytes, Vertex,
+};
 use std::fs;
 use std::path::Path;
 
@@ -346,17 +349,52 @@ pub(super) fn tga(width: u16, height: u16, pixel: impl Fn(u16, u16) -> [u8; 3]) 
     bytes
 }
 
-pub(super) fn module(game: Game, scratch: &Path) -> Result<Vec<u8>> {
-    let (platform, explorer): (&[u8], &[u8]) = match game {
-        Game::K1 => (
-            include_bytes!("geometry/k1-platform.mdl"),
-            include_bytes!("geometry/k1-explorer.mdl"),
-        ),
-        Game::K2 => (
-            include_bytes!("geometry/k2-platform.mdl"),
-            include_bytes!("geometry/k2-explorer.mdl"),
-        ),
+fn study_meshes(game: Game) -> Result<(ModelBytes, ModelBytes)> {
+    let edition = match game {
+        Game::K1 => Edition::K1,
+        Game::K2 => Edition::K2,
     };
+    let uv = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+    let vertices = |positions: [[f32; 3]; 4]| -> [Vertex; 4] {
+        std::array::from_fn(|index| Vertex {
+            position: positions[index],
+            normal: [0., 0., 1.],
+            uv: uv[index],
+        })
+    };
+    let platform = encode_static_mesh_with_lightmap(
+        edition,
+        "platform",
+        "studytex",
+        &vertices([
+            [-12., -12., 0.],
+            [12., -12., 0.],
+            [12., 12., 0.],
+            [-12., 12., 0.],
+        ]),
+        &[[0, 1, 2], [0, 2, 3]],
+        Lightmap {
+            texture: "studylight",
+            coordinates: &uv,
+        },
+    )?;
+    let explorer = encode_static_mesh(
+        edition,
+        "explorer",
+        "studytex",
+        &vertices([
+            [-0.5, -0.4, 0.],
+            [0.5, -0.4, 0.],
+            [0., 0.5, 0.],
+            [0., 0., 2.],
+        ]),
+        &[[0, 1, 3], [1, 2, 3], [2, 0, 3], [2, 1, 0]],
+    )?;
+    Ok((platform, explorer))
+}
+
+pub(super) fn module(game: Game, scratch: &Path) -> Result<Vec<u8>> {
+    let (platform, explorer) = study_meshes(game)?;
     let layout = b"beginlayout\nroomcount 1\nplatform 0 0 0\ntrackcount 0\nobstaclecount 0\ndoorhookcount 0\ndonelayout\n";
     let members: &[(&str, &[u8])] = &[
         ("module.ifo", &ifo()?),
@@ -367,11 +405,11 @@ pub(super) fn module(game: Game, scratch: &Path) -> Result<Vec<u8>> {
         ("study_cross.nss", include_bytes!("study_cross.nss")),
         ("atrium.lyt", layout),
         ("atrium.vis", b"platform 0\n"),
-        ("platform.mdl", platform),
-        ("platform.mdx", include_bytes!("geometry/platform.mdx")),
+        ("platform.mdl", &platform.mdl),
+        ("platform.mdx", &platform.mdx),
         ("platform.wok", include_bytes!("geometry/platform.wok")),
-        ("explorer.mdl", explorer),
-        ("explorer.mdx", include_bytes!("geometry/explorer.mdx")),
+        ("explorer.mdl", &explorer.mdl),
+        ("explorer.mdx", &explorer.mdx),
     ];
     for (name, bytes) in members {
         fs::write(scratch.join(name), bytes)?;
