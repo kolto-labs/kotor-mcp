@@ -19,6 +19,8 @@ jobs:
     uses: ./.github/workflows/verify-installers.yml
     with:
       source-only: true
+      run-source: true
+      release: v0.4.0
     permissions:
       contents: read
 

@@ -4,7 +4,11 @@ on:
   workflow_call:
     inputs:
       source-only:
-        description: Validate installer sources before creating a release
+        description: Skip downloading installer scripts from a release
+        type: boolean
+        default: false
+      run-source:
+        description: Run the scripts in the checkout against the selected release
         type: boolean
         default: false
       release:
@@ -36,7 +40,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-        if: ${{ !inputs.source-only }}
+        if: ${{ !inputs.source-only || inputs.run-source }}
       - name: Isolate the installation
         shell: pwsh
         run: |
@@ -58,6 +62,28 @@ jobs:
       - name: Validate Unix installer syntax
         shell: bash
         run: sh -n scripts/install.sh
+      - name: Run the Unix installer from the candidate checkout
+        if: ${{ inputs.run-source && runner.os != 'Windows' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh scripts/install.sh
+          test -x "$KQ_INSTALL_DIR/kq"
+          test "$("$KQ_INSTALL_DIR/kq" --version)" = "kq ${KQ_VERSION#v}"
+          "$KQ_INSTALL_DIR/kq" --help
+      - name: Run the Windows installer from the candidate checkout
+        if: ${{ inputs.run-source && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./scripts/install.ps1
+          $binary = Join-Path $env:KQ_INSTALL_DIR 'kq.exe'
+          if (!(Test-Path $binary)) { throw "Installer did not create $binary" }
+          $version = & $binary --version
+          $expected = 'kq ' + ($env:KQ_VERSION -replace '^v', '')
+          if ($LASTEXITCODE -ne 0 -or $version -ne $expected) { throw "Expected $expected" }
+          & $binary --help
+          if ($LASTEXITCODE -ne 0) { throw 'Installed kq --help failed' }
       - name: Download and run the Unix installer
         if: ${{ !inputs.source-only && runner.os != 'Windows' }}
         shell: bash
