@@ -171,6 +171,87 @@ fn mcp_check_txi_reports_validity_and_line_numbers() {
 }
 
 #[test]
+fn mcp_twine_apply_preserves_the_link_condition_and_other_translation() {
+    use odyssey_formats::gff::{ExoLocString, FieldValue, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("example.dlg");
+    let output = dir.path().join("edited.dlg");
+    let story_path = dir.path().join("story.json");
+
+    let mut line = ExoLocString::default();
+    line.add_string(0, "Original text").unwrap();
+    line.add_string(3, "Version française").unwrap();
+    let mut link = GffStruct::new();
+    link.add_field(GffField::new("Index", FieldValue::Dword(0)));
+    link.add_field(GffField::new(
+        "Active",
+        FieldValue::ResRef("condition".into()),
+    ));
+    let mut entry = GffStruct::new();
+    entry.add_field(GffField::new(
+        "Text",
+        FieldValue::ExoLocString(line.clone()),
+    ));
+    entry.add_field(GffField::new("RepliesList", FieldValue::List(vec![link])));
+    let mut dlg = GffFile::new_file("DLG ", "example.dlg");
+    dlg.root
+        .add_field(GffField::new("EntryList", FieldValue::List(vec![entry])));
+    dlg.root.add_field(GffField::new(
+        "ReplyList",
+        FieldValue::List(vec![GffStruct::new(), GffStruct::new()]),
+    ));
+    let original = dlg.to_bytes().unwrap();
+    std::fs::write(&target, &original).unwrap();
+
+    let export = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_dialogue_twine_export",
+            json!({"target": target}),
+        )],
+    );
+    let mut story = export[0]["result"]["structuredContent"].clone();
+    story["passages"][0]["text"] = json!("Changed text [[Continue->reply 1]]");
+    story["passages"].as_array_mut().unwrap().reverse();
+    std::fs::write(&story_path, serde_json::to_vec(&story).unwrap()).unwrap();
+
+    let mut args =
+        json!({"target": target, "story": story_path, "output": output, "dry_run": true});
+    let preview = session(
+        dir.path(),
+        &[call(2, "kq_dialogue_twine_apply", args.clone())],
+    );
+    assert_eq!(preview[0]["result"]["structuredContent"]["changes"], 2);
+    assert!(!output.exists());
+
+    args["dry_run"] = json!(false);
+    let applied = session(
+        dir.path(),
+        &[call(3, "kq_dialogue_twine_apply", args.clone())],
+    );
+    assert_eq!(applied[0]["result"]["isError"], false);
+    assert_eq!(std::fs::read(&target).unwrap(), original);
+    line.add_string(0, "Changed text").unwrap();
+    let FieldValue::List(entries) = &mut dlg.root.field_mut("EntryList").unwrap().value else {
+        unreachable!();
+    };
+    entries[0].field_mut("Text").unwrap().value = FieldValue::ExoLocString(line);
+    assert!(dlg
+        .change_field_value(r"EntryList\0\RepliesList\0\Index", "1")
+        .unwrap());
+    let expected = dlg.to_bytes().unwrap();
+    assert_eq!(std::fs::read(&output).unwrap(), expected);
+
+    story["ifid"] = json!("wrong-dlg");
+    std::fs::write(story_path, serde_json::to_vec(&story).unwrap()).unwrap();
+    let invalid = session(dir.path(), &[call(4, "kq_dialogue_twine_apply", args)]);
+    assert_eq!(invalid[0]["result"]["isError"], true);
+    assert_eq!(std::fs::read(output).unwrap(), expected);
+}
+
+#[test]
 fn mcp_dialogue_previews_and_retargets_only_an_existing_link() {
     use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
 
