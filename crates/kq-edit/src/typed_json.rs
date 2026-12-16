@@ -7,7 +7,9 @@
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
-use odyssey_formats::erf::{ArchiveKind, ErfFile, LocString as ErfLocString};
+use odyssey_formats::erf::{
+    ArchiveKind, ErfFile, LocString as ErfLocString, Resource as ErfResource,
+};
 use odyssey_formats::gff::{ExoLocString, FieldValue, GffField, GffFile, GffStruct};
 use odyssey_formats::latin1;
 use odyssey_formats::ssf::{SsfFile, ENTRY_LABELS};
@@ -650,18 +652,6 @@ fn archive_from_json(obj: &Map<String, Value>) -> Result<Doc> {
             let resref = r_obj.get("resref").and_then(Value::as_str).ok_or_else(|| {
                 EditError::Schema(format!("archive resource {idx} missing resref"))
             })?;
-            let ext = r_obj
-                .get("ext")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .or_else(|| {
-                    r_obj.get("res_type").and_then(Value::as_u64).map(|id| {
-                        odyssey_formats::erf::res_type_to_extension(id as u16).to_string()
-                    })
-                })
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| EditError::Schema(format!("archive resource {idx} missing ext")))?;
             let b64 = r_obj
                 .get("data_base64")
                 .and_then(Value::as_str)
@@ -671,7 +661,44 @@ fn archive_from_json(obj: &Map<String, Value>) -> Result<Doc> {
             let bytes = BASE64.decode(b64).map_err(|e| {
                 EditError::Schema(format!("archive resource {idx} invalid base64: {e}"))
             })?;
-            doc.add_archive_member(&format!("{resref}.{ext}"), &bytes, true)?;
+            if let Some(id) = r_obj.get("res_type") {
+                let res_type = id
+                    .as_u64()
+                    .and_then(|id| u16::try_from(id).ok())
+                    .ok_or_else(|| {
+                        EditError::Schema(format!("archive resource {idx} invalid res_type"))
+                    })?;
+                if resref.is_empty() || resref.contains(['/', '\\']) {
+                    return Err(EditError::Schema(format!(
+                        "archive resource {idx} invalid resref"
+                    )));
+                }
+                let Doc::Archive(erf) = &mut doc else {
+                    unreachable!()
+                };
+                erf.upsert_resource(ErfResource {
+                    resref: resref.to_string(),
+                    res_type,
+                    reserved_erf: r_obj
+                        .get("reserved_erf")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0) as u16,
+                    reserved_rim: r_obj
+                        .get("reserved_rim")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0) as u16,
+                    data: bytes,
+                })?;
+            } else {
+                let ext = r_obj
+                    .get("ext")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        EditError::Schema(format!("archive resource {idx} missing ext"))
+                    })?;
+                doc.add_archive_member(&format!("{resref}.{ext}"), &bytes, true)?;
+            }
         }
     }
     Ok(doc)

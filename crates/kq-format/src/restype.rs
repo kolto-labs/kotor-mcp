@@ -5,7 +5,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-include!("restype_table.rs");
+pub use odyssey_formats::resource_type::RESOURCE_TYPES;
 
 /// A resource type as stored in a KEY/BIF/ERF/RIM entry.
 ///
@@ -21,19 +21,12 @@ impl ResType {
 
     /// The canonical extension, or `None` for an id we have no name for.
     pub fn extension(self) -> Option<&'static str> {
-        RESOURCE_TYPES
-            .binary_search_by_key(&self.0, |&(id, _)| id)
-            .ok()
-            .map(|i| RESOURCE_TYPES[i].1)
+        odyssey_formats::resource_type::extension(self.0)
     }
 
     /// Look up a type by extension, with or without a leading dot.
     pub fn from_extension(ext: &str) -> Option<ResType> {
-        let ext = ext.trim_start_matches('.').to_ascii_lowercase();
-        RESOURCE_TYPES
-            .iter()
-            .find(|&&(_, e)| e == ext)
-            .map(|&(id, _)| ResType(id))
+        odyssey_formats::resource_type::from_extension(ext).map(ResType)
     }
 
     pub fn is_known(self) -> bool {
