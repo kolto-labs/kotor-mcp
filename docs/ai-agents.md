@@ -4,7 +4,7 @@
 
 kq reaches agents in three layers. Use as many as your tool supports:
 
-1. **MCP server**: `kq mcp` exposes the query and edit commands as 18 tools. It works with any MCP client.
+1. **MCP server**: `kq mcp` exposes the query and edit commands as 19 tools. It works with any MCP client.
 2. **Plugin**: [`plugin/`](../plugin/) bundles the server config with skills and an explorer agent,
    for Claude Code and Cursor.
 3. **Repo instructions**: [`AGENTS.md`](../AGENTS.md) is the contract for agents working inside
@@ -36,6 +36,7 @@ The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revi
 | `kq_set` | `kq set` | Write | Edit a GFF field, 2DA cell, TLK field, or SSF slot |
 | `kq_unset` | `kq unset` | Write | Delete a GFF field/item, clear a 2DA/SSF slot, or remove an archive member |
 | `kq_add` | `kq add` | Write | Append a GFF list struct, 2DA row, TLK entry, or archive member |
+| `kq_key_pack` | `kq key-pack` | Write | Build a fresh KEY/BIF tree from archive directories under `input` |
 | `kq_init_game` | `kq init-game` | Write | Create a Sky Study project in a fresh `output` directory for `game` (`k1` or `k2`) |
 | `kq_waypoint_add` | `kq waypoint-add` | Write | Place a named waypoint in an area GIT with a position, bearing and optional map note |
 | `kq_new` | `kq new` | Write | Create a blank or cloned GFF, 2DA, TLK, SSF, or archive |

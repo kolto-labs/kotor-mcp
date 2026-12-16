@@ -3,8 +3,8 @@ mod encounter;
 mod gui;
 mod scene;
 
+use crate::fresh_root::publish;
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
 pub use kq_index::Game;
@@ -13,7 +13,7 @@ use odyssey_formats::tlk::{TlkEntry, TlkFile, FLAG_TEXT_PRESENT};
 use odyssey_formats::twoda;
 use serde::Serialize;
 
-use crate::{EditError, Result};
+use crate::Result;
 
 /// Paths relative to the new root and the module to open in an Odyssey editor.
 #[derive(Debug, Serialize)]
@@ -31,32 +31,7 @@ pub struct GameRootReport {
 /// Creation publishes the complete directory only if its destination is still
 /// unused. No game installation or index cache is opened.
 pub fn init_game(game: Game, output: &Path, dry_run: bool) -> Result<GameRootReport> {
-    let name = output.file_name().ok_or_else(|| EditError::InvalidPath {
-        path: output.display().to_string(),
-        message: "provide a new directory name".into(),
-    })?;
-    let parent = output
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."))
-        .canonicalize()?;
-    if !parent.is_dir() {
-        return Err(EditError::InvalidPath {
-            path: parent.display().to_string(),
-            message: "parent must be a directory".into(),
-        });
-    }
-    let destination = parent.join(name);
-    match fs::symlink_metadata(&destination) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-        Err(e) => return Err(e.into()),
-        Ok(_) => {
-            return Err(EditError::InvalidPath {
-                path: destination.display().to_string(),
-                message: "destination already exists".into(),
-            })
-        }
-    }
+    let destination = crate::fresh_root::destination(output)?;
     let (voice_dir, ini_name) = match game {
         Game::K1 => ("streamwaves", "swkotor.ini"),
         Game::K2 => ("streamvoice", "swkotor2.ini"),
@@ -101,7 +76,7 @@ pub fn init_game(game: Game, output: &Path, dry_run: bool) -> Result<GameRootRep
     // this operation. Dropping the guard removes only its staging directory.
     let staging = tempfile::Builder::new()
         .prefix(".kq-init-")
-        .tempdir_in(parent)?;
+        .tempdir_in(report.output.parent().unwrap())?;
     let root = staging.path().join("root");
     let scratch = staging.path().join("members");
     fs::create_dir(&root)?;
