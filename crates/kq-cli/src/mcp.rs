@@ -286,7 +286,11 @@ fn tool(
     let mut properties = props.as_object().cloned().unwrap_or_default();
     if !matches!(
         name,
-        "kq_init_game" | "kq_generate_patch" | "kq_key_pack" | "kq_layout_build"
+        "kq_init_game"
+            | "kq_generate_patch"
+            | "kq_key_pack"
+            | "kq_layout_build"
+            | "kq_texture_convert"
     ) {
         properties.insert("install".into(), install_prop());
     }
@@ -716,16 +720,17 @@ same ResRef across installs (`other`).",
             "kq_generate_patch",
             "Generate a TSLPatcher package",
             ToolKind::Write,
-            "Compare explicitly selected resources from two installations of the same game. Writes a new package directory; pass dry_run first to preview.",
+            "Compare selected resources or scan indexed Override resources and root talk tables from two installations of the same game. Writes a new package directory; pass dry_run first to preview.",
             json!({
                 "base": { "type": "string", "description": "Original installation root." },
                 "modified": { "type": "string", "description": "Modified installation root." },
                 "output": { "type": "string", "description": "New package directory." },
-                "resources": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Resource names with extensions." },
+                "resources": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Resource names with extensions. Omit when scan is true." },
+                "scan": { "type": "boolean", "description": "Discover indexed Override resources and root talk tables. Omit resources when enabled." },
                 "dry_run": { "type": "boolean" },
                 "no_backup": { "type": "boolean", "description": "Accepted for write-tool compatibility. Package output is always a fresh directory." },
             }),
-            &["base", "modified", "output", "resources"],
+            &["base", "modified", "output"],
         ),
         tool(
             "kq_set",
@@ -798,6 +803,21 @@ same ResRef across installs (`other`).",
                 "no_backup": { "type": "boolean", "description": "Accepted for write-tool compatibility. This operation only creates a fresh root." }
             }),
             &["game","output"],
+        ),
+        tool(
+            "kq_texture_convert",
+            "Convert a 2D texture",
+            ToolKind::Write,
+            "Convert a TGA to TPC or export an uncompressed TPC mip level to TGA; pass dry_run first to preview.",
+            json!({
+                "input": { "type": "string", "description": "Source file." },
+                "to": { "type": "string", "enum": ["tga", "tpc"], "description": "Output format." },
+                "output": { "type": "string", "description": "Output file." },
+                "level": { "type": "integer", "minimum": 0, "description": "TPC mip level to export, default 0." },
+                "dry_run": { "type": "boolean", "description": "Preview without writing." },
+                "no_backup": { "type": "boolean", "description": "Skip backing up existing output." }
+            }),
+            &["input", "to", "output"],
         ),
         tool(
             "kq_new",
@@ -1115,6 +1135,7 @@ pub fn build_argv(
         }
         "kq_generate_patch" => {
             argv.push("generate-patch".into());
+            flag(&mut argv, "scan", a.bool("scan")?);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
@@ -1186,6 +1207,17 @@ pub fn build_argv(
             flag(&mut argv, "menu", a.bool("menu")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
+        }
+        "kq_texture_convert" => {
+            argv.push("texture-convert".into());
+            opt(&mut argv, "to", a.str("to")?);
+            opt(&mut argv, "output", a.str("output")?);
+            if let Some(level) = a.uint("level")? {
+                argv.push(format!("--level={level}"));
+            }
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("input")?.map(str::to_string));
         }
         "kq_new" => {
             argv.push("new".into());
@@ -1513,6 +1545,7 @@ mod tests {
             "kq_waypoint_add",
             "kq_key_pack",
             "kq_layout_build",
+            "kq_texture_convert",
             "kq_import",
             "kq_pack",
             "kq_unpack",
@@ -1553,7 +1586,11 @@ mod tests {
                 t["inputSchema"]["properties"]["install"].is_object(),
                 !matches!(
                     name,
-                    "kq_init_game" | "kq_generate_patch" | "kq_key_pack" | "kq_layout_build"
+                    "kq_init_game"
+                        | "kq_generate_patch"
+                        | "kq_key_pack"
+                        | "kq_layout_build"
+                        | "kq_texture_convert"
                 )
             );
         }

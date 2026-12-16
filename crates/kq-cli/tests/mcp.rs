@@ -121,6 +121,7 @@ fn full_session_against_a_loose_folder() {
         "kq_init_game",
         "kq_waypoint_add",
         "kq_key_pack",
+        "kq_texture_convert",
         "kq_import",
         "kq_pack",
         "kq_unpack",
@@ -531,6 +532,32 @@ fn mcp_generate_patch_previews_and_writes_an_override_change() {
     assert_eq!(write[0]["result"]["isError"], false);
     let ini = std::fs::read_to_string(output.join("tslpatchdata/changes.ini")).unwrap();
     assert!(ini.contains("distance=9"));
+
+    let scan_output = dir.path().join("scanned");
+    let notice = modified.join("override/notice.txt");
+    std::fs::write(&notice, b"Original patch data").unwrap();
+    let scan = json!({
+        "base": base, "modified": modified, "output": scan_output, "scan": true,
+    });
+    let scan_write = session(dir.path(), &[call(6, "kq_generate_patch", scan.clone())]);
+    let scan_result = &scan_write[0]["result"];
+    assert_eq!(scan_result["isError"], false, "{scan_result}");
+    assert_eq!(
+        scan_result["structuredContent"]["changed"],
+        json!(["camerastyle.2da", "notice.txt"]),
+    );
+    assert_eq!(
+        std::fs::read(scan_output.join("tslpatchdata/notice.txt")).unwrap(),
+        b"Original patch data"
+    );
+
+    std::fs::remove_file(modified.join("override/camerastyle.2da")).unwrap();
+    let rejected = dir.path().join("rejected");
+    let mut scan = scan;
+    scan["output"] = json!(rejected);
+    let error = session(dir.path(), &[call(7, "kq_generate_patch", scan)]);
+    assert_eq!(error[0]["result"]["isError"], true);
+    assert!(!rejected.exists());
 }
 
 #[test]
@@ -602,4 +629,37 @@ fn mcp_layout_build_previews_publishes_and_rejects_existing_or_invalid_output() 
         assert_eq!(replies[0]["result"]["isError"], true);
         assert!(!bad.exists());
     }
+}
+
+#[test]
+fn mcp_texture_conversion_uses_the_same_native_pixels_as_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("color.tga");
+    let output = dir.path().join("color.tpc");
+    let mut bytes = vec![0; 18];
+    bytes[2] = 2;
+    bytes[12] = 1;
+    bytes[14] = 1;
+    bytes[16] = 24;
+    bytes.extend_from_slice(&[10, 20, 30]);
+    std::fs::write(&input, bytes).unwrap();
+
+    let request = json!({
+        "input": input,
+        "to": "tpc",
+        "output": output,
+        "dry_run": true
+    });
+    let preview = session(
+        dir.path(),
+        &[call(1, "kq_texture_convert", request.clone())],
+    );
+    assert_eq!(preview[0]["result"]["isError"], false);
+    assert!(!output.exists());
+    let mut write_request = request;
+    write_request["dry_run"] = json!(false);
+    let written = session(dir.path(), &[call(1, "kq_texture_convert", write_request)]);
+    assert_eq!(written[0]["result"]["isError"], false);
+    let bytes = std::fs::read(output).unwrap();
+    assert_eq!(&bytes[128..], &[30, 20, 10]);
 }

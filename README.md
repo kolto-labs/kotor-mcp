@@ -184,6 +184,18 @@ numeric ACTION routine IDs, but it cannot add names or signatures from the game.
 
 ---
 
+## Convert an Odyssey texture
+
+`texture-convert` converts an uncompressed grayscale, RGB, or RGBA TGA to
+a single-level TPC. It can also export one level of an uncompressed TPC to
+TGA. Use the JSON receipt to see the source mip count and TXI byte count.
+The TGA output contains only the selected pixels.
+
+```bash
+kq texture-convert floor.tga --to tpc -o floor.tpc
+kq texture-convert floor.tpc --to tga --level 0 -o floor.tga --dry-run
+```
+
 ## Create a starter game root
 
 Generate Sky Study, an original room with a walkable platform, a player model, an entry camera and a scripted threshold. Enter the rectangle at X 3–5 and Y −3–3 to set the `STUDY_GATE` global and log a first crossing. Leave and re-enter to log a repeat crossing. The module includes the editable `study_cross.nss` source and its compiled script. Choose an existing parent and a new directory name.
@@ -477,16 +489,20 @@ Output uses the normal backup and atomic write behavior. The equivalent
 
 Generate a package for selected differences between two installations of the
 same game. Select loose GFF, 2DA or SSF resources already present in both
-Override directories, new Override files, or appended entries in the root
-`dialog.tlk`. The command reports unsupported edits before writing.
+Override directories, new Override files (including ones that shadow stock
+resources), or appended entries in the root `dialog.tlk`. Use `--scan` to
+discover indexed Override resources and root talk tables in both installations.
+The command reports unsupported changes, including removals, before writing.
 
 ```bash
 kq generate-patch ./clean ./modified --resource camerastyle.2da \
   --resource dialog.tlk --output ./my-patch --dry-run
+kq generate-patch ./clean ./modified --scan --output ./my-patch --dry-run
 ```
 
 Remove `--dry-run` to write the package into a new directory. The equivalent
-MCP tool is `kq_generate_patch` and requires write access.
+MCP tool is `kq_generate_patch` and requires write access. Pass `scan: true`
+in place of `resources` to discover the changes.
 
 ### `kq cache`
 
