@@ -38,6 +38,7 @@ mod cmd {
     pub mod set;
     pub mod unpack;
     pub mod unset;
+    pub mod waypoint_add;
     pub mod which;
 }
 
@@ -151,6 +152,8 @@ struct Cli {
 enum Command {
     /// Create an original Sky Study game root in a new directory.
     InitGame(cmd::init_game::Args),
+    /// Place a named waypoint in an area GIT.
+    WaypointAdd(cmd::waypoint_add::Args),
     /// Summarize the installation.
     Info(cmd::info::Args),
     /// List resources.
@@ -228,6 +231,7 @@ fn main() -> ExitCode {
 
     let result = match cli.command {
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
+        Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::Info(a) => cmd::info::run(&ctx, a),
         Command::Ls(a) => cmd::ls::run(&ctx, a),
         Command::Which(a) => cmd::which::run(&ctx, a),
