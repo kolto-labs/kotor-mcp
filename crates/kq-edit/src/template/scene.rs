@@ -329,9 +329,17 @@ fn trigger_template() -> Result<Vec<u8>> {
 
 /// Uncompressed 24-bit TGA, with the first BGR pixel at the lower left.
 pub(super) fn texture(size: u8, pixel: impl Fn(u8, u8) -> [u8; 3]) -> Vec<u8> {
-    let mut bytes = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, size, 0, size, 0, 24, 0];
-    for y in 0..size {
-        for x in 0..size {
+    tga(size.into(), size.into(), |x, y| pixel(x as u8, y as u8))
+}
+
+pub(super) fn tga(width: u16, height: u16, pixel: impl Fn(u16, u16) -> [u8; 3]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(18 + usize::from(width) * usize::from(height) * 3);
+    bytes.extend([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    bytes.extend(width.to_le_bytes());
+    bytes.extend(height.to_le_bytes());
+    bytes.extend([24, 0]);
+    for y in 0..height {
+        for x in 0..width {
             bytes.extend(pixel(x, y));
         }
     }

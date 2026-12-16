@@ -1,6 +1,7 @@
 //! Create the original Sky Study starter project in a fresh game root.
 mod encounter;
 mod gui;
+mod menu;
 mod scene;
 
 use std::fs;
@@ -26,10 +27,33 @@ pub struct GameRootReport {
     pub capability: &'static str,
 }
 
+/// Optional parts of Sky Study and how to produce them.
+#[derive(Debug, Default)]
+pub struct GameRootOptions {
+    pub menu: bool,
+    pub dry_run: bool,
+}
+
 /// Plan or create an edition-specific root in an existing parent directory.
 /// Creation publishes the complete directory only if its destination is still
 /// unused. No game installation or index cache is opened.
 pub fn init_game(game: Game, output: &Path, dry_run: bool) -> Result<GameRootReport> {
+    init_game_with_options(
+        game,
+        output,
+        &GameRootOptions {
+            dry_run,
+            ..GameRootOptions::default()
+        },
+    )
+}
+
+/// Plan or create Sky Study with optional original title-menu assets.
+pub fn init_game_with_options(
+    game: Game,
+    output: &Path,
+    options: &GameRootOptions,
+) -> Result<GameRootReport> {
     let destination = crate::fresh_root::destination(output)?;
     let (voice_dir, ini_name) = match game {
         Game::K1 => ("streamwaves", "swkotor.ini"),
@@ -55,10 +79,14 @@ pub fn init_game(game: Game, output: &Path, dry_run: bool) -> Result<GameRootRep
         bark_path,
     ];
     files.extend_from_slice(gui::RETICLES);
+    if options.menu {
+        files.push(menu::layout_path(game));
+        files.extend(menu::asset_paths());
+    }
     let report = GameRootReport {
         game,
         output: destination,
-        dry_run,
+        dry_run: options.dry_run,
         entry_module: "study",
         capability: "Original editor-ready scene with a room, walkmesh, player model, camera and scripted threshold. A compatible runtime is required for play.",
         directories: vec![
@@ -67,7 +95,7 @@ pub fn init_game(game: Game, output: &Path, dry_run: bool) -> Result<GameRootRep
         ],
         files,
     };
-    if dry_run {
+    if options.dry_run {
         return Ok(report);
     }
 
@@ -160,6 +188,9 @@ pub fn init_game(game: Game, output: &Path, dry_run: bool) -> Result<GameRootRep
     )?;
     for path in gui::RETICLES {
         fs::write(root.join(path), &checker)?;
+    }
+    if options.menu {
+        menu::write(&root, game)?;
     }
     crate::install::publish_new_directory(&root, &report.output)?;
     Ok(report)
