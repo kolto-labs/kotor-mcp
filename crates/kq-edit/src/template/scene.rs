@@ -282,12 +282,12 @@ fn git() -> Result<Vec<u8>> {
     Ok(file.to_bytes()?)
 }
 
-pub(super) fn texture() -> Vec<u8> {
-    // Uncompressed, bottom-left origin, 8 x 8 true-color TGA.
-    let mut bytes = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 8, 0, 24, 0];
-    for y in 0..8 {
-        for x in 0..8 {
-            bytes.extend_from_slice(&[44, if (x + y) % 2 == 0 { 100 } else { 190 }, 222]);
+/// Uncompressed 24-bit TGA, with the first BGR pixel at the lower left.
+pub(super) fn texture(size: u8, pixel: impl Fn(u8, u8) -> [u8; 3]) -> Vec<u8> {
+    let mut bytes = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, size, 0, size, 0, 24, 0];
+    for y in 0..size {
+        for x in 0..size {
+            bytes.extend(pixel(x, y));
         }
     }
     bytes

@@ -72,6 +72,7 @@ pub fn init_game(game: Game, output: &Path, dry_run: bool) -> Result<GameRootRep
         "override/appearance.2da",
         "override/camerastyle.2da",
         "override/surfacemat.2da",
+        "override/studylight.tga",
         "override/studytex.tga",
         ini_name,
         hud_path,
@@ -168,11 +169,17 @@ pub fn init_game(game: Game, output: &Path, dry_run: bool) -> Result<GameRootRep
     )?;
     fs::write(root.join(hud_path), gui::panel(gui::HUD)?)?;
     fs::write(root.join(bark_path), gui::panel(&[("LBL_BARKTEXT", 4)])?)?;
-    let reticle = scene::texture();
+    let checker = scene::texture(8, |x, y| {
+        [44, if (x + y) % 2 == 0 { 100 } else { 190 }, 222]
+    });
     // reone resolves textures from Override or texture packs.
-    fs::write(root.join("override/studytex.tga"), &reticle)?;
+    fs::write(root.join("override/studytex.tga"), &checker)?;
+    fs::write(
+        root.join("override/studylight.tga"),
+        scene::texture(2, |_, _| [196; 3]),
+    )?;
     for path in gui::RETICLES {
-        fs::write(root.join(path), &reticle)?;
+        fs::write(root.join(path), &checker)?;
     }
     publish(&root, &report.output)?;
     Ok(report)
