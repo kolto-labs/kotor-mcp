@@ -707,6 +707,7 @@ same ResRef across installs (`other`).",
             json!({
                 "game": { "type": "string", "enum": ["k1","k2"], "description": "Game edition." },
                 "output": { "type": "string", "description": "New directory in an existing parent." },
+                "menu": { "type": "boolean", "description": "Include the original title screen for compatible runtimes." },
                 "dry_run": { "type": "boolean", "description": "List the files and directories to create." },
                 "no_backup": { "type": "boolean", "description": "Accepted for write-tool compatibility. This operation only creates a fresh root." }
             }),
@@ -1053,6 +1054,7 @@ pub fn build_argv(
             }
             opt(&mut argv, "game", game);
             opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "menu", a.bool("menu")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
