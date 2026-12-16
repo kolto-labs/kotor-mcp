@@ -4,7 +4,7 @@
 
 kq reaches agents in three layers. Use as many as your tool supports:
 
-1. **MCP server**: `kq mcp` exposes the read-only commands as tools. It works with any MCP client.
+1. **MCP server**: `kq mcp` exposes the query and edit commands as 17 tools. It works with any MCP client.
 2. **Plugin**: [`plugin/`](../plugin/) bundles the server config with skills and an explorer agent,
    for Claude Code and Cursor.
 3. **Repo instructions**: [`AGENTS.md`](../AGENTS.md) is the contract for agents working inside
@@ -13,24 +13,34 @@ kq reaches agents in three layers. Use as many as your tool supports:
 ## The MCP server
 
 ```bash
-kq mcp                      # stdio server (KQ_INSTALL or cwd)
-kq mcp -i /path/to/game     # stdio server pinned to an install
-kq mcp --http -i /path/to/game    # local Streamable HTTP server (http://127.0.0.1:8765/mcp)
-kq mcp --tunnel -i /path/to/game  # 1-command HTTPS Cloudflare Quick Tunnel for ChatGPT/Claude.ai Web
+kq mcp                            # stdio server (reads + writes, KQ_INSTALL or cwd)
+kq mcp --read-only -i /path/to/game   # stdio server with write tools disabled
+kq mcp -i /path/to/game           # stdio server pinned to an install
+kq mcp --http -i /path/to/game    # local Streamable HTTP (read-only unless --allow-writes)
+kq mcp --tunnel -i /path/to/game  # 1-command HTTPS Cloudflare Quick Tunnel (read-only unless --allow-writes)
 ```
 
-The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revisions 2024-11-05 through 2025-11-25). Every tool is
-read-only and accepts an optional `install` argument that overrides the default for that call.
+The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revisions 2024-11-05 through 2025-11-25). Write tools are enabled on local stdio by default (`--read-only` disables them), and disabled over `--http` / `--tunnel` unless `--allow-writes` is passed. Every tool accepts an optional `install` argument that overrides the default for that call.
 
-| Tool | CLI equivalent | Use it to |
-|------|----------------|-----------|
-| `kq_info` | `kq info` | Confirm the target and see what it contains |
-| `kq_ls` | `kq ls` | Find resources by name, type, module, or source |
-| `kq_which` | `kq which` | See every copy of a ResRef and which one loads |
-| `kq_cat` | `kq cat` | Read one decoded resource (JSON, gron, or outline) |
-| `kq_grep` | `kq grep` | Search decoded contents |
-| `kq_graph` | `kq graph` | Find used, unused, overshadowed, and missing references |
-| `kq_delta` | `kq delta` | Diff two resources, or a copy against what it shadows |
+| Tool | CLI equivalent | Mode | Use it to |
+|------|----------------|------|-----------|
+| `kq_info` | `kq info` | Read | Confirm the target and see what it contains |
+| `kq_ls` | `kq ls` | Read | Find resources by name, type, module, or source |
+| `kq_which` | `kq which` | Read | See every copy of a ResRef and which one loads |
+| `kq_cat` | `kq cat` | Read | Read one decoded resource (JSON, gron, or outline) |
+| `kq_get` | `kq get` | Read | Read a field, 2DA cell, TLK entry, or SSF slot |
+| `kq_export` | `kq export` | Read | Export `kq-typed-1` JSON, decoded JSON, or 2DA CSV |
+| `kq_grep` | `kq grep` | Read | Search decoded contents |
+| `kq_graph` | `kq graph` | Read | Find used, unused, overshadowed, and missing references |
+| `kq_delta` | `kq delta` | Read | Diff two resources, or a copy against what it shadows |
+| `kq_set` | `kq set` | Write | Edit a GFF field, 2DA cell, TLK field, or SSF slot |
+| `kq_unset` | `kq unset` | Write | Delete a GFF field/item, clear a 2DA/SSF slot, or remove an archive member |
+| `kq_add` | `kq add` | Write | Append a GFF list struct, 2DA row, TLK entry, or archive member |
+| `kq_new` | `kq new` | Write | Create a blank or cloned GFF, 2DA, TLK, SSF, or archive |
+| `kq_import` | `kq import` | Write | Import `kq-typed-1` JSON, 2DA CSV, or native bytes into native format |
+| `kq_pack` | `kq pack` | Write | Pack a directory into `.mod`, `.erf`, `.rim`, or `.sav` |
+| `kq_unpack` | `kq unpack` | Write | Extract resources from `.mod`, `.erf`, `.rim`, `.sav`, or `.bif` |
+| `kq_rm` | `kq rm` | Write | Remove a resource from `override` or a writable container |
 
 Each call runs the `kq` binary itself, so output and behavior match the CLI exactly, and the on-disk
 index cache is shared. List-style tools default to a result `limit` (200 for `ls` and `graph`, 50
@@ -106,6 +116,7 @@ Contents and Cursor instructions: [`plugin/README.md`](../plugin/README.md). Aft
 |-------|------------|--------------|
 | `kq-query` | Automatic | The query workflow: resolve the target, narrow, `which` before `cat` |
 | `kq-formats` | Automatic | How to read each type's decoded output and cite field paths |
+| `kq-edit` | Automatic | Safe edits, path syntax, Override/module destinations, dry-run diffs, `kq-typed-1` |
 | `review` | Automatic or `/kq:review` | Load report for a mod: what loads, what it changes, broken references |
 | `merge-mods` | Automatic or `/kq:merge-mods` | Three-way merge of two mods' edits to one resource |
 | `setup` | `/kq:setup` | Install and connect |

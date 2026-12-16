@@ -1,6 +1,6 @@
 # kotor-mcp (`kq`)
 
-> Read-only Model Context Protocol (MCP) server and Rust CLI for querying Knights of the Old Republic I & II (TSL) installations in place without extracting BIF, RIM, ERF, MOD, or SAV archives.
+> Model Context Protocol (MCP) server and Rust CLI for querying and editing Knights of the Old Republic I & II (TSL) installations in place without extracting BIF, RIM, ERF, MOD, or SAV archives.
 
 - Launchpad: https://kolto-labs.github.io/kotor-mcp/
 - Repository: https://github.com/kolto-labs/kotor-mcp
@@ -26,12 +26,15 @@
 - ChatGPT Web / Claude.ai Web (Streamable HTTP + Quick Tunnel): `kq mcp --tunnel -i "/path/to/game"` (or `kq mcp --http -i "/path/to/game"` with your own HTTPS tunnel)
 - Universal (`npx add-mcp`): `npx -y add-mcp 'kq mcp' --name kq --env 'KQ_INSTALL=/path/to/game' -g`
 
-## 7 Read-Only MCP Tools
+## 17 MCP Tools (9 Read, 8 Write)
 
 - `kq_info`: Verify target path, detect KotOR I vs II, summarize resource counts.
 - `kq_ls`: List resources across BIF, ERF, RIM, MOD, SAV, and Override.
 - `kq_which`: Show every copy of a ResRef in engine precedence order and star the loaded copy.
 - `kq_cat`: Decode GFF, 2DA, TLK, decompiled NCS (to NSS), MDL, SSF, LIP, BWM, TPC/WAV metadata.
+- `kq_get`: Read a single GFF field, 2DA cell, TLK entry, SSF slot, or full resource.
+- `kq_export`: Export lossless `kq-typed-1` JSON, decoded JSON, or 2DA CSV.
 - `kq_grep`: Regex search across decoded resource text with exact field paths.
 - `kq_graph`: Report used, unused, overshadowed, and missing ResRef references.
 - `kq_delta`: Diff two resources, a loaded copy against what it shadows, or across installs.
+- `kq_set`, `kq_unset`, `kq_add`, `kq_new`, `kq_import`, `kq_pack`, `kq_unpack`, `kq_rm`: Edit, create, convert, pack, unpack, or remove resources (stdio default; HTTP requires `--allow-writes`; writes target `Override/` with automatic backups and `dry_run` preview).

@@ -317,6 +317,24 @@ A global `-i` sets the default install; each tool call may override it. See
 kq mcp -i ~/kotor
 ```
 
+### Editing, importing, exporting, and packing
+
+```bash
+kq get n_bastila.utc ClassList[0].Class
+kq set n_bastila.utc HitPoints 120 --dry-run
+kq set n_bastila.utc HitPoints 120                 # writes Override/n_bastila.utc with backup
+kq unset custom.utc Comment
+kq add custom.2da @my_row '{"label":"new","cost":"50"}'
+kq new utc c_companion --from n_bastila.utc
+kq export appearance.2da --format csv -o appearance.csv
+kq import appearance.csv --as appearance.2da
+kq pack ./my_mod_dir -o modules/mymod.mod
+kq unpack modules/mymod.mod -o ./extracted
+kq rm custom.utc --from override
+```
+
+See the [Editing](docs/user-guide.md#editing) section for path syntax, destination defaults, backups, and `kq-typed-1` JSON.
+
 ### `kq cache`
 
 ```bash

@@ -6,14 +6,14 @@ description: >-
   user asks what a creature, dialogue, 2DA row, talk-table string, or script contains; which copy of a
   ResRef the game loads; where a tag, StrRef, or script routine appears; or mentions Override,
   chitin.key, dialog.tlk, BIF/ERF/RIM/MOD archives, or modules. Also use when someone proposes
-  extracting or unpacking archives to search them. Not for editing or packing game files, compiling
-  NSS, or Rust work on kq itself (see the repo's AGENTS.md).
+  extracting or unpacking archives to search them. For editing or packing game files, use kq-edit;
+  not for compiling NSS or Rust work on kq itself (see the repo's AGENTS.md).
 ---
 
 # kq-query
 
-kq reads a KotOR install the way `rg` reads a source tree: in place, decoded to text, read-only.
-Nothing ever needs extracting.
+kq reads a KotOR install the way `rg` reads a source tree: in place, decoded to text. Nothing ever
+needs extracting. (For modifying files or archives, use `kq-edit`.)
 
 ## 1. Pick the interface
 

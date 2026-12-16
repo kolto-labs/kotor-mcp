@@ -206,6 +206,11 @@ export const VERIFY_PROMPTS = [
     label: 'Audit Override mods',
     prompt:
       'Run kq_graph with source "override" and no_assets true to list any shadowed files or missing references in my Override folder.'
+  },
+  {
+    label: 'Preview edit (dry-run)',
+    prompt:
+      'Use kq_set on n_bastila.utc with path "HitPoints", value "120", and dry_run true so I can review the kq-delta-1 diff before writing.'
   }
 ];
 
@@ -217,7 +222,7 @@ function buildGooseUri({ cmd, cleanPath }) {
     ['arg', cleanPath],
     ['id', 'kq'],
     ['name', 'kotor-mcp'],
-    ['description', 'Query KotOR I & II installs in place (read-only)'],
+    ['description', 'Query and edit KotOR I & II installs in place'],
     ['timeout', '300']
   ];
   return `goose://extension?${pairs
@@ -286,7 +291,7 @@ export function buildLaunchpadCards({ osId, gamePath, useFullPath, binPath, brid
     `      - ${yamlDoubleString(cleanPath)}`,
     '    enabled: true',
     '    timeout: 300',
-    '    description: "Query KotOR I & II installs in place (read-only)"'
+    '    description: "Query and edit KotOR I & II installs in place"'
   ].join('\n');
 
   // Claude.ai & ChatGPT prompts
@@ -665,9 +670,19 @@ export const TOOLS = [
   ['kq_ls', 'List resources inside BIF, ERF, RIM, MOD, SAV, and Override without extracting anything.'],
   ['kq_which', 'Show every copy of a ResRef in engine precedence order and star the exact loaded copy.'],
   ['kq_cat', 'Decode GFF, 2DA, TLK, decompiled NCS (to NSS), MDL, SSF, LIP, and BWM into text.'],
+  ['kq_get', 'Read a single GFF field, 2DA cell, TLK entry, SSF slot, or full decoded resource.'],
+  ['kq_export', 'Export a resource as lossless kq-typed-1 JSON, decoded JSON, or 2DA CSV.'],
   ['kq_grep', 'Regex search over decoded resource text, returning exact field paths like EntryList[4].Text.'],
   ['kq_graph', 'Trace live reachability from engine roots to find used, unused, overshadowed, and missing refs.'],
-  ['kq_delta', 'Structured field/row diff between two resources, loaded vs shadowed, or two installs.']
+  ['kq_delta', 'Structured field/row diff between two resources, loaded vs shadowed, or two installs.'],
+  ['kq_set', 'Update a GFF field, 2DA cell, TLK field, or SSF slot (Override by default, dry_run supported).'],
+  ['kq_unset', 'Delete a GFF field/list item, clear a 2DA cell/SSF slot, or remove an archive member.'],
+  ['kq_add', 'Append a GFF list struct, 2DA row, TLK entry, or archive member.'],
+  ['kq_new', 'Create a blank or cloned GFF, 2DA, TLK, SSF, or archive resource.'],
+  ['kq_import', 'Encode kq-typed-1 JSON, 2DA CSV, or native bytes into native KotOR format.'],
+  ['kq_pack', 'Pack a directory of resource files into a .mod, .erf, .rim, or .sav archive.'],
+  ['kq_unpack', 'Extract all resources from a .mod, .erf, .rim, .sav, or .bif archive into a directory.'],
+  ['kq_rm', 'Remove a resource from Override or a writable container archive (with backup).']
 ];
 
 export const FORMATS = [
