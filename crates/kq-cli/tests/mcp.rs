@@ -171,6 +171,175 @@ fn mcp_check_txi_reports_validity_and_line_numbers() {
 }
 
 #[test]
+fn mcp_twine_apply_preserves_the_link_condition_and_other_translation() {
+    use odyssey_formats::gff::{ExoLocString, FieldValue, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("example.dlg");
+    let output = dir.path().join("edited.dlg");
+    let story_path = dir.path().join("story.json");
+
+    let mut line = ExoLocString::default();
+    line.add_string(0, "Original text").unwrap();
+    line.add_string(3, "Version française").unwrap();
+    let mut link = GffStruct::new();
+    link.add_field(GffField::new("Index", FieldValue::Dword(0)));
+    link.add_field(GffField::new(
+        "Active",
+        FieldValue::ResRef("condition".into()),
+    ));
+    let mut entry = GffStruct::new();
+    entry.add_field(GffField::new(
+        "Text",
+        FieldValue::ExoLocString(line.clone()),
+    ));
+    entry.add_field(GffField::new("RepliesList", FieldValue::List(vec![link])));
+    let mut dlg = GffFile::new_file("DLG ", "example.dlg");
+    dlg.root
+        .add_field(GffField::new("EntryList", FieldValue::List(vec![entry])));
+    dlg.root.add_field(GffField::new(
+        "ReplyList",
+        FieldValue::List(vec![GffStruct::new(), GffStruct::new()]),
+    ));
+    let original = dlg.to_bytes().unwrap();
+    std::fs::write(&target, &original).unwrap();
+
+    let export = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_dialogue_twine_export",
+            json!({"target": target}),
+        )],
+    );
+    let mut story = export[0]["result"]["structuredContent"].clone();
+    story["passages"][0]["text"] = json!("Changed text [[Continue->reply 1]]");
+    story["passages"].as_array_mut().unwrap().reverse();
+    std::fs::write(&story_path, serde_json::to_vec(&story).unwrap()).unwrap();
+
+    let mut args =
+        json!({"target": target, "story": story_path, "output": output, "dry_run": true});
+    let preview = session(
+        dir.path(),
+        &[call(2, "kq_dialogue_twine_apply", args.clone())],
+    );
+    assert_eq!(preview[0]["result"]["structuredContent"]["changes"], 2);
+    assert!(!output.exists());
+
+    args["dry_run"] = json!(false);
+    let applied = session(
+        dir.path(),
+        &[call(3, "kq_dialogue_twine_apply", args.clone())],
+    );
+    assert_eq!(applied[0]["result"]["isError"], false);
+    assert_eq!(std::fs::read(&target).unwrap(), original);
+    line.add_string(0, "Changed text").unwrap();
+    let FieldValue::List(entries) = &mut dlg.root.field_mut("EntryList").unwrap().value else {
+        unreachable!();
+    };
+    entries[0].field_mut("Text").unwrap().value = FieldValue::ExoLocString(line);
+    assert!(dlg
+        .change_field_value(r"EntryList\0\RepliesList\0\Index", "1")
+        .unwrap());
+    let expected = dlg.to_bytes().unwrap();
+    assert_eq!(std::fs::read(&output).unwrap(), expected);
+
+    story["ifid"] = json!("wrong-dlg");
+    std::fs::write(story_path, serde_json::to_vec(&story).unwrap()).unwrap();
+    let invalid = session(dir.path(), &[call(4, "kq_dialogue_twine_apply", args)]);
+    assert_eq!(invalid[0]["result"]["isError"], true);
+    assert_eq!(std::fs::read(output).unwrap(), expected);
+}
+
+#[test]
+fn mcp_dialogue_previews_and_retargets_only_an_existing_link() {
+    use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("example.dlg");
+    let output = dir.path().join("edited.dlg");
+    let mut starter = GffStruct::new();
+    starter.add_field(GffField::new("Index", FieldValue::Dword(0)));
+    starter.add_field(GffField::new(
+        "Active",
+        FieldValue::ResRef("original".into()),
+    ));
+    let mut dlg = GffFile::new_file("DLG ", "example.dlg");
+    dlg.root.add_field(GffField::new(
+        "StartingList",
+        FieldValue::List(vec![starter]),
+    ));
+    dlg.root.add_field(GffField::new(
+        "EntryList",
+        FieldValue::List(vec![GffStruct::new(), GffStruct::new()]),
+    ));
+    let original = dlg.to_bytes().unwrap();
+    std::fs::write(&target, &original).unwrap();
+
+    let graph = session(
+        dir.path(),
+        &[call(1, "kq_dialogue_graph", json!({"target": target}))],
+    );
+    let link = &graph[0]["result"]["structuredContent"]["links"][0];
+    assert_eq!(link["target"]["index"], 0);
+    assert_eq!(link["dangling"], false);
+
+    let twine = session(
+        dir.path(),
+        &[call(
+            6,
+            "kq_dialogue_twine_export",
+            json!({"target": target}),
+        )],
+    );
+    let story = &twine[0]["result"]["structuredContent"];
+    assert_eq!(story["startnode"], "1");
+    assert_eq!(story["passages"][0]["name"], "entry 0");
+    assert_eq!(story["passages"][1]["tags"], json!(["entry"]));
+
+    let previews = session(
+        dir.path(),
+        &[
+            call(
+                2,
+                "kq_dialogue_redirect",
+                json!({"target": target, "link": "StartingList[0]", "index": 1, "output": output, "dry_run": true}),
+            ),
+            call(
+                3,
+                "kq_dialogue_redirect",
+                json!({"target": target, "link": "StartingList[0]", "index": 2, "output": output}),
+            ),
+        ],
+    );
+    assert_eq!(previews[0]["result"]["structuredContent"]["dry_run"], true);
+    assert_eq!(previews[1]["result"]["isError"], true);
+    assert!(!output.exists());
+
+    let applied = session(
+        dir.path(),
+        &[
+            call(
+                4,
+                "kq_dialogue_redirect",
+                json!({"target": target, "link": link["link"], "index": 1, "output": output}),
+            ),
+            call(5, "kq_dialogue_graph", json!({"target": output})),
+        ],
+    );
+    assert_eq!(applied[0]["result"]["isError"], false);
+    assert_eq!(
+        applied[1]["result"]["structuredContent"]["links"][0]["target"]["index"],
+        1
+    );
+    assert_eq!(std::fs::read(target).unwrap(), original);
+    assert!(dlg
+        .change_field_value("StartingList\\0\\Index", "1")
+        .unwrap());
+    assert_eq!(std::fs::read(output).unwrap(), dlg.to_bytes().unwrap());
+}
+
+#[test]
 fn mcp_get_set_dry_run_and_write_to_output() {
     let dir = tempfile::tempdir().unwrap();
     let utc = dir.path().join("hero.utc");
@@ -281,6 +450,40 @@ fn mcp_read_only_flag_hides_writes() {
     assert!(!names.contains(&"kq_compile"));
     assert!(!names.contains(&"kq_mod_install"));
     assert!(names.contains(&"kq_get"));
+}
+
+#[test]
+fn mcp_sound_convert_previews_and_wraps_indexed_mp3_without_transcoding() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("music.mp3");
+    let output = dir.path().join("music.bmu");
+    let payload = [0xff, 0xfb, 0x90, 0x64];
+    std::fs::write(source, payload).unwrap();
+
+    let preview = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_sound_convert",
+            json!({"target": "music.mp3", "format": "bmu", "output": output, "dry_run": true}),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["isError"], false);
+    assert!(!output.exists());
+
+    let write = session(
+        dir.path(),
+        &[call(
+            2,
+            "kq_sound_convert",
+            json!({"target": "music.mp3", "format": "bmu", "output": output}),
+        )],
+    );
+    assert_eq!(write[0]["result"]["isError"], false);
+    assert_eq!(
+        std::fs::read(output).unwrap(),
+        [b"BMU V1.0".as_slice(), &payload].concat()
+    );
 }
 
 #[test]

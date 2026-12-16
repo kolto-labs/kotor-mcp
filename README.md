@@ -422,6 +422,58 @@ does for its save reader.
 
 See the [Editing](docs/user-guide.md#editing) section for path syntax, destination defaults, backups, and `kq-typed-1` JSON.
 
+### `kq dialogue`
+
+List DLG links and identify dangling targets. Use a link path from the graph
+or a path such as `StartingList[0]` to retarget one link. Entry and reply
+indices are zero-based.
+
+```bash
+kq dialogue graph conversation.dlg
+kq dialogue redirect conversation.dlg 'StartingList[0]' 1 --dry-run
+kq dialogue redirect ./conversation.dlg 'StartingList[0]' 1 --output ./edited.dlg
+```
+
+The MCP tools are `kq_dialogue_graph` and `kq_dialogue_redirect`. Redirect
+uses the same destination, backup, and write permissions as `kq set`.
+
+Run `kq dialogue twine-export conversation.dlg > story.json` to export a
+Twine JSON graph readable by PyKotor. The export includes the first starter,
+entry and reply links, one inline text variant, and basic speaker and audio
+metadata. The `kq-startnodes` extension lists all starters. Use native DLG
+or typed GFF to preserve executable dialogue conditions and the full metadata.
+The equivalent read-only MCP tool is `kq_dialogue_twine_export`.
+
+Edit passage `text` in the exported JSON, then preview and apply it to the
+same base DLG:
+
+```sh
+kq dialogue twine-apply ./conversation.dlg ./story.json --dry-run
+kq dialogue twine-apply ./conversation.dlg ./story.json --output ./edited.dlg
+```
+
+Keep the export's IFID, passage names, IDs, tags, starting passages, and
+KotOR metadata. Keep each trailing `[[target]]` or `[[label->target]]` link
+in its original slot. Changing its target preserves that slot's script
+conditions and other fields. Text changes affect only the inline translation
+shown in the export. Edit talk-table references and unprojected fields through
+the typed GFF or TLK API. The MCP write tool is `kq_dialogue_twine_apply`.
+
+### `kq sound-convert`
+
+Export a loose or indexed audio resource to WAV, MP3, or Aurora BMU.
+
+```bash
+kq sound-convert effect.wav --format wav --output effect_clean.wav
+kq sound-convert music.bmu --format wav --output music.wav --dry-run
+```
+
+The command copies compatible audio payloads directly. Converting between
+WAVE and MP3 requires FFmpeg on PATH or at the path in `KQ_FFMPEG`.
+Dry runs show whether conversion needs FFmpeg without invoking it.
+Output uses the normal backup and atomic write behavior. The equivalent
+`kq_sound_convert` MCP tool requires write access.
+
 ### `kq generate-patch`
 
 Generate a package for selected differences between two installations of the
