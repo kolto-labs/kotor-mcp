@@ -38,6 +38,7 @@ The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revi
 | `kq_add` | `kq add` | Write | Append a GFF list struct, 2DA row, TLK entry, or archive member |
 | `kq_key_pack` | `kq key-pack` | Write | Build a fresh KEY/BIF tree from archive directories under `input` |
 | `kq_init_game` | `kq init-game` | Write | Create a Sky Study project in a fresh `output` directory for `game` (`k1` or `k2`), with an optional original title screen (`menu`) |
+| `kq_trigger_add` | `kq trigger-add` | Write | Place a relative polygon trigger referencing an existing UTT blueprint in an area GIT |
 | `kq_waypoint_add` | `kq waypoint-add` | Write | Place a named waypoint in an area GIT with a position, bearing and optional map note |
 | `kq_new` | `kq new` | Write | Create a blank or cloned GFF, 2DA, TLK, SSF, or archive |
 | `kq_import` | `kq import` | Write | Import `kq-typed-1` JSON, 2DA CSV, or native bytes into native format |

@@ -10,6 +10,7 @@ pub mod key_pack;
 pub mod ops;
 pub mod path;
 pub mod template;
+pub mod trigger;
 pub mod typed_json;
 pub mod waypoint;
 
