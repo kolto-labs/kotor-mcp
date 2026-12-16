@@ -1,4 +1,5 @@
 //! Create the original Sky Study starter project in a fresh game root.
+mod encounter;
 mod gui;
 mod scene;
 
@@ -71,6 +72,7 @@ pub fn init_game(game: Game, output: &Path, dry_run: bool) -> Result<GameRootRep
         "modules/study.mod",
         "override/appearance.2da",
         "override/camerastyle.2da",
+        "override/globalcat.2da",
         "override/surfacemat.2da",
         "override/studylight.tga",
         "override/studytex.tga",
@@ -84,7 +86,7 @@ pub fn init_game(game: Game, output: &Path, dry_run: bool) -> Result<GameRootRep
         output: destination,
         dry_run,
         entry_module: "study",
-        capability: "Original editor-ready scene with a room, walkmesh, player model and camera. A compatible runtime is required for play.",
+        capability: "Original editor-ready scene with a room, walkmesh, player model, camera and scripted threshold. A compatible runtime is required for play.",
         directories: vec![
             "data", "modules", "override", "lips", "rims", "texturepacks",
             "streammusic", "streamsounds", voice_dir, "saves",
@@ -125,6 +127,10 @@ pub fn init_game(game: Game, output: &Path, dry_run: bool) -> Result<GameRootRep
     }
     fs::write(root.join("dialog.tlk"), tlk.to_bytes()?)?;
     let tables = [
+        (
+            "globalcat",
+            twoda::build(&["Name", "Type"], &[("0", vec!["STUDY_GATE", "Boolean"])]),
+        ),
         (
             "appearance",
             twoda::build(

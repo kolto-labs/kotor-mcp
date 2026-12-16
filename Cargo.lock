@@ -334,6 +334,7 @@ dependencies = [
  "base64",
  "dirs",
  "kotor-formats",
+ "kotor-ncs-isa",
  "kq-format",
  "kq-index",
  "rustix",

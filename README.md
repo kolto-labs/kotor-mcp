@@ -151,7 +151,7 @@ numeric ACTION routine IDs, but it cannot add names or signatures from the game.
 
 ## Create a starter game root
 
-Generate Sky Study, an original room with a walkable platform, a player model and an entry camera. Choose an existing parent and a new directory name.
+Generate Sky Study, an original room with a walkable platform, a player model, an entry camera and a scripted threshold. Enter the rectangle at X 3–5 and Y −3–3 to set the `STUDY_GATE` global and log a first crossing. Leave and re-enter to log a repeat crossing. The module includes the editable `study_cross.nss` source and its compiled script. Choose an existing parent and a new directory name.
 
 ```bash
 kq init-game --game k1 --output ./sky-study --dry-run

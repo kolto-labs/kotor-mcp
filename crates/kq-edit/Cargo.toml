@@ -9,6 +9,7 @@ description = "Typed lossless editing and safe install writes for KotOR resource
 [dependencies]
 kq-format = { path = "../kq-format" }
 kq-index = { path = "../kq-index" }
+kotor-ncs-isa = { workspace = true }
 kotor-formats = { workspace = true }
 anyhow = { workspace = true }
 base64 = "0.22"

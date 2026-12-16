@@ -273,12 +273,57 @@ fn git() -> Result<Vec<u8>> {
             "Placeable List",
             "SoundList",
             "StoreList",
-            "TriggerList",
             "WaypointList",
             "List",
         ],
         F::List(vec![]),
     );
+    let mut trigger = GffStruct::new();
+    trigger.type_id = 1;
+    trigger_fields(&mut trigger);
+    fields(
+        &mut trigger,
+        &["TemplateResRef"],
+        F::ResRef("study_gate".into()),
+    );
+    fields(
+        &mut trigger,
+        &["XPosition", "YPosition", "ZPosition"],
+        F::Float(0.0),
+    );
+    let mut points = Vec::new();
+    for (x, y) in [(3.0, -3.0), (5.0, -3.0), (5.0, 3.0), (3.0, 3.0)] {
+        let mut point = GffStruct::new();
+        point.type_id = 3;
+        fields(&mut point, &["PointX"], F::Float(x));
+        fields(&mut point, &["PointY"], F::Float(y));
+        fields(&mut point, &["PointZ"], F::Float(0.0));
+        points.push(point);
+    }
+    fields(&mut trigger, &["Geometry"], F::List(points));
+    fields(root, &["TriggerList"], F::List(vec![trigger]));
+    Ok(file.to_bytes()?)
+}
+
+fn trigger_fields(trigger: &mut GffStruct) {
+    fields(trigger, &["Tag"], F::ExoString("study_gate".into()));
+    fields(trigger, &["ScriptOnEnter"], F::ResRef("study_cross".into()));
+}
+
+fn trigger_template() -> Result<Vec<u8>> {
+    let mut file = GffFile::new_file("UTT ", "study_gate.utt");
+    trigger_fields(&mut file.root);
+    fields(
+        &mut file.root,
+        &["TemplateResRef"],
+        F::ResRef("study_gate".into()),
+    );
+    fields(
+        &mut file.root,
+        &["LocalizedName"],
+        localized("Study threshold")?,
+    );
+    fields(&mut file.root, &["Type"], F::Int(0));
     Ok(file.to_bytes()?)
 }
 
@@ -309,6 +354,9 @@ pub(super) fn module(game: Game, scratch: &Path) -> Result<Vec<u8>> {
         ("module.ifo", &ifo()?),
         ("atrium.are", &are(game)?),
         ("atrium.git", &git()?),
+        ("study_gate.utt", &trigger_template()?),
+        ("study_cross.ncs", &super::encounter::bytecode()),
+        ("study_cross.nss", include_bytes!("study_cross.nss")),
         ("atrium.lyt", layout),
         ("atrium.vis", b"platform 0\n"),
         ("platform.mdl", platform),
