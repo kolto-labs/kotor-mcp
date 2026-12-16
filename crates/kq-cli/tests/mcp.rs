@@ -63,7 +63,23 @@ fn full_session_against_a_loose_folder() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     for t in [
-        "kq_info", "kq_ls", "kq_which", "kq_cat", "kq_grep", "kq_graph", "kq_delta",
+        "kq_info",
+        "kq_ls",
+        "kq_which",
+        "kq_cat",
+        "kq_grep",
+        "kq_graph",
+        "kq_delta",
+        "kq_get",
+        "kq_export",
+        "kq_set",
+        "kq_unset",
+        "kq_add",
+        "kq_new",
+        "kq_import",
+        "kq_pack",
+        "kq_unpack",
+        "kq_rm",
     ] {
         assert!(tools.contains(&t), "missing {t}");
     }
@@ -81,4 +97,115 @@ fn full_session_against_a_loose_folder() {
     assert!(text(6).contains("void main()"));
     assert_eq!(by_id(7)["result"]["isError"], true);
     assert!(text(7).contains("install"));
+}
+
+#[test]
+fn mcp_get_set_dry_run_and_write_to_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let utc = dir.path().join("hero.utc");
+    let out_utc = dir.path().join("hero_edited.utc");
+
+    let replies = session(
+        dir.path(),
+        &[
+            call(
+                1,
+                "kq_new",
+                json!({
+                    "type": "utc",
+                    "resref": "hero",
+                    "output": utc.to_str().unwrap(),
+                    "no_backup": true
+                }),
+            ),
+            call(
+                2,
+                "kq_set",
+                json!({
+                    "target": utc.to_str().unwrap(),
+                    "path": "Tag",
+                    "value": "c_hero",
+                    "type": "ExoString",
+                    "in_place": true,
+                    "no_backup": true
+                }),
+            ),
+            call(
+                3,
+                "kq_get",
+                json!({
+                    "target": utc.to_str().unwrap(),
+                    "path": "Tag"
+                }),
+            ),
+            call(
+                4,
+                "kq_set",
+                json!({
+                    "target": utc.to_str().unwrap(),
+                    "path": "Tag",
+                    "value": "c_preview",
+                    "dry_run": true
+                }),
+            ),
+            call(
+                5,
+                "kq_set",
+                json!({
+                    "target": utc.to_str().unwrap(),
+                    "path": "Tag",
+                    "value": "c_final",
+                    "output": out_utc.to_str().unwrap(),
+                    "no_backup": true
+                }),
+            ),
+            call(
+                6,
+                "kq_get",
+                json!({
+                    "target": out_utc.to_str().unwrap(),
+                    "path": "Tag"
+                }),
+            ),
+        ],
+    );
+
+    let by_id = |id: u64| replies.iter().find(|r| r["id"] == id).unwrap();
+    assert_eq!(by_id(1)["result"]["isError"], false);
+    assert_eq!(by_id(2)["result"]["isError"], false);
+    assert_eq!(by_id(3)["result"]["structuredContent"]["value"], "c_hero");
+    assert_eq!(by_id(4)["result"]["structuredContent"]["dry_run"], true);
+    assert_eq!(by_id(4)["result"]["structuredContent"]["changes"], 1);
+    assert_eq!(by_id(5)["result"]["isError"], false);
+    assert_eq!(by_id(6)["result"]["structuredContent"]["value"], "c_final");
+}
+
+#[test]
+fn mcp_read_only_flag_hides_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["mcp", "--read-only", "--no-cache", "-i"])
+        .arg(dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn kq mcp --read-only");
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        writeln!(stdin, r#"{{"jsonrpc":"2.0","id":1,"method":"tools/list"}}"#).unwrap();
+    }
+    let out = BufReader::new(child.stdout.take().unwrap());
+    let replies: Vec<Value> = out
+        .lines()
+        .map(|l| serde_json::from_str(&l.unwrap()).unwrap())
+        .collect();
+    assert!(child.wait().unwrap().success());
+    let names: Vec<&str> = replies[0]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert!(!names.contains(&"kq_set"));
+    assert!(names.contains(&"kq_get"));
 }

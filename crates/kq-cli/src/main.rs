@@ -204,6 +204,7 @@ fn main() -> ExitCode {
             install: cli.install,
             nwscript: cli.nwscript,
             no_cache: cli.no_cache,
+            writes: true,
         };
         return match mcp::run(defaults, args) {
             Ok(code) => ExitCode::from(code as u8),
