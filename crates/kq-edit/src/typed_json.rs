@@ -336,7 +336,9 @@ fn field_value_from_json(ty: GffType, raw: &Value, label: &str) -> Result<FieldV
             let s = raw
                 .as_str()
                 .ok_or_else(|| EditError::Schema(format!("`{label}` must be a string")))?;
-            Ok(FieldValue::ResRef(odyssey_formats::gff::normalize_resref(s)))
+            Ok(FieldValue::ResRef(odyssey_formats::gff::normalize_resref(
+                s,
+            )))
         }
         GffType::ExoLocString => {
             let obj = raw.as_object().ok_or_else(|| {
@@ -654,10 +656,9 @@ fn archive_from_json(obj: &Map<String, Value>) -> Result<Doc> {
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
                 .or_else(|| {
-                    r_obj
-                        .get("res_type")
-                        .and_then(Value::as_u64)
-                        .map(|id| odyssey_formats::erf::res_type_to_extension(id as u16).to_string())
+                    r_obj.get("res_type").and_then(Value::as_u64).map(|id| {
+                        odyssey_formats::erf::res_type_to_extension(id as u16).to_string()
+                    })
                 })
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| EditError::Schema(format!("archive resource {idx} missing ext")))?;

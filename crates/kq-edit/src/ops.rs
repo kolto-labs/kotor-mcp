@@ -740,7 +740,9 @@ fn build_new_field_value(
                 GffType::Float => FieldValue::Float(norm.parse().unwrap_or(0.0)),
                 GffType::Double => FieldValue::Double(norm.parse().unwrap_or(0.0)),
                 GffType::ExoString => FieldValue::ExoString(norm),
-                GffType::ResRef => FieldValue::ResRef(odyssey_formats::gff::normalize_resref(&norm)),
+                GffType::ResRef => {
+                    FieldValue::ResRef(odyssey_formats::gff::normalize_resref(&norm))
+                }
                 GffType::Void => FieldValue::Void(
                     odyssey_formats::gff::parse_void_bytes(&norm).unwrap_or_default(),
                 ),

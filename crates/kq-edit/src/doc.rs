@@ -3,12 +3,12 @@
 use std::path::Path;
 use std::str::FromStr;
 
+use kq_format::ResType;
 use odyssey_formats::erf::{ArchiveKind, ErfFile, Resource as ErfResource};
 use odyssey_formats::gff::{FieldValue, GffFile, GffParseOptions};
 use odyssey_formats::ssf::SsfFile;
 use odyssey_formats::tlk::{TlkEntry, TlkFile};
 use odyssey_formats::twoda::{self, TwoDaFile};
-use kq_format::ResType;
 
 use crate::error::{EditError, Result};
 
