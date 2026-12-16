@@ -44,6 +44,7 @@ mod cmd {
     pub mod rm;
     pub mod set;
     pub mod sound_convert;
+    pub mod texture_convert;
     pub mod unpack;
     pub mod unset;
     pub mod walkmesh_build;
@@ -169,6 +170,8 @@ enum Command {
     LayoutBuild(cmd::layout_build::Args),
     /// Build an Odyssey area walkmesh (.wok) from typed JSON.
     WalkmeshBuild(cmd::walkmesh_build::Args),
+    /// Convert a standalone Odyssey texture between TGA and TPC
+    TextureConvert(cmd::texture_convert::Args),
     /// Summarize the installation.
     Info(cmd::info::Args),
     /// List resources.
@@ -262,6 +265,7 @@ fn main() -> ExitCode {
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::WalkmeshBuild(a) => cmd::walkmesh_build::run(&ctx, a),
+        Command::TextureConvert(a) => cmd::texture_convert::run(&ctx, a),
         Command::Info(a) => cmd::info::run(&ctx, a),
         Command::Ls(a) => cmd::ls::run(&ctx, a),
         Command::Which(a) => cmd::which::run(&ctx, a),
