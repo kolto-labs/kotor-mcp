@@ -486,6 +486,18 @@ Dry runs show whether conversion needs FFmpeg without invoking it.
 Output uses the normal backup and atomic write behavior. The equivalent
 `kq_sound_convert` MCP tool requires write access.
 
+### `kq journal`
+
+Inspect module journal quests and set the completion flag on an existing
+entry. This edits quest definitions in a JRL resource.
+
+```sh
+kq journal show global.jrl
+kq journal set-end global.jrl example_quest 10 completed --dry-run
+```
+
+The MCP equivalents are `kq_journal_show` and `kq_journal_set_end`.
+
 ### `kq generate-patch`
 
 Generate a package for selected differences between two installations of the

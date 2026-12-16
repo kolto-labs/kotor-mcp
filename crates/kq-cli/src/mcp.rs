@@ -404,6 +404,20 @@ fn all_tool_definitions() -> Vec<Value> {
         "story".into(),
         json!({ "type": "string", "description": "Path to edited JSON from kq_dialogue_twine_export." }),
     );
+    let mut journal_end = write_props(true);
+    journal_end.insert(
+        "target".into(),
+        json!({"type":"string","description":"JRL resource name or file path."}),
+    );
+    journal_end.insert(
+        "quest".into(),
+        json!({"type":"string","description":"Existing quest tag."}),
+    );
+    journal_end.insert("entry".into(), json!({"type":"integer","minimum":0,"maximum":u32::MAX,"description":"Existing entry state ID."}));
+    journal_end.insert(
+        "state".into(),
+        json!({"type":"string","enum":["active","completed"]}),
+    );
     let mut dialogue_redirect = dialogue_write;
     dialogue_redirect.insert(
         "link".into(),
@@ -673,6 +687,25 @@ same ResRef across installs (`other`).",
             &format!("Update one existing KotOR dialogue link and preserve the other fields.{WRITE_SUFFIX}"),
             Value::Object(dialogue_redirect),
             &["target", "link", "index"],
+        ),
+        tool(
+            "kq_journal_show",
+            "Inspect a module journal",
+            ToolKind::Read,
+            "List quest categories, entry states, localized text and Odyssey plot metadata.",
+            json!({
+                "target": { "type": "string", "description": "JRL resource name or file path." },
+                "from": { "type": "string", "description": "Container to read the resource from." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_journal_set_end",
+            "Set journal entry completion",
+            ToolKind::Write,
+            &format!("Set the completion flag on an existing quest entry.{WRITE_SUFFIX}"),
+            Value::Object(journal_end),
+            &["target", "quest", "entry", "state"],
         ),
         tool(
             "kq_mod_install",
@@ -1106,6 +1139,20 @@ pub fn build_argv(
             positionals.extend(a.str("link")?.map(str::to_string));
             positionals.extend(a.uint("index")?.map(|index| index.to_string()));
         }
+        "kq_journal_show" => {
+            argv.extend(["journal".into(), "show".into()]);
+            opt(&mut argv, "from", a.str("from")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_journal_set_end" => {
+            argv.extend(["journal".into(), "set-end".into()]);
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.extend(a.str("quest")?.map(str::to_string));
+            positionals.extend(a.uint("entry")?.map(|id| id.to_string()));
+            positionals.extend(a.str("state")?.map(str::to_string));
+        }
         "kq_mod_install" => {
             argv.extend(["mod".into(), "install".into()]);
             if let Some(namespace) = a.uint("namespace")? {
@@ -1534,6 +1581,7 @@ mod tests {
             "kq_dialogue_twine_apply",
             "kq_compile",
             "kq_dialogue_redirect",
+            "kq_journal_set_end",
             "kq_mod_install",
             "kq_set",
             "kq_unset",
@@ -1597,7 +1645,8 @@ mod tests {
     #[test]
     fn read_only_mode_hides_and_blocks_write_tools() {
         let ro_tools = tool_definitions_for(false);
-        assert_eq!(ro_tools.len(), 12);
+        assert!(ro_tools.iter().any(|t| t["name"] == "kq_journal_show"));
+        assert!(!ro_tools.iter().any(|t| t["name"] == "kq_journal_set_end"));
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_set"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_get"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_export"));
@@ -1615,7 +1664,7 @@ mod tests {
             &no_exec,
         )
         .unwrap();
-        assert_eq!(list_reply["result"]["tools"].as_array().unwrap().len(), 12);
+        assert_eq!(list_reply["result"]["tools"], json!(ro_tools));
 
         let call_reply = handle_line(
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kq_set","arguments":{"target":"hero.utc","path":"Tag","value":"x"}}}"#,

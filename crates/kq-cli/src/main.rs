@@ -33,6 +33,7 @@ mod cmd {
     pub mod import;
     pub mod info;
     pub mod init_game;
+    pub mod journal;
     pub mod key_pack;
     pub mod layout_build;
     pub mod ls;
@@ -182,6 +183,8 @@ enum Command {
     CheckTxi(cmd::check_txi::Args),
     /// Inspect or retarget links in a KotOR dialogue.
     Dialogue(cmd::dialogue::Args),
+    /// Inspect and edit module journal quests.
+    Journal(cmd::journal::Args),
     /// Compile an NWScript resource with an installed odynsscomp.
     Compile(cmd::compile::Args),
     /// Compare two decoded resources.
@@ -268,6 +271,7 @@ fn main() -> ExitCode {
         Command::Cat(a) => cmd::cat::run(&ctx, a),
         Command::CheckTxi(a) => cmd::check_txi::run(&ctx, a),
         Command::Dialogue(a) => cmd::dialogue::run(&ctx, a),
+        Command::Journal(a) => cmd::journal::run(&ctx, a),
         Command::Compile(a) => cmd::compile::run(&ctx, a),
         Command::Delta(a) => cmd::delta::run(&ctx, a),
         Command::Patch(a) => cmd::patch::run(&ctx, a),
