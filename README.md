@@ -149,6 +149,19 @@ numeric ACTION routine IDs, but it cannot add names or signatures from the game.
 
 ---
 
+## Create a starter game root
+
+Generate Sky Study, an original room with a walkable platform, a player model and an entry camera. Choose an existing parent and a new directory name.
+
+```bash
+kq init-game --game k1 --output ./sky-study --dry-run
+kq init-game --game k1 --output ./sky-study
+kq --install ./sky-study info
+kq --install ./sky-study cat module.ifo --module study
+```
+
+Use `--game k2` for The Sith Lords. The root contains native KEY/BIF resources, a talk table, editable 2DA tables and the `study` module. The edition-specific INI records the edition and entry module under `[Sky Study]`. Playing the scene requires a compatible runtime.
+
 ## Commands
 
 ### `kq info`
