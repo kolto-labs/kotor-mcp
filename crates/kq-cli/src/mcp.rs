@@ -394,11 +394,17 @@ fn all_tool_definitions() -> Vec<Value> {
         "Remove a resource from `override` or from a writable container archive.{WRITE_SUFFIX}"
     );
 
-    let mut dialogue_redirect = write_props(true);
-    dialogue_redirect.insert(
+    let mut dialogue_write = write_props(true);
+    dialogue_write.insert(
         "target".into(),
         json!({ "type": "string", "description": "DLG resource name or file path." }),
     );
+    let mut dialogue_apply = dialogue_write.clone();
+    dialogue_apply.insert(
+        "story".into(),
+        json!({ "type": "string", "description": "Path to edited JSON from kq_dialogue_twine_export." }),
+    );
+    let mut dialogue_redirect = dialogue_write;
     dialogue_redirect.insert(
         "link".into(),
         json!({ "type": "string", "description": "Link path, such as StartingList[0]." }),
@@ -659,6 +665,14 @@ same ResRef across installs (`other`).",
                 "from": { "type": "string", "description": "Container to read the resource from." },
             }),
             &["target"],
+        ),
+        tool(
+            "kq_dialogue_twine_apply",
+            "Apply Twine dialogue edits",
+            ToolKind::Write,
+            &format!("Apply passage text and link target edits to the original KotOR dialogue.{WRITE_SUFFIX}"),
+            Value::Object(dialogue_apply),
+            &["target", "story"],
         ),
         tool(
             "kq_dialogue_redirect",
@@ -1075,6 +1089,13 @@ pub fn build_argv(
             argv.extend(["dialogue".into(), "twine-export".into()]);
             opt(&mut argv, "from", a.str("from")?);
             positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_dialogue_twine_apply" => {
+            argv.extend(["dialogue".into(), "twine-apply".into()]);
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.extend(a.str("story")?.map(str::to_string));
         }
         "kq_dialogue_redirect" => {
             argv.extend(["dialogue".into(), "redirect".into()]);
@@ -1498,6 +1519,7 @@ mod tests {
     #[test]
     fn read_and_write_tool_annotations_and_schemas_are_closed() {
         let write_names = [
+            "kq_dialogue_twine_apply",
             "kq_compile",
             "kq_dialogue_redirect",
             "kq_mod_install",
