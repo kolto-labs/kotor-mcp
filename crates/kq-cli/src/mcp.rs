@@ -284,7 +284,10 @@ fn tool(
     required: &[&str],
 ) -> Value {
     let mut properties = props.as_object().cloned().unwrap_or_default();
-    if !matches!(name, "kq_init_game" | "kq_generate_patch" | "kq_key_pack") {
+    if !matches!(
+        name,
+        "kq_init_game" | "kq_generate_patch" | "kq_key_pack" | "kq_layout_check"
+    ) {
         properties.insert("install".into(), install_prop());
     }
     let (read_only_hint, destructive_hint, idempotent_hint) = match kind {
@@ -458,6 +461,14 @@ fn all_tool_definitions() -> Vec<Value> {
     import_p.insert("format".into(), json!({ "type": "string", "enum": ["auto", "typed", "csv", "native"], "description": "Input format (default: auto)." }));
 
     vec![
+        tool(
+            "kq_layout_check",
+            "Check room references",
+            ToolKind::Read,
+            "Check room references from explicit local Odyssey LYT and VIS files. Returns counts and up to 100 missing references.",
+            json!({"lyt": {"type": "string", "description": "Local LYT file path"}, "vis": {"type": "string", "description": "Local VIS file path"}}),
+            &["lyt", "vis"],
+        ),
         tool(
             "kq_info",
             "Summarize install",
@@ -882,6 +893,12 @@ pub fn build_argv(
     let mut positionals: Vec<String> = Vec::new();
 
     match name {
+        "kq_layout_check" => {
+            argv.push("layout-check".into());
+            for key in ["lyt", "vis"] {
+                positionals.extend(a.str(key)?.map(str::to_owned));
+            }
+        }
         "kq_info" => {
             argv.push("info".into());
             flag(&mut argv, "by-type", a.bool("by_type")?);
@@ -1388,7 +1405,7 @@ mod tests {
             "kq_generate_patch",
         ];
         let tools = tool_definitions();
-        assert_eq!(tools.len(), 24);
+        assert_eq!(tools.len(), 25);
         for t in &tools {
             let name = t["name"].as_str().unwrap();
             if write_names.contains(&name) {
@@ -1409,7 +1426,10 @@ mod tests {
             assert_eq!(t["inputSchema"]["additionalProperties"], false, "{name}");
             assert_eq!(
                 t["inputSchema"]["properties"]["install"].is_object(),
-                !matches!(name, "kq_init_game" | "kq_generate_patch" | "kq_key_pack")
+                !matches!(
+                    name,
+                    "kq_init_game" | "kq_generate_patch" | "kq_key_pack" | "kq_layout_check"
+                )
             );
         }
     }
@@ -1417,7 +1437,7 @@ mod tests {
     #[test]
     fn read_only_mode_hides_and_blocks_write_tools() {
         let ro_tools = tool_definitions_for(false);
-        assert_eq!(ro_tools.len(), 10);
+        assert_eq!(ro_tools.len(), 11);
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_set"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_get"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_export"));
@@ -1432,7 +1452,7 @@ mod tests {
             &no_exec,
         )
         .unwrap();
-        assert_eq!(list_reply["result"]["tools"].as_array().unwrap().len(), 10);
+        assert_eq!(list_reply["result"]["tools"], json!(ro_tools));
 
         let call_reply = handle_line(
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kq_set","arguments":{"target":"hero.utc","path":"Tag","value":"x"}}}"#,

@@ -357,7 +357,19 @@ pub(super) fn module(game: Game, scratch: &Path) -> Result<Vec<u8>> {
             include_bytes!("geometry/k2-explorer.mdl"),
         ),
     };
-    let layout = b"beginlayout\nroomcount 1\nplatform 0 0 0\ntrackcount 0\nobstaclecount 0\ndoorhookcount 0\ndonelayout\n";
+    let layout = odyssey_formats::lyt::LytFile {
+        rooms: vec![odyssey_formats::lyt::Placement {
+            model: "platform".into(),
+            position: [0.0; 3],
+        }],
+        ..Default::default()
+    }
+    .to_bytes()?;
+    let visibility = odyssey_formats::vis::VisFile {
+        rooms: [("platform".into(), Default::default())].into(),
+        ..Default::default()
+    }
+    .to_bytes()?;
     let members: &[(&str, &[u8])] = &[
         ("module.ifo", &ifo()?),
         ("atrium.are", &are(game)?),
@@ -365,8 +377,8 @@ pub(super) fn module(game: Game, scratch: &Path) -> Result<Vec<u8>> {
         ("study_gate.utt", &trigger_template()?),
         ("study_cross.ncs", &super::encounter::bytecode()),
         ("study_cross.nss", include_bytes!("study_cross.nss")),
-        ("atrium.lyt", layout),
-        ("atrium.vis", b"platform 0\n"),
+        ("atrium.lyt", &layout),
+        ("atrium.vis", &visibility),
         ("platform.mdl", platform),
         ("platform.mdx", include_bytes!("geometry/platform.mdx")),
         ("platform.wok", include_bytes!("geometry/platform.wok")),

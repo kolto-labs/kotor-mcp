@@ -69,3 +69,14 @@ rm -f "$commands"
 Hold **W** until you pass the threshold, then cross it again with **S**. The runtime log shows a first crossing and a repeat crossing. These messages are emitted by the compiled original script included in the module. This launch route covers movement, collision and an in-session global state change. It enters the room directly and does not exercise the retail menus or save/reload.
 
 [Public reone source](https://github.com/OpenKotOR/reone/tree/020b32fd9eee169c51fb9540a66ad2c1c96e44b7)
+
+## Check room references
+
+Run `kq layout-check atrium.lyt atrium.vis` on a pair of local files. The
+read-only MCP tool `kq_layout_check` accepts the same paths as `lyt` and
+`vis`. Both check each visibility observer, visibility target and door-hook
+room against the LYT room placements, ignoring ASCII case. The JSON report
+counts every missing reference and includes the first 100 diagnostics, with
+identifiers limited to 128 characters for display.
+This command requires a build containing `layout-check`. Exit 0 means all references resolve, exit 5 indicates missing references,
+and exit 1 indicates an unreadable or malformed input.
