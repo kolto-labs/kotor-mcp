@@ -153,7 +153,7 @@ pub fn key_pack(input: &Path, output: &Path, dry_run: bool) -> Result<Report> {
         for (archive, bytes) in archives.iter().zip(encoded.bifs) {
             fs::write(root.join(archive.path), bytes)?;
         }
-        fresh_root::publish(&root, &report.output)?;
+        crate::install::publish_new_directory(&root, &report.output)?;
     }
     Ok(report)
 }

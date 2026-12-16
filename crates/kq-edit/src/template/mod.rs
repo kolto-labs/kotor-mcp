@@ -3,7 +3,6 @@ mod encounter;
 mod gui;
 mod scene;
 
-use crate::fresh_root::publish;
 use std::fs;
 use std::path::{Path, PathBuf};
 
