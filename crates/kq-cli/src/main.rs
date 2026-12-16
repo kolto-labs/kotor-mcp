@@ -22,6 +22,7 @@ mod cmd {
     pub mod cache;
     pub mod cat;
     pub mod check_txi;
+    pub mod compile;
     pub mod delta;
     pub mod export;
     pub mod get;
@@ -32,6 +33,7 @@ mod cmd {
     pub mod init_game;
     pub mod ls;
     pub mod merge;
+    pub mod mod_install;
     pub mod new;
     pub mod pack;
     pub mod patch;
@@ -166,6 +168,8 @@ enum Command {
     Cat(cmd::cat::Args),
     /// Check a texture metadata sidecar or indexed TXI resource.
     CheckTxi(cmd::check_txi::Args),
+    /// Compile an NWScript resource with an installed odynsscomp.
+    Compile(cmd::compile::Args),
     /// Compare two decoded resources.
     #[command(visible_alias = "compare")]
     Delta(cmd::delta::Args),
@@ -202,6 +206,8 @@ enum Command {
     Cache(cmd::cache::Args),
     /// Used, unused, and overshadowed copies the live graph can load.
     Graph(cmd::graph::Args),
+    /// Install a mod with an installed OdyPatcher.
+    Mod(cmd::mod_install::Args),
     /// Serve kq tools as a Model Context Protocol server over stdio or HTTP.
     Mcp(mcp::Args),
 }
@@ -240,6 +246,7 @@ fn main() -> ExitCode {
         Command::Which(a) => cmd::which::run(&ctx, a),
         Command::Cat(a) => cmd::cat::run(&ctx, a),
         Command::CheckTxi(a) => cmd::check_txi::run(&ctx, a),
+        Command::Compile(a) => cmd::compile::run(&ctx, a),
         Command::Delta(a) => cmd::delta::run(&ctx, a),
         Command::Patch(a) => cmd::patch::run(&ctx, a),
         Command::Merge(a) => cmd::merge::run(&ctx, a),
@@ -256,6 +263,7 @@ fn main() -> ExitCode {
         Command::Grep(a) => cmd::grep::run(&ctx, a),
         Command::Cache(a) => cmd::cache::run(&ctx, a),
         Command::Graph(a) => cmd::graph::run(&ctx, a),
+        Command::Mod(a) => cmd::mod_install::run(&ctx, a),
         Command::Mcp(_) => unreachable!("handled above"),
     };
 

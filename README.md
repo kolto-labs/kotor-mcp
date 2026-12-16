@@ -22,6 +22,42 @@ Full walkthrough, recipes, and format notes: **[User guide](docs/user-guide.md)*
 
 ---
 
+
+## Compile and patch with installed tools
+
+```sh
+kq -i /path/to/game compile example.nss --dry-run
+kq -i /path/to/game compile example.nss
+kq -i /path/to/game mod install /path/to/mod/tslpatchdata --dry-run
+kq -i /path/to/game mod install /path/to/mod/tslpatchdata
+```
+
+Install the compiler and patcher with Cargo, or put compatible binaries on
+your PATH.
+
+```sh
+cargo install --locked --git https://github.com/kolto-labs/odynsscomp --rev 872142da7714f5ba81393a55cd0b5e0eb59f4656 odynsscomp-cli
+cargo install --locked --git https://github.com/kolto-labs/OdyPatcher --rev 3d0111ec6d75ccd7f1e38146a7d44cb2ae0f935d --no-default-features --features nss-compiler odypatcher
+```
+
+Set `KQ_ODYNSSCOMP` or `KQ_ODYPATCHER` on the kq process to select an
+executable explicitly.
+
+The compiler stages the effective NSS files from the index. When you
+pass a loose source file, headers beside that file take precedence. Use `--nwscript FILE` to supply an explicit
+engine routine table and `--game k1` or `--game k2` with `--output FILE`
+for standalone compilation. Install output defaults to Override and keeps
+a backup of any file it replaces.
+
+Mod install dry-runs patch a temporary copy of the install and package.
+The report lists changed files and the effective indexed copy of each
+resource found in those files. Use `--namespace N` for a zero-based
+namespace index. Live installs report the backup directories created by
+OdyPatcher. The install preview requires space for the temporary copies.
+
+MCP exposes these commands as `kq_compile` and `kq_mod_install` when
+write tools are enabled.
+
 ## What this is
 
 A KotOR install is not a folder of files you can grep. Creature templates live
