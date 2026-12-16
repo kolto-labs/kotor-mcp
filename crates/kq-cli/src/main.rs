@@ -24,6 +24,7 @@ mod cmd {
     pub mod check_txi;
     pub mod compile;
     pub mod delta;
+    pub mod dialogue;
     pub mod export;
     pub mod generate_patch;
     pub mod get;
@@ -176,6 +177,8 @@ enum Command {
     Cat(cmd::cat::Args),
     /// Check a texture metadata sidecar or indexed TXI resource.
     CheckTxi(cmd::check_txi::Args),
+    /// Inspect or retarget links in a KotOR dialogue.
+    Dialogue(cmd::dialogue::Args),
     /// Compile an NWScript resource with an installed odynsscomp.
     Compile(cmd::compile::Args),
     /// Compare two decoded resources.
@@ -260,6 +263,7 @@ fn main() -> ExitCode {
         Command::Which(a) => cmd::which::run(&ctx, a),
         Command::Cat(a) => cmd::cat::run(&ctx, a),
         Command::CheckTxi(a) => cmd::check_txi::run(&ctx, a),
+        Command::Dialogue(a) => cmd::dialogue::run(&ctx, a),
         Command::Compile(a) => cmd::compile::run(&ctx, a),
         Command::Delta(a) => cmd::delta::run(&ctx, a),
         Command::Patch(a) => cmd::patch::run(&ctx, a),

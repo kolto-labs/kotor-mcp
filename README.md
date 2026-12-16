@@ -422,6 +422,28 @@ does for its save reader.
 
 See the [Editing](docs/user-guide.md#editing) section for path syntax, destination defaults, backups, and `kq-typed-1` JSON.
 
+### `kq dialogue`
+
+List DLG links and identify dangling targets. Use a link path from the graph
+or a path such as `StartingList[0]` to retarget one link. Entry and reply
+indices are zero-based.
+
+```bash
+kq dialogue graph conversation.dlg
+kq dialogue redirect conversation.dlg 'StartingList[0]' 1 --dry-run
+kq dialogue redirect ./conversation.dlg 'StartingList[0]' 1 --output ./edited.dlg
+```
+
+The MCP tools are `kq_dialogue_graph` and `kq_dialogue_redirect`. Redirect
+uses the same destination, backup, and write permissions as `kq set`.
+
+Run `kq dialogue twine-export conversation.dlg > story.json` to export a
+Twine JSON graph readable by PyKotor. The export includes the first starter,
+entry and reply links, one inline text variant, and basic speaker and audio
+metadata. The `kq-startnodes` extension lists all starters. Use native DLG
+or typed GFF to preserve executable dialogue conditions and the full metadata.
+The equivalent read-only MCP tool is `kq_dialogue_twine_export`.
+
 ### `kq sound-convert`
 
 Export a loose or indexed audio resource to WAV, MP3, or Aurora BMU.

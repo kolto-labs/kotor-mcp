@@ -390,6 +390,17 @@ fn all_tool_definitions() -> Vec<Value> {
         "Remove a resource from `override` or from a writable container archive.{WRITE_SUFFIX}"
     );
 
+    let mut dialogue_redirect = write_props(true);
+    dialogue_redirect.insert(
+        "target".into(),
+        json!({ "type": "string", "description": "DLG resource name or file path." }),
+    );
+    dialogue_redirect.insert(
+        "link".into(),
+        json!({ "type": "string", "description": "Link path, such as StartingList[0]." }),
+    );
+    dialogue_redirect.insert("index".into(), json!({ "type": "integer", "minimum": 0, "maximum": u32::MAX, "description": "Zero-based destination node index." }));
+
     let mut set_p = write_props(true);
     set_p.insert(
         "target".into(),
@@ -614,6 +625,36 @@ same ResRef across installs (`other`).",
             "Validate an indexed TXI resource or sidecar, including coordinate blocks and supported rendering settings.",
             json!({"target": {"type":"string", "description":"TXI resource name or file path."}}),
             &["target"],
+        ),
+        tool(
+            "kq_dialogue_graph",
+            "Inspect dialogue links",
+            ToolKind::Read,
+            "List the links in a KotOR dialogue and mark dangling targets.",
+            json!({
+                "target": { "type": "string", "description": "DLG resource name or file path." },
+                "from": { "type": "string", "description": "Container to read the resource from." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_dialogue_twine_export",
+            "Export dialogue to Twine",
+            ToolKind::Read,
+            "Read a KotOR dialogue as PyKotor-compatible Twine JSON.",
+            json!({
+                "target": { "type": "string", "description": "DLG resource name or file path." },
+                "from": { "type": "string", "description": "Container to read the resource from." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_dialogue_redirect",
+            "Retarget a dialogue link",
+            ToolKind::Write,
+            &format!("Update one existing KotOR dialogue link and preserve the other fields.{WRITE_SUFFIX}"),
+            Value::Object(dialogue_redirect),
+            &["target", "link", "index"],
         ),
         tool(
             "kq_mod_install",
@@ -1006,6 +1047,24 @@ pub fn build_argv(
         "kq_check_txi" => {
             argv.push("check-txi".into());
             positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_dialogue_graph" => {
+            argv.extend(["dialogue".into(), "graph".into()]);
+            opt(&mut argv, "from", a.str("from")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_dialogue_twine_export" => {
+            argv.extend(["dialogue".into(), "twine-export".into()]);
+            opt(&mut argv, "from", a.str("from")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_dialogue_redirect" => {
+            argv.extend(["dialogue".into(), "redirect".into()]);
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.extend(a.str("link")?.map(str::to_string));
+            positionals.extend(a.uint("index")?.map(|index| index.to_string()));
         }
         "kq_mod_install" => {
             argv.extend(["mod".into(), "install".into()]);
@@ -1422,6 +1481,7 @@ mod tests {
     fn read_and_write_tool_annotations_and_schemas_are_closed() {
         let write_names = [
             "kq_compile",
+            "kq_dialogue_redirect",
             "kq_mod_install",
             "kq_set",
             "kq_unset",
@@ -1480,10 +1540,13 @@ mod tests {
     #[test]
     fn read_only_mode_hides_and_blocks_write_tools() {
         let ro_tools = tool_definitions_for(false);
-        assert_eq!(ro_tools.len(), 10);
+        assert_eq!(ro_tools.len(), 12);
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_set"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_get"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_export"));
+        assert!(ro_tools
+            .iter()
+            .any(|t| t["name"] == "kq_dialogue_twine_export"));
 
         let ro_defaults = Defaults {
             writes: false,
@@ -1495,7 +1558,7 @@ mod tests {
             &no_exec,
         )
         .unwrap();
-        assert_eq!(list_reply["result"]["tools"].as_array().unwrap().len(), 10);
+        assert_eq!(list_reply["result"]["tools"].as_array().unwrap().len(), 12);
 
         let call_reply = handle_line(
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kq_set","arguments":{"target":"hero.utc","path":"Tag","value":"x"}}}"#,
