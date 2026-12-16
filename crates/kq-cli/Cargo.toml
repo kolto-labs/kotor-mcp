@@ -10,6 +10,7 @@ name = "kq"
 path = "src/main.rs"
 
 [dependencies]
+odyssey-formats = { workspace = true }
 kq-edit = { path = "../kq-edit" }
 kq-format = { path = "../kq-format" }
 kq-index = { path = "../kq-index" }

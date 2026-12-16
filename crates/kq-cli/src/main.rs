@@ -21,6 +21,7 @@ mod cmd {
     pub mod add;
     pub mod cache;
     pub mod cat;
+    pub mod check_txi;
     pub mod delta;
     pub mod export;
     pub mod get;
@@ -160,6 +161,8 @@ enum Command {
     Which(cmd::which::Args),
     /// Print a resource.
     Cat(cmd::cat::Args),
+    /// Check a texture metadata sidecar or indexed TXI resource.
+    CheckTxi(cmd::check_txi::Args),
     /// Compare two decoded resources.
     #[command(visible_alias = "compare")]
     Delta(cmd::delta::Args),
@@ -232,6 +235,7 @@ fn main() -> ExitCode {
         Command::Ls(a) => cmd::ls::run(&ctx, a),
         Command::Which(a) => cmd::which::run(&ctx, a),
         Command::Cat(a) => cmd::cat::run(&ctx, a),
+        Command::CheckTxi(a) => cmd::check_txi::run(&ctx, a),
         Command::Delta(a) => cmd::delta::run(&ctx, a),
         Command::Patch(a) => cmd::patch::run(&ctx, a),
         Command::Merge(a) => cmd::merge::run(&ctx, a),
