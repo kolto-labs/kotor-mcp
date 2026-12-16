@@ -69,3 +69,39 @@ rm -f "$commands"
 Hold **W** until you pass the threshold, then cross it again with **S**. The runtime log shows a first crossing and a repeat crossing. These messages are emitted by the compiled original script included in the module. This launch route covers movement, collision and an in-session global state change. It enters the room directly and does not exercise the retail menus or save/reload.
 
 [Public reone source](https://github.com/OpenKotOR/reone/tree/020b32fd9eee169c51fb9540a66ad2c1c96e44b7)
+
+## Build a layout and visibility pair
+
+`kq layout-build @layout.json -o ./new-layout --dry-run` validates a JSON
+layout description and reports encoded sizes. Remove `--dry-run` to create
+`new-layout/atrium.lyt` and `new-layout/atrium.vis`. The destination must not
+exist, even during preview. The parent directory must exist. JSON text and
+`-` for stdin are also accepted instead of `@layout.json`.
+
+```json
+{
+  "resref": "atrium",
+  "rooms": [
+    {"model": "floor", "position": [0, 0, 0]},
+    {"model": "hall", "position": [8, 0, 0]}
+  ],
+  "tracks": [{"model": "track", "position": [0, 0, 1]}],
+  "obstacles": [{"model": "pillar", "position": [2, 2, 0]}],
+  "door_hooks": [{"room": "floor", "door": "exit", "reserved": 0,
+    "position": [4, 0, 0], "orientation": [0, 0, 0, 1]}],
+  "visibility": {"floor": ["hall"], "hall": []}
+}
+```
+
+`rooms` is required; the other lists and visibility map default to empty.
+An optional `file_dependency` writes the LYT preamble. The resref contains
+1-16 ASCII letters, digits or underscores and determines both lowercase
+output filenames. LYT placement and door-hook order is preserved. VIS edges
+are directed, normalized to lowercase, deduplicated, and sorted. All VIS
+observers, targets, and door-hook rooms must match a placed room, ignoring
+ASCII case. Duplicate room names and case-colliding observers are rejected.
+The operation creates neither models nor walkmeshes.
+
+The MCP write tool `kq_layout_build` accepts `source` as this JSON object,
+`output` as the destination directory, and optional `dry_run` and `no_backup`.
+It works without a game installation; `no_backup` never permits replacement.
