@@ -472,6 +472,19 @@ A global `-i` sets the default install; each tool call may override it. See
 kq mcp -i ~/kotor
 ```
 
+### Author a module path graph
+
+Both game editions use directed, zero-based path connections. Each point has a
+two-dimensional `position` and an optional list of outgoing `destinations`.
+
+```bash
+printf '%s\n' '{"points":[{"position":[0,0],"destinations":[1]},{"position":[4,0]}]}' | \
+  kq path-build - --output atrium.pth
+```
+
+Use `--dry-run` to check indices and preview the output. The same format is
+accepted by `kq_path_build` through MCP.
+
 ### Editing, importing, exporting, and packing
 
 ```bash

@@ -290,6 +290,7 @@ fn tool(
             | "kq_generate_patch"
             | "kq_key_pack"
             | "kq_layout_build"
+            | "kq_path_build"
             | "kq_walkmesh_build"
             | "kq_layout_check"
             | "kq_texture_convert"
@@ -841,6 +842,19 @@ same ResRef across installs (`other`).",
             &["game","output"],
         ),
         tool(
+            "kq_path_build",
+            "Build a native Odyssey path graph",
+            ToolKind::Write,
+            "Encode path points and directed destinations from a JSON file; pass dry_run first to preview.",
+            json!({
+                "file": { "type": "string", "description": "Path graph JSON file." },
+                "output": { "type": "string", "description": "Output .pth path." },
+                "dry_run": { "type": "boolean", "description": "Validate without writing." },
+                "no_backup": { "type": "boolean", "description": "Skip backing up an existing output." }
+            }),
+            &["file", "output"],
+        ),
+        tool(
             "kq_walkmesh_build",
             "Build an Odyssey area walkmesh",
             ToolKind::Write,
@@ -1275,6 +1289,17 @@ pub fn build_argv(
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
+        "kq_path_build" => {
+            argv.push("path-build".into());
+            let file = a.str("file")?;
+            if file == Some("-") {
+                return Err("`file` must be a JSON file path".into());
+            }
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(file.map(str::to_string));
+        }
         "kq_walkmesh_build" => {
             argv.push("walkmesh-build".into());
             let file = a.str("file")?;
@@ -1625,6 +1650,7 @@ mod tests {
             "kq_key_pack",
             "kq_trigger_add",
             "kq_layout_build",
+            "kq_path_build",
             "kq_walkmesh_build",
             "kq_texture_convert",
             "kq_import",
@@ -1667,6 +1693,7 @@ mod tests {
                         | "kq_generate_patch"
                         | "kq_key_pack"
                         | "kq_layout_build"
+                        | "kq_path_build"
                         | "kq_walkmesh_build"
                         | "kq_layout_check"
                         | "kq_texture_convert"
