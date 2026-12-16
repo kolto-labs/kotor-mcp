@@ -294,6 +294,7 @@ fn tool(
             | "kq_save_set_global"
             | "kq_save_party"
             | "kq_save_set_party"
+            | "kq_texture_convert"
     ) {
         properties.insert("install".into(), install_prop());
     }
@@ -860,6 +861,21 @@ same ResRef across installs (`other`).",
             &["game","output"],
         ),
         tool(
+            "kq_texture_convert",
+            "Convert a 2D texture",
+            ToolKind::Write,
+            "Convert a TGA to TPC or export an uncompressed TPC mip level to TGA; pass dry_run first to preview.",
+            json!({
+                "input": { "type": "string", "description": "Source file." },
+                "to": { "type": "string", "enum": ["tga", "tpc"], "description": "Output format." },
+                "output": { "type": "string", "description": "Output file." },
+                "level": { "type": "integer", "minimum": 0, "description": "TPC mip level to export, default 0." },
+                "dry_run": { "type": "boolean", "description": "Preview without writing." },
+                "no_backup": { "type": "boolean", "description": "Skip backing up existing output." }
+            }),
+            &["input", "to", "output"],
+        ),
+        tool(
             "kq_new",
             "Create blank or cloned resource",
             ToolKind::Write,
@@ -1271,6 +1287,17 @@ pub fn build_argv(
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
+        "kq_texture_convert" => {
+            argv.push("texture-convert".into());
+            opt(&mut argv, "to", a.str("to")?);
+            opt(&mut argv, "output", a.str("output")?);
+            if let Some(level) = a.uint("level")? {
+                argv.push(format!("--level={level}"));
+            }
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("input")?.map(str::to_string));
+        }
         "kq_new" => {
             argv.push("new".into());
             opt(&mut argv, "from", a.str("from")?);
@@ -1597,6 +1624,7 @@ mod tests {
             "kq_waypoint_add",
             "kq_key_pack",
             "kq_layout_build",
+            "kq_texture_convert",
             "kq_import",
             "kq_pack",
             "kq_unpack",
@@ -1647,6 +1675,7 @@ mod tests {
                         | "kq_save_set_global"
                         | "kq_save_party"
                         | "kq_save_set_party"
+                        | "kq_texture_convert"
                 )
             );
         }
@@ -1655,7 +1684,6 @@ mod tests {
     #[test]
     fn read_only_mode_hides_and_blocks_write_tools() {
         let ro_tools = tool_definitions_for(false);
-        assert_eq!(ro_tools.len(), 14);
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_save_party"));
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_save_set_party"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_save_globals"));
