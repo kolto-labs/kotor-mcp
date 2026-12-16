@@ -35,6 +35,7 @@ mod cmd {
     pub mod init_game;
     pub mod key_pack;
     pub mod layout_build;
+    pub mod layout_check;
     pub mod ls;
     pub mod merge;
     pub mod mod_install;
@@ -47,6 +48,7 @@ mod cmd {
     pub mod texture_convert;
     pub mod unpack;
     pub mod unset;
+    pub mod walkmesh_build;
     pub mod waypoint_add;
     pub mod which;
 }
@@ -167,6 +169,10 @@ enum Command {
     KeyPack(cmd::key_pack::Args),
     /// Build native layout and directed visibility resources from JSON.
     LayoutBuild(cmd::layout_build::Args),
+    /// Build an Odyssey area walkmesh (.wok) from typed JSON.
+    WalkmeshBuild(cmd::walkmesh_build::Args),
+    /// Check visibility and door-hook references against room placements.
+    LayoutCheck(cmd::layout_check::Args),
     /// Convert a standalone Odyssey texture between TGA and TPC
     TextureConvert(cmd::texture_convert::Args),
     /// Summarize the installation.
@@ -261,6 +267,8 @@ fn main() -> ExitCode {
         Command::LayoutBuild(a) => cmd::layout_build::run(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
+        Command::WalkmeshBuild(a) => cmd::walkmesh_build::run(&ctx, a),
+        Command::LayoutCheck(a) => cmd::layout_check::run(&ctx, a),
         Command::TextureConvert(a) => cmd::texture_convert::run(&ctx, a),
         Command::Info(a) => cmd::info::run(&ctx, a),
         Command::Ls(a) => cmd::ls::run(&ctx, a),
