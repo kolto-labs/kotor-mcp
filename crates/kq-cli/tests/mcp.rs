@@ -669,7 +669,13 @@ fn mcp_texture_conversion_exports_one_compressed_mip() {
     use odyssey_formats::tpc::{PixelFormat, Texture};
 
     let dir = tempfile::tempdir().unwrap();
-    let input = dir.path().join("example.tpc");
+    let root = dir.path().join("k1");
+    let replies = session(
+        dir.path(),
+        &[call(1, "kq_init_game", json!({"game":"k1","output":root}))],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false);
+    let input = root.join("override/example.tpc");
     let output = dir.path().join("example.tga");
     let mut block = [0; 16];
     block[..2].copy_from_slice(&[250, 3]);
@@ -680,14 +686,15 @@ fn mcp_texture_conversion_exports_one_compressed_mip() {
     let original = texture.to_bytes().unwrap();
     std::fs::write(&input, &original).unwrap();
 
-    let args = json!({"input": input, "to":"tga", "output": output, "level": 1});
+    let args =
+        json!({"input":"example.tpc", "from":"override", "to":"tga", "output": output, "level": 1});
     let mut preview = args.clone();
     preview["dry_run"] = json!(true);
-    let replies = session(dir.path(), &[call(1, "kq_texture_convert", preview)]);
+    let replies = session(&root, &[call(1, "kq_texture_convert", preview)]);
     assert_eq!(replies[0]["result"]["isError"], false);
     assert!(!output.exists());
 
-    let replies = session(dir.path(), &[call(2, "kq_texture_convert", args)]);
+    let replies = session(&root, &[call(2, "kq_texture_convert", args)]);
     assert_eq!(replies[0]["result"]["isError"], false);
     let data = std::fs::read(output).unwrap();
     assert_eq!(&data[12..18], &[2, 0, 2, 0, 32, 8]);

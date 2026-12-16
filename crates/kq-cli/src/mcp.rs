@@ -286,11 +286,7 @@ fn tool(
     let mut properties = props.as_object().cloned().unwrap_or_default();
     if !matches!(
         name,
-        "kq_init_game"
-            | "kq_generate_patch"
-            | "kq_key_pack"
-            | "kq_layout_build"
-            | "kq_texture_convert"
+        "kq_init_game" | "kq_generate_patch" | "kq_key_pack" | "kq_layout_build"
     ) {
         properties.insert("install".into(), install_prop());
     }
@@ -810,7 +806,8 @@ same ResRef across installs (`other`).",
             ToolKind::Write,
             "Convert a TGA to TPC or export a 2D TPC mip level to uncompressed TGA; pass dry_run first to preview.",
             json!({
-                "input": { "type": "string", "description": "Source file." },
+                "input": { "type": "string", "description": "Source file or indexed texture resource." },
+                "from": { "type": "string", "description": "Container to read the indexed texture from." },
                 "to": { "type": "string", "enum": ["tga", "tpc"], "description": "Output format." },
                 "output": { "type": "string", "description": "Output file." },
                 "level": { "type": "integer", "minimum": 0, "description": "TPC mip level to export, default 0." },
@@ -1210,6 +1207,7 @@ pub fn build_argv(
         }
         "kq_texture_convert" => {
             argv.push("texture-convert".into());
+            opt(&mut argv, "from", a.str("from")?);
             opt(&mut argv, "to", a.str("to")?);
             opt(&mut argv, "output", a.str("output")?);
             if let Some(level) = a.uint("level")? {
@@ -1586,11 +1584,7 @@ mod tests {
                 t["inputSchema"]["properties"]["install"].is_object(),
                 !matches!(
                     name,
-                    "kq_init_game"
-                        | "kq_generate_patch"
-                        | "kq_key_pack"
-                        | "kq_layout_build"
-                        | "kq_texture_convert"
+                    "kq_init_game" | "kq_generate_patch" | "kq_key_pack" | "kq_layout_build"
                 )
             );
         }

@@ -3,8 +3,9 @@ use std::path::PathBuf;
 
 use anyhow::{ensure, Context, Result};
 use kq_edit::{texture_convert, write_to_file};
+use kq_format::ResType;
 
-use crate::{exit, Ctx};
+use crate::{container, exit, parse_ref, read, Ctx};
 
 #[derive(Clone, Copy, clap::ValueEnum)]
 enum OutputFormat {
@@ -14,9 +15,12 @@ enum OutputFormat {
 
 #[derive(clap::Args)]
 pub struct Args {
-    /// A standalone TGA or TPC texture file.
-    #[arg(value_name = "FILE")]
+    /// A TGA or TPC file path or indexed texture resource.
     input: PathBuf,
+
+    /// Read the indexed texture from this container.
+    #[arg(long)]
+    from: Option<String>,
 
     /// Convert TGA to TPC or export one TPC level to an uncompressed TGA.
     #[arg(long, value_enum)]
@@ -40,8 +44,7 @@ pub struct Args {
 }
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
-    let input =
-        fs::read(&args.input).with_context(|| format!("cannot read {}", args.input.display()))?;
+    let input = load(ctx, &args)?;
     let (texture, bytes, level) = match args.to {
         OutputFormat::Tga => {
             let texture = texture_convert::Texture::parse(&input)?;
@@ -93,4 +96,35 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         }))?;
     }
     Ok(exit::OK)
+}
+
+fn load(ctx: &Ctx, args: &Args) -> Result<Vec<u8>> {
+    if args.from.is_none() && (args.input.exists() || args.input.components().count() > 1) {
+        return fs::read(&args.input)
+            .with_context(|| format!("cannot read {}", args.input.display()));
+    }
+
+    let target = args
+        .input
+        .to_str()
+        .context("indexed resource names must be UTF-8")?;
+    let expected = match args.to {
+        OutputFormat::Tga => "tpc",
+        OutputFormat::Tpc => "tga",
+    };
+    let kind = ResType::from_extension(expected).expect("texture resource type");
+    let (name, resource_type) = parse_ref(target, None)?;
+    ensure!(
+        resource_type.is_none_or(|value| value == kind),
+        "expected an indexed {expected} resource"
+    );
+    let index = ctx.index()?;
+    let entry = match args.from.as_deref() {
+        Some(label) => container::find(&index, &name, Some(kind), "--from", label)
+            .map_err(anyhow::Error::msg)?,
+        None => index
+            .resolve(&name, Some(kind))
+            .with_context(|| format!("{name}.{expected} was not found"))?,
+    };
+    read::read(&index, entry)
 }

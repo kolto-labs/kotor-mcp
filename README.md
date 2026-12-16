@@ -191,7 +191,8 @@ numeric ACTION routine IDs, but it cannot add names or signatures from the game.
 a single-level TPC. It can also export one mip of a 2D TPC to TGA, including
 BC1 (DXT1) and BC3 (DXT5) textures. Use the JSON receipt to see the source
 mip count and TXI byte count.
-The TGA output contains only the selected pixels.
+The TGA output contains only the selected pixels. Texture inputs can be files
+or indexed resources. Use `--from` to read from a specific container.
 
 ```bash
 kq texture-convert floor.tga --to tpc -o floor.tpc
