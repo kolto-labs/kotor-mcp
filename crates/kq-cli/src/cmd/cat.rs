@@ -51,6 +51,40 @@ pub struct Args {
     module: Option<String>,
 }
 
+impl Args {
+    pub fn for_get(target: String, from: Option<String>) -> Self {
+        let p = Path::new(&target);
+        if p.is_file() && from.is_none() {
+            let name = p
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("resource")
+                .to_string();
+            Self {
+                resref: Some(name),
+                tag: None,
+                restype: None,
+                format: None,
+                raw: false,
+                disasm: false,
+                from: Some(target),
+                module: None,
+            }
+        } else {
+            Self {
+                resref: Some(target),
+                tag: None,
+                restype: None,
+                format: None,
+                raw: false,
+                disasm: false,
+                from,
+                module: None,
+            }
+        }
+    }
+}
+
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let (name, want) = match (&args.resref, &args.tag) {
         (Some(resref), None) => crate::parse_ref(resref, args.restype.as_deref())?,

@@ -146,7 +146,16 @@ impl Doc {
         }
 
         match rt.and_then(ResType::extension) {
-            Some("2da") => Ok(Self::TwoDa(TwoDaFile::parse(bytes, path_label)?)),
+            Some("2da") => {
+                let table = match TwoDaFile::parse(bytes, path_label) {
+                    Ok(t) => t,
+                    Err(first_err) => match kq_format::twoda::nul_separators_as_tabs(bytes) {
+                        Some(normalized) => TwoDaFile::parse(&normalized, path_label)?,
+                        None => return Err(first_err.into()),
+                    },
+                };
+                Ok(Self::TwoDa(table))
+            }
             Some("tlk") => Ok(Self::Tlk(TlkFile::parse(bytes, path_label)?)),
             Some("ssf") => Ok(Self::Ssf(SsfFile::parse(bytes, path_label)?)),
             Some("erf" | "mod" | "sav" | "hak" | "rim") => {
@@ -330,6 +339,76 @@ fn new_empty_ssf(path_label: &str) -> Result<SsfFile> {
     Ok(SsfFile::parse(&bytes, path_label)?)
 }
 
+/// Pack regular files from `dir` directly into a new ERF/MOD/RIM/SAV/HAK archive
+/// using O(N) single-pass `ErfFile::to_bytes()`, skipping subdirectories and
+/// unrecognized file extensions (returned as warning strings).
+pub fn pack_directory(dir: &Path, archive_path: &Path) -> Result<(Vec<u8>, usize, Vec<String>)> {
+    if !dir.is_dir() {
+        return Err(EditError::InvalidPath {
+            path: dir.display().to_string(),
+            message: "pack source must be a directory".into(),
+        });
+    }
+    let ext = archive_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let kind = match ext.as_str() {
+        "erf" => ArchiveKind::Erf,
+        "mod" => ArchiveKind::Mod,
+        "sav" => ArchiveKind::Sav,
+        "hak" => ArchiveKind::Hak,
+        "rim" => ArchiveKind::Rim,
+        other => {
+            return Err(EditError::InvalidPath {
+                path: archive_path.display().to_string(),
+                message: format!(
+                    "archive output `{other}` must end in .mod, .erf, .rim, .sav, or .hak"
+                ),
+            });
+        }
+    };
+
+    let mut entries: Vec<std::path::PathBuf> = std::fs::read_dir(dir)?
+        .filter_map(|res| res.ok().map(|e| e.path()))
+        .collect();
+    entries.sort();
+
+    let mut erf = ErfFile::create(&archive_path.to_string_lossy(), kind);
+    let mut warnings = Vec::new();
+    let mut packed = 0usize;
+
+    for path in entries {
+        if path.is_dir() {
+            warnings.push(format!("skipped subdirectory {}", path.display()));
+            continue;
+        }
+        if !path.is_file() {
+            continue;
+        }
+        let Some(file_name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let file_ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        if file_ext.is_empty()
+            || ResType::from_extension(file_ext).is_none()
+            || kotor_formats::erf::extension_to_res_type(file_ext) == 0xFFFF
+        {
+            warnings.push(format!("skipped unrecognized file `{file_name}`"));
+            continue;
+        }
+        erf.add_resource(&path.to_string_lossy(), true, file_name)?;
+        packed += 1;
+    }
+
+    let bytes = erf.to_bytes()?;
+    Ok((bytes, packed, warnings))
+}
+
 pub(crate) fn normalize_gff_type_tag(raw: &str) -> String {
     let mut s = raw.trim().to_ascii_uppercase();
     s.truncate(4);
@@ -339,7 +418,7 @@ pub(crate) fn normalize_gff_type_tag(raw: &str) -> String {
     s
 }
 
-pub(crate) fn split_resref_ext(name: &str) -> Result<(&str, &str)> {
+pub fn split_resref_ext(name: &str) -> Result<(&str, &str)> {
     let trimmed = name.trim();
     let Some((stem, ext)) = trimmed.rsplit_once('.') else {
         return Err(EditError::InvalidPath {

@@ -352,6 +352,44 @@ fn unsupported_format_mentions_parity_roadmap() {
 }
 
 #[test]
+fn nul_separated_k1_2da_parses_and_encodes_cleanly() {
+    let mut orig = synthetic_twoda();
+    let tab_bytes = orig.encode().unwrap();
+
+    // Convert header TAB separators and row-label TAB separators to NULs,
+    // matching K1's rims/global.rim tables.
+    let mut nul_bytes = tab_bytes.clone();
+    let header_start = b"2DA V2.b\n".len();
+    let header_nul = nul_bytes[header_start..]
+        .iter()
+        .position(|&b| b == 0)
+        .unwrap()
+        + header_start;
+    for b in &mut nul_bytes[header_start..header_nul] {
+        if *b == b'\t' {
+            *b = 0;
+        }
+    }
+    let row_count_at = header_nul + 1;
+    let rows = u32::from_le_bytes(
+        nul_bytes[row_count_at..row_count_at + 4]
+            .try_into()
+            .unwrap(),
+    );
+    let mut pos = row_count_at + 4;
+    for _ in 0..rows {
+        let tab = pos + nul_bytes[pos..].iter().position(|&b| b == b'\t').unwrap();
+        nul_bytes[tab] = 0;
+        pos = tab + 1;
+    }
+
+    let mut parsed = Doc::parse(&nul_bytes, "2da", "rims/global.rim/appearance.2da").unwrap();
+    assert_semantic_eq(&orig, &parsed, "nul-2da");
+    // Re-encoding emits the standard TAB-separated form.
+    assert_eq!(parsed.encode().unwrap(), tab_bytes);
+}
+
+#[test]
 fn install_writes_create_override_invalidate_cache_and_report_shadowing() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -479,12 +517,8 @@ fn roundtrip_real_install() {
         })();
         match run {
             Ok(()) => passed += 1,
-            Err(err) if ext == "2da" && (err.contains("(2DA-4)") || err.contains("(2DA-28)")) => {
-                let code = if err.contains("(2DA-4)") {
-                    "2DA-4 (NUL-separated rim duplicate)"
-                } else {
-                    "2DA-28 (0-row empty 2da stub)"
-                };
+            Err(err) if ext == "2da" && err.contains("(2DA-28)") => {
+                let code = "2DA-28 (0-row empty 2da stub)";
                 *known_2da_skips.entry(code.to_string()).or_default() += 1;
                 eprintln!("NOTE [{ext}] {virt}: {err}");
             }

@@ -6,11 +6,11 @@ questions about a KotOR install with it. Human-facing docs are in
 
 ## What this repository is
 
-`kq` is a read-only Rust CLI that indexes a Knights of the Old Republic
-(KotOR / TSL) install and decodes its resources to text in place. `kq mcp`
-serves the same queries as a Model Context Protocol server. The
-[`plugin/`](plugin/) directory packages skills, an agent, and the MCP server
-config for Claude Code and Cursor.
+`kq` is a Rust CLI that indexes a Knights of the Old Republic (KotOR / TSL)
+install, decodes its resources to text in place, and safely creates or edits
+GFF, 2DA, TLK, SSF, and ERF/MOD/RIM/SAV resources. `kq mcp` serves query and
+editing tools over stdio or Streamable HTTP. The [`plugin/`](plugin/) directory
+packages skills, an agent, and the MCP server config for Claude Code and Cursor.
 
 ## Answering KotOR resource questions
 
@@ -28,11 +28,16 @@ Either way:
 - Exit codes are stable: 0 ok, 1 runtime error, 2 usage, 3 no match (an empty
   result, not a failure), 4 no install resolved (ask for the path), 5
   `delta`/`merge` found differences or conflicts.
-- `kq` never writes into an install. `patch` and `merge` print results or
-  write the `-o` file you name.
+- Install writes (`set`, `unset`, `add`, `new`, `import`, `rm`) target
+  `Override` by default (or `--to module:<name>` / `-o FILE`), use atomic
+  replace, back up overwritten files under
+  `<data_local_dir>/kq/backups/<install-id>/<UTC>/` unless `--no-backup` is
+  set, support `--dry-run` (`kq-delta-1` diff), and report `effective` /
+  `shadowed_by` status.
 
-The `kq-query` and `kq-formats` skills in [`plugin/skills/`](plugin/skills/)
-carry the full flag surface and per-format output shapes.
+The `kq-query`, `kq-formats`, and `kq-edit` skills in
+[`plugin/skills/`](plugin/skills/) carry the full flag surface, path syntax,
+and per-format output shapes.
 
 ## Build and test
 
@@ -65,9 +70,11 @@ The MSRV is 1.82 and CI builds against it. Check a new dependency's
 - Choose a decoder by sniffing bytes, not by file extension.
 - A new text projection must also be added to `grep`'s searchable-type check
   (`is_searchable`), or `grep` will skip it.
-- An MCP tool is one read-only CLI subcommand. Add it in
-  `crates/kq-cli/src/mcp.rs` (`tool_definitions` and `build_argv`), and cover
-  it in `crates/kq-cli/tests/mcp.rs`.
+- An MCP tool wraps a CLI subcommand (`kq_<name>`). Add it in
+  `crates/kq-cli/src/mcp.rs` (`tool_definitions` and `build_argv`), classify it
+  as `ToolKind::Read` or `ToolKind::Write`, and cover it in
+  `crates/kq-cli/tests/mcp.rs`.
+- Writing verbs must support `--dry-run` and `--no-backup`.
 - Commits follow Conventional Commits; release-please derives versions and the
   changelog from them.
 - When you change a skill or the plugin, bump `version` in both

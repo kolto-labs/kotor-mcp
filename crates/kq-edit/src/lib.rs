@@ -1,6 +1,7 @@
 //! Lossless editing, typed JSON (`kq-typed-1`), and safe install writes for
 //! KotOR resources.
 
+pub mod csv;
 pub mod doc;
 pub mod error;
 pub mod install;
@@ -8,7 +9,10 @@ pub mod ops;
 pub mod path;
 pub mod typed_json;
 
-pub use doc::{new_doc, Doc, GffType};
+pub use doc::{new_doc, pack_directory, Doc, GffType};
 pub use error::{EditError, Result};
-pub use install::{write_to_file, write_to_install, Dest, ResRefIdentity, WriteReport};
+pub use install::{
+    remove_from_override, resolve_module_mod_path, write_resource_to_install, write_to_file,
+    write_to_install, Dest, ResRefIdentity, WriteReport,
+};
 pub use typed_json::{from_typed_json, is_typed_json, to_typed_json, SCHEMA_VERSION};

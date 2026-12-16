@@ -1,6 +1,7 @@
 //! `kq` — query a KotOR installation like it was plain text.
 
 mod container;
+mod edit_target;
 mod exit;
 mod filter;
 mod glob;
@@ -17,15 +18,25 @@ mod mcp;
 mod mcp_http;
 
 mod cmd {
+    pub mod add;
     pub mod cache;
     pub mod cat;
     pub mod delta;
+    pub mod export;
+    pub mod get;
     pub mod graph;
     pub mod grep;
+    pub mod import;
     pub mod info;
     pub mod ls;
     pub mod merge;
+    pub mod new;
+    pub mod pack;
     pub mod patch;
+    pub mod rm;
+    pub mod set;
+    pub mod unpack;
+    pub mod unset;
     pub mod which;
 }
 
@@ -84,11 +95,14 @@ impl Ctx {
 #[command(
     name = "kq",
     version,
-    about = "Query a KotOR installation like it was plain text.",
-    long_about = "kq reads a KotOR installation — its archives, modules and \
-loose files — and answers questions about it.\n\n\
+    about = "Query and edit a KotOR installation like it was plain text.",
+    long_about = "kq indexes a KotOR installation — its archives, modules and \
+loose files — so you can query, decode, and edit GFF, 2DA, TLK, SSF, and \
+ERF/MOD/RIM/SAV resources safely.\n\n\
 Point it at an install with --install, set KQ_INSTALL, or run it from inside \
-one. JSON is the default; pass `--text` for human-readable output.",
+one. Install edits write to Override by default with automatic backups; \
+preview changes with --dry-run. JSON is the default; pass `--text` for \
+human-readable output.",
     disable_help_subcommand = true,
     propagate_version = true
 )]
@@ -150,6 +164,28 @@ enum Command {
     Patch(cmd::patch::Args),
     /// Three-way merge of decoded resources.
     Merge(cmd::merge::Args),
+    /// Read a field, 2DA cell, TLK entry, SSF slot, or full resource.
+    Get(cmd::get::Args),
+    /// Set a field, 2DA cell, TLK field, or SSF slot.
+    Set(cmd::set::Args),
+    /// Delete a GFF field/list item, clear a 2DA cell/SSF slot, or remove an archive member.
+    #[command(visible_alias = "delete-field")]
+    Unset(cmd::unset::Args),
+    /// Append a GFF list struct, 2DA row, TLK entry, or archive member.
+    #[command(visible_alias = "append")]
+    Add(cmd::add::Args),
+    /// Create a new blank resource or clone an existing template.
+    New(cmd::new::Args),
+    /// Export a resource as kq-typed-1 JSON, decoded JSON, 2DA CSV, or native binary.
+    Export(cmd::export::Args),
+    /// Import kq-typed-1 JSON, 2DA CSV, or native bytes into native KotOR format.
+    Import(cmd::import::Args),
+    /// Pack a directory of resource files into a .mod/.erf/.rim/.sav archive.
+    Pack(cmd::pack::Args),
+    /// Extract all resources from an archive into a directory.
+    Unpack(cmd::unpack::Args),
+    /// Remove a resource from Override or an archive container.
+    Rm(cmd::rm::Args),
     /// Search resource contents as text.
     #[command(visible_alias = "search")]
     Grep(cmd::grep::Args),
@@ -157,7 +193,7 @@ enum Command {
     Cache(cmd::cache::Args),
     /// Used, unused, and overshadowed copies the live graph can load.
     Graph(cmd::graph::Args),
-    /// Serve the read-only commands as a Model Context Protocol server on stdio.
+    /// Serve kq tools as a Model Context Protocol server over stdio or HTTP.
     Mcp(mcp::Args),
 }
 
@@ -194,6 +230,16 @@ fn main() -> ExitCode {
         Command::Delta(a) => cmd::delta::run(&ctx, a),
         Command::Patch(a) => cmd::patch::run(&ctx, a),
         Command::Merge(a) => cmd::merge::run(&ctx, a),
+        Command::Get(a) => cmd::get::run(&ctx, a),
+        Command::Set(a) => cmd::set::run(&ctx, a),
+        Command::Unset(a) => cmd::unset::run(&ctx, a),
+        Command::Add(a) => cmd::add::run(&ctx, a),
+        Command::New(a) => cmd::new::run(&ctx, a),
+        Command::Export(a) => cmd::export::run(&ctx, a),
+        Command::Import(a) => cmd::import::run(&ctx, a),
+        Command::Pack(a) => cmd::pack::run(&ctx, a),
+        Command::Unpack(a) => cmd::unpack::run(&ctx, a),
+        Command::Rm(a) => cmd::rm::run(&ctx, a),
         Command::Grep(a) => cmd::grep::run(&ctx, a),
         Command::Cache(a) => cmd::cache::run(&ctx, a),
         Command::Graph(a) => cmd::graph::run(&ctx, a),

@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kq_format::ResType;
-use kq_index::{cache, discover, Install};
+use kq_index::{discover, Install};
 use serde::Serialize;
 
+use crate::doc::{split_resref_ext, Doc};
 use crate::error::{EditError, Result};
 
 /// Target destination for a write operation.
@@ -111,6 +112,85 @@ pub fn write_to_install(
     write_file_within_install(&install, &target_path, bytes, no_backup, identity)
 }
 
+/// Write an encoded resource into `dest`, inserting into `<name>.mod` when
+/// `dest` is `Dest::Module` and `is_archive_container` is false.
+pub fn write_resource_to_install(
+    install_root: &Path,
+    dest: &Dest,
+    filename: &str,
+    bytes: &[u8],
+    no_backup: bool,
+    is_archive_container: bool,
+) -> Result<WriteReport> {
+    let identity = split_resref_ext(filename).ok().and_then(|(stem, ext)| {
+        ResType::from_extension(ext).map(|restype| ResRefIdentity {
+            resref: stem.to_ascii_lowercase(),
+            restype,
+        })
+    });
+
+    if let Dest::Module(mod_name) = dest {
+        if !is_archive_container {
+            let install = discover::open(install_root)?;
+            let mod_path = resolve_module_mod_path(&install, mod_name)?;
+            let raw_mod = fs::read(&mod_path)?;
+            let mut mod_doc = Doc::parse(&raw_mod, "mod", &mod_path.to_string_lossy())?;
+            mod_doc.add_archive_member(filename, bytes, true)?;
+            let updated_mod = mod_doc.encode()?;
+            return write_file_within_install(
+                &install,
+                &mod_path,
+                &updated_mod,
+                no_backup,
+                identity.as_ref(),
+            );
+        }
+    }
+
+    write_to_install(
+        install_root,
+        dest,
+        filename,
+        bytes,
+        no_backup,
+        identity.as_ref(),
+    )
+}
+
+/// Remove a loose resource `<filename>` from an install's `Override` folder,
+/// backing it up first unless `no_backup` is set, and invalidating the cache.
+pub fn remove_from_override(
+    install_root: &Path,
+    filename: &str,
+    no_backup: bool,
+) -> Result<(PathBuf, Option<PathBuf>)> {
+    let install = discover::open(install_root)?;
+    let Some(override_dir) = &install.override_dir else {
+        return Err(EditError::NotFound {
+            path: format!("Override/{filename}"),
+        });
+    };
+    let Some(target) = discover::child(override_dir, filename) else {
+        return Err(EditError::NotFound {
+            path: format!("{}/{filename}", override_dir.display()),
+        });
+    };
+
+    let install_id = install_identity(&install.root);
+    let rel_path = target
+        .strip_prefix(&install.root)
+        .unwrap_or_else(|_| target.file_name().map(Path::new).unwrap_or(&target));
+    let backup = if !no_backup {
+        Some(backup_existing(&target, &install_id, rel_path)?)
+    } else {
+        None
+    };
+
+    fs::remove_file(&target)?;
+    let _ = kq_index::open(&install.root, false, true);
+    Ok((target, backup))
+}
+
 /// Resolve `<root>/modules/<name>.mod` case-insensitively and check it exists.
 pub fn resolve_module_mod_path(install: &Install, name: &str) -> Result<PathBuf> {
     let trimmed = name.trim();
@@ -162,8 +242,8 @@ fn write_file_within_install(
 
     atomic_write(target_path, bytes)?;
 
-    // Invalidate cached index and re-open to verify effective precedence.
-    let _ = cache::clear();
+    // Fingerprint automatically invalidates stale cache entries; rebuild and
+    // store the updated index so effective/shadowed reflects this write.
     let (_reopened, idx, _) = kq_index::open(&install.root, false, true)?;
 
     let canonical_written =

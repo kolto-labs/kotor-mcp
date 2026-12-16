@@ -1,10 +1,10 @@
 # kotor-mcp (`kq` cli)
 
-**Query a Knights of the Old Republic installation like it was plain text.**
+**Query and edit a Knights of the Old Republic installation like it was plain text.**
 
 **kotor-mcp**, hereby referred to as the cli `kq`, is a command-line tool that treats a KotOR (or KotOR II) game folder as
-structured, searchable data. It reads the game's archives in place — you do
-not extract anything first — and answers questions the way `rg` answers
+structured, searchable, and editable data. It reads and modifies the game's
+archives and resources cleanly, and answers questions the way `rg` answers
 questions about a source tree and `jq` answers questions about JSON.
 
 ```
@@ -38,9 +38,14 @@ formats it understands into text:
   (`kq cat`)
 - **search** decoded contents with a regex (`kq grep`)
 - **inventory** used, unused, and overshadowed copies (`kq graph`)
+- **read, edit, create, export, import, and pack** GFF, 2DA, TLK, SSF, and
+  ERF/MOD/RIM/SAV resources (`kq get`, `kq set`, `kq unset`, `kq add`, `kq new`,
+  `kq export`, `kq import`, `kq pack`, `kq unpack`, `kq rm`)
 
-It is not a save editor, a compiler, a GUI, or a replacement for the Holocron
-Toolset. It is the `rg`/`jq` of a KotOR install.
+Write commands keep edits safe: install writes go to `Override` by default with
+automatic backups under your local data directory, `--dry-run` previews a
+`kq-delta-1` diff before writing, and every install write reports whether it is
+`effective` or shadowed by another container.
 
 ---
 
@@ -303,8 +308,9 @@ unless `--no-assets`.
 
 ### `kq mcp`
 
-Serve the read-only commands (`info`, `ls`, `which`, `cat`, `grep`, `graph`, `delta`) as an MCP
-server on stdio. A global `-i` sets the default install; each tool call may override it. See
+Serve `kq` query and edit tools as an MCP server over stdio or Streamable HTTP
+(`--http` / `--tunnel`, read-only over HTTP unless `--allow-writes` is passed).
+A global `-i` sets the default install; each tool call may override it. See
 [Using kq with AI agents](docs/ai-agents.md).
 
 ```bash

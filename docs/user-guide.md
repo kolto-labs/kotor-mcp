@@ -42,8 +42,12 @@ cargo install --git https://github.com/kolto-labs/kq --locked
 From a checkout: `cargo build --release`. Cargo/source builds need
 [Rust](https://rustup.rs/) 1.82+.
 
-`kq` never writes into the game folder. The only thing it writes is an
-optional index cache (see [Caching](#caching)).
+Query commands never modify the game folder (except maintaining an optional
+index cache; see [Caching](#caching)). Write commands (`set`, `unset`, `add`,
+`new`, `import`, `rm`) target `Override` by default, back up any overwritten
+file under your local data directory (`kq/backups/<install-id>/<UTC>/`) unless
+`--no-backup` is passed, support `--dry-run` previews, and report whether the
+written file is effective or shadowed (see [Editing](#editing)).
 
 ## Point it at something
 

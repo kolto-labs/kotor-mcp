@@ -312,7 +312,9 @@ name = "kq-cli"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "base64",
  "clap",
+ "kq-edit",
  "kq-format",
  "kq-index",
  "kq-ncs",
