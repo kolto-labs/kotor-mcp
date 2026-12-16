@@ -17,5 +17,5 @@ pub use install::{
     remove_from_override, resolve_module_mod_path, write_resource_to_install, write_to_file,
     write_to_install, Dest, ResRefIdentity, WriteReport,
 };
-pub use kotor_formats::erf::ArchiveKind;
+pub use odyssey_formats::erf::ArchiveKind;
 pub use typed_json::{from_typed_json, is_typed_json, to_typed_json, SCHEMA_VERSION};
