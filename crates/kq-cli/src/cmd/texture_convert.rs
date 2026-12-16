@@ -18,7 +18,7 @@ pub struct Args {
     #[arg(value_name = "FILE")]
     input: PathBuf,
 
-    /// Convert TGA to TPC or export one uncompressed TPC level to TGA.
+    /// Convert TGA to TPC or export one TPC level to an uncompressed TGA.
     #[arg(long, value_enum)]
     to: OutputFormat,
 

@@ -188,8 +188,9 @@ numeric ACTION routine IDs, but it cannot add names or signatures from the game.
 ## Convert an Odyssey texture
 
 `texture-convert` converts an uncompressed grayscale, RGB, or RGBA TGA to
-a single-level TPC. It can also export one level of an uncompressed TPC to
-TGA. Use the JSON receipt to see the source mip count and TXI byte count.
+a single-level TPC. It can also export one mip of a 2D TPC to TGA, including
+BC1 (DXT1) and BC3 (DXT5) textures. Use the JSON receipt to see the source
+mip count and TXI byte count.
 The TGA output contains only the selected pixels.
 
 ```bash

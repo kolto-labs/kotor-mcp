@@ -808,7 +808,7 @@ same ResRef across installs (`other`).",
             "kq_texture_convert",
             "Convert a 2D texture",
             ToolKind::Write,
-            "Convert a TGA to TPC or export an uncompressed TPC mip level to TGA; pass dry_run first to preview.",
+            "Convert a TGA to TPC or export a 2D TPC mip level to uncompressed TGA; pass dry_run first to preview.",
             json!({
                 "input": { "type": "string", "description": "Source file." },
                 "to": { "type": "string", "enum": ["tga", "tpc"], "description": "Output format." },
