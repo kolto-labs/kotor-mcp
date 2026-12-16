@@ -294,6 +294,8 @@ fn tool(
             | "kq_save_set_global"
             | "kq_save_party"
             | "kq_save_set_party"
+            | "kq_save_inventory"
+            | "kq_save_set_inventory"
             | "kq_texture_convert"
     ) {
         properties.insert("install".into(), install_prop());
@@ -732,6 +734,33 @@ same ResRef across installs (`other`).",
             &["target", "field", "value"],
         ),
         tool(
+            "kq_save_inventory",
+            "Inspect saved inventory",
+            ToolKind::Read,
+            "List saved inventory items and nested container contents in inventory order.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, INVENTORY.res, or SAVEGAME.sav path." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_save_set_inventory",
+            "Set a saved inventory value",
+            ToolKind::Write,
+            "Change an existing stack size or charge count. Use output or in_place to write; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, INVENTORY.res, or SAVEGAME.sav path." },
+                "item": { "type": "string", "description": "Zero-based item path separated by dots, e.g. 2.0." },
+                "field": { "type": "string", "enum": ["stack-size", "charges"] },
+                "value": { "type": "integer", "minimum": 0, "maximum": u16::MAX },
+                "output": { "type": "string", "description": "Output file path." },
+                "in_place": { "type": "boolean" },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" },
+            }),
+            &["target", "item", "field", "value"],
+        ),
+        tool(
             "kq_mod_install",
             "Install a KotOR mod",
             ToolKind::Write,
@@ -1163,11 +1192,11 @@ pub fn build_argv(
             positionals.extend(a.str("link")?.map(str::to_string));
             positionals.extend(a.uint("index")?.map(|index| index.to_string()));
         }
-        "kq_save_globals" | "kq_save_party" => {
-            let action = if name == "kq_save_globals" {
-                "globals"
-            } else {
-                "party"
+        "kq_save_globals" | "kq_save_party" | "kq_save_inventory" => {
+            let action = match name {
+                "kq_save_globals" => "globals",
+                "kq_save_party" => "party",
+                _ => "inventory",
             };
             argv.extend(["save".into(), action.into()]);
             positionals.extend(a.str("target")?.map(str::to_string));
@@ -1186,6 +1215,14 @@ pub fn build_argv(
                     .map(str::to_string),
             );
             positionals.extend(args.get("value").map(Value::to_string));
+        }
+        "kq_save_set_inventory" => {
+            argv.extend(["save".into(), "set-inventory".into()]);
+            write_flags(&mut argv, &a)?;
+            for key in ["target", "item", "field"] {
+                positionals.extend(a.str(key)?.map(str::to_string));
+            }
+            positionals.extend(a.uint("value")?.map(|value| value.to_string()));
         }
         "kq_mod_install" => {
             argv.extend(["mod".into(), "install".into()]);
@@ -1632,6 +1669,7 @@ mod tests {
             "kq_sound_convert",
             "kq_save_set_global",
             "kq_save_set_party",
+            "kq_save_set_inventory",
             "kq_generate_patch",
         ];
         let tools = tool_definitions();
@@ -1675,6 +1713,8 @@ mod tests {
                         | "kq_save_set_global"
                         | "kq_save_party"
                         | "kq_save_set_party"
+                        | "kq_save_inventory"
+                        | "kq_save_set_inventory"
                         | "kq_texture_convert"
                 )
             );
@@ -1684,6 +1724,10 @@ mod tests {
     #[test]
     fn read_only_mode_hides_and_blocks_write_tools() {
         let ro_tools = tool_definitions_for(false);
+        assert!(ro_tools.iter().any(|t| t["name"] == "kq_save_inventory"));
+        assert!(!ro_tools
+            .iter()
+            .any(|t| t["name"] == "kq_save_set_inventory"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_save_party"));
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_save_set_party"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_save_globals"));
