@@ -581,6 +581,123 @@ fn mcp_generate_patch_previews_and_writes_an_override_change() {
 }
 
 #[test]
+fn mcp_generate_patch_scans_one_module_and_ignores_override() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    let modified = dir.path().join("modified");
+    let output = dir.path().join("package");
+    let prepared = session(
+        dir.path(),
+        &[
+            call(1, "kq_init_game", json!({"game": "k2", "output": base})),
+            call(2, "kq_init_game", json!({"game": "k2", "output": modified})),
+        ],
+    );
+    assert!(prepared
+        .iter()
+        .all(|reply| reply["result"]["isError"] == false));
+    let module = modified.join("modules/study.mod");
+    let base_bytes = std::fs::read(base.join("modules/study.mod")).unwrap();
+    let edits = session(
+        &modified,
+        &[
+            call(
+                3,
+                "kq_set",
+                json!({"target": "module.ifo", "from": "study.mod",
+                "path": "Mod_Version", "value": "47", "to": "override", "no_backup": true}),
+            ),
+            call(
+                4,
+                "kq_set",
+                json!({"target": "module.ifo", "from": "study.mod",
+                "path": "Mod_Version", "value": "9", "to": "module:study", "no_backup": true}),
+            ),
+        ],
+    );
+    assert!(
+        edits
+            .iter()
+            .all(|reply| reply["result"]["isError"] == false),
+        "{edits:?}"
+    );
+    let modified_bytes = std::fs::read(&module).unwrap();
+
+    let preview = session(
+        dir.path(),
+        &[call(
+            5,
+            "kq_generate_patch",
+            json!({
+                "base": base, "modified": modified, "output": output, "module": "STUDY.MOD",
+                "scan": true, "dry_run": true,
+            }),
+        )],
+    );
+    let preview = &preview[0]["result"];
+    assert_eq!(preview["isError"], false, "{preview}");
+    assert_eq!(
+        preview["structuredContent"]["changed"],
+        json!(["module.ifo"])
+    );
+    assert!(!output.exists());
+
+    let run = session(
+        dir.path(),
+        &[call(
+            6,
+            "kq_generate_patch",
+            json!({
+                "base": base, "modified": modified, "output": output, "module": "study.mod",
+                "resources": ["MODULE.IFO"],
+            }),
+        )],
+    );
+    let result = &run[0]["result"];
+    assert_eq!(result["isError"], false, "{result}");
+    let ini = std::fs::read_to_string(output.join("tslpatchdata/changes.ini")).unwrap();
+    assert_eq!(
+        preview["structuredContent"]["changes_ini"].as_str(),
+        Some(ini.as_str())
+    );
+    assert!(ini.contains("!Destination=Modules\\study.mod"));
+    assert!(ini.contains("Mod_Version=9"));
+    assert!(!ini.contains("Mod_Version=47"));
+    assert_eq!(
+        std::fs::read(base.join("modules/study.mod")).unwrap(),
+        base_bytes
+    );
+    assert_eq!(std::fs::read(module).unwrap(), modified_bytes);
+
+    let removed = session(
+        &modified,
+        &[call(
+            7,
+            "kq_unset",
+            json!({"target": "module.ifo", "from": "study.mod",
+            "path": "Mod_Tag", "to": "module:study", "no_backup": true}),
+        )],
+    );
+    assert_eq!(removed[0]["result"]["isError"], false, "{removed:?}");
+    let rejected = dir.path().join("rejected-module-patch");
+    let run = session(
+        dir.path(),
+        &[call(
+            8,
+            "kq_generate_patch",
+            json!({
+                "base": base, "modified": modified, "output": rejected, "module": "study.mod",
+                "scan": true,
+            }),
+        )],
+    );
+    let error = &run[0]["result"];
+    assert_eq!(error["isError"], true, "{error}");
+    assert!(error.to_string().contains("was removed"), "{error}");
+    assert!(!rejected.exists());
+}
+
+#[test]
 fn mcp_layout_build_previews_publishes_and_rejects_existing_or_invalid_output() {
     let dir = tempfile::tempdir().unwrap();
     let output = dir.path().join("layout");

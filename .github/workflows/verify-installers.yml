@@ -1,0 +1,130 @@
+name: Verify standalone installers
+
+on:
+  workflow_call:
+    inputs:
+      source-only:
+        description: Skip downloading installer scripts from a release
+        type: boolean
+        default: false
+      run-source:
+        description: Run the scripts in the checkout against the selected release
+        type: boolean
+        default: false
+      release:
+        description: Release tag to test, or latest for the current release assets
+        type: string
+        default: latest
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release tag to test, or latest for the current release assets
+        type: string
+        default: latest
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    env:
+      KQ_REPO: ${{ github.repository }}
+      KQ_VERSION: ${{ inputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !inputs.source-only || inputs.run-source }}
+      - name: Isolate the installation
+        shell: pwsh
+        run: |
+          "KQ_INSTALL_DIR=$env:RUNNER_TEMP/kq-install/bin" >> $env:GITHUB_ENV
+          "CARGO_INSTALL_ROOT=$env:RUNNER_TEMP/kq-cargo-default" >> $env:GITHUB_ENV
+      - name: Validate installer sources
+        shell: pwsh
+        run: |
+          foreach ($file in @('scripts/install.sh', 'scripts/install.ps1')) {
+            if (!(Test-Path $file) -or (Get-Item $file).Length -eq 0) {
+              throw "Missing or empty release asset: $file"
+            }
+          }
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            "$PWD/scripts/install.ps1", [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count) { throw ($errors | Out-String) }
+      - name: Validate Unix installer syntax
+        shell: bash
+        run: sh -n scripts/install.sh
+      - name: Run the Unix installer from the candidate checkout
+        if: ${{ inputs.run-source && runner.os != 'Windows' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh scripts/install.sh
+          test -x "$KQ_INSTALL_DIR/kq"
+          test "$("$KQ_INSTALL_DIR/kq" --version)" = "kq ${KQ_VERSION#v}"
+          "$KQ_INSTALL_DIR/kq" --help
+      - name: Run the Windows installer from the candidate checkout
+        if: ${{ inputs.run-source && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./scripts/install.ps1
+          $binary = Join-Path $env:KQ_INSTALL_DIR 'kq.exe'
+          if (!(Test-Path $binary)) { throw "Installer did not create $binary" }
+          $version = & $binary --version
+          $expected = 'kq ' + ($env:KQ_VERSION -replace '^v', '')
+          if ($LASTEXITCODE -ne 0 -or $version -ne $expected) { throw "Expected $expected" }
+          & $binary --help
+          if ($LASTEXITCODE -ne 0) { throw 'Installed kq --help failed' }
+      - name: Download and run the Unix installer
+        if: ${{ !inputs.source-only && runner.os != 'Windows' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://github.com/$KQ_REPO/releases/download/$KQ_VERSION"
+          if [ "$KQ_VERSION" = latest ]; then
+            base="https://github.com/$KQ_REPO/releases/latest/download"
+          fi
+          # Download separately: `curl ... | sh` can hide a 404 behind sh's exit code.
+          curl --fail --location --silent --show-error --retry 5 --retry-all-errors \
+            "$base/install.sh" --output "$RUNNER_TEMP/install.sh"
+          test -s "$RUNNER_TEMP/install.sh"
+          sh -n "$RUNNER_TEMP/install.sh"
+          sh "$RUNNER_TEMP/install.sh"
+          test -x "$KQ_INSTALL_DIR/kq"
+          "$KQ_INSTALL_DIR/kq" --version
+          if [ "$KQ_VERSION" != latest ]; then
+            test "$("$KQ_INSTALL_DIR/kq" --version)" = "kq ${KQ_VERSION#v}"
+          fi
+          "$KQ_INSTALL_DIR/kq" --help
+      - name: Download and run the Windows installer
+        if: ${{ !inputs.source-only && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = "https://github.com/$env:KQ_REPO/releases/download/$env:KQ_VERSION"
+          if ($env:KQ_VERSION -eq 'latest') {
+            $base = "https://github.com/$env:KQ_REPO/releases/latest/download"
+          }
+          $installer = Join-Path $env:RUNNER_TEMP 'install.ps1'
+          Invoke-WebRequest "$base/install.ps1" -OutFile $installer
+          if ((Get-Item $installer).Length -eq 0) { throw 'Empty installer' }
+          & $installer
+          $binary = Join-Path $env:KQ_INSTALL_DIR 'kq.exe'
+          if (!(Test-Path $binary)) { throw "Installer did not create $binary" }
+          & $binary --version
+          if ($LASTEXITCODE -ne 0) { throw 'Installed kq --version failed' }
+          if ($env:KQ_VERSION -ne 'latest') {
+            $expected = 'kq ' + ($env:KQ_VERSION -replace '^v', '')
+            if ((& $binary --version) -ne $expected) { throw "Expected $expected" }
+          }
+          & $binary --help
+          if ($LASTEXITCODE -ne 0) { throw 'Installed kq --help failed' }

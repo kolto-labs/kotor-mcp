@@ -72,7 +72,7 @@ detect_target() {
 		;;
 	MINGW* | MSYS* | CYGWIN*)
 		err "on Windows use:"
-		err "  powershell -ExecutionPolicy ByPass -c \"irm https://github.com/${REPO}/releases/latest/download/install.ps1 | iex\""
+		err "  powershell -ExecutionPolicy ByPass -c \"irm https://raw.githubusercontent.com/${REPO}/main/scripts/install.ps1 | iex\""
 		exit 1
 		;;
 	*)
@@ -89,8 +89,8 @@ verify_sha256() {
 	elif have shasum; then
 		got=$(shasum -a 256 "$file" | awk '{ print $1 }')
 	else
-		err "no sha256sum/shasum; skipping checksum"
-		return 0
+		err "need sha256sum or shasum to verify the release checksum"
+		return 1
 	fi
 	want=$(awk '{ print $1; exit }' "$sumfile")
 	if [ -z "$want" ] || [ "$got" != "$want" ]; then
@@ -101,7 +101,7 @@ verify_sha256() {
 	fi
 }
 
-install_binary() {
+install_binary() (
 	target=$1
 	base=$(asset_base)
 	name="kq-${target}"
@@ -112,35 +112,36 @@ install_binary() {
 		return 1
 	fi
 
-	tmpdir=$(mktemp -d)
+	tmpdir=$(mktemp -d) || return 1
 	trap 'rm -rf "$tmpdir"' EXIT
 	say "downloading ${name} (${VERSION})"
-	download "$url" "$tmpdir/kq"
+	download "$url" "$tmpdir/kq" || return 1
 	if exists "$sum_url"; then
-		download "$sum_url" "$tmpdir/kq.sha256"
-		verify_sha256 "$tmpdir/kq" "$tmpdir/kq.sha256"
+		download "$sum_url" "$tmpdir/kq.sha256" || return 1
+		verify_sha256 "$tmpdir/kq" "$tmpdir/kq.sha256" || return 1
 	fi
-	chmod 755 "$tmpdir/kq"
-	mkdir -p "$BIN_DIR"
-	# mv across filesystems can fail; cp+rm is the portable install.
-	cp "$tmpdir/kq" "$BIN_DIR/kq"
-	chmod 755 "$BIN_DIR/kq"
-	rm -rf "$tmpdir"
-	trap - EXIT
-	return 0
-}
+	mkdir -p "$BIN_DIR" &&
+		cp "$tmpdir/kq" "$BIN_DIR/kq" &&
+		chmod 755 "$BIN_DIR/kq"
+)
 
-install_from_cargo() {
+install_from_cargo() (
 	if ! have cargo; then
 		return 1
 	fi
+	cargo_root=$(mktemp -d) || return 1
+	trap 'rm -rf "$cargo_root"' EXIT
 	say "no prebuilt binary for this platform; building with cargo"
+	set -- --git "https://github.com/${REPO}" --locked --root "$cargo_root"
 	if [ "$VERSION" = latest ]; then
-		cargo install --git "https://github.com/${REPO}" --locked --force
+		cargo install "$@" kq-cli || return 1
 	else
-		cargo install --git "https://github.com/${REPO}" --tag "$VERSION" --locked --force
+		cargo install "$@" --tag "$VERSION" kq-cli || return 1
 	fi
-}
+	mkdir -p "$BIN_DIR" &&
+		cp "$cargo_root/bin/kq" "$BIN_DIR/kq" &&
+		chmod 755 "$BIN_DIR/kq"
+)
 
 print_path_hint() {
 	case ":$PATH:" in
@@ -161,9 +162,8 @@ main() {
 		return 0
 	fi
 	if install_from_cargo; then
-		if have kq; then
-			say "installed $(kq --version)"
-		fi
+		say "installed $("$BIN_DIR/kq" --version) -> ${BIN_DIR}/kq"
+		print_path_hint
 		return 0
 	fi
 
