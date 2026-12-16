@@ -649,3 +649,61 @@ fn mcp_save_party_keeps_member_and_experience_field_types() {
     );
     assert_eq!(std::fs::read(input).unwrap(), original);
 }
+
+#[test]
+fn mcp_save_inventory_edits_a_nested_item_without_rebuilding_it() {
+    use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("INVENTORY.RES");
+    let output = dir.path().join("copy.res");
+    let mut table = GffFile::new_file("INV ", "inventory.res");
+    let mut container = GffStruct::new();
+    let mut item = GffStruct::new();
+    item.add_field(GffField::new("StackSize", FieldValue::Word(2)));
+    item.add_field(GffField::new("Charges", FieldValue::Byte(3)));
+    item.add_field(GffField::new("MaxCharges", FieldValue::Byte(8)));
+    item.add_field(GffField::new("UpgradeSlot0", FieldValue::Int(17)));
+    container.add_field(GffField::new("ItemList", FieldValue::List(vec![item])));
+    table
+        .root
+        .add_field(GffField::new("ItemList", FieldValue::List(vec![container])));
+    let original = table.to_bytes().unwrap();
+    std::fs::write(&input, &original).unwrap();
+
+    let mut args = json!({
+        "target": dir.path(), "item": "0.0", "field": "stack-size", "value": 12, "output": output,
+    });
+    let mut preview = args.clone();
+    preview["dry_run"] = json!(true);
+    let replies = session(
+        dir.path(),
+        &[
+            call(1, "kq_save_inventory", json!({"target": dir.path()})),
+            call(2, "kq_save_set_inventory", preview),
+        ],
+    );
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["inventory"][0]["contents"][0]["stack_size"],
+        2
+    );
+    assert_eq!(replies[1]["result"]["structuredContent"]["changes"], 1);
+    assert!(!output.exists());
+
+    args["value"] = json!(0);
+    let replies = session(
+        dir.path(),
+        &[call(3, "kq_save_set_inventory", args.clone())],
+    );
+    assert_eq!(replies[0]["result"]["isError"], true);
+    assert!(!output.exists());
+
+    args["value"] = json!(12);
+    let replies = session(dir.path(), &[call(4, "kq_save_set_inventory", args)]);
+    assert_eq!(replies[0]["result"]["isError"], false);
+    assert!(table
+        .change_field_value(r"ItemList\0\ItemList\0\StackSize", "12")
+        .unwrap());
+    assert_eq!(std::fs::read(output).unwrap(), table.to_bytes().unwrap());
+    assert_eq!(std::fs::read(input).unwrap(), original);
+}

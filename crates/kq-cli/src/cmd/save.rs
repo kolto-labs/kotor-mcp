@@ -2,6 +2,7 @@
 
 use std::{
     fs,
+    num::NonZeroU16,
     path::{Path, PathBuf},
 };
 
@@ -12,6 +13,7 @@ use odyssey_formats::{
     erf::ErfFile,
     gff::GffFile,
     gvt::{read_globals, set_global, GlobalValue},
+    inventory::{read_inventory, set_inventory_value, InventoryItem, InventoryValue},
     party_table::{read_party_table, set_party_value, PartyValue},
 };
 use serde::Deserialize;
@@ -44,6 +46,13 @@ enum Action {
     },
     /// Update one existing party resource or companion influence value.
     SetParty(SetParty),
+    /// Show saved inventory items and nested container contents.
+    Inventory {
+        /// Save folder, loose INVENTORY.res, or a SAVEGAME.sav containing that resource.
+        target: PathBuf,
+    },
+    /// Update an existing saved item's stack size or charges.
+    SetInventory(SetInventory),
 }
 
 #[derive(clap::Args)]
@@ -80,6 +89,24 @@ enum PartyField {
     Components,
     Chemicals,
     Influence,
+}
+
+#[derive(clap::Args)]
+struct SetInventory {
+    /// Save folder, loose INVENTORY.res, or a SAVEGAME.sav containing that resource.
+    target: PathBuf,
+    /// Zero-based item path separated by dots, for example 2.0 for item 0 inside container 2.
+    item: String,
+    field: InventoryField,
+    value: u16,
+    #[command(flatten)]
+    write: SaveWrite,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum InventoryField {
+    StackSize,
+    Charges,
 }
 
 #[derive(clap::Args)]
@@ -221,6 +248,35 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 |table| Ok(set_party_value(table, value)?),
             )?;
         }
+        Action::Inventory { target } => {
+            let save = SaveResource::load(target, "inventory")?;
+            ctx.out.json_value(
+                &json!({"source": save.path, "inventory": inventory_json(&save.table)?}),
+            )?;
+        }
+        Action::SetInventory(args) => {
+            let path = args
+                .item
+                .split('.')
+                .map(str::parse::<usize>)
+                .collect::<Result<Vec<_>, _>>()
+                .context("expected a zero-based item path such as 2.0")?;
+            let value = match args.field {
+                InventoryField::StackSize => InventoryValue::StackSize(
+                    NonZeroU16::new(args.value).context("stack size must be at least 1")?,
+                ),
+                InventoryField::Charges => InventoryValue::Charges(
+                    u8::try_from(args.value).context("charges must be between 0 and 255")?,
+                ),
+            };
+            edit(
+                ctx,
+                SaveResource::load(args.target, "inventory")?,
+                args.write,
+                inventory_json,
+                |table| Ok(set_inventory_value(table, &path, value)?),
+            )?;
+        }
     }
     Ok(exit::OK)
 }
@@ -291,6 +347,23 @@ fn party_json(table: &GffFile) -> Result<Value> {
         "chemicals": party.chemicals,
         "influence": party.influence,
     }))
+}
+
+fn inventory_json(table: &GffFile) -> Result<Value> {
+    fn item_json(item: InventoryItem<'_>) -> Value {
+        let contents: Vec<_> = item.contents.into_iter().map(item_json).collect();
+        json!({
+            "tag": item.tag,
+            "base_item": item.base_item,
+            "stack_size": item.stack_size,
+            "charges": item.charges,
+            "max_charges": item.max_charges,
+            "contents": contents,
+        })
+    }
+    Ok(Value::Array(
+        read_inventory(table)?.into_iter().map(item_json).collect(),
+    ))
 }
 
 fn find_save_file(directory: &Path, name: &str) -> Result<Option<PathBuf>> {

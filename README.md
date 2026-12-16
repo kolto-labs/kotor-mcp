@@ -492,6 +492,16 @@ kq save set-party ./saves/slot1 influence 60 --npc-slot 2 --in-place
 
 The MCP equivalents are `kq_save_party` and `kq_save_set_party`.
 
+```sh
+kq save inventory ./saves/slot1
+kq save set-inventory ./saves/slot1 2.0 stack-size 12 --dry-run
+kq save set-inventory ./saves/slot1 2.0 charges 4 --in-place
+```
+
+Item paths use zero-based indices. `2.0` selects the first item inside the third
+top-level item. The MCP equivalents are `kq_save_inventory` and
+`kq_save_set_inventory`.
+
 ### `kq generate-patch`
 
 Generate a package for selected differences between two installations of the
