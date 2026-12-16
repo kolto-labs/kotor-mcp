@@ -12,6 +12,7 @@ pub mod ops;
 pub mod path;
 pub mod template;
 pub mod typed_json;
+pub mod walkmesh;
 pub mod waypoint;
 
 pub use doc::{archive_kind, new_doc, pack_directory, pack_directory_as, Doc, GffType};

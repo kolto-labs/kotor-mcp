@@ -121,6 +121,7 @@ fn full_session_against_a_loose_folder() {
         "kq_init_game",
         "kq_waypoint_add",
         "kq_key_pack",
+        "kq_walkmesh_build",
         "kq_import",
         "kq_pack",
         "kq_unpack",
@@ -449,6 +450,7 @@ fn mcp_read_only_flag_hides_writes() {
     assert!(!names.contains(&"kq_set"));
     assert!(!names.contains(&"kq_compile"));
     assert!(!names.contains(&"kq_mod_install"));
+    assert!(!names.contains(&"kq_walkmesh_build"));
     assert!(names.contains(&"kq_get"));
 }
 

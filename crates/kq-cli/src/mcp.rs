@@ -286,7 +286,11 @@ fn tool(
     let mut properties = props.as_object().cloned().unwrap_or_default();
     if !matches!(
         name,
-        "kq_init_game" | "kq_generate_patch" | "kq_key_pack" | "kq_layout_build"
+        "kq_init_game"
+            | "kq_generate_patch"
+            | "kq_key_pack"
+            | "kq_layout_build"
+            | "kq_walkmesh_build"
     ) {
         properties.insert("install".into(), install_prop());
     }
@@ -800,6 +804,19 @@ same ResRef across installs (`other`).",
             &["game","output"],
         ),
         tool(
+            "kq_walkmesh_build",
+            "Build an Odyssey area walkmesh",
+            ToolKind::Write,
+            "Build a native .wok from a typed JSON file with an automatic backup on overwrite; pass dry_run first to preview.",
+            json!({
+                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position. Each triangle provides vertices, material, and optional walkable and transitions fields." },
+                "output": { "type": "string", "description": "Output area walkmesh path (.wok)." },
+                "dry_run": { "type": "boolean", "description": "Validate and report the encoded size without writing." },
+                "no_backup": { "type": "boolean", "description": "Skip backing up an existing walkmesh." }
+            }),
+            &["file", "output"],
+        ),
+        tool(
             "kq_new",
             "Create blank or cloned resource",
             ToolKind::Write,
@@ -1187,6 +1204,17 @@ pub fn build_argv(
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
+        "kq_walkmesh_build" => {
+            argv.push("walkmesh-build".into());
+            let file = a.str("file")?;
+            if file == Some("-") {
+                return Err("`file` must be a JSON file path".into());
+            }
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(file.map(str::to_string));
+        }
         "kq_new" => {
             argv.push("new".into());
             opt(&mut argv, "from", a.str("from")?);
@@ -1513,6 +1541,7 @@ mod tests {
             "kq_waypoint_add",
             "kq_key_pack",
             "kq_layout_build",
+            "kq_walkmesh_build",
             "kq_import",
             "kq_pack",
             "kq_unpack",
@@ -1553,7 +1582,11 @@ mod tests {
                 t["inputSchema"]["properties"]["install"].is_object(),
                 !matches!(
                     name,
-                    "kq_init_game" | "kq_generate_patch" | "kq_key_pack" | "kq_layout_build"
+                    "kq_init_game"
+                        | "kq_generate_patch"
+                        | "kq_key_pack"
+                        | "kq_layout_build"
+                        | "kq_walkmesh_build"
                 )
             );
         }
@@ -1564,6 +1597,7 @@ mod tests {
         let ro_tools = tool_definitions_for(false);
         assert_eq!(ro_tools.len(), 12);
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_set"));
+        assert!(!ro_tools.iter().any(|t| t["name"] == "kq_walkmesh_build"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_get"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_export"));
         assert!(ro_tools

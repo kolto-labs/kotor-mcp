@@ -46,6 +46,7 @@ mod cmd {
     pub mod sound_convert;
     pub mod unpack;
     pub mod unset;
+    pub mod walkmesh_build;
     pub mod waypoint_add;
     pub mod which;
 }
@@ -166,6 +167,8 @@ enum Command {
     KeyPack(cmd::key_pack::Args),
     /// Build native layout and directed visibility resources from JSON.
     LayoutBuild(cmd::layout_build::Args),
+    /// Build an Odyssey area walkmesh (.wok) from typed JSON.
+    WalkmeshBuild(cmd::walkmesh_build::Args),
     /// Summarize the installation.
     Info(cmd::info::Args),
     /// List resources.
@@ -258,6 +261,7 @@ fn main() -> ExitCode {
         Command::LayoutBuild(a) => cmd::layout_build::run(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
+        Command::WalkmeshBuild(a) => cmd::walkmesh_build::run(&ctx, a),
         Command::Info(a) => cmd::info::run(&ctx, a),
         Command::Ls(a) => cmd::ls::run(&ctx, a),
         Command::Which(a) => cmd::which::run(&ctx, a),
