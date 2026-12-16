@@ -42,6 +42,7 @@ mod cmd {
     pub mod pack;
     pub mod patch;
     pub mod rm;
+    pub mod save;
     pub mod set;
     pub mod sound_convert;
     pub mod texture_convert;
@@ -182,6 +183,8 @@ enum Command {
     CheckTxi(cmd::check_txi::Args),
     /// Inspect or retarget links in a KotOR dialogue.
     Dialogue(cmd::dialogue::Args),
+    /// Inspect or edit a KotOR save.
+    Save(cmd::save::Args),
     /// Compile an NWScript resource with an installed odynsscomp.
     Compile(cmd::compile::Args),
     /// Compare two decoded resources.
@@ -268,6 +271,7 @@ fn main() -> ExitCode {
         Command::Cat(a) => cmd::cat::run(&ctx, a),
         Command::CheckTxi(a) => cmd::check_txi::run(&ctx, a),
         Command::Dialogue(a) => cmd::dialogue::run(&ctx, a),
+        Command::Save(a) => cmd::save::run(&ctx, a),
         Command::Compile(a) => cmd::compile::run(&ctx, a),
         Command::Delta(a) => cmd::delta::run(&ctx, a),
         Command::Patch(a) => cmd::patch::run(&ctx, a),

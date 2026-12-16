@@ -1,0 +1,331 @@
+//! Inspect and edit the persistent state of a KotOR save.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{bail, ensure, Context, Result};
+use kq_edit::write_to_file;
+use kq_format::ResType;
+use odyssey_formats::{
+    erf::ErfFile,
+    gff::GffFile,
+    gvt::{read_globals, set_global, GlobalValue},
+    party_table::{read_party_table, set_party_value, PartyValue},
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::{
+    edit_target::{emit_dry_run, print_write_report},
+    exit, Ctx,
+};
+
+#[derive(clap::Args)]
+pub struct Args {
+    #[command(subcommand)]
+    action: Action,
+}
+
+#[derive(clap::Subcommand)]
+enum Action {
+    /// Show named global variables and their types.
+    Globals {
+        /// Save folder, loose GLOBALVARS.res, or a SAVEGAME.sav containing that resource.
+        target: PathBuf,
+    },
+    /// Update one existing global variable.
+    SetGlobal(SetGlobal),
+    /// Show the party roster and resources.
+    Party {
+        /// Save folder, loose PARTYTABLE.res, or a SAVEGAME.sav containing that resource.
+        target: PathBuf,
+    },
+    /// Update one existing party resource or companion influence value.
+    SetParty(SetParty),
+}
+
+#[derive(clap::Args)]
+struct SetGlobal {
+    /// Save folder, loose GLOBALVARS.res, or a SAVEGAME.sav containing that resource.
+    target: PathBuf,
+    /// Name in the save's global variable catalogue.
+    name: String,
+    /// JSON boolean, byte-sized number, string, or object with position and orientation vectors.
+    value: String,
+    #[command(flatten)]
+    write: SaveWrite,
+}
+
+#[derive(clap::Args)]
+struct SetParty {
+    /// Save folder, loose PARTYTABLE.res, or a SAVEGAME.sav containing that resource.
+    target: PathBuf,
+    field: PartyField,
+    /// New integer value.
+    #[arg(allow_negative_numbers = true)]
+    value: i64,
+    /// Companion slot for an influence edit.
+    #[arg(long, required_if_eq("field", "influence"))]
+    npc_slot: Option<usize>,
+    #[command(flatten)]
+    write: SaveWrite,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum PartyField {
+    Credits,
+    ExperiencePool,
+    Components,
+    Chemicals,
+    Influence,
+}
+
+#[derive(clap::Args)]
+struct SaveWrite {
+    /// Write the edited resource or capsule to a different file.
+    #[arg(short = 'o', long, conflicts_with = "in_place")]
+    output: Option<PathBuf>,
+    /// Update the input resource or capsule.
+    #[arg(long)]
+    in_place: bool,
+    /// Show the proposed change without writing anything.
+    #[arg(long)]
+    dry_run: bool,
+    /// Overwrite without creating a backup.
+    #[arg(long)]
+    no_backup: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum InputValue {
+    Boolean(bool),
+    Number(u8),
+    Location(Location),
+    String(String),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Location {
+    position: [f32; 3],
+    orientation: [f32; 3],
+}
+
+struct SaveResource {
+    path: PathBuf,
+    table: GffFile,
+    capsule: Option<(ErfFile, usize)>,
+}
+
+impl SaveResource {
+    fn load(target: PathBuf, resref: &str) -> Result<Self> {
+        let filename = format!("{resref}.res");
+        let path = if target.is_dir() {
+            match find_save_file(&target, &filename)? {
+                Some(path) => path,
+                None => find_save_file(&target, "savegame.sav")?.with_context(|| {
+                    format!("save folder has neither {filename} nor SAVEGAME.sav")
+                })?,
+            }
+        } else {
+            target
+        };
+        let label = path.to_string_lossy();
+        let bytes = fs::read(&path).with_context(|| format!("cannot read {label}"))?;
+        let (table, capsule) = if bytes.starts_with(b"ERF V1.0") || bytes.starts_with(b"SAV V1.0") {
+            let archive = ErfFile::parse(&bytes, &label)?;
+            let res = ResType::from_extension("res").context("missing resource type RES")?;
+            let mut matches = archive
+                .resources()
+                .iter()
+                .enumerate()
+                .filter(|(_, member)| {
+                    member.res_type == res.0 && member.resref.eq_ignore_ascii_case(resref)
+                });
+            let (index, member) = matches
+                .next()
+                .with_context(|| format!("capsule has no {filename}"))?;
+            ensure!(
+                matches.next().is_none(),
+                "capsule contains duplicate {filename} entries"
+            );
+            let table = GffFile::parse(&member.data, &filename)?;
+            (table, Some((archive, index)))
+        } else {
+            (GffFile::parse(&bytes, &label)?, None)
+        };
+        Ok(Self {
+            path,
+            table,
+            capsule,
+        })
+    }
+
+    fn encode(self) -> Result<Vec<u8>> {
+        let data = self.table.to_bytes()?;
+        let Some((mut archive, index)) = self.capsule else {
+            return Ok(data);
+        };
+        let mut member = archive.resources()[index].clone();
+        member.data = data;
+        archive.upsert_resource(member)?;
+        Ok(archive.to_bytes()?)
+    }
+}
+
+pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
+    match args.action {
+        Action::Globals { target } => {
+            let save = SaveResource::load(target, "globalvars")?;
+            ctx.out
+                .json_value(&json!({"source": save.path, "globals": projected(&save.table)?}))?;
+        }
+        Action::SetGlobal(args) => {
+            let value = match serde_json::from_str(&args.value)
+                .context("expected a JSON boolean, integer 0–255, string, or location")?
+            {
+                InputValue::Boolean(value) => GlobalValue::Boolean(value),
+                InputValue::Number(value) => GlobalValue::Number(value),
+                InputValue::String(value) => GlobalValue::String(value),
+                InputValue::Location(Location {
+                    position,
+                    orientation,
+                }) => GlobalValue::Location {
+                    position,
+                    orientation,
+                },
+            };
+            edit(
+                ctx,
+                SaveResource::load(args.target, "globalvars")?,
+                args.write,
+                projected,
+                |table| Ok(set_global(table, &args.name, value)?),
+            )?;
+        }
+        Action::Party { target } => {
+            let save = SaveResource::load(target, "partytable")?;
+            ctx.out
+                .json_value(&json!({"source": save.path, "party": party_json(&save.table)?}))?;
+        }
+        Action::SetParty(args) => {
+            let value = party_value(args.field, args.value, args.npc_slot)?;
+            edit(
+                ctx,
+                SaveResource::load(args.target, "partytable")?,
+                args.write,
+                party_json,
+                |table| Ok(set_party_value(table, value)?),
+            )?;
+        }
+    }
+    Ok(exit::OK)
+}
+
+fn edit(
+    ctx: &Ctx,
+    mut save: SaveResource,
+    write: SaveWrite,
+    project: fn(&GffFile) -> Result<Value>,
+    apply: impl FnOnce(&mut GffFile) -> Result<()>,
+) -> Result<()> {
+    let before = write.dry_run.then(|| project(&save.table)).transpose()?;
+    apply(&mut save.table)?;
+    if let Some(before) = before {
+        return emit_dry_run(
+            ctx,
+            &save.path.to_string_lossy(),
+            &before,
+            &project(&save.table)?,
+        );
+    }
+    let output = match write.output {
+        Some(path) => path,
+        None if write.in_place => save.path.clone(),
+        None => bail!("pass --output or --in-place to write the edited save"),
+    };
+    let report = write_to_file(&output, &save.encode()?, write.no_backup)?;
+    print_write_report(ctx, &report)
+}
+
+fn party_value(field: PartyField, value: i64, npc_slot: Option<usize>) -> Result<PartyValue> {
+    ensure!(
+        npc_slot.is_none() || matches!(field, PartyField::Influence),
+        "--npc-slot only applies to influence"
+    );
+    let unsigned = || u32::try_from(value).context("value must fit an unsigned 32-bit integer");
+    let signed = || i32::try_from(value).context("value must fit a signed 32-bit integer");
+    Ok(match field {
+        PartyField::Credits => PartyValue::Credits(unsigned()?),
+        PartyField::ExperiencePool => PartyValue::ExperiencePool(signed()?),
+        PartyField::Components => PartyValue::Components(unsigned()?),
+        PartyField::Chemicals => PartyValue::Chemicals(unsigned()?),
+        PartyField::Influence => PartyValue::Influence {
+            npc_slot: npc_slot.context("influence requires --npc-slot")?,
+            value: signed()?,
+        },
+    })
+}
+
+fn party_json(table: &GffFile) -> Result<Value> {
+    let party = read_party_table(table)?;
+    let members: Vec<_> = party
+        .members
+        .into_iter()
+        .map(|member| json!({"npc_slot": member.npc_slot, "is_leader": member.is_leader}))
+        .collect();
+    let companions: Vec<_> = party.companions.into_iter().map(|companion| {
+        json!({"available": companion.available, "selectability": companion.selectability})
+    }).collect();
+    Ok(json!({
+        "credits": party.credits,
+        "experience_pool": party.experience_pool,
+        "controlled_npc": party.controlled_npc,
+        "solo_mode": party.solo_mode,
+        "members": members,
+        "companions": companions,
+        "components": party.components,
+        "chemicals": party.chemicals,
+        "influence": party.influence,
+    }))
+}
+
+fn find_save_file(directory: &Path, name: &str) -> Result<Option<PathBuf>> {
+    let mut found = None;
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        if entry.file_name().eq_ignore_ascii_case(name) {
+            ensure!(
+                found.is_none(),
+                "save folder contains duplicate {name} entries"
+            );
+            found = Some(entry.path());
+        }
+    }
+    Ok(found)
+}
+
+fn projected(table: &GffFile) -> Result<Value> {
+    let globals = read_globals(table)?
+        .into_iter()
+        .map(|(name, value)| {
+            let (kind, value) = match value {
+                GlobalValue::Boolean(value) => ("boolean", json!(value)),
+                GlobalValue::Number(value) => ("number", json!(value)),
+                GlobalValue::String(value) => ("string", json!(value)),
+                GlobalValue::Location {
+                    position,
+                    orientation,
+                } => (
+                    "location",
+                    json!({ "position": position, "orientation": orientation }),
+                ),
+            };
+            json!({"name": name, "kind": kind, "value": value})
+        })
+        .collect();
+    Ok(Value::Array(globals))
+}

@@ -290,6 +290,10 @@ fn tool(
             | "kq_generate_patch"
             | "kq_key_pack"
             | "kq_layout_build"
+            | "kq_save_globals"
+            | "kq_save_set_global"
+            | "kq_save_party"
+            | "kq_save_set_party"
             | "kq_texture_convert"
     ) {
         properties.insert("install".into(), install_prop());
@@ -673,6 +677,59 @@ same ResRef across installs (`other`).",
             &format!("Update one existing KotOR dialogue link and preserve the other fields.{WRITE_SUFFIX}"),
             Value::Object(dialogue_redirect),
             &["target", "link", "index"],
+        ),
+        tool(
+            "kq_save_globals",
+            "Inspect save globals",
+            ToolKind::Read,
+            "Read the named global variables in a KotOR save.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, GLOBALVARS.res, or SAVEGAME.sav path." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_save_set_global",
+            "Set a save global",
+            ToolKind::Write,
+            "Change an existing global variable in a KotOR save. Explicit output or in_place is required for writes; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, GLOBALVARS.res, or SAVEGAME.sav path." },
+                "name": { "type": "string", "description": "Existing global variable name." },
+                "value": { "description": "Boolean, integer from 0 to 255, string, or a location with position and orientation arrays of three numbers each." },
+                "output": { "type": "string", "description": "Output file path." },
+                "in_place": { "type": "boolean" },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" },
+            }),
+            &["target", "name", "value"],
+        ),
+        tool(
+            "kq_save_party",
+            "Inspect a saved party",
+            ToolKind::Read,
+            "Read the roster, credits, experience, and available companion state from a KotOR save.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, PARTYTABLE.res, or SAVEGAME.sav path." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_save_set_party",
+            "Set a saved party value",
+            ToolKind::Write,
+            "Edit credits, experience pool, components, chemicals, or companion influence. Use output or in_place to write; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, PARTYTABLE.res, or SAVEGAME.sav path." },
+                "field": { "type": "string", "enum": ["credits", "experience-pool", "components", "chemicals", "influence"] },
+                "value": { "type": "integer", "minimum": i32::MIN, "maximum": u32::MAX },
+                "npc_slot": { "type": "integer", "minimum": 0, "description": "Required only when changing companion influence." },
+                "output": { "type": "string", "description": "Output file path." },
+                "in_place": { "type": "boolean" },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" },
+            }),
+            &["target", "field", "value"],
         ),
         tool(
             "kq_mod_install",
@@ -1105,6 +1162,30 @@ pub fn build_argv(
             positionals.extend(a.str("target")?.map(str::to_string));
             positionals.extend(a.str("link")?.map(str::to_string));
             positionals.extend(a.uint("index")?.map(|index| index.to_string()));
+        }
+        "kq_save_globals" | "kq_save_party" => {
+            let action = if name == "kq_save_globals" {
+                "globals"
+            } else {
+                "party"
+            };
+            argv.extend(["save".into(), action.into()]);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_save_set_global" | "kq_save_set_party" => {
+            let global = name == "kq_save_set_global";
+            let action = if global { "set-global" } else { "set-party" };
+            argv.extend(["save".into(), action.into()]);
+            write_flags(&mut argv, &a)?;
+            if let Some(slot) = a.uint("npc_slot")? {
+                argv.push(format!("--npc-slot={slot}"));
+            }
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.extend(
+                a.str(if global { "name" } else { "field" })?
+                    .map(str::to_string),
+            );
+            positionals.extend(args.get("value").map(Value::to_string));
         }
         "kq_mod_install" => {
             argv.extend(["mod".into(), "install".into()]);
@@ -1549,6 +1630,8 @@ mod tests {
             "kq_unpack",
             "kq_rm",
             "kq_sound_convert",
+            "kq_save_set_global",
+            "kq_save_set_party",
             "kq_generate_patch",
         ];
         let tools = tool_definitions();
@@ -1588,6 +1671,10 @@ mod tests {
                         | "kq_generate_patch"
                         | "kq_key_pack"
                         | "kq_layout_build"
+                        | "kq_save_globals"
+                        | "kq_save_set_global"
+                        | "kq_save_party"
+                        | "kq_save_set_party"
                         | "kq_texture_convert"
                 )
             );
@@ -1597,7 +1684,10 @@ mod tests {
     #[test]
     fn read_only_mode_hides_and_blocks_write_tools() {
         let ro_tools = tool_definitions_for(false);
-        assert_eq!(ro_tools.len(), 12);
+        assert!(ro_tools.iter().any(|t| t["name"] == "kq_save_party"));
+        assert!(!ro_tools.iter().any(|t| t["name"] == "kq_save_set_party"));
+        assert!(ro_tools.iter().any(|t| t["name"] == "kq_save_globals"));
+        assert!(!ro_tools.iter().any(|t| t["name"] == "kq_save_set_global"));
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_set"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_get"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_export"));
@@ -1615,7 +1705,7 @@ mod tests {
             &no_exec,
         )
         .unwrap();
-        assert_eq!(list_reply["result"]["tools"].as_array().unwrap().len(), 12);
+        assert_eq!(list_reply["result"]["tools"], json!(ro_tools));
 
         let call_reply = handle_line(
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kq_set","arguments":{"target":"hero.utc","path":"Tag","value":"x"}}}"#,
