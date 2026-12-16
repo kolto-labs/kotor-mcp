@@ -72,7 +72,7 @@ detect_target() {
 		;;
 	MINGW* | MSYS* | CYGWIN*)
 		err "on Windows use:"
-		err "  powershell -ExecutionPolicy ByPass -c \"irm https://github.com/${REPO}/releases/latest/download/install.ps1 | iex\""
+		err "  powershell -ExecutionPolicy ByPass -c \"irm https://raw.githubusercontent.com/${REPO}/main/scripts/install.ps1 | iex\""
 		exit 1
 		;;
 	*)
@@ -130,17 +130,23 @@ install_binary() {
 	return 0
 }
 
-install_from_cargo() {
+install_from_cargo() (
 	if ! have cargo; then
 		return 1
 	fi
+	cargo_root=$(mktemp -d) || return 1
+	trap 'rm -rf "$cargo_root"' EXIT
 	say "no prebuilt binary for this platform; building with cargo"
+	set -- --git "https://github.com/${REPO}" --locked --root "$cargo_root"
 	if [ "$VERSION" = latest ]; then
-		cargo install --git "https://github.com/${REPO}" --locked --force
+		cargo install "$@" kq-cli || return 1
 	else
-		cargo install --git "https://github.com/${REPO}" --tag "$VERSION" --locked --force
+		cargo install "$@" --tag "$VERSION" kq-cli || return 1
 	fi
-}
+	mkdir -p "$BIN_DIR" &&
+		cp "$cargo_root/bin/kq" "$BIN_DIR/kq" &&
+		chmod 755 "$BIN_DIR/kq"
+)
 
 print_path_hint() {
 	case ":$PATH:" in
@@ -161,9 +167,8 @@ main() {
 		return 0
 	fi
 	if install_from_cargo; then
-		if have kq; then
-			say "installed $(kq --version)"
-		fi
+		say "installed $("$BIN_DIR/kq" --version) -> ${BIN_DIR}/kq"
+		print_path_hint
 		return 0
 	fi
 
