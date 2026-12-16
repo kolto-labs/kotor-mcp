@@ -125,6 +125,24 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             println!("{resource}");
         }
     } else {
+        if result.code != 0 {
+            eprintln!(
+                "OdyPatcher exited with code {} after changing {} file(s){}",
+                result.code,
+                changed.len(),
+                if args.dry_run {
+                    " in the preview copy"
+                } else {
+                    ""
+                }
+            );
+            let diagnostics = if result.stderr.trim().is_empty() {
+                &result.stdout
+            } else {
+                &result.stderr
+            };
+            eprintln!("{}", diagnostics.trim());
+        }
         ctx.out.json_value(&json!({
             "dry_run": args.dry_run,
             "patcher_exit_code": result.code,

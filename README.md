@@ -32,9 +32,16 @@ kq -i /path/to/game mod install /path/to/mod/tslpatchdata --dry-run
 kq -i /path/to/game mod install /path/to/mod/tslpatchdata
 ```
 
-Install `odynsscomp` with `--restrict-includes` support and `odypatcher`
-on your PATH. Set `KQ_ODYNSSCOMP` or `KQ_ODYPATCHER` on the kq process
-to select an executable explicitly.
+Install the compiler and patcher with Cargo, or put compatible binaries on
+your PATH.
+
+```sh
+cargo install --locked --git https://github.com/kolto-labs/odynsscomp --rev 1aef1c7aff40428c4781feef449cec209c8325c0 odynsscomp-cli
+cargo install --locked --git https://github.com/kolto-labs/OdyPatcher --rev 13033c85bcd75f13fa31bc36faa212ca71afdff7 --no-default-features --features nss-compiler odypatcher
+```
+
+Set `KQ_ODYNSSCOMP` or `KQ_ODYPATCHER` on the kq process to select an
+executable explicitly.
 
 The compiler reads the effective NSS files from the index and stages them
 for the standalone compiler. Use `--nwscript FILE` to supply an explicit
