@@ -1,0 +1,66 @@
+name: Verify exact Odyssey authoring source on macOS 15 ARM64
+on:
+  push:
+    branches: [cairo/verify-macos-path-ea19b86a]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - task: path-tests
+            sha: ea19b86a4624fecb1a6aaf6a3f66fd397600c5f3
+          - task: ltr-installer
+            sha: 23a5f2ab0945a4e0edec91e46b0bf33f12123b08
+    env:
+      RUSTFLAGS: -D warnings
+      KQ_VERSION: v0.4.0
+      KQ_REPO: kolto-labs/kotor-mcp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: Verify exact source and architecture
+        env:
+          TARGET_SHA: ${{ matrix.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          test "$(uname -m)" = arm64
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build and test the path authoring workspace
+        if: matrix.task == 'path-tests'
+        run: |
+          cargo build --locked --workspace --all-targets
+          cargo test --locked --workspace
+      - name: Check both installer sources
+        if: matrix.task == 'ltr-installer'
+        shell: pwsh
+        run: |
+          foreach ($file in @('scripts/install.sh', 'scripts/install.ps1')) {
+            if (!(Test-Path $file) -or (Get-Item $file).Length -eq 0) {
+              throw "Missing or empty release asset: $file"
+            }
+          }
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            "$PWD/scripts/install.ps1", [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count) { throw ($errors | Out-String) }
+      - name: Run the macOS installer from the exact LTR checkout
+        if: matrix.task == 'ltr-installer'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export KQ_INSTALL_DIR="$RUNNER_TEMP/kq-install/bin"
+          export CARGO_INSTALL_ROOT="$RUNNER_TEMP/kq-cargo-default"
+          sh -n scripts/install.sh
+          sh scripts/install.sh
+          test -x "$KQ_INSTALL_DIR/kq"
+          test "$("$KQ_INSTALL_DIR/kq" --version)" = "kq ${KQ_VERSION#v}"
+          "$KQ_INSTALL_DIR/kq" --help
