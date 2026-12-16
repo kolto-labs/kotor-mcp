@@ -33,6 +33,7 @@ mod cmd {
     pub mod info;
     pub mod init_game;
     pub mod key_pack;
+    pub mod layout_build;
     pub mod layout_check;
     pub mod ls;
     pub mod merge;
@@ -162,6 +163,8 @@ enum Command {
     WaypointAdd(cmd::waypoint_add::Args),
     /// Build a new chitin.key and data/*.bif from resource directories.
     KeyPack(cmd::key_pack::Args),
+    /// Build native layout and directed visibility resources from JSON.
+    LayoutBuild(cmd::layout_build::Args),
     /// Check visibility and door-hook references against room placements.
     LayoutCheck(cmd::layout_check::Args),
     /// Summarize the installation.
@@ -249,6 +252,7 @@ fn main() -> ExitCode {
 
     let result = match cli.command {
         Command::KeyPack(a) => cmd::key_pack::run(&ctx, a),
+        Command::LayoutBuild(a) => cmd::layout_build::run(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::LayoutCheck(a) => cmd::layout_check::run(&ctx, a),
