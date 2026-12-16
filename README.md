@@ -93,31 +93,30 @@ by another container. Resource edits preview a `kq-delta-1` diff with
 macOS and Linux:
 
 ```bash
-curl -LsSf https://github.com/kolto-labs/kq/releases/latest/download/install.sh | sh
+curl -LsSf https://raw.githubusercontent.com/kolto-labs/kotor-mcp/main/scripts/install.sh | sh
 ```
 
 If you do not have `curl`:
 
 ```bash
-wget -qO- https://github.com/kolto-labs/kq/releases/latest/download/install.sh | sh
+wget -qO- https://raw.githubusercontent.com/kolto-labs/kotor-mcp/main/scripts/install.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://github.com/kolto-labs/kq/releases/latest/download/install.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/kolto-labs/kotor-mcp/main/scripts/install.ps1 | iex"
 ```
 
-Pin a release with `KQ_VERSION=v0.3.1` (or put the tag in the download URL).
-Inspect the script first with `| less` / `| more` if you want.
-
-Linux x86_64 gets a prebuilt binary in `~/.local/bin`. Other platforms build
-from source when `cargo` is on `PATH` ([Rust 1.82+](https://rustup.rs/)).
+Set `KQ_VERSION=v0.4.0` to install from a specific release. The installer uses
+a prebuilt binary when one is available for your platform and builds from
+source otherwise ([Rust 1.82+](https://rustup.rs/)). Set `KQ_INSTALL_DIR` to
+choose the destination directory.
 
 ### Cargo
 
 ```bash
-cargo install --git https://github.com/kolto-labs/kq --locked
+cargo install --git https://github.com/kolto-labs/kotor-mcp --locked kq-cli
 ```
 
 From a checkout: `cargo build --release` → `target/release/kq`.
