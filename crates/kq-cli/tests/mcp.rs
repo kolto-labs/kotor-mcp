@@ -73,10 +73,13 @@ fn full_session_against_a_loose_folder() {
         "kq_get",
         "kq_export",
         "kq_set",
+        "kq_compile",
+        "kq_mod_install",
         "kq_unset",
         "kq_add",
         "kq_new",
         "kq_init_game",
+        "kq_waypoint_add",
         "kq_import",
         "kq_pack",
         "kq_unpack",
@@ -98,6 +101,32 @@ fn full_session_against_a_loose_folder() {
     assert!(text(6).contains("void main()"));
     assert_eq!(by_id(7)["result"]["isError"], true);
     assert!(text(7).contains("install"));
+}
+
+#[test]
+fn mcp_check_txi_reports_validity_and_line_numbers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("texture.txi");
+    std::fs::write(&path, "mipmap 1\nupperleftcoords 1\n0 0 0\n").unwrap();
+    let replies = session(
+        dir.path(),
+        &[call(1, "kq_check_txi", json!({"target": path}))],
+    );
+    assert_eq!(replies[0]["result"]["structuredContent"]["valid"], true);
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["upper_left_coordinates"],
+        1
+    );
+    std::fs::write(&path, "mipmap 3\n").unwrap();
+    let replies = session(
+        dir.path(),
+        &[call(2, "kq_check_txi", json!({"target": path}))],
+    );
+    assert_eq!(replies[0]["result"]["isError"], true);
+    assert!(replies[0]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("expected 0 or 1"));
 }
 
 #[test]
@@ -208,5 +237,54 @@ fn mcp_read_only_flag_hides_writes() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     assert!(!names.contains(&"kq_set"));
+    assert!(!names.contains(&"kq_compile"));
+    assert!(!names.contains(&"kq_mod_install"));
     assert!(names.contains(&"kq_get"));
+}
+
+#[test]
+fn mcp_generate_patch_previews_and_writes_an_override_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    let modified = dir.path().join("modified");
+    let output = dir.path().join("mod");
+    let args = json!({
+        "base": base,
+        "modified": modified,
+        "output": output,
+        "resources": ["camerastyle.2da"]
+    });
+
+    let prepared = session(
+        dir.path(),
+        &[
+            call(1, "kq_init_game", json!({"game": "k1", "output": base})),
+            call(2, "kq_init_game", json!({"game": "k1", "output": modified})),
+            call(
+                3,
+                "kq_set",
+                json!({
+                    "target": modified.join("override/camerastyle.2da"),
+                    "path": "0.distance",
+                    "value": "9",
+                    "in_place": true,
+                    "no_backup": true
+                }),
+            ),
+        ],
+    );
+    assert!(prepared
+        .iter()
+        .all(|reply| reply["result"]["isError"] == false));
+
+    let mut dry = args.clone();
+    dry["dry_run"] = json!(true);
+    let preview = session(dir.path(), &[call(4, "kq_generate_patch", dry)]);
+    assert_eq!(preview[0]["result"]["isError"], false);
+    assert!(!output.exists());
+
+    let write = session(dir.path(), &[call(5, "kq_generate_patch", args)]);
+    assert_eq!(write[0]["result"]["isError"], false);
+    let ini = std::fs::read_to_string(output.join("tslpatchdata/changes.ini")).unwrap();
+    assert!(ini.contains("distance=9"));
 }

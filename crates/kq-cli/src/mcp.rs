@@ -284,7 +284,7 @@ fn tool(
     required: &[&str],
 ) -> Value {
     let mut properties = props.as_object().cloned().unwrap_or_default();
-    if name != "kq_init_game" {
+    if !matches!(name, "kq_init_game" | "kq_generate_patch") {
         properties.insert("install".into(), install_prop());
     }
     let (read_only_hint, destructive_hint, idempotent_hint) = match kind {
@@ -399,6 +399,24 @@ fn all_tool_definitions() -> Vec<Value> {
     );
     set_p.insert("type".into(), json!({ "type": "string", "description": "Explicit GFF field type when creating a missing field (Byte, Short, Int, Float, ExoString, ResRef, ...)." }));
 
+    let mut waypoint_p = write_props(true);
+    waypoint_p.insert(
+        "target".into(),
+        json!({ "type": "string", "description": "Area GIT path or ResRef." }),
+    );
+    waypoint_p.insert("waypoint".into(), json!({
+        "type": "object",
+        "properties": {
+            "tag": { "type": "string", "description": "Waypoint tag used by scripts." },
+            "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+            "bearing_degrees": { "type": "number", "default": 0 },
+            "template": { "type": "string", "description": "Optional UTW template ResRef." },
+            "name": { "type": "string", "description": "Optional English display name." },
+            "map_note": { "type": "string", "description": "Optional English map note." }
+        },
+        "required": ["tag", "position"],
+        "additionalProperties": false
+    }));
     let mut unset_p = write_props(true);
     unset_p.insert(
         "target".into(),
@@ -587,6 +605,56 @@ same ResRef across installs (`other`).",
             &["target"],
         ),
         tool(
+            "kq_check_txi",
+            "Check TXI metadata",
+            ToolKind::Read,
+            "Validate an indexed TXI resource or sidecar, including coordinate blocks and supported rendering settings.",
+            json!({"target": {"type":"string", "description":"TXI resource name or file path."}}),
+            &["target"],
+        ),
+        tool(
+            "kq_mod_install",
+            "Install a KotOR mod",
+            ToolKind::Write,
+            "Install a tslpatchdata package with the server's installed OdyPatcher. The preview uses a temporary copy of the game and mod; pass dry_run first to preview.",
+            json!({
+                "package": {"type":"string","description":"Mod folder or tslpatchdata directory."},
+                "namespace": {"type":"integer","minimum":0},
+                "dry_run": {"type":"boolean"},
+                "no_backup": {"type":"boolean"},
+            }),
+            &["package"],
+        ),
+        tool(
+            "kq_compile",
+            "Compile NWScript",
+            ToolKind::Write,
+            "Compile an NSS resource with the server's installed odynsscomp. Writes an NCS to Override or a requested output path; pass dry_run first to preview.",
+            json!({
+                "target": {"type":"string", "description":"Indexed NSS resource or local source file."},
+                "game": {"type":"string", "enum":["k1", "k2"]},
+                "output": {"type":"string", "description":"NCS destination file."},
+                "dry_run": {"type":"boolean"},
+                "no_backup": {"type":"boolean"},
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_generate_patch",
+            "Generate a TSLPatcher package",
+            ToolKind::Write,
+            "Compare explicitly selected resources from two installations of the same game. Writes a new package directory; pass dry_run first to preview.",
+            json!({
+                "base": { "type": "string", "description": "Original installation root." },
+                "modified": { "type": "string", "description": "Modified installation root." },
+                "output": { "type": "string", "description": "New package directory." },
+                "resources": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Resource names with extensions." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean", "description": "Accepted for write-tool compatibility. Package output is always a fresh directory." },
+            }),
+            &["base", "modified", "output", "resources"],
+        ),
+        tool(
             "kq_set",
             "Edit a resource value",
             ToolKind::Write,
@@ -609,6 +677,14 @@ same ResRef across installs (`other`).",
             &add_desc,
             Value::Object(add_p),
             &["target", "path", "json"],
+        ),
+        tool(
+            "kq_waypoint_add",
+            "Place a named waypoint",
+            ToolKind::Write,
+            "Append a native waypoint to an area GIT; pass dry_run first to preview.",
+            Value::Object(waypoint_p),
+            &["target", "waypoint"],
         ),
         tool(
             "kq_init_game",
@@ -881,6 +957,38 @@ pub fn build_argv(
             }
             positionals.extend(a.str("target")?.map(str::to_string));
         }
+        "kq_check_txi" => {
+            argv.push("check-txi".into());
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_mod_install" => {
+            argv.extend(["mod".into(), "install".into()]);
+            if let Some(namespace) = a.uint("namespace")? {
+                argv.push(format!("--namespace={namespace}"));
+            }
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("package")?.map(str::to_string));
+        }
+        "kq_compile" => {
+            argv.push("compile".into());
+            opt(&mut argv, "game", a.str("game")?);
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_generate_patch" => {
+            argv.push("generate-patch".into());
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            for resource in a.strs("resources")? {
+                opt(&mut argv, "resource", Some(resource));
+            }
+            positionals.extend(a.str("base")?.map(str::to_string));
+            positionals.extend(a.str("modified")?.map(str::to_string));
+        }
         "kq_set" => {
             argv.push("set".into());
             opt(&mut argv, "type", a.str("type")?);
@@ -904,6 +1012,17 @@ pub fn build_argv(
             positionals.extend(a.str("target")?.map(str::to_string));
             positionals.extend(a.str("path")?.map(str::to_string));
             positionals.extend(a.str("json")?.map(str::to_string));
+        }
+        "kq_waypoint_add" => {
+            argv.push("waypoint-add".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let waypoint = args
+                .get("waypoint")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`waypoint` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.push(waypoint.to_string());
         }
         "kq_init_game" => {
             argv.push("init-game".into());
@@ -1122,8 +1241,13 @@ pub(crate) fn run_kq_exe(exe: &std::path::Path, argv: &[String]) -> Result<Run> 
 /// Run this binary with `argv`, with a timeout. stdout and stderr are drained
 /// on their own threads so a large result cannot deadlock on a full pipe.
 fn run_kq(exe: &std::path::Path, argv: &[String]) -> Result<Run> {
-    let mut child = Command::new(exe)
-        .args(argv)
+    let mut command = Command::new(exe);
+    command.args(argv);
+    run_process(command, CALL_TIMEOUT)
+}
+
+pub(crate) fn run_process(mut command: Command, timeout: Duration) -> Result<Run> {
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1141,7 +1265,7 @@ fn run_kq(exe: &std::path::Path, argv: &[String]) -> Result<Run> {
         buf
     });
 
-    let deadline = Instant::now() + CALL_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break Some(status);
@@ -1161,7 +1285,7 @@ fn run_kq(exe: &std::path::Path, argv: &[String]) -> Result<Run> {
             stdout,
             stderr,
         }),
-        None => anyhow::bail!("timed out after {}s", CALL_TIMEOUT.as_secs()),
+        None => anyhow::bail!("timed out after {}s", timeout.as_secs()),
     }
 }
 
@@ -1224,18 +1348,22 @@ mod tests {
     #[test]
     fn read_and_write_tool_annotations_and_schemas_are_closed() {
         let write_names = [
+            "kq_compile",
+            "kq_mod_install",
             "kq_set",
             "kq_unset",
             "kq_add",
             "kq_new",
             "kq_init_game",
+            "kq_waypoint_add",
             "kq_import",
             "kq_pack",
             "kq_unpack",
             "kq_rm",
+            "kq_generate_patch",
         ];
         let tools = tool_definitions();
-        assert_eq!(tools.len(), 18);
+        assert_eq!(tools.len(), 23);
         for t in &tools {
             let name = t["name"].as_str().unwrap();
             if write_names.contains(&name) {
@@ -1256,7 +1384,7 @@ mod tests {
             assert_eq!(t["inputSchema"]["additionalProperties"], false, "{name}");
             assert_eq!(
                 t["inputSchema"]["properties"]["install"].is_object(),
-                name != "kq_init_game"
+                !matches!(name, "kq_init_game" | "kq_generate_patch")
             );
         }
     }
@@ -1264,7 +1392,7 @@ mod tests {
     #[test]
     fn read_only_mode_hides_and_blocks_write_tools() {
         let ro_tools = tool_definitions_for(false);
-        assert_eq!(ro_tools.len(), 9);
+        assert_eq!(ro_tools.len(), 10);
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_set"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_get"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_export"));
@@ -1279,7 +1407,7 @@ mod tests {
             &no_exec,
         )
         .unwrap();
-        assert_eq!(list_reply["result"]["tools"].as_array().unwrap().len(), 9);
+        assert_eq!(list_reply["result"]["tools"].as_array().unwrap().len(), 10);
 
         let call_reply = handle_line(
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kq_set","arguments":{"target":"hero.utc","path":"Tag","value":"x"}}}"#,

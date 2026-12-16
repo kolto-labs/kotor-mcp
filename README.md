@@ -22,6 +22,42 @@ Full walkthrough, recipes, and format notes: **[User guide](docs/user-guide.md)*
 
 ---
 
+
+## Compile and patch with installed tools
+
+```sh
+kq -i /path/to/game compile example.nss --dry-run
+kq -i /path/to/game compile example.nss
+kq -i /path/to/game mod install /path/to/mod/tslpatchdata --dry-run
+kq -i /path/to/game mod install /path/to/mod/tslpatchdata
+```
+
+Install the compiler and patcher with Cargo, or put compatible binaries on
+your PATH.
+
+```sh
+cargo install --locked --git https://github.com/kolto-labs/odynsscomp --rev 872142da7714f5ba81393a55cd0b5e0eb59f4656 odynsscomp-cli
+cargo install --locked --git https://github.com/kolto-labs/OdyPatcher --rev 3d0111ec6d75ccd7f1e38146a7d44cb2ae0f935d --no-default-features --features nss-compiler odypatcher
+```
+
+Set `KQ_ODYNSSCOMP` or `KQ_ODYPATCHER` on the kq process to select an
+executable explicitly.
+
+The compiler stages the effective NSS files from the index. When you
+pass a loose source file, headers beside that file take precedence. Use `--nwscript FILE` to supply an explicit
+engine routine table and `--game k1` or `--game k2` with `--output FILE`
+for standalone compilation. Install output defaults to Override and keeps
+a backup of any file it replaces.
+
+Mod install dry-runs patch a temporary copy of the install and package.
+The report lists changed files and the effective indexed copy of each
+resource found in those files. Use `--namespace N` for a zero-based
+namespace index. Live installs report the backup directories created by
+OdyPatcher. The install preview requires space for the temporary copies.
+
+MCP exposes these commands as `kq_compile` and `kq_mod_install` when
+write tools are enabled.
+
 ## What this is
 
 A KotOR install is not a folder of files you can grep. Creature templates live
@@ -161,6 +197,18 @@ kq --install ./sky-study cat module.ifo --module study
 ```
 
 Use `--game k2` for The Sith Lords. The root contains native KEY/BIF resources, a talk table, editable 2DA tables and the `study` module. The edition-specific INI records the edition and entry module under `[Sky Study]`. To play the scene, [build and launch the tested reone runtime](docs/sky-study-runtime.md).
+
+## Place an area waypoint
+
+```bash
+kq --install ./sky-study waypoint-add atrium.git \
+  '{"tag":"study_arrival","position":[0,0,0],"bearing_degrees":90,"map_note":"Arrival"}' \
+  --from study.mod --to module:study --dry-run
+```
+
+Positions are in area coordinates. For an embedded English name or map note,
+use `name` or `map_note`. Use `template` for an existing UTW ResRef. Remove
+`--dry-run` to apply the change through the normal backup and write path.
 
 ## Commands
 
@@ -347,6 +395,21 @@ kq rm custom.utc --from override
 ```
 
 See the [Editing](docs/user-guide.md#editing) section for path syntax, destination defaults, backups, and `kq-typed-1` JSON.
+
+### `kq generate-patch`
+
+Generate a package for selected differences between two installations of the
+same game. Select loose GFF, 2DA or SSF resources already present in both
+Override directories, new Override files, or appended entries in the root
+`dialog.tlk`. The command reports unsupported edits before writing.
+
+```bash
+kq generate-patch ./clean ./modified --resource camerastyle.2da \
+  --resource dialog.tlk --output ./my-patch --dry-run
+```
+
+Remove `--dry-run` to write the package into a new directory. The equivalent
+MCP tool is `kq_generate_patch` and requires write access.
 
 ### `kq cache`
 
