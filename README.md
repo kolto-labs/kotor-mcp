@@ -531,16 +531,20 @@ Output uses the normal backup and atomic write behavior. The equivalent
 
 Generate a package for selected differences between two installations of the
 same game. Select loose GFF, 2DA or SSF resources already present in both
-Override directories, new Override files, or appended entries in the root
-`dialog.tlk`. The command reports unsupported edits before writing.
+Override directories, new Override files (including ones that shadow stock
+resources), or appended entries in the root `dialog.tlk`. Use `--scan` to
+discover indexed Override resources and root talk tables in both installations.
+The command reports unsupported changes, including removals, before writing.
 
 ```bash
 kq generate-patch ./clean ./modified --resource camerastyle.2da \
   --resource dialog.tlk --output ./my-patch --dry-run
+kq generate-patch ./clean ./modified --scan --output ./my-patch --dry-run
 ```
 
 Remove `--dry-run` to write the package into a new directory. The equivalent
-MCP tool is `kq_generate_patch` and requires write access.
+MCP tool is `kq_generate_patch` and requires write access. Pass `scan: true`
+in place of `resources` to discover the changes.
 
 ### `kq cache`
 
