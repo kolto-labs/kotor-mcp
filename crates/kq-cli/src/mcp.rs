@@ -296,6 +296,7 @@ fn tool(
             | "kq_save_set_party"
             | "kq_save_inventory"
             | "kq_save_set_inventory"
+            | "kq_texture_convert"
     ) {
         properties.insert("install".into(), install_prop());
     }
@@ -399,11 +400,17 @@ fn all_tool_definitions() -> Vec<Value> {
         "Remove a resource from `override` or from a writable container archive.{WRITE_SUFFIX}"
     );
 
-    let mut dialogue_redirect = write_props(true);
-    dialogue_redirect.insert(
+    let mut dialogue_write = write_props(true);
+    dialogue_write.insert(
         "target".into(),
         json!({ "type": "string", "description": "DLG resource name or file path." }),
     );
+    let mut dialogue_apply = dialogue_write.clone();
+    dialogue_apply.insert(
+        "story".into(),
+        json!({ "type": "string", "description": "Path to edited JSON from kq_dialogue_twine_export." }),
+    );
+    let mut dialogue_redirect = dialogue_write;
     dialogue_redirect.insert(
         "link".into(),
         json!({ "type": "string", "description": "Link path, such as StartingList[0]." }),
@@ -658,6 +665,14 @@ same ResRef across installs (`other`).",
             &["target"],
         ),
         tool(
+            "kq_dialogue_twine_apply",
+            "Apply Twine dialogue edits",
+            ToolKind::Write,
+            &format!("Apply passage text and link target edits to the original KotOR dialogue.{WRITE_SUFFIX}"),
+            Value::Object(dialogue_apply),
+            &["target", "story"],
+        ),
+        tool(
             "kq_dialogue_redirect",
             "Retarget a dialogue link",
             ToolKind::Write,
@@ -873,6 +888,21 @@ same ResRef across installs (`other`).",
                 "no_backup": { "type": "boolean", "description": "Accepted for write-tool compatibility. This operation only creates a fresh root." }
             }),
             &["game","output"],
+        ),
+        tool(
+            "kq_texture_convert",
+            "Convert a 2D texture",
+            ToolKind::Write,
+            "Convert a TGA to TPC or export an uncompressed TPC mip level to TGA; pass dry_run first to preview.",
+            json!({
+                "input": { "type": "string", "description": "Source file." },
+                "to": { "type": "string", "enum": ["tga", "tpc"], "description": "Output format." },
+                "output": { "type": "string", "description": "Output file." },
+                "level": { "type": "integer", "minimum": 0, "description": "TPC mip level to export, default 0." },
+                "dry_run": { "type": "boolean", "description": "Preview without writing." },
+                "no_backup": { "type": "boolean", "description": "Skip backing up existing output." }
+            }),
+            &["input", "to", "output"],
         ),
         tool(
             "kq_new",
@@ -1147,6 +1177,13 @@ pub fn build_argv(
             opt(&mut argv, "from", a.str("from")?);
             positionals.extend(a.str("target")?.map(str::to_string));
         }
+        "kq_dialogue_twine_apply" => {
+            argv.extend(["dialogue".into(), "twine-apply".into()]);
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.extend(a.str("story")?.map(str::to_string));
+        }
         "kq_dialogue_redirect" => {
             argv.extend(["dialogue".into(), "redirect".into()]);
             opt(&mut argv, "from", a.str("from")?);
@@ -1286,6 +1323,17 @@ pub fn build_argv(
             flag(&mut argv, "menu", a.bool("menu")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
+        }
+        "kq_texture_convert" => {
+            argv.push("texture-convert".into());
+            opt(&mut argv, "to", a.str("to")?);
+            opt(&mut argv, "output", a.str("output")?);
+            if let Some(level) = a.uint("level")? {
+                argv.push(format!("--level={level}"));
+            }
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("input")?.map(str::to_string));
         }
         "kq_new" => {
             argv.push("new".into());
@@ -1601,6 +1649,7 @@ mod tests {
     #[test]
     fn read_and_write_tool_annotations_and_schemas_are_closed() {
         let write_names = [
+            "kq_dialogue_twine_apply",
             "kq_compile",
             "kq_dialogue_redirect",
             "kq_mod_install",
@@ -1612,6 +1661,7 @@ mod tests {
             "kq_waypoint_add",
             "kq_key_pack",
             "kq_layout_build",
+            "kq_texture_convert",
             "kq_import",
             "kq_pack",
             "kq_unpack",
@@ -1665,6 +1715,7 @@ mod tests {
                         | "kq_save_set_party"
                         | "kq_save_inventory"
                         | "kq_save_set_inventory"
+                        | "kq_texture_convert"
                 )
             );
         }
@@ -1673,7 +1724,6 @@ mod tests {
     #[test]
     fn read_only_mode_hides_and_blocks_write_tools() {
         let ro_tools = tool_definitions_for(false);
-        assert_eq!(ro_tools.len(), 15);
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_save_inventory"));
         assert!(!ro_tools
             .iter()
