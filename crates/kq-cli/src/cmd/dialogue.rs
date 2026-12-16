@@ -1,5 +1,7 @@
 //! Inspect and retarget KotOR dialogue links.
 
+mod twine;
+
 use anyhow::{bail, Result};
 use kq_edit::{path::GffPath, to_typed_json, Doc};
 use odyssey_formats::dlg::{redirect_link, DialogueGraph, Link, LinkSite, Node};
@@ -18,6 +20,8 @@ pub struct Args {
 enum Action {
     /// List dialogue links and flag missing targets.
     Graph(Input),
+    /// Export the dialogue graph as PyKotor-compatible Twine JSON.
+    TwineExport(Input),
     /// Point an existing link to another node.
     Redirect(Redirect),
 }
@@ -63,6 +67,14 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                     link_json(link, count)
                 }).collect::<Vec<_>>(),
             }))?;
+        }
+        Action::TwineExport(input) => {
+            let loaded = load_doc(ctx, &input.target, input.from.as_deref())?;
+            let Doc::Gff(file) = &loaded.doc else {
+                bail!("expected a DLG resource");
+            };
+            ctx.out
+                .json_value(&twine::export(file, &loaded.filename)?)?;
         }
         Action::Redirect(args) => {
             let site = parse_site(&args.link)?;

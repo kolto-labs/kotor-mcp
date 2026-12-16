@@ -411,6 +411,13 @@ kq dialogue redirect ./conversation.dlg 'StartingList[0]' 1 --output ./edited.dl
 The MCP tools are `kq_dialogue_graph` and `kq_dialogue_redirect`. Redirect
 uses the same destination, backup, and write permissions as `kq set`.
 
+Run `kq dialogue twine-export conversation.dlg > story.json` to export a
+Twine JSON graph readable by PyKotor. The export includes the first starter,
+entry and reply links, one inline text variant, and basic speaker and audio
+metadata. The `kq-startnodes` extension lists all starters. Use native DLG
+or typed GFF to preserve executable dialogue conditions and the full metadata.
+The equivalent read-only MCP tool is `kq_dialogue_twine_export`.
+
 ### `kq cache`
 
 ```bash

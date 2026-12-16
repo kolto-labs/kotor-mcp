@@ -635,6 +635,17 @@ same ResRef across installs (`other`).",
             &["target"],
         ),
         tool(
+            "kq_dialogue_twine_export",
+            "Export dialogue to Twine",
+            ToolKind::Read,
+            "Read a KotOR dialogue as PyKotor-compatible Twine JSON.",
+            json!({
+                "target": { "type": "string", "description": "DLG resource name or file path." },
+                "from": { "type": "string", "description": "Container to read the resource from." },
+            }),
+            &["target"],
+        ),
+        tool(
             "kq_dialogue_redirect",
             "Retarget a dialogue link",
             ToolKind::Write,
@@ -978,6 +989,11 @@ pub fn build_argv(
         }
         "kq_dialogue_graph" => {
             argv.extend(["dialogue".into(), "graph".into()]);
+            opt(&mut argv, "from", a.str("from")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_dialogue_twine_export" => {
+            argv.extend(["dialogue".into(), "twine-export".into()]);
             opt(&mut argv, "from", a.str("from")?);
             positionals.extend(a.str("target")?.map(str::to_string));
         }
@@ -1380,7 +1396,7 @@ mod tests {
             "kq_rm",
         ];
         let tools = tool_definitions();
-        assert_eq!(tools.len(), 24);
+        assert_eq!(tools.len(), 25);
         for t in &tools {
             let name = t["name"].as_str().unwrap();
             if write_names.contains(&name) {
@@ -1409,10 +1425,13 @@ mod tests {
     #[test]
     fn read_only_mode_hides_and_blocks_write_tools() {
         let ro_tools = tool_definitions_for(false);
-        assert_eq!(ro_tools.len(), 11);
+        assert_eq!(ro_tools.len(), 12);
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_set"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_get"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_export"));
+        assert!(ro_tools
+            .iter()
+            .any(|t| t["name"] == "kq_dialogue_twine_export"));
 
         let ro_defaults = Defaults {
             writes: false,
@@ -1424,7 +1443,7 @@ mod tests {
             &no_exec,
         )
         .unwrap();
-        assert_eq!(list_reply["result"]["tools"].as_array().unwrap().len(), 11);
+        assert_eq!(list_reply["result"]["tools"].as_array().unwrap().len(), 12);
 
         let call_reply = handle_line(
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kq_set","arguments":{"target":"hero.utc","path":"Tag","value":"x"}}}"#,

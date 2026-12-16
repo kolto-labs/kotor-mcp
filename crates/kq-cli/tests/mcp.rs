@@ -162,6 +162,19 @@ fn mcp_dialogue_previews_and_retargets_only_an_existing_link() {
     assert_eq!(link["target"]["index"], 0);
     assert_eq!(link["dangling"], false);
 
+    let twine = session(
+        dir.path(),
+        &[call(
+            6,
+            "kq_dialogue_twine_export",
+            json!({"target": target}),
+        )],
+    );
+    let story = &twine[0]["result"]["structuredContent"];
+    assert_eq!(story["startnode"], "1");
+    assert_eq!(story["passages"][0]["name"], "entry 0");
+    assert_eq!(story["passages"][1]["tags"], json!(["entry"]));
+
     let previews = session(
         dir.path(),
         &[
