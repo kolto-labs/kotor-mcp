@@ -1,12 +1,19 @@
 //! Build a TSLPatcher package for selected effective resources.
 
-use std::{collections::BTreeSet, fs, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::PathBuf,
+};
 
 use anyhow::{bail, ensure, Context, Result};
 use kotor_diff::changes::{install::InstallFile, ChangesIni};
 use kq_edit::{install::publish_new_directory, Doc};
-use kq_index::SourceKind;
-use odyssey_formats::tlk::TlkFile;
+use kq_index::{Index, Resource, SourceKind};
+use odyssey_formats::{
+    gff::{FieldValue, GffStruct},
+    tlk::TlkFile,
+};
 use serde_json::json;
 
 use crate::{exit, parse_ref, read, Ctx};
@@ -21,8 +28,14 @@ pub struct Args {
     #[arg(short, long)]
     output: PathBuf,
     /// Resource to compare. Include its extension. Repeat for more resources.
-    #[arg(long, required = true)]
+    #[arg(long, required_unless_present = "scan", conflicts_with = "scan")]
     resource: Vec<String>,
+    /// Compare resources inside this .mod archive in both installations.
+    #[arg(long)]
+    module: Option<String>,
+    /// Discover resources in both installations within the selected scope.
+    #[arg(long)]
+    scan: bool,
     /// Describe the package without writing to disk.
     #[arg(long)]
     dry_run: bool,
@@ -39,12 +52,80 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         "the installations must use the same game"
     );
 
+    let module = args
+        .module
+        .as_deref()
+        .map(|name| module_resources(&base, &modified, name))
+        .transpose()?;
+    let selected = if args.scan {
+        match &module {
+            Some((_, before, after)) => before
+                .keys()
+                .chain(after.keys())
+                .cloned()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+            None => discover_loose_resources(&base, &modified)?,
+        }
+    } else {
+        args.resource
+    };
     let mut compared = BTreeSet::new();
     let mut changed = BTreeSet::new();
     let mut copies = Vec::new();
     let mut changes = ChangesIni::new();
     let mut append = TlkFile::new_file();
-    for spec in &args.resource {
+    for spec in &selected {
+        if let Some((destination, before, after)) = &module {
+            let file = spec.to_ascii_lowercase();
+            ensure!(compared.insert(file.clone()), "{file} was selected twice");
+            let (earlier, later) = match (before.get(&file), after.get(&file)) {
+                (Some(earlier), Some(later)) => (*earlier, *later),
+                (None, Some(_)) => {
+                    bail!("{file}: adding a resource to {destination} is not supported")
+                }
+                (Some(_), None) => {
+                    bail!("{file}: removing a resource from {destination} is not supported")
+                }
+                (None, None) => {
+                    bail!("{file}: resource is absent from {destination} in both installations")
+                }
+            };
+            let older = read::read(&base, earlier)?;
+            let newer = read::read(&modified, later)?;
+            if older == newer {
+                continue;
+            }
+            let extension = later
+                .restype
+                .extension()
+                .with_context(|| format!("{file}: unknown resource type in {destination}"))?;
+            let (Doc::Gff(before), Doc::Gff(after)) = (
+                Doc::parse(&older, extension, &file)?,
+                Doc::parse(&newer, extension, &file)?,
+            ) else {
+                bail!("{file}: only GFF changes are supported inside {destination}");
+            };
+            ensure!(
+                before.file_type == after.file_type && before.file_version == after.file_version,
+                "{file}: a TSLPatcher edit cannot change the GFF header"
+            );
+            validate_module_edit(&before.root, &after.root, &file)?;
+            changes.add_gff(&file, &before, &after);
+            if let Some(section) = changes
+                .sections_mut()
+                .iter_mut()
+                .find(|section| section.name == file)
+            {
+                section
+                    .entries
+                    .insert(0, ("!Destination".into(), destination.clone()));
+                changed.insert(file);
+            }
+            continue;
+        }
+
         let (name, kind) = parse_ref(spec, None)?;
         let kind = kind.with_context(|| format!("include a resource extension for {spec}"))?;
         let after = modified
@@ -67,8 +148,19 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             "{file}: module, texture pack and stream destinations require explicit placement"
         );
 
+        let before = base.resolve(&name, Some(kind));
+        let old_source = before.map(|resource| base.source(resource).kind);
+        ensure!(
+            !matches!(
+                old_source,
+                Some(SourceKind::Override | SourceKind::TalkTable)
+            ) || old_source == Some(source),
+            "{file}: removing or moving an existing loose resource is not supported"
+        );
+
         let newer = read::read(&modified, after)?;
-        let Some(before) = base.resolve(&name, Some(kind)) else {
+        let stock_shadow = source == SourceKind::Override && old_source == Some(SourceKind::Chitin);
+        let Some(before) = before.filter(|_| !stock_shadow) else {
             ensure!(
                 source == SourceKind::Override,
                 "{file}: new files must be in Override"
@@ -81,9 +173,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             copies.push((file, newer));
             continue;
         };
+        let old_source = base.source(before).kind;
         ensure!(
             matches!(
-                base.source(before).kind,
+                old_source,
                 SourceKind::Override | SourceKind::Chitin | SourceKind::TalkTable
             ),
             "{file}: the base resource must be global"
@@ -93,7 +186,6 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             continue;
         }
 
-        let old_source = base.source(before).kind;
         ensure!(
             (old_source == SourceKind::Override && source == SourceKind::Override)
                 || (old_source == SourceKind::TalkTable && source == SourceKind::TalkTable),
@@ -176,4 +268,121 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         }))?;
     }
     Ok(exit::OK)
+}
+
+// The shared diff reports deleted fields and list entries. Existing field
+// types, struct IDs and localized substring removals need checking too.
+fn validate_module_edit(before: &GffStruct, after: &GffStruct, path: &str) -> Result<()> {
+    ensure!(
+        before.type_id == after.type_id,
+        "{path}: a TSLPatcher edit cannot change an existing struct ID"
+    );
+    for field in before.fields() {
+        let label = field.label();
+        let Some(updated) = after.field(&label) else {
+            continue;
+        };
+        let field_path = format!("{path}/{label}");
+        ensure!(
+            field.type_code() == updated.type_code(),
+            "{field_path}: a TSLPatcher edit cannot change an existing field type"
+        );
+        match (&field.value, &updated.value) {
+            (FieldValue::Struct(before), FieldValue::Struct(after)) => {
+                validate_module_edit(before, after, &field_path)?;
+            }
+            (FieldValue::List(before), FieldValue::List(after)) => {
+                for (index, (before, after)) in before.iter().zip(after).enumerate() {
+                    validate_module_edit(before, after, &format!("{field_path}/{index}"))?;
+                }
+            }
+            (FieldValue::ExoLocString(before), FieldValue::ExoLocString(after)) => ensure!(
+                before.substrings.iter().all(|old| after
+                    .substrings
+                    .iter()
+                    .any(|new| old.string_id == new.string_id)),
+                "{field_path}: a TSLPatcher edit cannot remove a localized substring"
+            ),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+type ArchiveResources<'a> = BTreeMap<String, &'a Resource>;
+
+fn module_resources<'a>(
+    base: &'a Index,
+    modified: &'a Index,
+    name: &str,
+) -> Result<(String, ArchiveResources<'a>, ArchiveResources<'a>)> {
+    ensure!(
+        name.to_ascii_lowercase().ends_with(".mod")
+            && !name.starts_with('.')
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte)),
+        "select a module archive by filename, such as study.mod"
+    );
+
+    fn collect<'a>(index: &'a Index, name: &str) -> Result<(&'a str, ArchiveResources<'a>)> {
+        let mut matching = index.sources.iter().enumerate().filter(|(_, source)| {
+            source.kind == SourceKind::ModuleMod && source.label.eq_ignore_ascii_case(name)
+        });
+        let (source_id, source) = matching.next().with_context(|| {
+            format!("no module archive named {name} in {}", index.root.display())
+        })?;
+        ensure!(
+            matching.next().is_none(),
+            "{} contains multiple module archives named {name}",
+            index.root.display()
+        );
+        let mut resources = BTreeMap::new();
+        for resource in index
+            .resources
+            .iter()
+            .filter(|entry| entry.source as usize == source_id)
+        {
+            let file = resource.filename().to_ascii_lowercase();
+            ensure!(
+                !file.starts_with('.')
+                    && file
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte)),
+                "unsupported resource filename {file} inside {name}"
+            );
+            ensure!(
+                resources.insert(file.clone(), resource).is_none(),
+                "{} contains multiple copies of {file} inside {name}",
+                index.root.display()
+            );
+        }
+        Ok((&source.label, resources))
+    }
+
+    let (base_name, before) = collect(base, name)?;
+    let (_, after) = collect(modified, name)?;
+    Ok((format!("Modules\\{base_name}"), before, after))
+}
+
+fn discover_loose_resources(base: &Index, modified: &Index) -> Result<Vec<String>> {
+    let mut candidates = BTreeSet::new();
+    for index in [base, modified] {
+        let mut names = BTreeSet::new();
+        for resource in &index.resources {
+            if matches!(
+                index.source(resource).kind,
+                SourceKind::Override | SourceKind::TalkTable
+            ) {
+                let name = resource.filename();
+                ensure!(
+                    names.insert(name.clone()),
+                    "{} contains multiple loose copies of {name}",
+                    index.root.display()
+                );
+            }
+        }
+        candidates.extend(names);
+    }
+    Ok(candidates.into_iter().collect())
 }

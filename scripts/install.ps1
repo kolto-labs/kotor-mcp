@@ -57,19 +57,29 @@ function Install-FromCargo {
         return $false
     }
     Write-Host "no prebuilt binary for this platform; building with cargo"
-    if ($Version -eq "latest") {
-        cargo install --git "https://github.com/$Repo" --locked --force
-    } else {
-        cargo install --git "https://github.com/$Repo" --tag $Version --locked --force
+    $cargoRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("kq-cargo-" + [guid]::NewGuid())
+    $cargoArgs = @("install", "--git", "https://github.com/$Repo", "--locked", "--root", $cargoRoot)
+    if ($Version -ne "latest") {
+        $cargoArgs += @("--tag", $Version)
     }
-    return $LASTEXITCODE -eq 0
+    try {
+        & cargo @cargoArgs kq-cli | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            throw "Cargo failed to install kq (exit $LASTEXITCODE)."
+        }
+        New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
+        Copy-Item -LiteralPath (Join-Path $cargoRoot "bin\kq.exe") -Destination (Join-Path $BinDir "kq.exe") -Force
+        return $true
+    } finally {
+        if (Test-Path -LiteralPath $cargoRoot) {
+            Remove-Item -LiteralPath $cargoRoot -Recurse -Force
+        }
+    }
 }
 
-if (Install-FromRelease) {
+if ((Install-FromRelease) -or (Install-FromCargo)) {
     $kq = Join-Path $BinDir "kq.exe"
     Write-Host "installed $(& $kq --version) -> $kq"
-} elseif (Install-FromCargo) {
-    Write-Host "installed via cargo"
 } else {
     Write-Error @"
 kq-install: no prebuilt Windows binary yet, and cargo is not on PATH.
