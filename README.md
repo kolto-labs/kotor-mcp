@@ -456,6 +456,21 @@ metadata. The `kq-startnodes` extension lists all starters. Use native DLG
 or typed GFF to preserve executable dialogue conditions and the full metadata.
 The equivalent read-only MCP tool is `kq_dialogue_twine_export`.
 
+Edit passage `text` in the exported JSON, then preview and apply it to the
+same base DLG:
+
+```sh
+kq dialogue twine-apply ./conversation.dlg ./story.json --dry-run
+kq dialogue twine-apply ./conversation.dlg ./story.json --output ./edited.dlg
+```
+
+Keep the export's IFID, passage names, IDs, tags, starting passages, and
+KotOR metadata. Keep each trailing `[[target]]` or `[[label->target]]` link
+in its original slot. Changing its target preserves that slot's script
+conditions and other fields. Text changes affect only the inline translation
+shown in the export. Edit talk-table references and unprojected fields through
+the typed GFF or TLK API. The MCP write tool is `kq_dialogue_twine_apply`.
+
 ### `kq sound-convert`
 
 Export a loose or indexed audio resource to WAV, MP3, or Aurora BMU.
