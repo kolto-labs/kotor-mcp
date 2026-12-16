@@ -19,5 +19,6 @@ clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 
 kotor-ncs-isa = { git = "https://github.com/kolto-labs/bioware-formats", tag = "v0.4.0" }
 kotor-ncs = { git = "https://github.com/kolto-labs/bioware-formats", tag = "v0.4.0" }
+aurora-formats = { git = "https://github.com/kolto-labs/bioware-formats", tag = "v0.4.0" }
 odyssey-formats = { git = "https://github.com/kolto-labs/bioware-formats", tag = "v0.4.0" }
 kotor-diff = { git = "https://github.com/kolto-labs/bioware-formats", tag = "v0.4.0", features = ["json"] }
