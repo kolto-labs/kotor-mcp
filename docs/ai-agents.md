@@ -4,7 +4,7 @@
 
 kq reaches agents in three layers. Use as many as your tool supports:
 
-1. **MCP server**: `kq mcp` exposes the query and edit commands as 19 tools. It works with any MCP client.
+1. **MCP server**. `kq mcp` exposes tools for querying, editing, and building resources.
 2. **Plugin**: [`plugin/`](../plugin/) bundles the server config with skills and an explorer agent,
    for Claude Code and Cursor.
 3. **Repo instructions**: [`AGENTS.md`](../AGENTS.md) is the contract for agents working inside
@@ -20,7 +20,7 @@ kq mcp --http -i /path/to/game    # local Streamable HTTP (read-only unless --al
 kq mcp --tunnel -i /path/to/game  # 1-command HTTPS Cloudflare Quick Tunnel (read-only unless --allow-writes)
 ```
 
-The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revisions 2024-11-05 through 2025-11-25). Write tools are enabled on local stdio by default (`--read-only` disables them), and disabled over `--http` / `--tunnel` unless `--allow-writes` is passed. Every tool accepts an optional `install` argument that overrides the default for that call.
+The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revisions 2024-11-05 through 2025-11-25). Write tools are enabled on local stdio by default (`--read-only` disables them), and disabled over `--http` / `--tunnel` unless `--allow-writes` is passed. Tools that work with an installation accept an optional `install` argument that overrides the server default.
 
 | Tool | CLI equivalent | Mode | Use it to |
 |------|----------------|------|-----------|
@@ -40,6 +40,7 @@ The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revi
 | `kq_layout_build` | `kq layout-build` | Write | Build native LYT and VIS files from a room layout and directed visibility map |
 | `kq_init_game` | `kq init-game` | Write | Create a Sky Study project in a fresh `output` directory for `game` (`k1` or `k2`), with an optional original title screen (`menu`) |
 | `kq_waypoint_add` | `kq waypoint-add` | Write | Place a named waypoint in an area GIT with a position, bearing and optional map note |
+| `kq_walkmesh_build` | `kq walkmesh-build` | Write | Build a [native area walkmesh](../README.md#kq-walkmesh-build-file--o-roomwok) from a JSON `file` on the server into a `.wok` `output` path |
 | `kq_texture_convert` | `kq texture-convert` | Write | Convert standalone TGA and uncompressed TPC textures with an output path and dry run |
 | `kq_model_build` | `kq model-build` | Write | Build matching static PC Odyssey MDL and MDX resources with optional lightmap coordinates |
 | `kq_new` | `kq new` | Write | Create a blank or cloned GFF, 2DA, TLK, SSF, or archive |

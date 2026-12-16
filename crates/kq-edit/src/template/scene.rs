@@ -9,6 +9,7 @@ use odyssey_formats::mdl::{
 use std::fs;
 use std::path::Path;
 
+use crate::walkmesh::{WalkmeshSource, WalkmeshTriangle};
 use crate::{pack_directory, Result};
 
 fn fields(target: &mut GffStruct, labels: &[&str], value: F) {
@@ -349,6 +350,31 @@ pub(super) fn tga(width: u16, height: u16, pixel: impl Fn(u16, u16) -> [u8; 3]) 
     bytes
 }
 
+const PLATFORM_VERTICES: [[f32; 3]; 4] = [
+    [-12., -12., 0.],
+    [12., -12., 0.],
+    [12., 12., 0.],
+    [-12., 12., 0.],
+];
+const PLATFORM_TRIANGLES: [[u16; 3]; 2] = [[0, 1, 2], [0, 2, 3]];
+
+fn platform_walkmesh() -> Result<Vec<u8>> {
+    WalkmeshSource {
+        vertices: PLATFORM_VERTICES.to_vec(),
+        triangles: PLATFORM_TRIANGLES
+            .into_iter()
+            .map(|vertices| WalkmeshTriangle {
+                vertices: vertices.map(u32::from),
+                material: 1,
+                walkable: Some(true),
+                transitions: [None; 3],
+            })
+            .collect(),
+        position: [0.; 3],
+    }
+    .encode()
+}
+
 fn study_meshes(game: Game) -> Result<(ModelBytes, ModelBytes)> {
     let edition = match game {
         Game::K1 => Edition::K1,
@@ -366,13 +392,8 @@ fn study_meshes(game: Game) -> Result<(ModelBytes, ModelBytes)> {
         edition,
         "platform",
         "studytex",
-        &vertices([
-            [-12., -12., 0.],
-            [12., -12., 0.],
-            [12., 12., 0.],
-            [-12., 12., 0.],
-        ]),
-        &[[0, 1, 2], [0, 2, 3]],
+        &vertices(PLATFORM_VERTICES),
+        &PLATFORM_TRIANGLES,
         Lightmap {
             texture: "studylight",
             coordinates: &uv,
@@ -395,7 +416,19 @@ fn study_meshes(game: Game) -> Result<(ModelBytes, ModelBytes)> {
 
 pub(super) fn module(game: Game, scratch: &Path) -> Result<Vec<u8>> {
     let (platform, explorer) = study_meshes(game)?;
-    let layout = b"beginlayout\nroomcount 1\nplatform 0 0 0\ntrackcount 0\nobstaclecount 0\ndoorhookcount 0\ndonelayout\n";
+    let layout = odyssey_formats::lyt::LytFile {
+        rooms: vec![odyssey_formats::lyt::Placement {
+            model: "platform".into(),
+            position: [0.0; 3],
+        }],
+        ..Default::default()
+    }
+    .to_bytes()?;
+    let visibility = odyssey_formats::vis::VisFile {
+        rooms: [("platform".into(), Default::default())].into(),
+        ..Default::default()
+    }
+    .to_bytes()?;
     let members: &[(&str, &[u8])] = &[
         ("module.ifo", &ifo()?),
         ("atrium.are", &are(game)?),
@@ -403,11 +436,11 @@ pub(super) fn module(game: Game, scratch: &Path) -> Result<Vec<u8>> {
         ("study_gate.utt", &trigger_template()?),
         ("study_cross.ncs", &super::encounter::bytecode()),
         ("study_cross.nss", include_bytes!("study_cross.nss")),
-        ("atrium.lyt", layout),
-        ("atrium.vis", b"platform 0\n"),
+        ("atrium.lyt", &layout),
+        ("atrium.vis", &visibility),
         ("platform.mdl", &platform.mdl),
         ("platform.mdx", &platform.mdx),
-        ("platform.wok", include_bytes!("geometry/platform.wok")),
+        ("platform.wok", &platform_walkmesh()?),
         ("explorer.mdl", &explorer.mdl),
         ("explorer.mdx", &explorer.mdx),
     ];

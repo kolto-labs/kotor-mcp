@@ -77,11 +77,12 @@ formats it understands into text:
 - **read, edit, create, export, import, and pack** GFF, 2DA, TLK, SSF, and
   ERF/MOD/RIM/SAV resources (`kq get`, `kq set`, `kq unset`, `kq add`, `kq new`,
   `kq export`, `kq import`, `kq pack`, `kq unpack`, `kq rm`)
+- **build** an Odyssey area walkmesh from indexed triangles (`kq walkmesh-build`)
 
-Write commands keep edits safe: install writes go to `Override` by default with
-automatic backups under your local data directory, `--dry-run` previews a
-`kq-delta-1` diff before writing, and every install write reports whether it is
-`effective` or shadowed by another container.
+Install writes go to `Override` by default with automatic backups under your
+local data directory and report whether the result is `effective` or shadowed
+by another container. Resource edits preview a `kq-delta-1` diff with
+`--dry-run`.
 
 ---
 
@@ -141,7 +142,7 @@ Interactive setup generator and prompt cookbook: **[kolto-labs.github.io/kotor-m
 
 ## Point it at a game
 
-Every command needs a target. In order:
+Query commands resolve a target in this order:
 
 1. `-i` / `--install <path>`
 2. the `KQ_INSTALL` environment variable
@@ -272,6 +273,46 @@ and `no_backup`. Output is published as a complete directory.
 
 
 ## Commands
+
+### `kq walkmesh-build FILE -o ROOM.wok`
+
+Build a KotOR or KotOR II area walkmesh (BWM V1.0, type 1) from typed JSON.
+`FILE` can be `-` for stdin. The command takes an explicit output path and
+works without a game install. Sky Study builds its platform walkmesh with
+the same encoder.
+
+```json
+{
+  "vertices": [[-12, -12, 0], [12, -12, 0], [12, 12, 0], [-12, 12, 0]],
+  "triangles": [
+    {"vertices": [0, 1, 2], "material": 1, "transitions": [null, 1, null]},
+    {"vertices": [0, 2, 3], "material": 1}
+  ],
+  "position": [0, 0, 0]
+}
+```
+
+- `vertices` are room-local XYZ coordinates. Use zero-based indices, shared
+  vertex indices at shared edges, and consistent winding.
+- Each triangle's `material` is a zero-based `surfacemat.2da` row index.
+  The encoder uses the stock KotOR material classification by default.
+  Set `"walkable": true` or `false` to match a custom table, consistently
+  for all triangles using that row.
+- Optional `transitions` lists a zero-based adjacent room index from the
+  area's LYT or `null` for each directed edge (vertex 0 to 1, 1 to 2,
+  then 2 to 0). Integers are valid on the walkable boundary. Omitting the
+  list leaves all three edges without a room transition.
+- Optional `position` stores the room position in the WOK header and
+  defaults to `[0, 0, 0]`.
+
+```bash
+kq walkmesh-build platform.json -o platform.wok --dry-run
+kq walkmesh-build platform.json -o platform.wok
+```
+
+Dry-run validates the mesh and reports vertex count, triangle count, and
+encoded size. Writes replace the output atomically and back up an existing
+file under the local kq data directory unless you pass `--no-backup`.
 
 ### `kq info`
 
@@ -518,16 +559,20 @@ Output uses the normal backup and atomic write behavior. The equivalent
 
 Generate a package for selected differences between two installations of the
 same game. Select loose GFF, 2DA or SSF resources already present in both
-Override directories, new Override files, or appended entries in the root
-`dialog.tlk`. The command reports unsupported edits before writing.
+Override directories, new Override files (including ones that shadow stock
+resources), or appended entries in the root `dialog.tlk`. Use `--scan` to
+discover indexed Override resources and root talk tables in both installations.
+The command reports unsupported changes, including removals, before writing.
 
 ```bash
 kq generate-patch ./clean ./modified --resource camerastyle.2da \
   --resource dialog.tlk --output ./my-patch --dry-run
+kq generate-patch ./clean ./modified --scan --output ./my-patch --dry-run
 ```
 
 Remove `--dry-run` to write the package into a new directory. The equivalent
-MCP tool is `kq_generate_patch` and requires write access.
+MCP tool is `kq_generate_patch` and requires write access. Pass `scan: true`
+in place of `resources` to discover the changes.
 
 ### `kq cache`
 

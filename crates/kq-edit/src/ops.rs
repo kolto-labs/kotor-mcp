@@ -18,6 +18,10 @@ use crate::typed_json::{field_value_to_json, gff_struct_from_json, gff_struct_to
 /// Read the JSON value at `path` within `doc`.
 pub fn get(doc: &Doc, path: &str) -> Result<Value> {
     match doc {
+        Doc::Lip(_) => Err(EditError::TypeMismatch {
+            path: path.to_string(),
+            message: "use typed `export` and `import` to work with LIP tracks".into(),
+        }),
         Doc::Gff(gff) => get_gff(gff, path),
         Doc::TwoDa(twoda) => get_twoda(twoda, path),
         Doc::Tlk(tlk) => get_tlk(tlk, path),
@@ -48,6 +52,10 @@ pub fn get(doc: &Doc, path: &str) -> Result<Value> {
 /// Set `path` in `doc` to `value`. Creating missing GFF fields requires `new_type`.
 pub fn set(doc: &mut Doc, path: &str, value: &str, new_type: Option<GffType>) -> Result<()> {
     match doc {
+        Doc::Lip(_) => Err(EditError::TypeMismatch {
+            path: path.to_string(),
+            message: "use typed `export` and `import` to work with LIP tracks".into(),
+        }),
         Doc::Gff(gff) => set_gff(gff, path, value, new_type),
         Doc::TwoDa(twoda) => {
             if new_type.is_some() {
@@ -161,6 +169,10 @@ pub fn set(doc: &mut Doc, path: &str, value: &str, new_type: Option<GffType>) ->
 /// Delete a GFF field or list item, or clear a 2DA cell to `"****"`, or remove an archive member.
 pub fn unset(doc: &mut Doc, path: &str) -> Result<()> {
     match doc {
+        Doc::Lip(_) => Err(EditError::TypeMismatch {
+            path: path.to_string(),
+            message: "use typed `export` and `import` to work with LIP tracks".into(),
+        }),
         Doc::Gff(gff) => unset_gff(gff, path),
         Doc::TwoDa(twoda) => {
             let parsed = TwoDaPath::parse(path)?;
@@ -187,6 +199,10 @@ pub fn unset(doc: &mut Doc, path: &str) -> Result<()> {
 /// Append a GFF list item (from typed JSON), add a 2DA row, add a TLK entry, or add an archive member.
 pub fn add(doc: &mut Doc, path: &str, payload: Value) -> Result<Value> {
     match doc {
+        Doc::Lip(_) => Err(EditError::TypeMismatch {
+            path: path.to_string(),
+            message: "use typed `export` and `import` to work with LIP tracks".into(),
+        }),
         Doc::Gff(gff) => {
             let parsed = GffPath::parse(path)?;
             if parsed.selector.is_some() {
