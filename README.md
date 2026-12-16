@@ -444,6 +444,21 @@ metadata. The `kq-startnodes` extension lists all starters. Use native DLG
 or typed GFF to preserve executable dialogue conditions and the full metadata.
 The equivalent read-only MCP tool is `kq_dialogue_twine_export`.
 
+### `kq sound-convert`
+
+Export a loose or indexed audio resource to WAV, MP3, or Aurora BMU.
+
+```bash
+kq sound-convert effect.wav --format wav --output effect_clean.wav
+kq sound-convert music.bmu --format wav --output music.wav --dry-run
+```
+
+The command copies compatible audio payloads directly. Converting between
+WAVE and MP3 requires FFmpeg on PATH or at the path in `KQ_FFMPEG`.
+Dry runs show whether conversion needs FFmpeg without invoking it.
+Output uses the normal backup and atomic write behavior. The equivalent
+`kq_sound_convert` MCP tool requires write access.
+
 ### `kq generate-patch`
 
 Generate a package for selected differences between two installations of the

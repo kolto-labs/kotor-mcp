@@ -684,6 +684,21 @@ same ResRef across installs (`other`).",
             &["target"],
         ),
         tool(
+            "kq_sound_convert",
+            "Convert game audio",
+            ToolKind::Write,
+            "Extract or convert an audio resource to WAV, MP3 or BMU. Existing output receives an automatic backup; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "Audio file or indexed WAVE, MP3, or BMU resource." },
+                "from": { "type": "string", "description": "Read from this container label or archive path." },
+                "format": { "type": "string", "enum": ["wav", "mp3", "bmu"] },
+                "output": { "type": "string", "description": "Explicit output file path." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" },
+            }),
+            &["target", "format", "output"],
+        ),
+        tool(
             "kq_generate_patch",
             "Generate a TSLPatcher package",
             ToolKind::Write,
@@ -1063,6 +1078,15 @@ pub fn build_argv(
         "kq_compile" => {
             argv.push("compile".into());
             opt(&mut argv, "game", a.str("game")?);
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_sound_convert" => {
+            argv.push("sound-convert".into());
+            opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "format", a.str("format")?);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
@@ -1471,6 +1495,7 @@ mod tests {
             "kq_pack",
             "kq_unpack",
             "kq_rm",
+            "kq_sound_convert",
             "kq_generate_patch",
         ];
         let tools = tool_definitions();

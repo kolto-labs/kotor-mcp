@@ -43,6 +43,7 @@ mod cmd {
     pub mod patch;
     pub mod rm;
     pub mod set;
+    pub mod sound_convert;
     pub mod unpack;
     pub mod unset;
     pub mod waypoint_add;
@@ -201,6 +202,8 @@ enum Command {
     New(cmd::new::Args),
     /// Export a resource as kq-typed-1 JSON, decoded JSON, 2DA CSV, or native binary.
     Export(cmd::export::Args),
+    /// Convert WAVE, MP3, BMU or KotOR-wrapped audio.
+    SoundConvert(cmd::sound_convert::Args),
     /// Generate a TSLPatcher package for selected installation changes.
     GeneratePatch(cmd::generate_patch::Args),
     /// Import kq-typed-1 JSON, 2DA CSV, or native bytes into native KotOR format.
@@ -271,6 +274,7 @@ fn main() -> ExitCode {
         Command::Add(a) => cmd::add::run(&ctx, a),
         Command::New(a) => cmd::new::run(&ctx, a),
         Command::Export(a) => cmd::export::run(&ctx, a),
+        Command::SoundConvert(a) => cmd::sound_convert::run(&ctx, a),
         Command::GeneratePatch(a) => cmd::generate_patch::run(&ctx, a),
         Command::Import(a) => cmd::import::run(&ctx, a),
         Command::Pack(a) => cmd::pack::run(&ctx, a),
