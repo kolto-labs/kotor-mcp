@@ -9,6 +9,7 @@ pub mod ops;
 pub mod path;
 pub mod template;
 pub mod typed_json;
+pub mod waypoint;
 
 pub use doc::{new_doc, pack_directory, Doc, GffType};
 pub use error::{EditError, Result};

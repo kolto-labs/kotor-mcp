@@ -79,6 +79,7 @@ fn full_session_against_a_loose_folder() {
         "kq_add",
         "kq_new",
         "kq_init_game",
+        "kq_waypoint_add",
         "kq_import",
         "kq_pack",
         "kq_unpack",
