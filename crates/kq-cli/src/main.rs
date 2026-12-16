@@ -41,6 +41,7 @@ mod cmd {
     pub mod new;
     pub mod pack;
     pub mod patch;
+    pub mod path_build;
     pub mod rm;
     pub mod set;
     pub mod sound_convert;
@@ -167,6 +168,8 @@ enum Command {
     KeyPack(cmd::key_pack::Args),
     /// Build native layout and directed visibility resources from JSON.
     LayoutBuild(cmd::layout_build::Args),
+    /// Build an Odyssey navigation path graph (.pth) from typed JSON.
+    PathBuild(cmd::path_build::Args),
     /// Convert a standalone Odyssey texture between TGA and TPC
     TextureConvert(cmd::texture_convert::Args),
     /// Summarize the installation.
@@ -259,6 +262,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::KeyPack(a) => cmd::key_pack::run(&ctx, a),
         Command::LayoutBuild(a) => cmd::layout_build::run(&ctx, a),
+        Command::PathBuild(a) => cmd::path_build::run(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::TextureConvert(a) => cmd::texture_convert::run(&ctx, a),

@@ -290,6 +290,7 @@ fn tool(
             | "kq_generate_patch"
             | "kq_key_pack"
             | "kq_layout_build"
+            | "kq_path_build"
             | "kq_texture_convert"
     ) {
         properties.insert("install".into(), install_prop());
@@ -804,6 +805,19 @@ same ResRef across installs (`other`).",
             &["game","output"],
         ),
         tool(
+            "kq_path_build",
+            "Build a native Odyssey path graph",
+            ToolKind::Write,
+            "Encode path points and directed destinations from a JSON file; pass dry_run first to preview.",
+            json!({
+                "file": { "type": "string", "description": "Path graph JSON file." },
+                "output": { "type": "string", "description": "Output .pth path." },
+                "dry_run": { "type": "boolean", "description": "Validate without writing." },
+                "no_backup": { "type": "boolean", "description": "Skip backing up an existing output." }
+            }),
+            &["file", "output"],
+        ),
+        tool(
             "kq_texture_convert",
             "Convert a 2D texture",
             ToolKind::Write,
@@ -1206,6 +1220,13 @@ pub fn build_argv(
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
+        "kq_path_build" => {
+            argv.push("path-build".into());
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("file")?.map(str::to_string));
+        }
         "kq_texture_convert" => {
             argv.push("texture-convert".into());
             opt(&mut argv, "to", a.str("to")?);
@@ -1543,6 +1564,7 @@ mod tests {
             "kq_waypoint_add",
             "kq_key_pack",
             "kq_layout_build",
+            "kq_path_build",
             "kq_texture_convert",
             "kq_import",
             "kq_pack",
@@ -1588,6 +1610,7 @@ mod tests {
                         | "kq_generate_patch"
                         | "kq_key_pack"
                         | "kq_layout_build"
+                        | "kq_path_build"
                         | "kq_texture_convert"
                 )
             );
