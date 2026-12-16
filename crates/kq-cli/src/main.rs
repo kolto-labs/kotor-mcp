@@ -24,6 +24,7 @@ mod cmd {
     pub mod check_txi;
     pub mod compile;
     pub mod delta;
+    pub mod dialogue;
     pub mod export;
     pub mod generate_patch;
     pub mod get;
@@ -33,6 +34,7 @@ mod cmd {
     pub mod info;
     pub mod init_game;
     pub mod key_pack;
+    pub mod layout_build;
     pub mod ls;
     pub mod merge;
     pub mod mod_install;
@@ -41,6 +43,7 @@ mod cmd {
     pub mod patch;
     pub mod rm;
     pub mod set;
+    pub mod sound_convert;
     pub mod unpack;
     pub mod unset;
     pub mod waypoint_add;
@@ -161,6 +164,8 @@ enum Command {
     WaypointAdd(cmd::waypoint_add::Args),
     /// Build a new chitin.key and data/*.bif from resource directories.
     KeyPack(cmd::key_pack::Args),
+    /// Build native layout and directed visibility resources from JSON.
+    LayoutBuild(cmd::layout_build::Args),
     /// Summarize the installation.
     Info(cmd::info::Args),
     /// List resources.
@@ -172,6 +177,8 @@ enum Command {
     Cat(cmd::cat::Args),
     /// Check a texture metadata sidecar or indexed TXI resource.
     CheckTxi(cmd::check_txi::Args),
+    /// Inspect or retarget links in a KotOR dialogue.
+    Dialogue(cmd::dialogue::Args),
     /// Compile an NWScript resource with an installed odynsscomp.
     Compile(cmd::compile::Args),
     /// Compare two decoded resources.
@@ -195,6 +202,8 @@ enum Command {
     New(cmd::new::Args),
     /// Export a resource as kq-typed-1 JSON, decoded JSON, 2DA CSV, or native binary.
     Export(cmd::export::Args),
+    /// Convert WAVE, MP3, BMU or KotOR-wrapped audio.
+    SoundConvert(cmd::sound_convert::Args),
     /// Generate a TSLPatcher package for selected installation changes.
     GeneratePatch(cmd::generate_patch::Args),
     /// Import kq-typed-1 JSON, 2DA CSV, or native bytes into native KotOR format.
@@ -246,6 +255,7 @@ fn main() -> ExitCode {
 
     let result = match cli.command {
         Command::KeyPack(a) => cmd::key_pack::run(&ctx, a),
+        Command::LayoutBuild(a) => cmd::layout_build::run(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::Info(a) => cmd::info::run(&ctx, a),
@@ -253,6 +263,7 @@ fn main() -> ExitCode {
         Command::Which(a) => cmd::which::run(&ctx, a),
         Command::Cat(a) => cmd::cat::run(&ctx, a),
         Command::CheckTxi(a) => cmd::check_txi::run(&ctx, a),
+        Command::Dialogue(a) => cmd::dialogue::run(&ctx, a),
         Command::Compile(a) => cmd::compile::run(&ctx, a),
         Command::Delta(a) => cmd::delta::run(&ctx, a),
         Command::Patch(a) => cmd::patch::run(&ctx, a),
@@ -263,6 +274,7 @@ fn main() -> ExitCode {
         Command::Add(a) => cmd::add::run(&ctx, a),
         Command::New(a) => cmd::new::run(&ctx, a),
         Command::Export(a) => cmd::export::run(&ctx, a),
+        Command::SoundConvert(a) => cmd::sound_convert::run(&ctx, a),
         Command::GeneratePatch(a) => cmd::generate_patch::run(&ctx, a),
         Command::Import(a) => cmd::import::run(&ctx, a),
         Command::Pack(a) => cmd::pack::run(&ctx, a),

@@ -284,7 +284,10 @@ fn tool(
     required: &[&str],
 ) -> Value {
     let mut properties = props.as_object().cloned().unwrap_or_default();
-    if !matches!(name, "kq_init_game" | "kq_generate_patch" | "kq_key_pack") {
+    if !matches!(
+        name,
+        "kq_init_game" | "kq_generate_patch" | "kq_key_pack" | "kq_layout_build"
+    ) {
         properties.insert("install".into(), install_prop());
     }
     let (read_only_hint, destructive_hint, idempotent_hint) = match kind {
@@ -386,6 +389,17 @@ fn all_tool_definitions() -> Vec<Value> {
     let rm_desc = format!(
         "Remove a resource from `override` or from a writable container archive.{WRITE_SUFFIX}"
     );
+
+    let mut dialogue_redirect = write_props(true);
+    dialogue_redirect.insert(
+        "target".into(),
+        json!({ "type": "string", "description": "DLG resource name or file path." }),
+    );
+    dialogue_redirect.insert(
+        "link".into(),
+        json!({ "type": "string", "description": "Link path, such as StartingList[0]." }),
+    );
+    dialogue_redirect.insert("index".into(), json!({ "type": "integer", "minimum": 0, "maximum": u32::MAX, "description": "Zero-based destination node index." }));
 
     let mut set_p = write_props(true);
     set_p.insert(
@@ -614,6 +628,36 @@ same ResRef across installs (`other`).",
             &["target"],
         ),
         tool(
+            "kq_dialogue_graph",
+            "Inspect dialogue links",
+            ToolKind::Read,
+            "List the links in a KotOR dialogue and mark dangling targets.",
+            json!({
+                "target": { "type": "string", "description": "DLG resource name or file path." },
+                "from": { "type": "string", "description": "Container to read the resource from." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_dialogue_twine_export",
+            "Export dialogue to Twine",
+            ToolKind::Read,
+            "Read a KotOR dialogue as PyKotor-compatible Twine JSON.",
+            json!({
+                "target": { "type": "string", "description": "DLG resource name or file path." },
+                "from": { "type": "string", "description": "Container to read the resource from." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_dialogue_redirect",
+            "Retarget a dialogue link",
+            ToolKind::Write,
+            &format!("Update one existing KotOR dialogue link and preserve the other fields.{WRITE_SUFFIX}"),
+            Value::Object(dialogue_redirect),
+            &["target", "link", "index"],
+        ),
+        tool(
             "kq_mod_install",
             "Install a KotOR mod",
             ToolKind::Write,
@@ -639,6 +683,21 @@ same ResRef across installs (`other`).",
                 "no_backup": {"type":"boolean"},
             }),
             &["target"],
+        ),
+        tool(
+            "kq_sound_convert",
+            "Convert game audio",
+            ToolKind::Write,
+            "Extract or convert an audio resource to WAV, MP3 or BMU. Existing output receives an automatic backup; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "Audio file or indexed WAVE, MP3, or BMU resource." },
+                "from": { "type": "string", "description": "Read from this container label or archive path." },
+                "format": { "type": "string", "enum": ["wav", "mp3", "bmu"] },
+                "output": { "type": "string", "description": "Explicit output file path." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" },
+            }),
+            &["target", "format", "output"],
         ),
         tool(
             "kq_generate_patch",
@@ -686,6 +745,19 @@ same ResRef across installs (`other`).",
             "Append a native waypoint to an area GIT; pass dry_run first to preview.",
             Value::Object(waypoint_p),
             &["target", "waypoint"],
+        ),
+        tool(
+            "kq_layout_build",
+            "Build layout and visibility resources",
+            ToolKind::Write,
+            "Build a native LYT/VIS pair from a JSON description in a new directory; pass dry_run first to preview.",
+            json!({
+                "source": { "type": "object", "description": "Layout description: resref, rooms, optional tracks, obstacles, door_hooks, file_dependency and directed visibility map." },
+                "output": { "type": "string", "description": "New directory in an existing parent." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" }
+            }),
+            &["source", "output"],
         ),
         tool(
             "kq_key_pack",
@@ -977,6 +1049,24 @@ pub fn build_argv(
             argv.push("check-txi".into());
             positionals.extend(a.str("target")?.map(str::to_string));
         }
+        "kq_dialogue_graph" => {
+            argv.extend(["dialogue".into(), "graph".into()]);
+            opt(&mut argv, "from", a.str("from")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_dialogue_twine_export" => {
+            argv.extend(["dialogue".into(), "twine-export".into()]);
+            opt(&mut argv, "from", a.str("from")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_dialogue_redirect" => {
+            argv.extend(["dialogue".into(), "redirect".into()]);
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.extend(a.str("link")?.map(str::to_string));
+            positionals.extend(a.uint("index")?.map(|index| index.to_string()));
+        }
         "kq_mod_install" => {
             argv.extend(["mod".into(), "install".into()]);
             if let Some(namespace) = a.uint("namespace")? {
@@ -989,6 +1079,15 @@ pub fn build_argv(
         "kq_compile" => {
             argv.push("compile".into());
             opt(&mut argv, "game", a.str("game")?);
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_sound_convert" => {
+            argv.push("sound-convert".into());
+            opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "format", a.str("format")?);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
@@ -1039,6 +1138,15 @@ pub fn build_argv(
                 .ok_or_else(|| "`waypoint` must be an object".to_string())?;
             positionals.extend(a.str("target")?.map(str::to_string));
             positionals.push(waypoint.to_string());
+        }
+        "kq_layout_build" => {
+            argv.push("layout-build".into());
+            write_flags(&mut argv, &a)?;
+            let source = args
+                .get("source")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`source` must be an object".to_string())?;
+            positionals.push(source.to_string());
         }
         "kq_key_pack" => {
             argv.push("key-pack".into());
@@ -1375,6 +1483,7 @@ mod tests {
     fn read_and_write_tool_annotations_and_schemas_are_closed() {
         let write_names = [
             "kq_compile",
+            "kq_dialogue_redirect",
             "kq_mod_install",
             "kq_set",
             "kq_unset",
@@ -1383,14 +1492,25 @@ mod tests {
             "kq_init_game",
             "kq_waypoint_add",
             "kq_key_pack",
+            "kq_layout_build",
             "kq_import",
             "kq_pack",
             "kq_unpack",
             "kq_rm",
+            "kq_sound_convert",
             "kq_generate_patch",
         ];
         let tools = tool_definitions();
-        assert_eq!(tools.len(), 24);
+        assert_eq!(
+            tools.len(),
+            tool_definitions_for(false).len() + write_names.len()
+        );
+        for name in write_names {
+            assert!(
+                tools.iter().any(|tool| tool["name"] == name),
+                "missing tool {name}"
+            );
+        }
         for t in &tools {
             let name = t["name"].as_str().unwrap();
             if write_names.contains(&name) {
@@ -1411,7 +1531,10 @@ mod tests {
             assert_eq!(t["inputSchema"]["additionalProperties"], false, "{name}");
             assert_eq!(
                 t["inputSchema"]["properties"]["install"].is_object(),
-                !matches!(name, "kq_init_game" | "kq_generate_patch" | "kq_key_pack")
+                !matches!(
+                    name,
+                    "kq_init_game" | "kq_generate_patch" | "kq_key_pack" | "kq_layout_build"
+                )
             );
         }
     }
@@ -1419,10 +1542,13 @@ mod tests {
     #[test]
     fn read_only_mode_hides_and_blocks_write_tools() {
         let ro_tools = tool_definitions_for(false);
-        assert_eq!(ro_tools.len(), 10);
+        assert_eq!(ro_tools.len(), 12);
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_set"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_get"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_export"));
+        assert!(ro_tools
+            .iter()
+            .any(|t| t["name"] == "kq_dialogue_twine_export"));
 
         let ro_defaults = Defaults {
             writes: false,
@@ -1434,7 +1560,7 @@ mod tests {
             &no_exec,
         )
         .unwrap();
-        assert_eq!(list_reply["result"]["tools"].as_array().unwrap().len(), 10);
+        assert_eq!(list_reply["result"]["tools"].as_array().unwrap().len(), 12);
 
         let call_reply = handle_line(
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kq_set","arguments":{"target":"hero.utc","path":"Tag","value":"x"}}}"#,
