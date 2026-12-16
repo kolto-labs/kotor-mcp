@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, fs, path::PathBuf};
 use anyhow::{bail, ensure, Context, Result};
 use kotor_diff::changes::{install::InstallFile, ChangesIni};
 use kq_edit::{install::publish_new_directory, Doc};
-use kq_index::SourceKind;
+use kq_index::{Index, SourceKind};
 use odyssey_formats::tlk::TlkFile;
 use serde_json::json;
 
@@ -21,8 +21,11 @@ pub struct Args {
     #[arg(short, long)]
     output: PathBuf,
     /// Resource to compare. Include its extension. Repeat for more resources.
-    #[arg(long, required = true)]
+    #[arg(long, required_unless_present = "scan", conflicts_with = "scan")]
     resource: Vec<String>,
+    /// Discover indexed Override resources and root talk tables in both installations.
+    #[arg(long)]
+    scan: bool,
     /// Describe the package without writing to disk.
     #[arg(long)]
     dry_run: bool,
@@ -39,12 +42,17 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         "the installations must use the same game"
     );
 
+    let selected = if args.scan {
+        discover_loose_resources(&base, &modified)?
+    } else {
+        args.resource
+    };
     let mut compared = BTreeSet::new();
     let mut changed = BTreeSet::new();
     let mut copies = Vec::new();
     let mut changes = ChangesIni::new();
     let mut append = TlkFile::new_file();
-    for spec in &args.resource {
+    for spec in &selected {
         let (name, kind) = parse_ref(spec, None)?;
         let kind = kind.with_context(|| format!("include a resource extension for {spec}"))?;
         let after = modified
@@ -67,8 +75,19 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             "{file}: module, texture pack and stream destinations require explicit placement"
         );
 
+        let before = base.resolve(&name, Some(kind));
+        let old_source = before.map(|resource| base.source(resource).kind);
+        ensure!(
+            !matches!(
+                old_source,
+                Some(SourceKind::Override | SourceKind::TalkTable)
+            ) || old_source == Some(source),
+            "{file}: removing or moving an existing loose resource is not supported"
+        );
+
         let newer = read::read(&modified, after)?;
-        let Some(before) = base.resolve(&name, Some(kind)) else {
+        let stock_shadow = source == SourceKind::Override && old_source == Some(SourceKind::Chitin);
+        let Some(before) = before.filter(|_| !stock_shadow) else {
             ensure!(
                 source == SourceKind::Override,
                 "{file}: new files must be in Override"
@@ -81,9 +100,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             copies.push((file, newer));
             continue;
         };
+        let old_source = base.source(before).kind;
         ensure!(
             matches!(
-                base.source(before).kind,
+                old_source,
                 SourceKind::Override | SourceKind::Chitin | SourceKind::TalkTable
             ),
             "{file}: the base resource must be global"
@@ -93,7 +113,6 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             continue;
         }
 
-        let old_source = base.source(before).kind;
         ensure!(
             (old_source == SourceKind::Override && source == SourceKind::Override)
                 || (old_source == SourceKind::TalkTable && source == SourceKind::TalkTable),
@@ -176,4 +195,26 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         }))?;
     }
     Ok(exit::OK)
+}
+
+fn discover_loose_resources(base: &Index, modified: &Index) -> Result<Vec<String>> {
+    let mut candidates = BTreeSet::new();
+    for index in [base, modified] {
+        let mut names = BTreeSet::new();
+        for resource in &index.resources {
+            if matches!(
+                index.source(resource).kind,
+                SourceKind::Override | SourceKind::TalkTable
+            ) {
+                let name = resource.filename();
+                ensure!(
+                    names.insert(name.clone()),
+                    "{} contains multiple loose copies of {name}",
+                    index.root.display()
+                );
+            }
+        }
+        candidates.extend(names);
+    }
+    Ok(candidates.into_iter().collect())
 }

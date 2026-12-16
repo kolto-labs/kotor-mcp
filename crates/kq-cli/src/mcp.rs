@@ -478,7 +478,8 @@ fn all_tool_definitions() -> Vec<Value> {
     new_p.insert("columns".into(), json!({ "type": "string", "description": "Comma-separated column labels when creating a 2da." }));
 
     let mut import_p = write_props(false);
-    import_p.insert("file".into(), json!({ "type": "string", "description": "Input file path (`kq-typed-1` JSON, `.csv`, or native binary)." }));
+    import_p.insert("validate_timeline".into(), json!({ "type": "boolean", "description": "Validate LIP duration and ordered keyframe times before writing (default: false, preserving stock timing)." }));
+    import_p.insert("file".into(), json!({ "type": "string", "description": "Input file path (`kq-typed-1` JSON including LIP tracks, `.csv`, or native binary)." }));
     import_p.insert("as".into(), json!({ "type": "string", "description": "Target `<resref>.<ext>` name when importing into install." }));
     import_p.insert("format".into(), json!({ "type": "string", "enum": ["auto", "typed", "csv", "native"], "description": "Input format (default: auto)." }));
 
@@ -629,7 +630,7 @@ same ResRef across installs (`other`).",
             "kq_export",
             "Export resource text",
             ToolKind::Read,
-            "Export a resource as lossless `kq-typed-1` JSON (`typed`), decoded JSON (`json`), or 2DA CSV (`csv`).",
+            "Export a resource as `kq-typed-1` JSON (`typed`), including LIP tracks, decoded JSON (`json`), or 2DA CSV (`csv`).",
             json!({
                 "target": { "type": "string", "description": "ResRef or resource file to export." },
                 "format": { "type": "string", "enum": ["typed", "json", "csv"], "description": "Output format (default: typed)." },
@@ -729,16 +730,17 @@ same ResRef across installs (`other`).",
             "kq_generate_patch",
             "Generate a TSLPatcher package",
             ToolKind::Write,
-            "Compare explicitly selected resources from two installations of the same game. Writes a new package directory; pass dry_run first to preview.",
+            "Compare selected resources or scan indexed Override resources and root talk tables from two installations of the same game. Writes a new package directory; pass dry_run first to preview.",
             json!({
                 "base": { "type": "string", "description": "Original installation root." },
                 "modified": { "type": "string", "description": "Modified installation root." },
                 "output": { "type": "string", "description": "New package directory." },
-                "resources": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Resource names with extensions." },
+                "resources": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Resource names with extensions. Omit when scan is true." },
+                "scan": { "type": "boolean", "description": "Discover indexed Override resources and root talk tables. Omit resources when enabled." },
                 "dry_run": { "type": "boolean" },
                 "no_backup": { "type": "boolean", "description": "Accepted for write-tool compatibility. Package output is always a fresh directory." },
             }),
-            &["base", "modified", "output", "resources"],
+            &["base", "modified", "output"],
         ),
         tool(
             "kq_set",
@@ -1149,6 +1151,7 @@ pub fn build_argv(
         }
         "kq_generate_patch" => {
             argv.push("generate-patch".into());
+            flag(&mut argv, "scan", a.bool("scan")?);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
@@ -1246,6 +1249,7 @@ pub fn build_argv(
         }
         "kq_import" => {
             argv.push("import".into());
+            flag(&mut argv, "validate-timeline", a.bool("validate_timeline")?);
             opt(&mut argv, "as", a.str("as")?);
             if let Some(f) = a.str("format")? {
                 if !matches!(f, "auto" | "typed" | "csv" | "native") {
