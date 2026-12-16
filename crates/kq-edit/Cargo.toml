@@ -1,0 +1,20 @@
+[package]
+name = "kq-edit"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+description = "Typed lossless editing and safe install writes for KotOR resources."
+
+[dependencies]
+kq-format = { path = "../kq-format" }
+kq-index = { path = "../kq-index" }
+kotor-formats = { workspace = true }
+anyhow = { workspace = true }
+base64 = "0.22"
+dirs = "6"
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = "3"
+thiserror = { workspace = true }
+twox-hash = "2"

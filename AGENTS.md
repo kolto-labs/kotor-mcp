@@ -54,6 +54,7 @@ The MSRV is 1.82 and CI builds against it. Check a new dependency's
 | `crates/kq-format` | Byte-level decoders for every resource type |
 | `crates/kq-index` | Install discovery, resolve order, on-disk index cache |
 | `crates/kq-ncs` | NCS decompile and disassembly glue |
+| `crates/kq-edit` | Typed lossless editing (`kq-typed-1`) and safe install writes |
 | `crates/kq-cli` | The `kq` binary: clap args, rendering, commands, `kq mcp` |
 
 ## Conventions

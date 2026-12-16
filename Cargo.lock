@@ -325,6 +325,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "kq-edit"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "dirs",
+ "kotor-formats",
+ "kq-format",
+ "kq-index",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "twox-hash",
+]
+
+[[package]]
 name = "kq-format"
 version = "0.1.0"
 dependencies = [
