@@ -2,8 +2,6 @@
 resolver = "2"
 members = ["crates/kq-format", "crates/kq-index", "crates/kq-cli", "crates/kq-ncs"]
 
-exclude = ["vendor/kotor-formats"]
-
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
@@ -19,9 +17,7 @@ memmap2 = "0.9"
 rayon = "1"
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 
-# Keep the format crates in-tree so clean CI runners do not need access to the
-# private upstream repository that originally supplied this git dependency.
-kotor-ncs-isa = { path = "vendor/kotor-formats/crates/kotor-ncs-isa" }
-kotor-ncs = { path = "vendor/kotor-formats/crates/kotor-ncs" }
-kotor-formats = { path = "vendor/kotor-formats/crates/kotor-formats" }
-kotor-diff = { path = "vendor/kotor-formats/crates/kotor-diff", features = ["json"] }
+kotor-ncs-isa = { git = "https://github.com/kolto-labs/kotor-formats", rev = "398a2410af0889ce440621c96c98c2cb8c88481b" }
+kotor-ncs = { git = "https://github.com/kolto-labs/kotor-formats", rev = "398a2410af0889ce440621c96c98c2cb8c88481b" }
+kotor-formats = { git = "https://github.com/kolto-labs/kotor-formats", rev = "398a2410af0889ce440621c96c98c2cb8c88481b" }
+kotor-diff = { git = "https://github.com/kolto-labs/kotor-formats", rev = "398a2410af0889ce440621c96c98c2cb8c88481b", features = ["json"] }

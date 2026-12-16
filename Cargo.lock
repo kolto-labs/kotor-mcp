@@ -282,6 +282,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 [[package]]
 name = "kotor-diff"
 version = "0.1.0"
+source = "git+https://github.com/kolto-labs/kotor-formats?rev=398a2410af0889ce440621c96c98c2cb8c88481b#398a2410af0889ce440621c96c98c2cb8c88481b"
 dependencies = [
  "kotor-formats",
  "serde",
@@ -291,10 +292,12 @@ dependencies = [
 [[package]]
 name = "kotor-formats"
 version = "0.1.0"
+source = "git+https://github.com/kolto-labs/kotor-formats?rev=398a2410af0889ce440621c96c98c2cb8c88481b#398a2410af0889ce440621c96c98c2cb8c88481b"
 
 [[package]]
 name = "kotor-ncs"
 version = "0.1.0"
+source = "git+https://github.com/kolto-labs/kotor-formats?rev=398a2410af0889ce440621c96c98c2cb8c88481b#398a2410af0889ce440621c96c98c2cb8c88481b"
 dependencies = [
  "kotor-ncs-isa",
 ]
@@ -302,6 +305,7 @@ dependencies = [
 [[package]]
 name = "kotor-ncs-isa"
 version = "0.1.0"
+source = "git+https://github.com/kolto-labs/kotor-formats?rev=398a2410af0889ce440621c96c98c2cb8c88481b#398a2410af0889ce440621c96c98c2cb8c88481b"
 
 [[package]]
 name = "kq-cli"
