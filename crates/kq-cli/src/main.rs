@@ -43,6 +43,7 @@ mod cmd {
     pub mod new;
     pub mod pack;
     pub mod patch;
+    pub mod path_build;
     pub mod rm;
     pub mod set;
     pub mod sound_convert;
@@ -172,6 +173,8 @@ enum Command {
     LayoutBuild(cmd::layout_build::Args),
     /// Edit KotOR LTR name-generation probabilities from JSON.
     LtrEdit(cmd::ltr_edit::Args),
+    /// Build an Odyssey navigation path graph (.pth) from typed JSON.
+    PathBuild(cmd::path_build::Args),
     /// Build an Odyssey area walkmesh (.wok) from typed JSON.
     WalkmeshBuild(cmd::walkmesh_build::Args),
     /// Check visibility and door-hook references against room placements.
@@ -269,6 +272,7 @@ fn main() -> ExitCode {
         Command::KeyPack(a) => cmd::key_pack::run(&ctx, a),
         Command::LayoutBuild(a) => cmd::layout_build::run(&ctx, a),
         Command::LtrEdit(a) => cmd::ltr_edit::run(&ctx, a),
+        Command::PathBuild(a) => cmd::path_build::run(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::WalkmeshBuild(a) => cmd::walkmesh_build::run(&ctx, a),

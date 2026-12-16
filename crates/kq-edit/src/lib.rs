@@ -11,6 +11,7 @@ pub mod layout_build;
 pub mod ltr;
 pub mod ops;
 pub mod path;
+pub mod path_graph;
 pub mod template;
 pub mod texture_convert;
 pub mod typed_json;
