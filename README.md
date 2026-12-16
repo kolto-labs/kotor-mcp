@@ -409,9 +409,14 @@ kq new utc c_companion --from n_bastila.utc
 kq export appearance.2da --format csv -o appearance.csv
 kq import appearance.csv --as appearance.2da
 kq pack ./my_mod_dir -o modules/mymod.mod
+kq pack ./save_members --kind erf -o savegame.sav
 kq unpack modules/mymod.mod -o ./extracted
 kq rm custom.utc --from override
 ```
+
+Pack infers the archive header from the output extension. Use `--kind erf`
+when a runtime requires an ERF header in a file named `savegame.sav`, as reone
+does for its save reader.
 
 See the [Editing](docs/user-guide.md#editing) section for path syntax, destination defaults, backups, and `kq-typed-1` JSON.
 
@@ -522,9 +527,8 @@ Broken pipes (`kq ls | head`) are silent success, not an error.
 
 ---
 
-## What this is not
+## Runtime and media support
 
-- Not a writer. `kq` does not patch, compile, or pack archives.
 - Not an image or audio exporter. TPC/WAV metadata only.
 - Not a Windows-only tool. It is an ordinary Rust CLI; it does not launch
   the game.
