@@ -732,13 +732,14 @@ same ResRef across installs (`other`).",
             "kq_generate_patch",
             "Generate a TSLPatcher package",
             ToolKind::Write,
-            "Compare selected resources or scan indexed Override resources and root talk tables from two installations of the same game. Writes a new package directory; pass dry_run first to preview.",
+            "Compare selected resources or scan for changes in two installations of the same game. Set module to compare within one .mod archive. Writes a new package directory; pass dry_run first to preview.",
             json!({
                 "base": { "type": "string", "description": "Original installation root." },
                 "modified": { "type": "string", "description": "Modified installation root." },
                 "output": { "type": "string", "description": "New package directory." },
                 "resources": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Resource names with extensions. Omit when scan is true." },
-                "scan": { "type": "boolean", "description": "Discover indexed Override resources and root talk tables. Omit resources when enabled." },
+                "module": { "type": "string", "description": "Compare GFF changes inside this .mod archive, such as study.mod." },
+                "scan": { "type": "boolean", "description": "Discover resources in the selected archive or in Override and the root talk table. Omit resources when enabled." },
                 "dry_run": { "type": "boolean" },
                 "no_backup": { "type": "boolean", "description": "Accepted for write-tool compatibility. Package output is always a fresh directory." },
             }),
@@ -1180,6 +1181,7 @@ pub fn build_argv(
         }
         "kq_generate_patch" => {
             argv.push("generate-patch".into());
+            opt(&mut argv, "module", a.str("module")?);
             flag(&mut argv, "scan", a.bool("scan")?);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
