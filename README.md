@@ -396,6 +396,21 @@ kq rm custom.utc --from override
 
 See the [Editing](docs/user-guide.md#editing) section for path syntax, destination defaults, backups, and `kq-typed-1` JSON.
 
+### `kq sound-convert`
+
+Export a loose or indexed audio resource to WAV, MP3, or Aurora BMU.
+
+```bash
+kq sound-convert effect.wav --format wav --output effect_clean.wav
+kq sound-convert music.bmu --format wav --output music.wav --dry-run
+```
+
+The command copies compatible audio payloads directly. Converting between
+WAVE and MP3 requires FFmpeg on PATH or at the path in `KQ_FFMPEG`.
+Dry runs show whether conversion needs FFmpeg without invoking it.
+Output uses the normal backup and atomic write behavior. The equivalent
+`kq_sound_convert` MCP tool requires write access.
+
 ### `kq cache`
 
 ```bash

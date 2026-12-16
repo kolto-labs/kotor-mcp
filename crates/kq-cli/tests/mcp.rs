@@ -241,3 +241,37 @@ fn mcp_read_only_flag_hides_writes() {
     assert!(!names.contains(&"kq_mod_install"));
     assert!(names.contains(&"kq_get"));
 }
+
+#[test]
+fn mcp_sound_convert_previews_and_wraps_indexed_mp3_without_transcoding() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("music.mp3");
+    let output = dir.path().join("music.bmu");
+    let payload = [0xff, 0xfb, 0x90, 0x64];
+    std::fs::write(source, payload).unwrap();
+
+    let preview = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_sound_convert",
+            json!({"target": "music.mp3", "format": "bmu", "output": output, "dry_run": true}),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["isError"], false);
+    assert!(!output.exists());
+
+    let write = session(
+        dir.path(),
+        &[call(
+            2,
+            "kq_sound_convert",
+            json!({"target": "music.mp3", "format": "bmu", "output": output}),
+        )],
+    );
+    assert_eq!(write[0]["result"]["isError"], false);
+    assert_eq!(
+        std::fs::read(output).unwrap(),
+        [b"BMU V1.0".as_slice(), &payload].concat()
+    );
+}
