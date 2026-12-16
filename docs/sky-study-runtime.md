@@ -1,0 +1,107 @@
+# Play the Sky Study template with reone
+
+Sky Study uses Odyssey data formats for both KotOR editions. Generate each game root in a new directory. The original scenario starts on a textured platform with a controllable character, a walkmesh, and a scripted threshold.
+
+```sh
+cargo install --git https://github.com/kolto-labs/kotor-mcp \
+  --rev 2e58548f800f49bc641cde9259c8aa88c5eabd44 --locked kq-cli
+kq init-game --game k1 --output "$PWD/sky-study-k1"
+kq init-game --game k2 --output "$PWD/sky-study-k2"
+```
+
+## Build the runtime
+
+Both editions were playtested on Linux using public reone commit `020b32fd9eee169c51fb9540a66ad2c1c96e44b7` and the supplied [edition detection patch](reone-original-root.patch). The patch lets reone recognize a generated root from its KEY and one edition-specific INI. Apply it in a disposable reone checkout. It is available under reone's GPL-3.0-or-later terms.
+
+Set `KQ_SOURCE` to the absolute path of your kotor-mcp checkout. The build requires CMake, Ninja, a C++17 compiler, Boost (program_options, exception and json), SDL3, OpenGL, OpenAL and libmad development files.
+
+```sh
+git clone https://github.com/OpenKotOR/reone.git sky-study-reone
+git -C sky-study-reone checkout --detach 020b32fd9eee169c51fb9540a66ad2c1c96e44b7
+git -C sky-study-reone apply "$KQ_SOURCE/docs/reone-original-root.patch"
+cmake -S sky-study-reone -B sky-study-reone/build -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DENABLE_MOVIE=OFF -DBUILD_TESTS=OFF \
+  -DBUILD_LAUNCHER=OFF -DBUILD_TOOLKIT=OFF -DBUILD_DATAMINER=OFF \
+  -DBUILD_GFF2JSON=OFF -DBUILD_UNERF=OFF
+cmake --build sky-study-reone/build --target engine create_shaderpack
+```
+
+## Start from the title screen
+
+Install kq from this checkout and add the original title screen when generating the root.
+
+```sh
+cargo install --path "$KQ_SOURCE/crates/kq-cli" --locked
+kq init-game --game k1 --output "$PWD/sky-study-menu-k1" --menu
+kq init-game --game k2 --output "$PWD/sky-study-menu-k2" --menu
+```
+
+Apply the [project menu patch](reone-project-menu.patch) to the reone checkout after the edition detection patch. The project menu patch is available under reone's GPL-3.0-or-later terms. Rebuild the engine and start it from the directory containing `shaderpack.erf`. Set `study_root` to the absolute path of either generated root.
+
+```sh
+git -C sky-study-reone apply "$KQ_SOURCE/docs/reone-project-menu.patch"
+cmake --build sky-study-reone/build --target engine
+(
+  cd sky-study-reone/build/bin
+  ./engine --game "$study_root" --start-module study \
+    --width 800 --height 600 --pbr false --ssao false --ssr false --fxaa false
+)
+```
+
+Select **Start** to play as the module's original character or **Exit** to quit from the title screen. The generated menu uses original artwork and synthesized hover and click sounds. Both Start and Exit were exercised in the patched Linux runtime for each edition.
+
+## Enter the room
+
+The direct-entry command runs the original `study` module. Keep the runtime working directory beside the generated `shaderpack.erf`. Set `study_root` to the absolute path of either generated game directory.
+
+```sh
+commands=$(mktemp)
+printf 'warp study\n' > "$commands"
+(
+  cd sky-study-reone/build/bin
+  ./engine --game "$study_root" --commands-file "$commands" \
+    --width 800 --height 600 --pbr false --ssao false --ssr false --fxaa false \
+    --logsev 0 --logch -1
+)
+rm -f "$commands"
+```
+
+Hold **W** until you pass the threshold, then cross it again with **S**. The runtime log shows a first crossing and a repeat crossing. These messages are emitted by the compiled original script included in the module. This launch route covers movement, collision and an in-session global state change. It enters the room directly and does not exercise the retail menus or save/reload.
+
+[Public reone source](https://github.com/OpenKotOR/reone/tree/020b32fd9eee169c51fb9540a66ad2c1c96e44b7)
+
+## Build a layout and visibility pair
+
+`kq layout-build @layout.json -o ./new-layout --dry-run` validates a JSON
+layout description and reports encoded sizes. Remove `--dry-run` to create
+`new-layout/atrium.lyt` and `new-layout/atrium.vis`. The destination must not
+exist, even during preview. The parent directory must exist. JSON text and
+`-` for stdin are also accepted instead of `@layout.json`.
+
+```json
+{
+  "resref": "atrium",
+  "rooms": [
+    {"model": "floor", "position": [0, 0, 0]},
+    {"model": "hall", "position": [8, 0, 0]}
+  ],
+  "tracks": [{"model": "track", "position": [0, 0, 1]}],
+  "obstacles": [{"model": "pillar", "position": [2, 2, 0]}],
+  "door_hooks": [{"room": "floor", "door": "exit", "reserved": 0,
+    "position": [4, 0, 0], "orientation": [0, 0, 0, 1]}],
+  "visibility": {"floor": ["hall"], "hall": []}
+}
+```
+
+`rooms` is required; the other lists and visibility map default to empty.
+An optional `file_dependency` writes the LYT preamble. The resref contains
+1-16 ASCII letters, digits or underscores and determines both lowercase
+output filenames. LYT placement and door-hook order is preserved. VIS edges
+are directed, normalized to lowercase, deduplicated, and sorted. All VIS
+observers, targets, and door-hook rooms must match a placed room, ignoring
+ASCII case. Duplicate room names and case-colliding observers are rejected.
+The operation creates neither models nor walkmeshes.
+
+The MCP write tool `kq_layout_build` accepts `source` as this JSON object,
+`output` as the destination directory, and optional `dry_run` and `no_backup`.
+It works without a game installation; `no_backup` never permits replacement.

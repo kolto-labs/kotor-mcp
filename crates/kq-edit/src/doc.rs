@@ -3,12 +3,12 @@
 use std::path::Path;
 use std::str::FromStr;
 
-use kotor_formats::erf::{ArchiveKind, ErfFile, Resource as ErfResource};
-use kotor_formats::gff::{FieldValue, GffFile, GffParseOptions};
-use kotor_formats::ssf::SsfFile;
-use kotor_formats::tlk::{TlkEntry, TlkFile};
-use kotor_formats::twoda::{self, TwoDaFile};
 use kq_format::ResType;
+use odyssey_formats::erf::{ArchiveKind, ErfFile, Resource as ErfResource};
+use odyssey_formats::gff::{FieldValue, GffFile, GffParseOptions};
+use odyssey_formats::ssf::SsfFile;
+use odyssey_formats::tlk::{TlkEntry, TlkFile};
+use odyssey_formats::twoda::{self, TwoDaFile};
 
 use crate::error::{EditError, Result};
 
@@ -265,7 +265,7 @@ impl Doc {
             });
         };
         let (stem, ext) = split_resref_ext(resref_ext)?;
-        let res_type = kotor_formats::erf::extension_to_res_type(&format!(".{ext}"));
+        let res_type = odyssey_formats::erf::extension_to_res_type(&format!(".{ext}"));
         if res_type == 0xFFFF {
             return Err(EditError::Unsupported {
                 ext: ext.to_string(),
@@ -339,36 +339,45 @@ fn new_empty_ssf(path_label: &str) -> Result<SsfFile> {
     Ok(SsfFile::parse(&bytes, path_label)?)
 }
 
-/// Pack regular files from `dir` directly into a new ERF/MOD/RIM/SAV/HAK archive
-/// using O(N) single-pass `ErfFile::to_bytes()`, skipping subdirectories and
-/// unrecognized file extensions (returned as warning strings).
+/// Map a lowercase format name to its archive header kind.
+pub fn archive_kind(name: &str) -> Option<ArchiveKind> {
+    match name {
+        "erf" => Some(ArchiveKind::Erf),
+        "mod" => Some(ArchiveKind::Mod),
+        "sav" => Some(ArchiveKind::Sav),
+        "hak" => Some(ArchiveKind::Hak),
+        "rim" => Some(ArchiveKind::Rim),
+        _ => None,
+    }
+}
+
+/// Pack a directory using the archive kind inferred from the output extension.
 pub fn pack_directory(dir: &Path, archive_path: &Path) -> Result<(Vec<u8>, usize, Vec<String>)> {
+    let ext = archive_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let kind = archive_kind(&ext).ok_or_else(|| EditError::InvalidPath {
+        path: archive_path.display().to_string(),
+        message: format!("archive output `{ext}` must end in .mod, .erf, .rim, .sav, or .hak"),
+    })?;
+    pack_directory_as(dir, archive_path, kind)
+}
+
+/// Pack regular files using an explicit archive header kind.
+/// Returns warnings for skipped subdirectories and unrecognized extensions.
+pub fn pack_directory_as(
+    dir: &Path,
+    archive_path: &Path,
+    kind: ArchiveKind,
+) -> Result<(Vec<u8>, usize, Vec<String>)> {
     if !dir.is_dir() {
         return Err(EditError::InvalidPath {
             path: dir.display().to_string(),
             message: "pack source must be a directory".into(),
         });
     }
-    let ext = archive_path
-        .extension()
-        .and_then(|s| s.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-    let kind = match ext.as_str() {
-        "erf" => ArchiveKind::Erf,
-        "mod" => ArchiveKind::Mod,
-        "sav" => ArchiveKind::Sav,
-        "hak" => ArchiveKind::Hak,
-        "rim" => ArchiveKind::Rim,
-        other => {
-            return Err(EditError::InvalidPath {
-                path: archive_path.display().to_string(),
-                message: format!(
-                    "archive output `{other}` must end in .mod, .erf, .rim, .sav, or .hak"
-                ),
-            });
-        }
-    };
 
     let mut entries: Vec<std::path::PathBuf> = std::fs::read_dir(dir)?
         .filter_map(|res| res.ok().map(|e| e.path()))
@@ -394,14 +403,18 @@ pub fn pack_directory(dir: &Path, archive_path: &Path) -> Result<(Vec<u8>, usize
             .extension()
             .and_then(|s| s.to_str())
             .unwrap_or_default();
-        if file_ext.is_empty()
-            || ResType::from_extension(file_ext).is_none()
-            || kotor_formats::erf::extension_to_res_type(file_ext) == 0xFFFF
-        {
+        let Some(res_type) = ResType::from_extension(file_ext) else {
             warnings.push(format!("skipped unrecognized file `{file_name}`"));
             continue;
-        }
-        erf.add_resource(&path.to_string_lossy(), true, file_name)?;
+        };
+        let (resref, _) = split_resref_ext(file_name)?;
+        erf.upsert_resource(ErfResource {
+            resref: resref.to_string(),
+            res_type: res_type.0,
+            reserved_erf: 0,
+            reserved_rim: 0,
+            data: std::fs::read(&path)?,
+        })?;
         packed += 1;
     }
 

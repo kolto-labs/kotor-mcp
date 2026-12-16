@@ -1,0 +1,389 @@
+//! Original Sky Study module resources. Empty script and list fields are intentional:
+//! editors can populate them without changing their native Odyssey types.
+
+use kq_index::Game;
+use odyssey_formats::gff::{ExoLocString, FieldValue as F, GffField, GffFile, GffStruct};
+use std::fs;
+use std::path::Path;
+
+use crate::{pack_directory, Result};
+
+fn fields(target: &mut GffStruct, labels: &[&str], value: F) {
+    for label in labels {
+        target.add_field(GffField::new(label, value.clone()));
+    }
+}
+
+fn localized(text: &str) -> Result<F> {
+    let mut value = ExoLocString::new(u32::MAX);
+    value.add_string(0, text)?;
+    Ok(F::ExoLocString(value))
+}
+
+fn ifo() -> Result<Vec<u8>> {
+    let mut file = GffFile::new_file("IFO ", "module.ifo");
+    let root = &mut file.root;
+    fields(root, &["Mod_ID"], F::Void(vec![]));
+    fields(root, &["Mod_Name"], localized("Sky Study")?);
+    fields(
+        root,
+        &["Mod_Description"],
+        F::ExoLocString(ExoLocString::new(u32::MAX)),
+    );
+    fields(
+        root,
+        &["Mod_Tag", "Mod_VO_ID", "Mod_Hak"],
+        F::ExoString(String::new()),
+    );
+    fields(root, &["Mod_Entry_Area"], F::ResRef("atrium".into()));
+    fields(
+        root,
+        &[
+            "Mod_Entry_X",
+            "Mod_Entry_Y",
+            "Mod_Entry_Z",
+            "Mod_Entry_Dir_Y",
+        ],
+        F::Float(0.0),
+    );
+    fields(root, &["Mod_Entry_Dir_X"], F::Float(1.0));
+    let mut area = GffStruct::new();
+    area.type_id = 6;
+    fields(&mut area, &["Area_Name"], F::ResRef("atrium".into()));
+    fields(root, &["Mod_Area_list"], F::List(vec![area]));
+    fields(
+        root,
+        &[
+            "Mod_IsSaveGame",
+            "Mod_DawnHour",
+            "Mod_DuskHour",
+            "Mod_MinPerHour",
+            "Mod_StartDay",
+            "Mod_StartHour",
+            "Mod_StartMonth",
+            "Mod_XPScale",
+        ],
+        F::Byte(0),
+    );
+    fields(root, &["Expansion_Pack"], F::Word(0));
+    fields(root, &["Mod_StartYear", "Mod_Version"], F::Dword(0));
+    fields(root, &["Mod_Creator_ID"], F::Int(0));
+    fields(
+        root,
+        &[
+            "Mod_OnAcquirItem",
+            "Mod_OnActvtItem",
+            "Mod_OnClientEntr",
+            "Mod_OnClientLeav",
+            "Mod_OnHeartbeat",
+            "Mod_OnModLoad",
+            "Mod_OnModStart",
+            "Mod_OnPlrDeath",
+            "Mod_OnPlrDying",
+            "Mod_OnPlrLvlUp",
+            "Mod_OnPlrRest",
+            "Mod_OnSpawnBtnDn",
+            "Mod_OnUnAqreItem",
+            "Mod_OnUsrDefined",
+            "Mod_StartMovie",
+        ],
+        F::ResRef(String::new()),
+    );
+    fields(
+        root,
+        &["Mod_CutSceneList", "Mod_Expan_List", "Mod_GVar_List"],
+        F::List(vec![]),
+    );
+
+    let mut player = GffStruct::new();
+    fields(&mut player, &["FirstName"], localized("Reed")?);
+    fields(&mut player, &["Appearance_Type"], F::Word(0));
+    fields(
+        &mut player,
+        &["HitPoints", "CurrentHitPoints", "MaxHitPoints"],
+        F::Short(20),
+    );
+    fields(&mut player, &["IsPC"], F::Byte(1));
+    fields(root, &["Mod_PlayerList"], F::List(vec![player]));
+    Ok(file.to_bytes()?)
+}
+
+fn are(game: Game) -> Result<Vec<u8>> {
+    let mut file = GffFile::new_file("ARE ", "atrium.are");
+    let root = &mut file.root;
+    fields(root, &["Name"], localized("Sky Study")?);
+    fields(root, &["Tag", "Comments"], F::ExoString(String::new()));
+    fields(root, &["Rooms", "Expansion_List"], F::List(vec![]));
+    fields(
+        root,
+        &[
+            "CameraStyle",
+            "Creator_ID",
+            "ID",
+            "ModListenCheck",
+            "ModSpotCheck",
+            "WindPower",
+        ],
+        F::Int(0),
+    );
+    fields(root, &["AlphaTest"], F::Float(0.2));
+    fields(root, &["SunFogNear", "SunFogFar"], F::Float(10_000.0));
+    fields(
+        root,
+        &[
+            "MoonFogNear",
+            "MoonFogFar",
+            "Grass_Density",
+            "Grass_QuadSize",
+            "Grass_Prob_LL",
+            "Grass_Prob_LR",
+            "Grass_Prob_UL",
+            "Grass_Prob_UR",
+        ],
+        F::Float(0.0),
+    );
+    fields(
+        root,
+        &[
+            "DynAmbientColor",
+            "Flags",
+            "Grass_Ambient",
+            "Grass_Diffuse",
+            "MoonAmbientColor",
+            "MoonDiffuseColor",
+            "MoonFogColor",
+            "StealthXPLoss",
+            "StealthXPMax",
+            "SunAmbientColor",
+            "SunDiffuseColor",
+            "SunFogColor",
+            "Version",
+        ],
+        F::Dword(0),
+    );
+    fields(
+        root,
+        &[
+            "DayNightCycle",
+            "DisableTransit",
+            "IsNight",
+            "LightingScheme",
+            "MoonFogOn",
+            "MoonShadows",
+            "NoHangBack",
+            "NoRest",
+            "PlayerOnly",
+            "PlayerVsPlayer",
+            "ShadowOpacity",
+            "StealthXPEnabled",
+            "SunFogOn",
+            "SunShadows",
+            "Unescapable",
+        ],
+        F::Byte(0),
+    );
+    fields(root, &["LoadScreenID"], F::Word(0));
+    fields(
+        root,
+        &[
+            "DefaultEnvMap",
+            "Grass_TexName",
+            "OnEnter",
+            "OnExit",
+            "OnHeartbeat",
+            "OnUserDefined",
+        ],
+        F::ResRef(String::new()),
+    );
+    if game == Game::K2 {
+        fields(root, &["Grass_Emissive"], F::Dword(0));
+        fields(
+            root,
+            &[
+                "ChanceLightning",
+                "ChanceRain",
+                "ChanceSnow",
+                "DirtyARGBOne",
+                "DirtyARGBTwo",
+                "DirtyARGBThree",
+                "DirtyFormulaOne",
+                "DirtyFormulaTwo",
+                "DirtyFormulaThre",
+                "DirtyFuncOne",
+                "DirtyFuncTwo",
+                "DirtyFuncThree",
+                "DirtySizeOne",
+                "DirtySizeTwo",
+                "DirtySizeThree",
+            ],
+            F::Int(0),
+        );
+    }
+    let mut map = GffStruct::new();
+    fields(&mut map, &["MapZoom"], F::Int(1));
+    fields(&mut map, &["MapResX"], F::Int(0));
+    fields(&mut map, &["NorthAxis"], F::Int(2));
+    fields(
+        &mut map,
+        &[
+            "MapPt1X",
+            "MapPt1Y",
+            "MapPt2X",
+            "MapPt2Y",
+            "WorldPt1X",
+            "WorldPt1Y",
+            "WorldPt2X",
+            "WorldPt2Y",
+        ],
+        F::Float(0.0),
+    );
+    fields(root, &["Map"], F::Struct(map));
+    Ok(file.to_bytes()?)
+}
+
+fn git() -> Result<Vec<u8>> {
+    let mut file = GffFile::new_file("GIT ", "atrium.git");
+    let root = &mut file.root;
+    fields(root, &["UseTemplates"], F::Byte(1));
+    let mut properties = GffStruct::new();
+    properties.type_id = 100;
+    fields(
+        &mut properties,
+        &[
+            "AmbientSndDayVol",
+            "AmbientSndDay",
+            "AmbientSndNitVol",
+            "AmbientSndNight",
+            "EnvAudio",
+            "MusicDay",
+            "MusicNight",
+            "MusicBattle",
+            "MusicDelay",
+        ],
+        F::Int(0),
+    );
+    fields(root, &["AreaProperties"], F::Struct(properties));
+    fields(
+        root,
+        &[
+            "CameraList",
+            "Creature List",
+            "Door List",
+            "Encounter List",
+            "Placeable List",
+            "SoundList",
+            "StoreList",
+            "WaypointList",
+            "List",
+        ],
+        F::List(vec![]),
+    );
+    let mut trigger = GffStruct::new();
+    trigger.type_id = 1;
+    trigger_fields(&mut trigger);
+    fields(
+        &mut trigger,
+        &["TemplateResRef"],
+        F::ResRef("study_gate".into()),
+    );
+    fields(
+        &mut trigger,
+        &["XPosition", "YPosition", "ZPosition"],
+        F::Float(0.0),
+    );
+    let mut points = Vec::new();
+    for (x, y) in [(3.0, -3.0), (5.0, -3.0), (5.0, 3.0), (3.0, 3.0)] {
+        let mut point = GffStruct::new();
+        point.type_id = 3;
+        fields(&mut point, &["PointX"], F::Float(x));
+        fields(&mut point, &["PointY"], F::Float(y));
+        fields(&mut point, &["PointZ"], F::Float(0.0));
+        points.push(point);
+    }
+    fields(&mut trigger, &["Geometry"], F::List(points));
+    fields(root, &["TriggerList"], F::List(vec![trigger]));
+    Ok(file.to_bytes()?)
+}
+
+fn trigger_fields(trigger: &mut GffStruct) {
+    fields(trigger, &["Tag"], F::ExoString("study_gate".into()));
+    fields(trigger, &["ScriptOnEnter"], F::ResRef("study_cross".into()));
+}
+
+fn trigger_template() -> Result<Vec<u8>> {
+    let mut file = GffFile::new_file("UTT ", "study_gate.utt");
+    trigger_fields(&mut file.root);
+    fields(
+        &mut file.root,
+        &["TemplateResRef"],
+        F::ResRef("study_gate".into()),
+    );
+    fields(
+        &mut file.root,
+        &["LocalizedName"],
+        localized("Study threshold")?,
+    );
+    fields(&mut file.root, &["Type"], F::Int(0));
+    Ok(file.to_bytes()?)
+}
+
+/// Uncompressed 24-bit TGA, with the first BGR pixel at the lower left.
+pub(super) fn texture(size: u8, pixel: impl Fn(u8, u8) -> [u8; 3]) -> Vec<u8> {
+    tga(size.into(), size.into(), |x, y| pixel(x as u8, y as u8))
+}
+
+pub(super) fn tga(width: u16, height: u16, pixel: impl Fn(u16, u16) -> [u8; 3]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(18 + usize::from(width) * usize::from(height) * 3);
+    bytes.extend([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    bytes.extend(width.to_le_bytes());
+    bytes.extend(height.to_le_bytes());
+    bytes.extend([24, 0]);
+    for y in 0..height {
+        for x in 0..width {
+            bytes.extend(pixel(x, y));
+        }
+    }
+    bytes
+}
+
+pub(super) fn module(game: Game, scratch: &Path) -> Result<Vec<u8>> {
+    let (platform, explorer): (&[u8], &[u8]) = match game {
+        Game::K1 => (
+            include_bytes!("geometry/k1-platform.mdl"),
+            include_bytes!("geometry/k1-explorer.mdl"),
+        ),
+        Game::K2 => (
+            include_bytes!("geometry/k2-platform.mdl"),
+            include_bytes!("geometry/k2-explorer.mdl"),
+        ),
+    };
+    let layout = b"beginlayout\nroomcount 1\nplatform 0 0 0\ntrackcount 0\nobstaclecount 0\ndoorhookcount 0\ndonelayout\n";
+    let members: &[(&str, &[u8])] = &[
+        ("module.ifo", &ifo()?),
+        ("atrium.are", &are(game)?),
+        ("atrium.git", &git()?),
+        ("study_gate.utt", &trigger_template()?),
+        ("study_cross.ncs", &super::encounter::bytecode()),
+        ("study_cross.nss", include_bytes!("study_cross.nss")),
+        ("atrium.lyt", layout),
+        ("atrium.vis", b"platform 0\n"),
+        ("platform.mdl", platform),
+        ("platform.mdx", include_bytes!("geometry/platform.mdx")),
+        ("platform.wok", include_bytes!("geometry/platform.wok")),
+        ("explorer.mdl", explorer),
+        ("explorer.mdx", include_bytes!("geometry/explorer.mdx")),
+    ];
+    for (name, bytes) in members {
+        fs::write(scratch.join(name), bytes)?;
+    }
+    let (mut bytes, count, warnings) = pack_directory(scratch, Path::new("study.mod"))?;
+    if count != members.len() || !warnings.is_empty() {
+        return Err(crate::EditError::Format(format!(
+            "incomplete Sky Study module ({count} members): {warnings:?}"
+        )));
+    }
+    // The shared ERF writer stamps the current day. Set its two ERF V1.0
+    // build-date fields to zero so templates regenerate identically on any day.
+    bytes[32..40].fill(0);
+    Ok(bytes)
+}

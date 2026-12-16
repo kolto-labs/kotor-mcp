@@ -284,7 +284,12 @@ fn tool(
     required: &[&str],
 ) -> Value {
     let mut properties = props.as_object().cloned().unwrap_or_default();
-    properties.insert("install".into(), install_prop());
+    if !matches!(
+        name,
+        "kq_init_game" | "kq_generate_patch" | "kq_key_pack" | "kq_layout_build"
+    ) {
+        properties.insert("install".into(), install_prop());
+    }
     let (read_only_hint, destructive_hint, idempotent_hint) = match kind {
         ToolKind::Read => (true, false, true),
         ToolKind::Write => (false, true, false),
@@ -397,6 +402,24 @@ fn all_tool_definitions() -> Vec<Value> {
     );
     set_p.insert("type".into(), json!({ "type": "string", "description": "Explicit GFF field type when creating a missing field (Byte, Short, Int, Float, ExoString, ResRef, ...)." }));
 
+    let mut waypoint_p = write_props(true);
+    waypoint_p.insert(
+        "target".into(),
+        json!({ "type": "string", "description": "Area GIT path or ResRef." }),
+    );
+    waypoint_p.insert("waypoint".into(), json!({
+        "type": "object",
+        "properties": {
+            "tag": { "type": "string", "description": "Waypoint tag used by scripts." },
+            "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+            "bearing_degrees": { "type": "number", "default": 0 },
+            "template": { "type": "string", "description": "Optional UTW template ResRef." },
+            "name": { "type": "string", "description": "Optional English display name." },
+            "map_note": { "type": "string", "description": "Optional English map note." }
+        },
+        "required": ["tag", "position"],
+        "additionalProperties": false
+    }));
     let mut unset_p = write_props(true);
     unset_p.insert(
         "target".into(),
@@ -585,6 +608,56 @@ same ResRef across installs (`other`).",
             &["target"],
         ),
         tool(
+            "kq_check_txi",
+            "Check TXI metadata",
+            ToolKind::Read,
+            "Validate an indexed TXI resource or sidecar, including coordinate blocks and supported rendering settings.",
+            json!({"target": {"type":"string", "description":"TXI resource name or file path."}}),
+            &["target"],
+        ),
+        tool(
+            "kq_mod_install",
+            "Install a KotOR mod",
+            ToolKind::Write,
+            "Install a tslpatchdata package with the server's installed OdyPatcher. The preview uses a temporary copy of the game and mod; pass dry_run first to preview.",
+            json!({
+                "package": {"type":"string","description":"Mod folder or tslpatchdata directory."},
+                "namespace": {"type":"integer","minimum":0},
+                "dry_run": {"type":"boolean"},
+                "no_backup": {"type":"boolean"},
+            }),
+            &["package"],
+        ),
+        tool(
+            "kq_compile",
+            "Compile NWScript",
+            ToolKind::Write,
+            "Compile an NSS resource with the server's installed odynsscomp. Writes an NCS to Override or a requested output path; pass dry_run first to preview.",
+            json!({
+                "target": {"type":"string", "description":"Indexed NSS resource or local source file."},
+                "game": {"type":"string", "enum":["k1", "k2"]},
+                "output": {"type":"string", "description":"NCS destination file."},
+                "dry_run": {"type":"boolean"},
+                "no_backup": {"type":"boolean"},
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_generate_patch",
+            "Generate a TSLPatcher package",
+            ToolKind::Write,
+            "Compare explicitly selected resources from two installations of the same game. Writes a new package directory; pass dry_run first to preview.",
+            json!({
+                "base": { "type": "string", "description": "Original installation root." },
+                "modified": { "type": "string", "description": "Modified installation root." },
+                "output": { "type": "string", "description": "New package directory." },
+                "resources": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Resource names with extensions." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean", "description": "Accepted for write-tool compatibility. Package output is always a fresh directory." },
+            }),
+            &["base", "modified", "output", "resources"],
+        ),
+        tool(
             "kq_set",
             "Edit a resource value",
             ToolKind::Write,
@@ -607,6 +680,54 @@ same ResRef across installs (`other`).",
             &add_desc,
             Value::Object(add_p),
             &["target", "path", "json"],
+        ),
+        tool(
+            "kq_waypoint_add",
+            "Place a named waypoint",
+            ToolKind::Write,
+            "Append a native waypoint to an area GIT; pass dry_run first to preview.",
+            Value::Object(waypoint_p),
+            &["target", "waypoint"],
+        ),
+        tool(
+            "kq_layout_build",
+            "Build layout and visibility resources",
+            ToolKind::Write,
+            "Build a native LYT/VIS pair from a JSON description in a new directory; pass dry_run first to preview.",
+            json!({
+                "source": { "type": "object", "description": "Layout description: resref, rooms, optional tracks, obstacles, door_hooks, file_dependency and directed visibility map." },
+                "output": { "type": "string", "description": "New directory in an existing parent." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" }
+            }),
+            &["source", "output"],
+        ),
+        tool(
+            "kq_key_pack",
+            "Build KEY and BIF archives",
+            ToolKind::Write,
+            "Build chitin.key and data/*.bif from one directory per BIF in a new output root; pass dry_run first to preview.",
+            json!({
+                "input": { "type": "string", "description": "Directory containing BIF stem subdirectories of resref.ext files." },
+                "output": { "type": "string", "description": "New directory outside the input tree in an existing parent." },
+                "dry_run": { "type": "boolean", "description": "Validate and report sizes without creating files." },
+                "no_backup": { "type": "boolean", "description": "Compatibility flag for fresh output." }
+            }),
+            &["input","output"],
+        ),
+        tool(
+            "kq_init_game",
+            "Create a Sky Study game root",
+            ToolKind::Write,
+            "Generate an original scene for one game edition in a new directory; pass dry_run first to preview.",
+            json!({
+                "game": { "type": "string", "enum": ["k1","k2"], "description": "Game edition." },
+                "output": { "type": "string", "description": "New directory in an existing parent." },
+                "menu": { "type": "boolean", "description": "Include the original title screen for compatible runtimes." },
+                "dry_run": { "type": "boolean", "description": "List the files and directories to create." },
+                "no_backup": { "type": "boolean", "description": "Accepted for write-tool compatibility. This operation only creates a fresh root." }
+            }),
+            &["game","output"],
         ),
         tool(
             "kq_new",
@@ -632,6 +753,7 @@ same ResRef across installs (`other`).",
             json!({
                 "dir": { "type": "string", "description": "Source directory of resource files." },
                 "output": { "type": "string", "description": "Output archive path (`.mod`, `.erf`, `.rim`, `.sav`)." },
+                "kind": { "type": "string", "enum": ["erf", "mod", "sav", "hak", "rim"], "description": "Explicit archive header kind. Defaults to the output extension." },
                 "dry_run": { "type": "boolean", "description": "Preview packed count without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up an existing archive." },
             }),
@@ -866,6 +988,38 @@ pub fn build_argv(
             }
             positionals.extend(a.str("target")?.map(str::to_string));
         }
+        "kq_check_txi" => {
+            argv.push("check-txi".into());
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_mod_install" => {
+            argv.extend(["mod".into(), "install".into()]);
+            if let Some(namespace) = a.uint("namespace")? {
+                argv.push(format!("--namespace={namespace}"));
+            }
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("package")?.map(str::to_string));
+        }
+        "kq_compile" => {
+            argv.push("compile".into());
+            opt(&mut argv, "game", a.str("game")?);
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_generate_patch" => {
+            argv.push("generate-patch".into());
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            for resource in a.strs("resources")? {
+                opt(&mut argv, "resource", Some(resource));
+            }
+            positionals.extend(a.str("base")?.map(str::to_string));
+            positionals.extend(a.str("modified")?.map(str::to_string));
+        }
         "kq_set" => {
             argv.push("set".into());
             opt(&mut argv, "type", a.str("type")?);
@@ -889,6 +1043,45 @@ pub fn build_argv(
             positionals.extend(a.str("target")?.map(str::to_string));
             positionals.extend(a.str("path")?.map(str::to_string));
             positionals.extend(a.str("json")?.map(str::to_string));
+        }
+        "kq_waypoint_add" => {
+            argv.push("waypoint-add".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let waypoint = args
+                .get("waypoint")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`waypoint` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.push(waypoint.to_string());
+        }
+        "kq_layout_build" => {
+            argv.push("layout-build".into());
+            write_flags(&mut argv, &a)?;
+            let source = args
+                .get("source")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`source` must be an object".to_string())?;
+            positionals.push(source.to_string());
+        }
+        "kq_key_pack" => {
+            argv.push("key-pack".into());
+            opt(&mut argv, "input", a.str("input")?);
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+        }
+        "kq_init_game" => {
+            argv.push("init-game".into());
+            let game = a.str("game")?;
+            if !matches!(game, Some("k1" | "k2")) {
+                return Err("`game` must be k1 or k2".into());
+            }
+            opt(&mut argv, "game", game);
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "menu", a.bool("menu")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
         "kq_new" => {
             argv.push("new".into());
@@ -919,6 +1112,7 @@ pub fn build_argv(
         "kq_pack" => {
             argv.push("pack".into());
             opt(&mut argv, "output", a.str("output")?);
+            opt(&mut argv, "kind", a.str("kind")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             positionals.extend(a.str("dir")?.map(str::to_string));
@@ -1096,8 +1290,13 @@ pub(crate) fn run_kq_exe(exe: &std::path::Path, argv: &[String]) -> Result<Run> 
 /// Run this binary with `argv`, with a timeout. stdout and stderr are drained
 /// on their own threads so a large result cannot deadlock on a full pipe.
 fn run_kq(exe: &std::path::Path, argv: &[String]) -> Result<Run> {
-    let mut child = Command::new(exe)
-        .args(argv)
+    let mut command = Command::new(exe);
+    command.args(argv);
+    run_process(command, CALL_TIMEOUT)
+}
+
+pub(crate) fn run_process(mut command: Command, timeout: Duration) -> Result<Run> {
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1115,7 +1314,7 @@ fn run_kq(exe: &std::path::Path, argv: &[String]) -> Result<Run> {
         buf
     });
 
-    let deadline = Instant::now() + CALL_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break Some(status);
@@ -1135,7 +1334,7 @@ fn run_kq(exe: &std::path::Path, argv: &[String]) -> Result<Run> {
             stdout,
             stderr,
         }),
-        None => anyhow::bail!("timed out after {}s", CALL_TIMEOUT.as_secs()),
+        None => anyhow::bail!("timed out after {}s", timeout.as_secs()),
     }
 }
 
@@ -1198,17 +1397,24 @@ mod tests {
     #[test]
     fn read_and_write_tool_annotations_and_schemas_are_closed() {
         let write_names = [
+            "kq_compile",
+            "kq_mod_install",
             "kq_set",
             "kq_unset",
             "kq_add",
             "kq_new",
+            "kq_init_game",
+            "kq_waypoint_add",
+            "kq_key_pack",
+            "kq_layout_build",
             "kq_import",
             "kq_pack",
             "kq_unpack",
             "kq_rm",
+            "kq_generate_patch",
         ];
         let tools = tool_definitions();
-        assert_eq!(tools.len(), 17);
+        assert_eq!(tools.len(), 25);
         for t in &tools {
             let name = t["name"].as_str().unwrap();
             if write_names.contains(&name) {
@@ -1227,14 +1433,20 @@ mod tests {
                 assert_eq!(t["annotations"]["idempotentHint"], true, "{name}");
             }
             assert_eq!(t["inputSchema"]["additionalProperties"], false, "{name}");
-            assert!(t["inputSchema"]["properties"]["install"].is_object());
+            assert_eq!(
+                t["inputSchema"]["properties"]["install"].is_object(),
+                !matches!(
+                    name,
+                    "kq_init_game" | "kq_generate_patch" | "kq_key_pack" | "kq_layout_build"
+                )
+            );
         }
     }
 
     #[test]
     fn read_only_mode_hides_and_blocks_write_tools() {
         let ro_tools = tool_definitions_for(false);
-        assert_eq!(ro_tools.len(), 9);
+        assert_eq!(ro_tools.len(), 10);
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_set"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_get"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_export"));
@@ -1249,7 +1461,7 @@ mod tests {
             &no_exec,
         )
         .unwrap();
-        assert_eq!(list_reply["result"]["tools"].as_array().unwrap().len(), 9);
+        assert_eq!(list_reply["result"]["tools"].as_array().unwrap().len(), 10);
 
         let call_reply = handle_line(
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kq_set","arguments":{"target":"hero.utc","path":"Tag","value":"x"}}}"#,

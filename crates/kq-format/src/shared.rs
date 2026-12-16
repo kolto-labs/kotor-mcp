@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use kotor_formats::error::PatchError;
+use odyssey_formats::error::PatchError;
 
 use crate::error::FormatError;
 use crate::gff::cp1252_char;

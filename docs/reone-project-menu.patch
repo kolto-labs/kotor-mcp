@@ -1,0 +1,102 @@
+diff --git a/include/reone/game/options.h b/include/reone/game/options.h
+index f47caa4..2de032b 100644
+--- a/include/reone/game/options.h
++++ b/include/reone/game/options.h
+@@ -29,2 +29,4 @@ struct GameOptions {
+     std::filesystem::path path;
++    // Opt-in original-project menu route; empty retains the retail campaign.
++    std::string startModule;
+     bool developer {false};
+diff --git a/src/apps/engine/optionsparser.cpp b/src/apps/engine/optionsparser.cpp
+index fb11774..f7db6de 100644
+--- a/src/apps/engine/optionsparser.cpp
++++ b/src/apps/engine/optionsparser.cpp
+@@ -19,2 +19,3 @@
+
++#include "reone/system/fileutil.h"
+ #include "reone/system/types.h"
+@@ -43,2 +44,3 @@ std::unique_ptr<Options> OptionsParser::parse() {
+         ("game", value<std::string>(), "path to game directory")                                                                //
++        ("start-module", value<std::string>(), "start this module from New Game instead of retail character generation") //
+         ("commands-file", value<std::string>()->default_value(""), "execute console commands from a file at startup")           //
+@@ -82,2 +84,9 @@ std::unique_ptr<Options> OptionsParser::parse() {
+     options->game.path = vars.count("game") > 0 ? std::filesystem::path(vars["game"].as<std::string>()) : std::filesystem::current_path();
++    if (vars.count("start-module") > 0) {
++        auto module = vars["start-module"].as<std::string>();
++        if (!isValidResRef(module)) {
++            throw std::invalid_argument("start-module must be a native resource name of 1-16 letters, digits or underscores");
++        }
++        options->game.startModule = boost::to_lower_copy(module);
++    }
+     options->game.developer = vars["dev"].as<bool>();
+diff --git a/src/libs/game/game.cpp b/src/libs/game/game.cpp
+index 5970181..00b8216 100644
+--- a/src/libs/game/game.cpp
++++ b/src/libs/game/game.cpp
+@@ -224,4 +224,9 @@ void Game::init() {
+     _saveNames = _services.resource.director.saveNames();
++    if (!_options.game.startModule.empty() && _moduleNames.count(_options.game.startModule) == 0) {
++        throw ResourceNotFoundException("Start module not found: " + _options.game.startModule);
++    }
+
+-    playVideo("legal");
++    if (_options.game.startModule.empty()) {
++        playVideo("legal");
++    }
+     openMainMenu();
+@@ -1473,6 +1478,11 @@ void Game::openMainMenu() {
+     }
+-    if (!_saveLoad) {
+-        _saveLoad = tryLoadGUI<SaveLoad>();
++    if (_options.game.startModule.empty()) {
++        if (!_saveLoad) {
++            _saveLoad = tryLoadGUI<SaveLoad>();
++        }
++        playMusic(_mainMenu->musicResRef());
++    }
++    if (!_options.game.startModule.empty()) {
++        info("Opening project main menu for module '" + _options.game.startModule + "'");
+     }
+-    playMusic(_mainMenu->musicResRef());
+     changeScreen(Screen::MainMenu);
+diff --git a/src/libs/game/gui/mainmenu.cpp b/src/libs/game/gui/mainmenu.cpp
+index 80364a3..7236d5f 100644
+--- a/src/libs/game/gui/mainmenu.cpp
++++ b/src/libs/game/gui/mainmenu.cpp
+@@ -63,3 +63,4 @@ void MainMenu::preload(IGUI &gui) {
+ void MainMenu::onGUILoaded() {
+-    if (!_game.isTSL()) {
++    const bool projectMode = !_game.options().game.startModule.empty();
++    if (!projectMode && !_game.isTSL()) {
+         loadBackground(BackgroundType::Menu);
+@@ -83,4 +84,4 @@ void MainMenu::onGUILoaded() {
+
+-    // Hide warp button in developer mode
+-    if (!_game.options().game.developer) {
++    // Project menus expose only the authored start route.
++    if (projectMode || !_game.options().game.developer) {
+         _controls.BTN_WARP->setVisible(false);
+@@ -89,3 +90,9 @@ void MainMenu::onGUILoaded() {
+     _controls.BTN_NEWGAME->setOnClick([this]() {
+-        _game.startCharacterGeneration();
++        const auto &module = _game.options().game.startModule;
++        if (!module.empty()) {
++            info("Starting project module '" + module + "' from main menu");
++            _game.loadModule(module);
++        } else {
++            _game.startCharacterGeneration();
++        }
+     });
+@@ -104,3 +111,11 @@ void MainMenu::onGUILoaded() {
+
+-    setup3DView();
++    if (projectMode) {
++        _controls.BTN_LOADGAME->setDisabled(true);
++        _controls.LBL_3DVIEW->setVisible(false);
++        if (_controls.BTN_MUSIC) {
++            _controls.BTN_MUSIC->setDisabled(true);
++        }
++    } else {
++        setup3DView();
++    }
+     configureButtons();

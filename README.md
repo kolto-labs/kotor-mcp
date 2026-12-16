@@ -22,6 +22,42 @@ Full walkthrough, recipes, and format notes: **[User guide](docs/user-guide.md)*
 
 ---
 
+
+## Compile and patch with installed tools
+
+```sh
+kq -i /path/to/game compile example.nss --dry-run
+kq -i /path/to/game compile example.nss
+kq -i /path/to/game mod install /path/to/mod/tslpatchdata --dry-run
+kq -i /path/to/game mod install /path/to/mod/tslpatchdata
+```
+
+Install the compiler and patcher with Cargo, or put compatible binaries on
+your PATH.
+
+```sh
+cargo install --locked --git https://github.com/kolto-labs/odynsscomp --rev 872142da7714f5ba81393a55cd0b5e0eb59f4656 odynsscomp-cli
+cargo install --locked --git https://github.com/kolto-labs/OdyPatcher --rev 3d0111ec6d75ccd7f1e38146a7d44cb2ae0f935d --no-default-features --features nss-compiler odypatcher
+```
+
+Set `KQ_ODYNSSCOMP` or `KQ_ODYPATCHER` on the kq process to select an
+executable explicitly.
+
+The compiler stages the effective NSS files from the index. When you
+pass a loose source file, headers beside that file take precedence. Use `--nwscript FILE` to supply an explicit
+engine routine table and `--game k1` or `--game k2` with `--output FILE`
+for standalone compilation. Install output defaults to Override and keeps
+a backup of any file it replaces.
+
+Mod install dry-runs patch a temporary copy of the install and package.
+The report lists changed files and the effective indexed copy of each
+resource found in those files. Use `--namespace N` for a zero-based
+namespace index. Live installs report the backup directories created by
+OdyPatcher. The install preview requires space for the temporary copies.
+
+MCP exposes these commands as `kq_compile` and `kq_mod_install` when
+write tools are enabled.
+
 ## What this is
 
 A KotOR install is not a folder of files you can grep. Creature templates live
@@ -147,6 +183,52 @@ then the game's archives. Without either, kq still decodes the script and keeps
 numeric ACTION routine IDs, but it cannot add names or signatures from the game.
 
 ---
+
+## Create a starter game root
+
+Generate Sky Study, an original room with a walkable platform, a player model, an entry camera and a scripted threshold. Enter the rectangle at X 3–5 and Y −3–3 to set the `STUDY_GATE` global and log a first crossing. Leave and re-enter to log a repeat crossing. The module includes the editable `study_cross.nss` source and its compiled script. Choose an existing parent and a new directory name.
+
+```bash
+kq init-game --game k1 --output ./sky-study --dry-run
+kq init-game --game k1 --output ./sky-study
+kq --install ./sky-study info
+kq --install ./sky-study cat module.ifo --module study
+```
+
+Use `--game k2` for The Sith Lords. The root contains native KEY/BIF resources, a talk table, editable 2DA tables and the `study` module. The edition-specific INI records the edition and entry module under `[Sky Study]`. To play the scene, [build and launch the tested reone runtime](docs/sky-study-runtime.md).
+
+Add `--menu` to include the original Sky Study title screen with Start and Exit. Use a [runtime with project menu support](docs/sky-study-runtime.md#start-from-the-title-screen) to enter `study` from that screen.
+
+## Place an area waypoint
+
+```bash
+kq --install ./sky-study waypoint-add atrium.git \
+  '{"tag":"study_arrival","position":[0,0,0],"bearing_degrees":90,"map_note":"Arrival"}' \
+  --from study.mod --to module:study --dry-run
+```
+
+Positions are in area coordinates. For an embedded English name or map note,
+use `name` or `map_note`. Use `template` for an existing UTW ResRef. Remove
+`--dry-run` to apply the change through the normal backup and write path.
+
+## Build KEY/BIF archives
+
+Put each archive's resources directly under its own directory. For example,
+`members/scripts/hello.nss` and `members/textures/sky.tga` produce
+`data/scripts.bif` and `data/textures.bif`, indexed by `chitin.key`.
+
+```sh
+kq key-pack --input members --output packed --dry-run
+kq key-pack --input members --output packed
+```
+
+The destination must be a new directory in an existing parent outside the
+input tree. Archive and member names are sorted before encoding. Symlinks,
+nested resources, unknown extensions and duplicate resource identities across
+archives are rejected. Empty archives and zero-byte resources are supported.
+The MCP tool `kq_key_pack` accepts `input`, `output`, and optional `dry_run`
+and `no_backup`. Output is published as a complete directory.
+
 
 ## Commands
 
@@ -328,11 +410,31 @@ kq new utc c_companion --from n_bastila.utc
 kq export appearance.2da --format csv -o appearance.csv
 kq import appearance.csv --as appearance.2da
 kq pack ./my_mod_dir -o modules/mymod.mod
+kq pack ./save_members --kind erf -o savegame.sav
 kq unpack modules/mymod.mod -o ./extracted
 kq rm custom.utc --from override
 ```
 
+Pack infers the archive header from the output extension. Use `--kind erf`
+when a runtime requires an ERF header in a file named `savegame.sav`, as reone
+does for its save reader.
+
 See the [Editing](docs/user-guide.md#editing) section for path syntax, destination defaults, backups, and `kq-typed-1` JSON.
+
+### `kq generate-patch`
+
+Generate a package for selected differences between two installations of the
+same game. Select loose GFF, 2DA or SSF resources already present in both
+Override directories, new Override files, or appended entries in the root
+`dialog.tlk`. The command reports unsupported edits before writing.
+
+```bash
+kq generate-patch ./clean ./modified --resource camerastyle.2da \
+  --resource dialog.tlk --output ./my-patch --dry-run
+```
+
+Remove `--dry-run` to write the package into a new directory. The equivalent
+MCP tool is `kq_generate_patch` and requires write access.
 
 ### `kq cache`
 
@@ -426,9 +528,8 @@ Broken pipes (`kq ls | head`) are silent success, not an error.
 
 ---
 
-## What this is not
+## Runtime and media support
 
-- Not a writer. `kq` does not patch, compile, or pack archives.
 - Not an image or audio exporter. TPC/WAV metadata only.
 - Not a Windows-only tool. It is an ordinary Rust CLI; it does not launch
   the game.

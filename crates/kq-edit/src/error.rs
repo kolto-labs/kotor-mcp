@@ -38,8 +38,8 @@ pub enum EditError {
 
 pub type Result<T> = std::result::Result<T, EditError>;
 
-impl From<kotor_formats::error::PatchError> for EditError {
-    fn from(err: kotor_formats::error::PatchError) -> Self {
+impl From<odyssey_formats::error::PatchError> for EditError {
+    fn from(err: odyssey_formats::error::PatchError) -> Self {
         Self::Format(err.to_string())
     }
 }

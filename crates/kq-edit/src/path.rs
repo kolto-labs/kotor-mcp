@@ -6,9 +6,9 @@
 //! - 2DA: `<row>.<column>` where `<row>` is a 0-based index or `@<rowlabel>`.
 //! - TLK: `<strref>.<field>` (`text`, `sound`, `sound_length`, `volume_variance`,
 //!   `pitch_variance`, `flags`).
-//! - SSF: `<ENTRY_LABEL>` (from `kotor_formats::ssf::ENTRY_LABELS`).
+//! - SSF: `<ENTRY_LABEL>` (from `odyssey_formats::ssf::ENTRY_LABELS`).
 
-use kotor_formats::ssf::ENTRY_LABELS;
+use odyssey_formats::ssf::ENTRY_LABELS;
 
 use crate::error::{EditError, Result};
 

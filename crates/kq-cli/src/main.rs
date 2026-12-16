@@ -21,15 +21,22 @@ mod cmd {
     pub mod add;
     pub mod cache;
     pub mod cat;
+    pub mod check_txi;
+    pub mod compile;
     pub mod delta;
     pub mod export;
+    pub mod generate_patch;
     pub mod get;
     pub mod graph;
     pub mod grep;
     pub mod import;
     pub mod info;
+    pub mod init_game;
+    pub mod key_pack;
+    pub mod layout_build;
     pub mod ls;
     pub mod merge;
+    pub mod mod_install;
     pub mod new;
     pub mod pack;
     pub mod patch;
@@ -37,6 +44,7 @@ mod cmd {
     pub mod set;
     pub mod unpack;
     pub mod unset;
+    pub mod waypoint_add;
     pub mod which;
 }
 
@@ -148,6 +156,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Create an original Sky Study game root in a new directory.
+    InitGame(cmd::init_game::Args),
+    /// Place a named waypoint in an area GIT.
+    WaypointAdd(cmd::waypoint_add::Args),
+    /// Build a new chitin.key and data/*.bif from resource directories.
+    KeyPack(cmd::key_pack::Args),
+    /// Build native layout and directed visibility resources from JSON.
+    LayoutBuild(cmd::layout_build::Args),
     /// Summarize the installation.
     Info(cmd::info::Args),
     /// List resources.
@@ -157,6 +173,10 @@ enum Command {
     Which(cmd::which::Args),
     /// Print a resource.
     Cat(cmd::cat::Args),
+    /// Check a texture metadata sidecar or indexed TXI resource.
+    CheckTxi(cmd::check_txi::Args),
+    /// Compile an NWScript resource with an installed odynsscomp.
+    Compile(cmd::compile::Args),
     /// Compare two decoded resources.
     #[command(visible_alias = "compare")]
     Delta(cmd::delta::Args),
@@ -178,6 +198,8 @@ enum Command {
     New(cmd::new::Args),
     /// Export a resource as kq-typed-1 JSON, decoded JSON, 2DA CSV, or native binary.
     Export(cmd::export::Args),
+    /// Generate a TSLPatcher package for selected installation changes.
+    GeneratePatch(cmd::generate_patch::Args),
     /// Import kq-typed-1 JSON, 2DA CSV, or native bytes into native KotOR format.
     Import(cmd::import::Args),
     /// Pack a directory of resource files into a .mod/.erf/.rim/.sav archive.
@@ -193,6 +215,8 @@ enum Command {
     Cache(cmd::cache::Args),
     /// Used, unused, and overshadowed copies the live graph can load.
     Graph(cmd::graph::Args),
+    /// Install a mod with an installed OdyPatcher.
+    Mod(cmd::mod_install::Args),
     /// Serve kq tools as a Model Context Protocol server over stdio or HTTP.
     Mcp(mcp::Args),
 }
@@ -224,10 +248,16 @@ fn main() -> ExitCode {
     };
 
     let result = match cli.command {
+        Command::KeyPack(a) => cmd::key_pack::run(&ctx, a),
+        Command::LayoutBuild(a) => cmd::layout_build::run(&ctx, a),
+        Command::InitGame(a) => cmd::init_game::run(&ctx, a),
+        Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::Info(a) => cmd::info::run(&ctx, a),
         Command::Ls(a) => cmd::ls::run(&ctx, a),
         Command::Which(a) => cmd::which::run(&ctx, a),
         Command::Cat(a) => cmd::cat::run(&ctx, a),
+        Command::CheckTxi(a) => cmd::check_txi::run(&ctx, a),
+        Command::Compile(a) => cmd::compile::run(&ctx, a),
         Command::Delta(a) => cmd::delta::run(&ctx, a),
         Command::Patch(a) => cmd::patch::run(&ctx, a),
         Command::Merge(a) => cmd::merge::run(&ctx, a),
@@ -237,6 +267,7 @@ fn main() -> ExitCode {
         Command::Add(a) => cmd::add::run(&ctx, a),
         Command::New(a) => cmd::new::run(&ctx, a),
         Command::Export(a) => cmd::export::run(&ctx, a),
+        Command::GeneratePatch(a) => cmd::generate_patch::run(&ctx, a),
         Command::Import(a) => cmd::import::run(&ctx, a),
         Command::Pack(a) => cmd::pack::run(&ctx, a),
         Command::Unpack(a) => cmd::unpack::run(&ctx, a),
@@ -244,6 +275,7 @@ fn main() -> ExitCode {
         Command::Grep(a) => cmd::grep::run(&ctx, a),
         Command::Cache(a) => cmd::cache::run(&ctx, a),
         Command::Graph(a) => cmd::graph::run(&ctx, a),
+        Command::Mod(a) => cmd::mod_install::run(&ctx, a),
         Command::Mcp(_) => unreachable!("handled above"),
     };
 

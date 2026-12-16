@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use kotor_formats::ssf::SsfFile;
+use odyssey_formats::ssf::SsfFile;
 
 use crate::error::Result;
 use crate::shared::format_error;

@@ -33,6 +33,46 @@ fn call(id: u64, name: &str, arguments: Value) -> Value {
 }
 
 #[test]
+fn mcp_init_game_previews_and_creates_original_menu_assets() {
+    let dir = tempfile::tempdir().unwrap();
+    for (game, layout) in [
+        ("k1", "override/mainmenu16x12.gui"),
+        ("k2", "override/mainmenu8x6_p.gui"),
+    ] {
+        let root = dir.path().join(game);
+        let preview = session(
+            dir.path(),
+            &[call(
+                1,
+                "kq_init_game",
+                json!({"game": game, "output": root, "menu": true, "dry_run": true}),
+            )],
+        );
+        let preview = &preview[0]["result"];
+        assert_eq!(preview["isError"], false, "{preview}");
+        assert!(!root.exists());
+        let files = preview["structuredContent"]["files"].as_array().unwrap();
+        assert!(files.contains(&json!(layout)));
+        assert!(files.contains(&json!("override/study_sky.tga")));
+        assert!(files.contains(&json!("streamsounds/study_click.wav")));
+
+        let creation = session(
+            dir.path(),
+            &[call(
+                2,
+                "kq_init_game",
+                json!({"game": game, "output": root, "menu": true}),
+            )],
+        );
+        let creation = &creation[0]["result"];
+        assert_eq!(creation["isError"], false, "{creation}");
+        assert_eq!(creation["structuredContent"]["files"], json!(files));
+        assert!(root.join(layout).is_file());
+        assert!(root.join("override/study_sky.tga").is_file());
+    }
+}
+
+#[test]
 fn full_session_against_a_loose_folder() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("hello.nss"), "void main() { int x = 1; }\n").unwrap();
@@ -73,9 +113,14 @@ fn full_session_against_a_loose_folder() {
         "kq_get",
         "kq_export",
         "kq_set",
+        "kq_compile",
+        "kq_mod_install",
         "kq_unset",
         "kq_add",
         "kq_new",
+        "kq_init_game",
+        "kq_waypoint_add",
+        "kq_key_pack",
         "kq_import",
         "kq_pack",
         "kq_unpack",
@@ -97,6 +142,32 @@ fn full_session_against_a_loose_folder() {
     assert!(text(6).contains("void main()"));
     assert_eq!(by_id(7)["result"]["isError"], true);
     assert!(text(7).contains("install"));
+}
+
+#[test]
+fn mcp_check_txi_reports_validity_and_line_numbers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("texture.txi");
+    std::fs::write(&path, "mipmap 1\nupperleftcoords 1\n0 0 0\n").unwrap();
+    let replies = session(
+        dir.path(),
+        &[call(1, "kq_check_txi", json!({"target": path}))],
+    );
+    assert_eq!(replies[0]["result"]["structuredContent"]["valid"], true);
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["upper_left_coordinates"],
+        1
+    );
+    std::fs::write(&path, "mipmap 3\n").unwrap();
+    let replies = session(
+        dir.path(),
+        &[call(2, "kq_check_txi", json!({"target": path}))],
+    );
+    assert_eq!(replies[0]["result"]["isError"], true);
+    assert!(replies[0]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("expected 0 or 1"));
 }
 
 #[test]
@@ -207,5 +278,125 @@ fn mcp_read_only_flag_hides_writes() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     assert!(!names.contains(&"kq_set"));
+    assert!(!names.contains(&"kq_compile"));
+    assert!(!names.contains(&"kq_mod_install"));
     assert!(names.contains(&"kq_get"));
+}
+
+#[test]
+fn mcp_generate_patch_previews_and_writes_an_override_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    let modified = dir.path().join("modified");
+    let output = dir.path().join("mod");
+    let args = json!({
+        "base": base,
+        "modified": modified,
+        "output": output,
+        "resources": ["camerastyle.2da"]
+    });
+
+    let prepared = session(
+        dir.path(),
+        &[
+            call(1, "kq_init_game", json!({"game": "k1", "output": base})),
+            call(2, "kq_init_game", json!({"game": "k1", "output": modified})),
+            call(
+                3,
+                "kq_set",
+                json!({
+                    "target": modified.join("override/camerastyle.2da"),
+                    "path": "0.distance",
+                    "value": "9",
+                    "in_place": true,
+                    "no_backup": true
+                }),
+            ),
+        ],
+    );
+    assert!(prepared
+        .iter()
+        .all(|reply| reply["result"]["isError"] == false));
+
+    let mut dry = args.clone();
+    dry["dry_run"] = json!(true);
+    let preview = session(dir.path(), &[call(4, "kq_generate_patch", dry)]);
+    assert_eq!(preview[0]["result"]["isError"], false);
+    assert!(!output.exists());
+
+    let write = session(dir.path(), &[call(5, "kq_generate_patch", args)]);
+    assert_eq!(write[0]["result"]["isError"], false);
+    let ini = std::fs::read_to_string(output.join("tslpatchdata/changes.ini")).unwrap();
+    assert!(ini.contains("distance=9"));
+}
+
+#[test]
+fn mcp_layout_build_previews_publishes_and_rejects_existing_or_invalid_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("layout");
+    let source = json!({
+        "resref": "Atrium",
+        "rooms": [{"model":"Floor", "position":[0,0,0]}, {"model":"Hall", "position":[8,0,0]}],
+        "tracks": [{"model":"rail", "position":[1,2,3]}],
+        "obstacles": [{"model":"pillar", "position":[2,0,0]}],
+        "door_hooks": [{"room":"floor", "door":"exit", "position":[4,0,0], "orientation":[0,0,0,1]}],
+        "visibility": {"Floor":["Hall", "hall"], "hall":[]}
+    });
+    let preview = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_layout_build",
+            json!({"source":source, "output":output, "dry_run":true}),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["structuredContent"]["dry_run"], true);
+    assert_eq!(
+        preview[0]["result"]["structuredContent"]["visibility_edges"],
+        1
+    );
+    assert!(!output.exists());
+    let created = session(
+        dir.path(),
+        &[call(
+            2,
+            "kq_layout_build",
+            json!({"source":source, "output":output}),
+        )],
+    );
+    assert_eq!(created[0]["result"]["isError"], false);
+    let lyt = std::fs::read(output.join("atrium.lyt")).unwrap();
+    let vis = std::fs::read(output.join("atrium.vis")).unwrap();
+    let layout = odyssey_formats::lyt::LytFile::parse(&lyt).unwrap();
+    assert_eq!(layout.rooms.len(), 2);
+    assert_eq!(layout.tracks[0].position, [1., 2., 3.]);
+    assert_eq!(layout.obstacles.len(), 1);
+    assert_eq!(layout.door_hooks[0].orientation, [0., 0., 0., 1.]);
+    assert_eq!(vis, b"floor 1\r\n  hall\r\nhall 0\r\n");
+    let existing = session(
+        dir.path(),
+        &[call(
+            3,
+            "kq_layout_build",
+            json!({"source":source, "output":output,"no_backup":true}),
+        )],
+    );
+    assert_eq!(existing[0]["result"]["isError"], true);
+    assert_eq!(std::fs::read(output.join("atrium.lyt")).unwrap(), lyt);
+    for invalid in [
+        json!({"resref":"bad","rooms":[],"visibility":{"ghost":[]}}),
+        json!({"resref":"bad","rooms":[],"door_hooks":[{"room":"ghost","door":"d","position":[0,0,0],"orientation":[0,0,0,1]}]}),
+    ] {
+        let bad = dir.path().join("bad");
+        let replies = session(
+            dir.path(),
+            &[call(
+                4,
+                "kq_layout_build",
+                json!({"source":invalid,"output":bad}),
+            )],
+        );
+        assert_eq!(replies[0]["result"]["isError"], true);
+        assert!(!bad.exists());
+    }
 }

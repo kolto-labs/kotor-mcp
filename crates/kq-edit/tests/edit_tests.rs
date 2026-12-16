@@ -2,17 +2,17 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use kotor_formats::erf::{ArchiveKind, ErfFile};
-use kotor_formats::gff::{ExoLocString, FieldValue, GffField, GffFile, GffStruct};
-use kotor_formats::ssf::{SsfFile, ENTRY_LABELS};
-use kotor_formats::tlk::{TlkEntry, TlkFile, FLAG_TEXT_PRESENT};
-use kotor_formats::twoda::{self, TwoDaFile};
 use kq_edit::ops::{add, get, set, unset};
 use kq_edit::{
     from_typed_json, new_doc, to_typed_json, write_to_file, write_to_install, Dest, Doc, EditError,
     GffType, ResRefIdentity, SCHEMA_VERSION,
 };
 use kq_format::ResType;
+use odyssey_formats::erf::{ArchiveKind, ErfFile};
+use odyssey_formats::gff::{ExoLocString, FieldValue, GffField, GffFile, GffStruct};
+use odyssey_formats::ssf::{SsfFile, ENTRY_LABELS};
+use odyssey_formats::tlk::{TlkEntry, TlkFile, FLAG_TEXT_PRESENT};
+use odyssey_formats::twoda::{self, TwoDaFile};
 
 fn synthetic_gff() -> Doc {
     let mut gff = GffFile::new_file("UTC ", "test.utc");

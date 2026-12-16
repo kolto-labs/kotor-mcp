@@ -1,6 +1,6 @@
 //! RFC-4180 CSV conversion for `2DA` documents.
 
-use kotor_formats::twoda::{self, TwoDaFile};
+use odyssey_formats::twoda::{self, TwoDaFile};
 
 use crate::doc::Doc;
 use crate::error::{EditError, Result};

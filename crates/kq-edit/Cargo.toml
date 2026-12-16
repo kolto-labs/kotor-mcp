@@ -9,7 +9,8 @@ description = "Typed lossless editing and safe install writes for KotOR resource
 [dependencies]
 kq-format = { path = "../kq-format" }
 kq-index = { path = "../kq-index" }
-kotor-formats = { workspace = true }
+kotor-ncs-isa = { workspace = true }
+odyssey-formats = { workspace = true }
 anyhow = { workspace = true }
 base64 = "0.22"
 dirs = "6"
@@ -18,3 +19,9 @@ serde_json = { workspace = true }
 tempfile = "3"
 thiserror = { workspace = true }
 twox-hash = "2"
+
+[target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple", target_os = "redox"))'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
