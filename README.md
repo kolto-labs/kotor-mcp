@@ -493,17 +493,24 @@ same game. Select loose GFF, 2DA or SSF resources already present in both
 Override directories, new Override files (including ones that shadow stock
 resources), or appended entries in the root `dialog.tlk`. Use `--scan` to
 discover indexed Override resources and root talk tables in both installations.
-The command reports unsupported changes, including removals, before writing.
+Use `--module study.mod` to compare GFF changes inside that archive in both
+installations. Pass explicit resources or scan the archive. Other copies of
+those resources do not affect the comparison. The generated GFF sections
+target that archive through `!Destination`. The command reports unsupported
+changes, including removals, before writing.
 
 ```bash
 kq generate-patch ./clean ./modified --resource camerastyle.2da \
   --resource dialog.tlk --output ./my-patch --dry-run
 kq generate-patch ./clean ./modified --scan --output ./my-patch --dry-run
+kq generate-patch ./clean ./modified --module study.mod --resource module.ifo \
+  --output ./module-patch --dry-run
 ```
 
 Remove `--dry-run` to write the package into a new directory. The equivalent
 MCP tool is `kq_generate_patch` and requires write access. Pass `scan: true`
-in place of `resources` to discover the changes.
+in place of `resources` to discover the changes. Pass `module` to select the
+archive.
 
 ### `kq cache`
 
