@@ -121,6 +121,7 @@ fn full_session_against_a_loose_folder() {
         "kq_init_game",
         "kq_waypoint_add",
         "kq_key_pack",
+        "kq_texture_convert",
         "kq_trigger_add",
         "kq_import",
         "kq_pack",
@@ -674,4 +675,37 @@ fn mcp_layout_build_previews_publishes_and_rejects_existing_or_invalid_output() 
         assert_eq!(replies[0]["result"]["isError"], true);
         assert!(!bad.exists());
     }
+}
+
+#[test]
+fn mcp_texture_conversion_uses_the_same_native_pixels_as_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("color.tga");
+    let output = dir.path().join("color.tpc");
+    let mut bytes = vec![0; 18];
+    bytes[2] = 2;
+    bytes[12] = 1;
+    bytes[14] = 1;
+    bytes[16] = 24;
+    bytes.extend_from_slice(&[10, 20, 30]);
+    std::fs::write(&input, bytes).unwrap();
+
+    let request = json!({
+        "input": input,
+        "to": "tpc",
+        "output": output,
+        "dry_run": true
+    });
+    let preview = session(
+        dir.path(),
+        &[call(1, "kq_texture_convert", request.clone())],
+    );
+    assert_eq!(preview[0]["result"]["isError"], false);
+    assert!(!output.exists());
+    let mut write_request = request;
+    write_request["dry_run"] = json!(false);
+    let written = session(dir.path(), &[call(1, "kq_texture_convert", write_request)]);
+    assert_eq!(written[0]["result"]["isError"], false);
+    let bytes = std::fs::read(output).unwrap();
+    assert_eq!(&bytes[128..], &[30, 20, 10]);
 }
