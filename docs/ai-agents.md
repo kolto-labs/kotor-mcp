@@ -37,6 +37,7 @@ The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revi
 | `kq_unset` | `kq unset` | Write | Delete a GFF field/item, clear a 2DA/SSF slot, or remove an archive member |
 | `kq_add` | `kq add` | Write | Append a GFF list struct, 2DA row, TLK entry, or archive member |
 | `kq_key_pack` | `kq key-pack` | Write | Build a fresh KEY/BIF tree from archive directories under `input` |
+| `kq_layout_build` | `kq layout-build` | Write | Build native LYT and VIS files from a room layout and directed visibility map |
 | `kq_init_game` | `kq init-game` | Write | Create a Sky Study project in a fresh `output` directory for `game` (`k1` or `k2`), with an optional original title screen (`menu`) |
 | `kq_waypoint_add` | `kq waypoint-add` | Write | Place a named waypoint in an area GIT with a position, bearing and optional map note |
 | `kq_texture_convert` | `kq texture-convert` | Write | Convert standalone TGA and uncompressed TPC textures with an output path and dry run |

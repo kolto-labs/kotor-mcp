@@ -332,6 +332,77 @@ fn mcp_generate_patch_previews_and_writes_an_override_change() {
 }
 
 #[test]
+fn mcp_layout_build_previews_publishes_and_rejects_existing_or_invalid_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("layout");
+    let source = json!({
+        "resref": "Atrium",
+        "rooms": [{"model":"Floor", "position":[0,0,0]}, {"model":"Hall", "position":[8,0,0]}],
+        "tracks": [{"model":"rail", "position":[1,2,3]}],
+        "obstacles": [{"model":"pillar", "position":[2,0,0]}],
+        "door_hooks": [{"room":"floor", "door":"exit", "position":[4,0,0], "orientation":[0,0,0,1]}],
+        "visibility": {"Floor":["Hall", "hall"], "hall":[]}
+    });
+    let preview = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_layout_build",
+            json!({"source":source, "output":output, "dry_run":true}),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["structuredContent"]["dry_run"], true);
+    assert_eq!(
+        preview[0]["result"]["structuredContent"]["visibility_edges"],
+        1
+    );
+    assert!(!output.exists());
+    let created = session(
+        dir.path(),
+        &[call(
+            2,
+            "kq_layout_build",
+            json!({"source":source, "output":output}),
+        )],
+    );
+    assert_eq!(created[0]["result"]["isError"], false);
+    let lyt = std::fs::read(output.join("atrium.lyt")).unwrap();
+    let vis = std::fs::read(output.join("atrium.vis")).unwrap();
+    let layout = odyssey_formats::lyt::LytFile::parse(&lyt).unwrap();
+    assert_eq!(layout.rooms.len(), 2);
+    assert_eq!(layout.tracks[0].position, [1., 2., 3.]);
+    assert_eq!(layout.obstacles.len(), 1);
+    assert_eq!(layout.door_hooks[0].orientation, [0., 0., 0., 1.]);
+    assert_eq!(vis, b"floor 1\r\n  hall\r\nhall 0\r\n");
+    let existing = session(
+        dir.path(),
+        &[call(
+            3,
+            "kq_layout_build",
+            json!({"source":source, "output":output,"no_backup":true}),
+        )],
+    );
+    assert_eq!(existing[0]["result"]["isError"], true);
+    assert_eq!(std::fs::read(output.join("atrium.lyt")).unwrap(), lyt);
+    for invalid in [
+        json!({"resref":"bad","rooms":[],"visibility":{"ghost":[]}}),
+        json!({"resref":"bad","rooms":[],"door_hooks":[{"room":"ghost","door":"d","position":[0,0,0],"orientation":[0,0,0,1]}]}),
+    ] {
+        let bad = dir.path().join("bad");
+        let replies = session(
+            dir.path(),
+            &[call(
+                4,
+                "kq_layout_build",
+                json!({"source":invalid,"output":bad}),
+            )],
+        );
+        assert_eq!(replies[0]["result"]["isError"], true);
+        assert!(!bad.exists());
+    }
+}
+
+#[test]
 fn mcp_texture_conversion_uses_the_same_native_pixels_as_cli() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("color.tga");
