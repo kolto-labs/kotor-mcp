@@ -160,7 +160,7 @@ kq --install ./sky-study info
 kq --install ./sky-study cat module.ifo --module study
 ```
 
-Use `--game k2` for The Sith Lords. The root contains native KEY/BIF resources, a talk table, editable 2DA tables and the `study` module. The edition-specific INI records the edition and entry module under `[Sky Study]`. Playing the scene requires a compatible runtime.
+Use `--game k2` for The Sith Lords. The root contains native KEY/BIF resources, a talk table, editable 2DA tables and the `study` module. The edition-specific INI records the edition and entry module under `[Sky Study]`. To play the scene, [build and launch the tested reone runtime](docs/sky-study-runtime.md).
 
 ## Commands
 
