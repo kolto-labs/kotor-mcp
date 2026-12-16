@@ -282,7 +282,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 [[package]]
 name = "kotor-diff"
 version = "0.1.0"
-source = "git+https://github.com/kolto-labs/kotor-formats?rev=398a2410af0889ce440621c96c98c2cb8c88481b#398a2410af0889ce440621c96c98c2cb8c88481b"
+source = "git+https://github.com/kolto-labs/kotor-formats?rev=aec4505e327993d27f08e9a5bf1888811e84b9e0#aec4505e327993d27f08e9a5bf1888811e84b9e0"
 dependencies = [
  "kotor-formats",
  "serde",
@@ -292,12 +292,12 @@ dependencies = [
 [[package]]
 name = "kotor-formats"
 version = "0.1.0"
-source = "git+https://github.com/kolto-labs/kotor-formats?rev=398a2410af0889ce440621c96c98c2cb8c88481b#398a2410af0889ce440621c96c98c2cb8c88481b"
+source = "git+https://github.com/kolto-labs/kotor-formats?rev=aec4505e327993d27f08e9a5bf1888811e84b9e0#aec4505e327993d27f08e9a5bf1888811e84b9e0"
 
 [[package]]
 name = "kotor-ncs"
 version = "0.1.0"
-source = "git+https://github.com/kolto-labs/kotor-formats?rev=398a2410af0889ce440621c96c98c2cb8c88481b#398a2410af0889ce440621c96c98c2cb8c88481b"
+source = "git+https://github.com/kolto-labs/kotor-formats?rev=aec4505e327993d27f08e9a5bf1888811e84b9e0#aec4505e327993d27f08e9a5bf1888811e84b9e0"
 dependencies = [
  "kotor-ncs-isa",
 ]
@@ -305,7 +305,7 @@ dependencies = [
 [[package]]
 name = "kotor-ncs-isa"
 version = "0.1.0"
-source = "git+https://github.com/kolto-labs/kotor-formats?rev=398a2410af0889ce440621c96c98c2cb8c88481b#398a2410af0889ce440621c96c98c2cb8c88481b"
+source = "git+https://github.com/kolto-labs/kotor-formats?rev=aec4505e327993d27f08e9a5bf1888811e84b9e0#aec4505e327993d27f08e9a5bf1888811e84b9e0"
 
 [[package]]
 name = "kq-cli"
@@ -334,13 +334,16 @@ dependencies = [
  "base64",
  "dirs",
  "kotor-formats",
+ "kotor-ncs-isa",
  "kq-format",
  "kq-index",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror",
  "twox-hash",
+ "windows-sys",
 ]
 
 [[package]]

@@ -284,7 +284,9 @@ fn tool(
     required: &[&str],
 ) -> Value {
     let mut properties = props.as_object().cloned().unwrap_or_default();
-    properties.insert("install".into(), install_prop());
+    if name != "kq_init_game" {
+        properties.insert("install".into(), install_prop());
+    }
     let (read_only_hint, destructive_hint, idempotent_hint) = match kind {
         ToolKind::Read => (true, false, true),
         ToolKind::Write => (false, true, false),
@@ -609,6 +611,19 @@ same ResRef across installs (`other`).",
             &["target", "path", "json"],
         ),
         tool(
+            "kq_init_game",
+            "Create a Sky Study game root",
+            ToolKind::Write,
+            "Generate an original scene for one game edition in a new directory; pass dry_run first to preview.",
+            json!({
+                "game": { "type": "string", "enum": ["k1","k2"], "description": "Game edition." },
+                "output": { "type": "string", "description": "New directory in an existing parent." },
+                "dry_run": { "type": "boolean", "description": "List the files and directories to create." },
+                "no_backup": { "type": "boolean", "description": "Accepted for write-tool compatibility. This operation only creates a fresh root." }
+            }),
+            &["game","output"],
+        ),
+        tool(
             "kq_new",
             "Create blank or cloned resource",
             ToolKind::Write,
@@ -889,6 +904,17 @@ pub fn build_argv(
             positionals.extend(a.str("target")?.map(str::to_string));
             positionals.extend(a.str("path")?.map(str::to_string));
             positionals.extend(a.str("json")?.map(str::to_string));
+        }
+        "kq_init_game" => {
+            argv.push("init-game".into());
+            let game = a.str("game")?;
+            if !matches!(game, Some("k1" | "k2")) {
+                return Err("`game` must be k1 or k2".into());
+            }
+            opt(&mut argv, "game", game);
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
         "kq_new" => {
             argv.push("new".into());
@@ -1202,13 +1228,14 @@ mod tests {
             "kq_unset",
             "kq_add",
             "kq_new",
+            "kq_init_game",
             "kq_import",
             "kq_pack",
             "kq_unpack",
             "kq_rm",
         ];
         let tools = tool_definitions();
-        assert_eq!(tools.len(), 17);
+        assert_eq!(tools.len(), 18);
         for t in &tools {
             let name = t["name"].as_str().unwrap();
             if write_names.contains(&name) {
@@ -1227,7 +1254,10 @@ mod tests {
                 assert_eq!(t["annotations"]["idempotentHint"], true, "{name}");
             }
             assert_eq!(t["inputSchema"]["additionalProperties"], false, "{name}");
-            assert!(t["inputSchema"]["properties"]["install"].is_object());
+            assert_eq!(
+                t["inputSchema"]["properties"]["install"].is_object(),
+                name != "kq_init_game"
+            );
         }
     }
 

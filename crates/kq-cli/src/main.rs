@@ -28,6 +28,7 @@ mod cmd {
     pub mod grep;
     pub mod import;
     pub mod info;
+    pub mod init_game;
     pub mod ls;
     pub mod merge;
     pub mod new;
@@ -148,6 +149,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Create an original Sky Study game root in a new directory.
+    InitGame(cmd::init_game::Args),
     /// Summarize the installation.
     Info(cmd::info::Args),
     /// List resources.
@@ -224,6 +227,7 @@ fn main() -> ExitCode {
     };
 
     let result = match cli.command {
+        Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::Info(a) => cmd::info::run(&ctx, a),
         Command::Ls(a) => cmd::ls::run(&ctx, a),
         Command::Which(a) => cmd::which::run(&ctx, a),

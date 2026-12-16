@@ -1,0 +1,62 @@
+//! Encode the original study_cross.nss program using Odyssey's shared ISA.
+//! Relative jump operands are measured from the opcode, including for JSR.
+use kotor_ncs_isa::lookup_mnemonic;
+
+fn emit(code: &mut Vec<u8>, mnemonic: &str, operands: &[u8]) -> usize {
+    let instruction = lookup_mnemonic(mnemonic).expect("known Odyssey instruction");
+    let start = code.len();
+    code.extend([instruction.opcode, instruction.qualifier]);
+    code.extend(operands);
+    start
+}
+
+fn string(code: &mut Vec<u8>, text: &str) {
+    emit(code, "CONSTS", &(text.len() as u16).to_be_bytes());
+    code.extend(text.bytes());
+}
+
+fn action(code: &mut Vec<u8>, routine: u16, arguments: u8) {
+    let [hi, lo] = routine.to_be_bytes();
+    emit(code, "ACTION", &[hi, lo, arguments]);
+}
+
+fn resolve(code: &mut [u8], branch: usize, target: usize) {
+    let displacement = (target - branch) as i32;
+    code[branch + 2..branch + 6].copy_from_slice(&displacement.to_be_bytes());
+}
+
+pub(super) fn bytecode() -> Vec<u8> {
+    const GATE: &str = "STUDY_GATE";
+    const GET_GLOBAL_BOOLEAN: u16 = 578;
+    const SET_GLOBAL_BOOLEAN: u16 = 579;
+    const PRINT_STRING: u16 = 1;
+    let mut code = b"NCS V1.0B\0\0\0\0".to_vec();
+    let call_main = emit(&mut code, "JSR", &[0; 4]);
+    emit(&mut code, "RETN", &[]);
+    let main = code.len();
+    resolve(&mut code, call_main, main);
+    string(&mut code, GATE);
+    action(&mut code, GET_GLOBAL_BOOLEAN, 1);
+    emit(&mut code, "NOTI", &[]);
+    let already_crossed = emit(&mut code, "JZ", &[0; 4]);
+    // The VM pops formal arguments in declaration order.
+    emit(&mut code, "CONSTI", &1i32.to_be_bytes());
+    string(&mut code, GATE);
+    action(&mut code, SET_GLOBAL_BOOLEAN, 2);
+    string(&mut code, GATE);
+    action(&mut code, GET_GLOBAL_BOOLEAN, 1);
+    let write_failed = emit(&mut code, "JZ", &[0; 4]);
+    string(&mut code, "Study threshold crossed for the first time.");
+    action(&mut code, PRINT_STRING, 1);
+    let first_done = emit(&mut code, "JMP", &[0; 4]);
+    let repeat = code.len();
+    resolve(&mut code, already_crossed, repeat);
+    string(&mut code, "Study threshold crossed again.");
+    action(&mut code, PRINT_STRING, 1);
+    let done = emit(&mut code, "RETN", &[]);
+    resolve(&mut code, first_done, done);
+    resolve(&mut code, write_failed, done);
+    let length = (code.len() as u32).to_be_bytes();
+    code[9..13].copy_from_slice(&length);
+    code
+}
