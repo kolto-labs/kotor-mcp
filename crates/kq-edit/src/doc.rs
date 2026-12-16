@@ -403,14 +403,18 @@ pub fn pack_directory_as(
             .extension()
             .and_then(|s| s.to_str())
             .unwrap_or_default();
-        if file_ext.is_empty()
-            || ResType::from_extension(file_ext).is_none()
-            || odyssey_formats::erf::extension_to_res_type(file_ext) == 0xFFFF
-        {
+        let Some(res_type) = ResType::from_extension(file_ext) else {
             warnings.push(format!("skipped unrecognized file `{file_name}`"));
             continue;
-        }
-        erf.add_resource(&path.to_string_lossy(), true, file_name)?;
+        };
+        let (resref, _) = split_resref_ext(file_name)?;
+        erf.upsert_resource(ErfResource {
+            resref: resref.to_string(),
+            res_type: res_type.0,
+            reserved_erf: 0,
+            reserved_rim: 0,
+            data: std::fs::read(&path)?,
+        })?;
         packed += 1;
     }
 
