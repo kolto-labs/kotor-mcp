@@ -284,7 +284,10 @@ fn tool(
     required: &[&str],
 ) -> Value {
     let mut properties = props.as_object().cloned().unwrap_or_default();
-    if !matches!(name, "kq_init_game" | "kq_generate_patch" | "kq_key_pack") {
+    if !matches!(
+        name,
+        "kq_init_game" | "kq_generate_patch" | "kq_key_pack" | "kq_layout_build"
+    ) {
         properties.insert("install".into(), install_prop());
     }
     let (read_only_hint, destructive_hint, idempotent_hint) = match kind {
@@ -687,6 +690,19 @@ same ResRef across installs (`other`).",
             &["target", "waypoint"],
         ),
         tool(
+            "kq_layout_build",
+            "Build layout and visibility resources",
+            ToolKind::Write,
+            "Build a native LYT/VIS pair from a JSON description in a new directory; pass dry_run first to preview.",
+            json!({
+                "source": { "type": "object", "description": "Layout description: resref, rooms, optional tracks, obstacles, door_hooks, file_dependency and directed visibility map." },
+                "output": { "type": "string", "description": "New directory in an existing parent." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" }
+            }),
+            &["source", "output"],
+        ),
+        tool(
             "kq_key_pack",
             "Build KEY and BIF archives",
             ToolKind::Write,
@@ -1039,6 +1055,15 @@ pub fn build_argv(
             positionals.extend(a.str("target")?.map(str::to_string));
             positionals.push(waypoint.to_string());
         }
+        "kq_layout_build" => {
+            argv.push("layout-build".into());
+            write_flags(&mut argv, &a)?;
+            let source = args
+                .get("source")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`source` must be an object".to_string())?;
+            positionals.push(source.to_string());
+        }
         "kq_key_pack" => {
             argv.push("key-pack".into());
             opt(&mut argv, "input", a.str("input")?);
@@ -1381,6 +1406,7 @@ mod tests {
             "kq_init_game",
             "kq_waypoint_add",
             "kq_key_pack",
+            "kq_layout_build",
             "kq_import",
             "kq_pack",
             "kq_unpack",
@@ -1388,7 +1414,7 @@ mod tests {
             "kq_generate_patch",
         ];
         let tools = tool_definitions();
-        assert_eq!(tools.len(), 24);
+        assert_eq!(tools.len(), 25);
         for t in &tools {
             let name = t["name"].as_str().unwrap();
             if write_names.contains(&name) {
@@ -1409,7 +1435,10 @@ mod tests {
             assert_eq!(t["inputSchema"]["additionalProperties"], false, "{name}");
             assert_eq!(
                 t["inputSchema"]["properties"]["install"].is_object(),
-                !matches!(name, "kq_init_game" | "kq_generate_patch" | "kq_key_pack")
+                !matches!(
+                    name,
+                    "kq_init_game" | "kq_generate_patch" | "kq_key_pack" | "kq_layout_build"
+                )
             );
         }
     }
