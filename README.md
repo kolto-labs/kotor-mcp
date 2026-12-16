@@ -396,6 +396,21 @@ kq rm custom.utc --from override
 
 See the [Editing](docs/user-guide.md#editing) section for path syntax, destination defaults, backups, and `kq-typed-1` JSON.
 
+### `kq generate-patch`
+
+Generate a package for selected differences between two installations of the
+same game. Select loose GFF, 2DA or SSF resources already present in both
+Override directories, new Override files, or appended entries in the root
+`dialog.tlk`. The command reports unsupported edits before writing.
+
+```bash
+kq generate-patch ./clean ./modified --resource camerastyle.2da \
+  --resource dialog.tlk --output ./my-patch --dry-run
+```
+
+Remove `--dry-run` to write the package into a new directory. The equivalent
+MCP tool is `kq_generate_patch` and requires write access.
+
 ### `kq cache`
 
 ```bash
