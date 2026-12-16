@@ -41,6 +41,7 @@ mod cmd {
     pub mod patch;
     pub mod rm;
     pub mod set;
+    pub mod texture_convert;
     pub mod unpack;
     pub mod unset;
     pub mod waypoint_add;
@@ -161,6 +162,8 @@ enum Command {
     WaypointAdd(cmd::waypoint_add::Args),
     /// Build a new chitin.key and data/*.bif from resource directories.
     KeyPack(cmd::key_pack::Args),
+    /// Convert a standalone Odyssey texture between TGA and TPC
+    TextureConvert(cmd::texture_convert::Args),
     /// Summarize the installation.
     Info(cmd::info::Args),
     /// List resources.
@@ -248,6 +251,7 @@ fn main() -> ExitCode {
         Command::KeyPack(a) => cmd::key_pack::run(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
+        Command::TextureConvert(a) => cmd::texture_convert::run(&ctx, a),
         Command::Info(a) => cmd::info::run(&ctx, a),
         Command::Ls(a) => cmd::ls::run(&ctx, a),
         Command::Which(a) => cmd::which::run(&ctx, a),
