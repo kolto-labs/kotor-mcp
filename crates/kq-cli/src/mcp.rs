@@ -290,6 +290,7 @@ fn tool(
             | "kq_generate_patch"
             | "kq_key_pack"
             | "kq_layout_build"
+            | "kq_layout_check"
             | "kq_texture_convert"
     ) {
         properties.insert("install".into(), install_prop());
@@ -483,6 +484,14 @@ fn all_tool_definitions() -> Vec<Value> {
     import_p.insert("format".into(), json!({ "type": "string", "enum": ["auto", "typed", "csv", "native"], "description": "Input format (default: auto)." }));
 
     vec![
+        tool(
+            "kq_layout_check",
+            "Check room references",
+            ToolKind::Read,
+            "Check room references from explicit local Odyssey LYT and VIS files. Returns counts and up to 100 missing references.",
+            json!({"lyt": {"type": "string", "description": "Local LYT file path"}, "vis": {"type": "string", "description": "Local VIS file path"}}),
+            &["lyt", "vis"],
+        ),
         tool(
             "kq_info",
             "Summarize install",
@@ -989,6 +998,12 @@ pub fn build_argv(
     let mut positionals: Vec<String> = Vec::new();
 
     match name {
+        "kq_layout_check" => {
+            argv.push("layout-check".into());
+            for key in ["lyt", "vis"] {
+                positionals.extend(a.str(key)?.map(str::to_owned));
+            }
+        }
         "kq_info" => {
             argv.push("info".into());
             flag(&mut argv, "by-type", a.bool("by_type")?);
@@ -1592,6 +1607,7 @@ mod tests {
                         | "kq_generate_patch"
                         | "kq_key_pack"
                         | "kq_layout_build"
+                        | "kq_layout_check"
                         | "kq_texture_convert"
                 )
             );
@@ -1601,7 +1617,7 @@ mod tests {
     #[test]
     fn read_only_mode_hides_and_blocks_write_tools() {
         let ro_tools = tool_definitions_for(false);
-        assert_eq!(ro_tools.len(), 12);
+        assert!(ro_tools.iter().any(|t| t["name"] == "kq_layout_check"));
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_set"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_get"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_export"));
@@ -1619,7 +1635,7 @@ mod tests {
             &no_exec,
         )
         .unwrap();
-        assert_eq!(list_reply["result"]["tools"].as_array().unwrap().len(), 12);
+        assert_eq!(list_reply["result"]["tools"], json!(ro_tools));
 
         let call_reply = handle_line(
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kq_set","arguments":{"target":"hero.utc","path":"Tag","value":"x"}}}"#,

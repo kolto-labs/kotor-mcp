@@ -108,6 +108,7 @@ fn full_session_against_a_loose_folder() {
         "kq_which",
         "kq_cat",
         "kq_grep",
+        "kq_layout_check",
         "kq_graph",
         "kq_delta",
         "kq_get",
@@ -169,6 +170,22 @@ fn mcp_check_txi_reports_validity_and_line_numbers() {
         .as_str()
         .unwrap()
         .contains("expected 0 or 1"));
+}
+
+#[test]
+fn layout_check_returns_missing_visibility_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let lyt = dir.path().join("room.lyt");
+    let vis = dir.path().join("room.vis");
+    std::fs::write(&lyt, "beginlayout\nroomcount 1\nFloor 0 0 0\ntrackcount 0\nobstaclecount 0\ndoorhookcount 0\ndonelayout\n").unwrap();
+    std::fs::write(&vis, "floor 1\n  attic\n").unwrap();
+    let replies = session(
+        dir.path(),
+        &[call(1, "kq_layout_check", json!({"lyt": lyt, "vis": vis}))],
+    );
+    let report = &replies[0]["result"]["structuredContent"];
+    assert_eq!(report["missing"], 1);
+    assert_eq!(report["diagnostics"][0]["room"], "attic");
 }
 
 #[test]
