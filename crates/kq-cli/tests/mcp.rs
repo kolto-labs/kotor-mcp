@@ -53,6 +53,8 @@ fn mcp_init_game_previews_and_creates_original_menu_assets() {
         assert!(!root.exists());
         let files = preview["structuredContent"]["files"].as_array().unwrap();
         assert!(files.contains(&json!(layout)));
+        assert!(files.contains(&json!("override/dialogfont16x16.tga")));
+        assert!(files.contains(&json!("override/dialogfont16x16.txi")));
         assert!(files.contains(&json!("override/study_sky.tga")));
         assert!(files.contains(&json!("streamsounds/study_click.wav")));
 
@@ -70,6 +72,48 @@ fn mcp_init_game_previews_and_creates_original_menu_assets() {
         assert!(root.join(layout).is_file());
         assert!(root.join("override/study_sky.tga").is_file());
     }
+}
+
+#[test]
+fn placeable_blueprint_build_preserves_native_use_script() {
+    let dir = tempfile::tempdir().unwrap();
+    let preview = dir.path().join("preview.utp");
+    let output = dir.path().join("beacon.utp");
+    let blueprint = json!({
+        "resref": "beacon", "tag": "beacon", "name": "Beacon", "appearance": 7,
+        "static_object": false, "usable": true, "on_used": "beacon_use"
+    });
+    let replies = session(
+        dir.path(),
+        &[
+            call(
+                1,
+                "kq_placeable_build",
+                json!({
+                    "blueprint": blueprint, "output": preview, "dry_run": true
+                }),
+            ),
+            call(
+                2,
+                "kq_placeable_build",
+                json!({"blueprint": blueprint, "output": output}),
+            ),
+            call(3, "kq_export", json!({"target": output})),
+        ],
+    );
+    for reply in &replies {
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+    }
+    assert!(!preview.exists());
+    assert!(std::fs::read(&output).unwrap().starts_with(b"UTP V3.2"));
+    let text = replies[2]["result"]["content"][0]["text"].as_str().unwrap();
+    let typed: Value = serde_json::from_str(text).unwrap();
+    let fields = typed["fields"].as_array().unwrap();
+    let field = |name: &str| fields.iter().find(|value| value["label"] == name).unwrap();
+    assert_eq!(field("OnUsed")["type"], "ResRef");
+    assert_eq!(field("OnUsed")["value"], "beacon_use");
+    assert_eq!(field("Useable")["value"], 1);
+    assert_eq!(field("Appearance")["value"], 7);
 }
 
 #[test]
