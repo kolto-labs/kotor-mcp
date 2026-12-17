@@ -29,27 +29,10 @@ pub fn build_blueprint(spec: &Blueprint) -> Result<GffFile> {
     for (path, value) in std::iter::once(("resref", spec.resref.as_str()))
         .chain(spec.on_open.as_deref().map(|name| ("on_open", name)))
     {
-        if value.is_empty()
-            || value.len() > 16
-            || !value
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        {
-            return Err(EditError::InvalidValue {
-                path: path.into(),
-                expected_type: "nonempty ResRef of up to 16 ASCII letters, digits, or underscores"
-                    .into(),
-            });
-        }
+        validate_resref(path, value)?;
     }
-    for (path, value) in [("tag", &spec.tag), ("name", &spec.name)] {
-        if value.is_empty() || value.chars().any(|c| c == '\0' || u32::from(c) > 255) {
-            return Err(EditError::InvalidValue {
-                path: path.into(),
-                expected_type: "nonempty Latin-1 text without NUL".into(),
-            });
-        }
-    }
+    validate_text("tag", &spec.tag)?;
+    validate_text("name", &spec.name)?;
 
     let mut file = GffFile::new_file("UTD ", "door.utd");
     let mut name = ExoLocString::new(u32::MAX);
@@ -83,6 +66,105 @@ pub fn build_blueprint(spec: &Blueprint) -> Result<GffFile> {
         file.root.add_field(GffField::new(key, value));
     }
     Ok(file)
+}
+
+/// A door instance that refers to a UTD resource.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Placement {
+    pub template: String,
+    pub tag: String,
+    pub position: [f32; 3],
+    pub bearing: f32,
+    #[serde(default)]
+    pub transition: Option<Transition>,
+}
+
+/// Link to a named door or waypoint in a destination module.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Transition {
+    pub module: String,
+    pub tag: String,
+    pub kind: DestinationKind,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DestinationKind {
+    Door,
+    Waypoint,
+}
+
+/// Append a door, preserving existing GIT fields and door instances.
+pub fn add_door(git: &mut GffFile, placement: &Placement) -> Result<()> {
+    validate_resref("template", &placement.template)?;
+    validate_text("tag", &placement.tag)?;
+    if !placement.bearing.is_finite() {
+        return Err(invalid("bearing must be finite"));
+    }
+
+    let [x, y, z] = placement.position;
+    let mut door = GffStruct::new();
+    door.type_id = 8;
+    for (label, value) in [
+        (
+            "TemplateResRef",
+            FieldValue::ResRef(placement.template.to_ascii_lowercase()),
+        ),
+        ("Tag", FieldValue::ExoString(placement.tag.clone())),
+        ("X", FieldValue::Float(x)),
+        ("Y", FieldValue::Float(y)),
+        ("Z", FieldValue::Float(z)),
+        ("Bearing", FieldValue::Float(placement.bearing)),
+    ] {
+        door.add_field(GffField::new(label, value));
+    }
+    if let Some(dest) = &placement.transition {
+        validate_resref("transition.module", &dest.module)?;
+        validate_text("transition.tag", &dest.tag)?;
+        let flag = match dest.kind {
+            DestinationKind::Door => 1,
+            DestinationKind::Waypoint => 2,
+        };
+        for (label, value) in [
+            (
+                "LinkedToModule",
+                FieldValue::ResRef(dest.module.to_ascii_lowercase()),
+            ),
+            ("LinkedTo", FieldValue::ExoString(dest.tag.clone())),
+            ("LinkedToFlags", FieldValue::Byte(flag)),
+        ] {
+            door.add_field(GffField::new(label, value));
+        }
+    }
+    DoorGroup(vec![door]).append_at(git, [0.0; 3])
+}
+
+fn validate_resref(path: &str, value: &str) -> Result<()> {
+    if value.is_empty()
+        || value.len() > 16
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return Err(EditError::InvalidValue {
+            path: path.into(),
+            expected_type: "nonempty ResRef of up to 16 ASCII letters, digits, or underscores"
+                .into(),
+        });
+    }
+    Ok(())
+}
+
+fn validate_text(path: &str, value: &str) -> Result<()> {
+    if value.trim().is_empty() || value.chars().any(|c| c == '\0' || u32::from(c) > 255) {
+        return Err(EditError::InvalidValue {
+            path: path.into(),
+            expected_type: "nonempty Latin-1 text without NUL".into(),
+        });
+    }
+    Ok(())
 }
 
 /// The ordered door records of a native GIT.
@@ -194,6 +276,42 @@ fn invalid(message: &str) -> EditError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn places_native_links_and_leaves_git_alone_on_duplicate_or_invalid_position() {
+        let mut git = GffFile::new_file("GIT ", "area.git");
+        let mut placement = Placement {
+            template: "StudyGate".into(),
+            tag: "SideExit".into(),
+            position: [1.0, 2.0, 3.0],
+            bearing: 0.5,
+            transition: Some(Transition {
+                module: "Annex".into(),
+                tag: "Arrival".into(),
+                kind: DestinationKind::Waypoint,
+            }),
+        };
+        add_door(&mut git, &placement).unwrap();
+        let door = &rows(&git).unwrap()[0];
+        assert_eq!(door.type_id, 8);
+        for (label, expected) in [
+            ("TemplateResRef", FieldValue::ResRef("studygate".into())),
+            ("Bearing", FieldValue::Float(0.5)),
+            ("LinkedTo", FieldValue::ExoString("Arrival".into())),
+            ("LinkedToModule", FieldValue::ResRef("annex".into())),
+            ("LinkedToFlags", FieldValue::Byte(2)),
+        ] {
+            assert_eq!(door.field(label).unwrap().value, expected);
+        }
+
+        let before = git.to_bytes().unwrap();
+        placement.tag = "sideexit".into();
+        assert!(add_door(&mut git, &placement).is_err());
+        placement.tag = "other".into();
+        placement.position[0] = f32::NAN;
+        assert!(add_door(&mut git, &placement).is_err());
+        assert_eq!(git.to_bytes().unwrap(), before);
+    }
 
     #[test]
     fn append_shifts_doors_and_preserves_base_and_link_fields() {
