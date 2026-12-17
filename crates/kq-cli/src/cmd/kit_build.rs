@@ -1,15 +1,16 @@
 use std::{collections::BTreeSet, fs, path::PathBuf};
 
 use anyhow::{ensure, Context, Result};
+use kq_edit::door::DoorGroup;
 use kq_format::{
     bwm,
     layout::{check, check_walkmeshes, LytFile, VisFile},
     mdl,
 };
-use odyssey_formats::walkmesh::translate_area;
+use odyssey_formats::{gff::GffFile, walkmesh::translate_area};
 use serde_json::json;
 
-use super::kit_output::{resref, Manifest, Output, FORMAT};
+use super::kit_output::{resref, Manifest, Output, DOORS, FORMAT};
 use crate::{exit, Ctx};
 
 #[derive(clap::Args)]
@@ -22,6 +23,9 @@ pub struct Args {
     /// New directory receiving native scene resources.
     #[arg(short = 'o', long)]
     output: PathBuf,
+    /// Append the kit doors to a copy of this existing area GIT.
+    #[arg(long)]
+    base_git: Option<PathBuf>,
     /// Validate and describe the scene without writing.
     #[arg(long)]
     dry_run: bool,
@@ -66,11 +70,8 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let vis = load(&vis_name)?;
     let visibility = VisFile::parse(&vis)?;
     ensure!(
-        !layout.rooms.is_empty()
-            && layout.door_hooks.is_empty()
-            && layout.tracks.is_empty()
-            && layout.obstacles.is_empty(),
-        "connected kit layout must contain rooms without door hooks, tracks, or obstacles"
+        !layout.rooms.is_empty() && layout.tracks.is_empty() && layout.obstacles.is_empty(),
+        "connected kit layout must contain rooms without tracks or obstacles"
     );
     ensure!(
         check(&layout, &visibility).missing == 0,
@@ -81,7 +82,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     for name in &manifest.assets {
         let (stem, extension) = kq_edit::doc::split_resref_ext(name)?;
         ensure!(
-            matches!(extension, "mdl" | "mdx" | "wok" | "tga" | "txi")
+            matches!(extension, "mdl" | "mdx" | "wok" | "tga" | "txi" | "utd")
                 && format!("{}.{extension}", resref(stem)?) == *name,
             "invalid connected kit asset name {name:?}"
         );
@@ -142,6 +143,44 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         graph.invalid_transitions == 0,
         "connected kit has invalid room transitions"
     );
+    for hook in &mut layout.door_hooks {
+        for (axis, shift) in args.offset.into_iter().enumerate() {
+            hook.position[axis] += shift;
+        }
+    }
+    ensure!(
+        manifest.door_placements || args.base_git.is_none(),
+        "--base-git requires a kit with placed doors"
+    );
+    if manifest.door_placements {
+        let source = GffFile::parse(&load(DOORS)?, DOORS)?;
+        let doors = DoorGroup::from_git(&source)?;
+        ensure!(!doors.is_empty(), "{DOORS} contains no doors");
+        for template in doors
+            .templates()
+            .map(resref)
+            .collect::<Result<BTreeSet<_>>>()?
+        {
+            let filename = format!("{template}.utd");
+            ensure!(assets.remove(&filename), "kit manifest omits {filename}");
+            let bytes = load(&filename)?;
+            let utd = GffFile::parse(&bytes, &filename)?;
+            ensure!(
+                utd.type_name().trim() == "UTD",
+                "{filename} is not a door blueprint"
+            );
+            output.add(filename.into(), &bytes)?;
+        }
+        let name = format!("{area}.git");
+        let mut destination = if let Some(base) = &args.base_git {
+            let bytes = fs::read(base).with_context(|| format!("reading {}", base.display()))?;
+            GffFile::parse(&bytes, &base.display().to_string())?
+        } else {
+            GffFile::new_file("GIT ", &name)
+        };
+        doors.append_at(&mut destination, args.offset)?;
+        output.add(name.into(), &destination.to_bytes()?)?;
+    }
     for name in assets {
         ensure!(
             name.ends_with(".tga") || name.ends_with(".txi"),
