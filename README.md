@@ -188,14 +188,34 @@ numeric ACTION routine IDs, but it cannot add names or signatures from the game.
 ## Convert an Odyssey texture
 
 `texture-convert` converts an uncompressed grayscale, RGB, or RGBA TGA to
-a single-level TPC. It can also export one level of an uncompressed TPC to
-TGA. Use the JSON receipt to see the source mip count and TXI byte count.
-The TGA output contains only the selected pixels.
+a single-level TPC. It can also export one mip of a 2D TPC to TGA, including
+BC1 (DXT1) and BC3 (DXT5) textures. Use the JSON receipt to see the source
+mip count and TXI byte count.
+The TGA output contains only the selected pixels. Texture inputs can be files
+or indexed resources. Use `--from` to read from a specific container.
 
 ```bash
 kq texture-convert floor.tga --to tpc -o floor.tpc
 kq texture-convert floor.tpc --to tga --level 0 -o floor.tga --dry-run
 ```
+
+Use `--to dds` for Microsoft DDS interchange or `--to bioware-dds` for
+the compact BioWare resource. DDS import accepts both containers and can write
+a TPC or export a single TGA mip. DDS output retains the full compressed mip
+chain and source block order. An external editor may display a different
+vertical orientation. TPC TXI text stays in the source, and Microsoft DDS has
+no field for the BioWare alpha value.
+
+```sh
+kq texture-convert texture.tpc --to dds -o texture.dds --dry-run
+kq texture-convert texture.dds --to tpc -o texture.tpc
+kq texture-convert texture.tpc --to bioware-dds -o compact.dds
+```
+
+The same two output choices are available in `kq_texture_convert`. Give an
+indexed DDS resource with its `.dds` extension. A compact DDS with opaque
+trailing bytes can be rewritten as compact DDS or viewed as TGA. Other
+conversions reject that suffix to avoid dropping its bytes.
 
 ## Resize a GUI layout
 
@@ -273,6 +293,7 @@ and `no_backup`. Output is published as a complete directory.
 
 
 ## Commands
+
 
 ### `kq walkmesh-build FILE -o ROOM.wok`
 
