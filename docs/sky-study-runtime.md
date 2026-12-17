@@ -48,6 +48,13 @@ modify a particular existing instance, table row, or script need
 authored fixtures for those targets. Starter archives keep their original
 contents.
 
+When building the module inventory, use
+`kq ls --install /path/to/retail --no-cache --source module-rim`. Group
+the emitted member names by their root-relative archive paths. The
+`--loaded` filter hides repeated resource names across modules and
+would omit many physical archive members, including most `module.ifo`
+records. Keep archive members scoped to their individual archives.
+
 Use `--menu` with `--layout` to include the original title screen. If the
 layout includes the K2 save/load panel in Override, kq writes the controls
 that reone binds while starting up. The Sky Study replay covers entering
