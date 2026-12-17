@@ -30,6 +30,7 @@ mod cmd {
     pub mod graph;
     pub mod grep;
     pub mod gui_resize;
+    pub mod gui_resize_batch;
     pub mod import;
     pub mod info;
     pub mod init_game;
@@ -193,6 +194,8 @@ enum Command {
     TextureConvert(cmd::texture_convert::Args),
     /// Resize an Odyssey GUI layout and its nested controls.
     GuiResize(cmd::gui_resize::Args),
+    /// Resize multiple Odyssey GUI layouts to one or more resolutions.
+    GuiResizeBatch(cmd::gui_resize_batch::Args),
     /// Summarize the installation.
     Info(cmd::info::Args),
     /// List resources.
@@ -296,6 +299,7 @@ fn main() -> ExitCode {
         Command::ModuleCheck(a) => cmd::module_check::run(&ctx, a),
         Command::TextureConvert(a) => cmd::texture_convert::run(&ctx, a),
         Command::GuiResize(a) => cmd::gui_resize::run(&ctx, a),
+        Command::GuiResizeBatch(a) => cmd::gui_resize_batch::run(&ctx, a),
         Command::Info(a) => cmd::info::run(&ctx, a),
         Command::Ls(a) => cmd::ls::run(&ctx, a),
         Command::Which(a) => cmd::which::run(&ctx, a),
