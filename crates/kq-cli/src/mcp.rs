@@ -538,7 +538,8 @@ fn all_tool_definitions() -> Vec<Value> {
             "Check the module IFO and the entry area's ARE and GIT resources. Optionally check every declared area. Pass module for an indexed installation, or install pointing to a standalone module capsule.",
             json!({
                 "module": {"type": "string", "description": "Module root in an indexed installation, for example study."},
-                "all_areas": {"type": "boolean", "description": "Check the IFO area list and the ARE/GIT pair for each declared area."}
+                "all_areas": {"type": "boolean", "description": "Check the IFO area list and the ARE/GIT pair for each declared area."},
+                "links": {"type":"boolean", "description":"Audit linked destination modules and entry-area tags."}
             }),
             &[],
         ),
@@ -1222,6 +1223,7 @@ pub fn build_argv(
         "kq_module_check" => {
             argv.push("module-check".into());
             flag(&mut argv, "all-areas", a.bool("all_areas")?);
+            flag(&mut argv, "links", a.bool("links")?);
             positionals.extend(a.str("module")?.map(str::to_owned));
         }
         "kq_layout_check" => {
