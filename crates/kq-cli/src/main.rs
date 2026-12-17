@@ -32,6 +32,7 @@ mod cmd {
     pub mod encounter_add;
     pub mod encounter_build;
     pub mod export;
+    pub mod faction;
     pub mod generate_patch;
     pub mod get;
     pub mod graph;
@@ -201,6 +202,8 @@ enum Command {
     WaypointBuild(cmd::waypoint_build::Args),
     /// Calibrate the native automap for an area.
     AreaMapSet(cmd::area_map_set::Args),
+    /// Inspect or edit directed faction reputations in a KotOR save.
+    Faction(cmd::faction::Args),
     PlaceableAdd(cmd::placeable_add::Args),
     /// Build a native UTS sound emitter blueprint from JSON.
     SoundBuild(cmd::sound_build::Args),
@@ -358,6 +361,7 @@ fn main() -> ExitCode {
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::WaypointBuild(a) => cmd::waypoint_build::run(&ctx, a),
         Command::AreaMapSet(a) => cmd::area_map_set::run(&ctx, a),
+        Command::Faction(a) => cmd::faction::run(&ctx, a),
         Command::DoorAdd(a) => cmd::door_add::run(&ctx, a),
         Command::PlaceableAdd(a) => cmd::placeable_add::run(&ctx, a),
         Command::SoundBuild(a) => cmd::sound_build::run(&ctx, a),

@@ -9,6 +9,7 @@ pub mod doc;
 pub mod door;
 pub mod encounter;
 pub mod error;
+pub mod faction;
 mod fresh_root;
 pub mod gui;
 pub mod install;
