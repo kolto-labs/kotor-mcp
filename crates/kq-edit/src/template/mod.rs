@@ -1,5 +1,6 @@
 //! Create the original Sky Study starter project in a fresh game root.
 mod encounter;
+mod font;
 mod gui;
 mod menu;
 mod scene;
@@ -71,6 +72,8 @@ pub fn init_game_with_options(
         "override/appearance.2da",
         "override/camerastyle.2da",
         "override/globalcat.2da",
+        "override/dialogfont16x16.tga",
+        "override/dialogfont16x16.txi",
         "override/surfacemat.2da",
         "override/studylight.tga",
         "override/studytex.tga",
@@ -177,6 +180,9 @@ pub fn init_game_with_options(
     )?;
     fs::write(root.join(hud_path), gui::panel(gui::HUD)?)?;
     fs::write(root.join(bark_path), gui::panel(&[("LBL_BARKTEXT", 4)])?)?;
+    let (font_tga, font_txi) = font::assets();
+    fs::write(root.join("override/dialogfont16x16.tga"), font_tga)?;
+    fs::write(root.join("override/dialogfont16x16.txi"), font_txi)?;
     let checker = scene::texture(8, |x, y| {
         [44, if (x + y) % 2 == 0 { 100 } else { 190 }, 222]
     });
