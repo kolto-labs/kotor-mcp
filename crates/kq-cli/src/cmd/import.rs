@@ -89,6 +89,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     if is_ncs != is_ncs_name(&filename) {
         bail!("NCS content and .ncs destination must match");
     }
+    if args.write.in_place && args.file != "-" && is_ncs != is_ncs_name(&args.file) {
+        bail!("NCS content and the in-place file's .ncs extension must match");
+    }
     if let Some(output) = &args.write.output {
         let output_is_ncs = output
             .extension()

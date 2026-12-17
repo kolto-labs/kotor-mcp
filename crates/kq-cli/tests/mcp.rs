@@ -1239,6 +1239,19 @@ fn mcp_ncs_transport_preserves_padding_and_rejects_invalid_inputs() {
     );
     assert_eq!(roundtrip[0]["result"]["isError"], false, "{roundtrip:?}");
     assert_eq!(std::fs::read(restored).unwrap(), bytes);
+    let in_place = session(
+        dir.path(),
+        &[call(
+            9,
+            "kq_import",
+            json!({"file":typed,"format":"typed","in_place":true}),
+        )],
+    );
+    assert_eq!(in_place[0]["result"]["isError"], true, "{in_place:?}");
+    assert_eq!(
+        std::fs::read_to_string(&typed).unwrap(),
+        projection.to_string()
+    );
     let lip = dir.path().join("lip.json");
     std::fs::write(
         &lip,
