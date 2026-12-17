@@ -15,6 +15,7 @@ pub mod path;
 pub mod path_graph;
 pub mod template;
 pub mod texture_convert;
+pub mod trigger;
 pub mod typed_json;
 pub mod walkmesh;
 pub mod waypoint;
