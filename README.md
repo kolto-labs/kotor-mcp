@@ -734,7 +734,7 @@ the source installation is read without changing its assets.
 ### Move a connected room group
 
 Use a native connected kit to keep room order, visibility, and WOK transitions
-when placing a doorless room group at a new origin.
+when placing a room group at a new origin.
 
 ```sh
 kq -i ./game kit-export --module bridge --area bridge --connected --output ./bridge-kit
@@ -744,9 +744,17 @@ kq kit-build ./bridge-kit --offset 16,-8,2 --output ./bridge-resources
 
 The build emits LYT, VIS, baked WOK, MDL, MDX, and material resources for use
 in a module. The kit preserves room indices, including one-way links. Both
-commands require a new output directory. The connected format supports room
-layouts without door hooks, tracks, or obstacles. The MCP tools are
-`kq_kit_export` with `connected: true` and `kq_kit_build`.
+commands require a new output directory.
+
+The kit also carries LYT door hooks, native GIT door instances, and their
+referenced UTD blueprints. Build applies the same offset to the hooks and
+door positions. A kit with doors emits an area GIT with its door list. Use
+`--base-git FILE` to append those doors to a copy of an existing GIT and
+retain its other placements. A conflicting door tag stops the build.
+Use the source edition and the same door appearance resources when installing
+the output. Room tracks and obstacles remain outside the connected kit.
+The MCP tools are `kq_kit_export` with `connected: true` and
+`kq_kit_build`, which accepts `base_git` for the GIT overlay.
 
 Use `layout-check --area AREAREF --module MODULE --walkmeshes` to check
 baked WOK transitions. The report keeps the original LYT room order and

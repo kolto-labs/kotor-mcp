@@ -3,6 +3,7 @@
 
 pub mod csv;
 pub mod doc;
+pub mod door;
 pub mod error;
 mod fresh_root;
 pub mod gui;
