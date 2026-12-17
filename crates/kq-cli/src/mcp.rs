@@ -444,6 +444,23 @@ fn all_tool_definitions() -> Vec<Value> {
         "required": ["tag", "position"],
         "additionalProperties": false
     }));
+    let mut module_entry_p = write_props(true);
+    module_entry_p.insert(
+        "target".into(),
+        json!({"type": "string", "description": "Module IFO file or indexed resource name."}),
+    );
+    module_entry_p.insert("from".into(), json!({"type": "string", "description": "Required source module when the target is indexed."}));
+    module_entry_p.insert("to".into(), json!({"type": "string", "description": "Explicit module destination, `module:<name>`. For a file destination, pass `output`."}));
+    module_entry_p.insert("entry".into(), json!({
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+            "area": {"type": "string", "description": "Area ResRef declared in the IFO."},
+            "position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+            "facing_degrees": {"type": "number", "description": "Facing in degrees from +X toward +Y."}
+        }
+    }));
     let mut unset_p = write_props(true);
     unset_p.insert(
         "target".into(),
@@ -776,6 +793,14 @@ same ResRef across installs (`other`).",
             "Append a native waypoint to an area GIT; pass dry_run first to preview.",
             Value::Object(waypoint_p),
             &["target", "waypoint"],
+        ),
+        tool(
+            "kq_module_entry",
+            "Edit a module entry point",
+            ToolKind::Write,
+            "Set the entry area, position, or facing in a native IFO; pass dry_run first to preview.",
+            Value::Object(module_entry_p),
+            &["target", "entry"],
         ),
         tool(
             "kq_layout_build",
@@ -1226,6 +1251,17 @@ pub fn build_argv(
             positionals.extend(a.str("target")?.map(str::to_string));
             positionals.push(waypoint.to_string());
         }
+        "kq_module_entry" => {
+            argv.push("module-entry".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let entry = args
+                .get("entry")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`entry` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.push(entry.to_string());
+        }
         "kq_layout_build" => {
             argv.push("layout-build".into());
             write_flags(&mut argv, &a)?;
@@ -1612,6 +1648,7 @@ mod tests {
             "kq_new",
             "kq_init_game",
             "kq_waypoint_add",
+            "kq_module_entry",
             "kq_key_pack",
             "kq_layout_build",
             "kq_path_build",

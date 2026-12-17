@@ -39,6 +39,7 @@ mod cmd {
     pub mod ls;
     pub mod merge;
     pub mod mod_install;
+    pub mod module_entry;
     pub mod new;
     pub mod pack;
     pub mod patch;
@@ -170,6 +171,8 @@ enum Command {
     KeyPack(cmd::key_pack::Args),
     /// Build native layout and directed visibility resources from JSON.
     LayoutBuild(cmd::layout_build::Args),
+    /// Change the area, position, or facing at a module's entry point.
+    ModuleEntry(cmd::module_entry::Args),
     /// Build an Odyssey navigation path graph (.pth) from typed JSON.
     PathBuild(cmd::path_build::Args),
     /// Build an Odyssey area walkmesh (.wok) from typed JSON.
@@ -268,6 +271,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::KeyPack(a) => cmd::key_pack::run(&ctx, a),
         Command::LayoutBuild(a) => cmd::layout_build::run(&ctx, a),
+        Command::ModuleEntry(a) => cmd::module_entry::run(&ctx, a),
         Command::PathBuild(a) => cmd::path_build::run(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
