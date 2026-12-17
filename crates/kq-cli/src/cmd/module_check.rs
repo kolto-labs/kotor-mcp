@@ -194,18 +194,18 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     Ok(if valid { exit::OK } else { exit::DIFFER })
 }
 
-fn empty_native_link(item: &GffStruct) -> bool {
+fn native_link_destination(item: &GffStruct) -> Option<(&str, &str)> {
     let tag = match item.field("LinkedTo").map(|f| &f.value) {
-        None => true,
-        Some(FieldValue::ExoString(value)) => value.is_empty(),
-        _ => false,
+        None => "",
+        Some(FieldValue::ExoString(value)) => value,
+        _ => return None,
     };
     let module = match item.field("LinkedToModule").map(|f| &f.value) {
-        None => true,
-        Some(FieldValue::ResRef(value)) => value.is_empty(),
-        _ => false,
+        None => "",
+        Some(FieldValue::ResRef(value)) => value,
+        _ => return None,
     };
-    tag && module
+    Some((module, tag))
 }
 
 fn audit_links(
@@ -229,19 +229,21 @@ fn audit_links(
             continue;
         };
         for (i, item) in items.iter().enumerate() {
+            let destination = native_link_destination(item);
             let flags = match item.field("LinkedToFlags").map(|f| &f.value) {
                 None if item.field("LinkedTo").is_none()
                     && item.field("LinkedToModule").is_none() =>
                 {
                     continue
                 }
-                Some(FieldValue::Byte(0)) if empty_native_link(item) => continue,
+                Some(FieldValue::Byte(0)) if destination == Some(("", "")) => continue,
                 None => 255,
                 Some(FieldValue::Byte(v)) => *v,
                 _ => 255,
             };
-            let module = string_field(item, "LinkedToModule").filter(|v| !v.is_empty());
-            let tag = string_field(item, "LinkedTo").filter(|v| !v.is_empty());
+            let (module, tag) = destination.unwrap_or_default();
+            let module = (!module.is_empty()).then_some(module);
+            let tag = (!tag.is_empty()).then_some(tag);
             let mut finding = LinkCheck {
                 area: area.into(),
                 kind: kind.into(),
@@ -328,26 +330,29 @@ mod link_tests {
     use super::*;
     use odyssey_formats::gff::GffField;
     #[test]
-    fn empty_link_rejects_wrong_native_types() {
+    fn destination_rejects_wrong_native_types() {
         let mut item = GffStruct::new();
-        assert!(empty_native_link(&item));
-        item.add_field(GffField::new("LinkedTo", FieldValue::ResRef(String::new())));
-        assert!(!empty_native_link(&item));
+        assert_eq!(native_link_destination(&item), Some(("", "")));
+        item.add_field(GffField::new(
+            "LinkedTo",
+            FieldValue::ResRef("arrival".into()),
+        ));
+        assert_eq!(native_link_destination(&item), None);
         let mut item = GffStruct::new();
         item.add_field(GffField::new(
             "LinkedToModule",
             FieldValue::ExoString(String::new()),
         ));
-        assert!(!empty_native_link(&item));
+        assert_eq!(native_link_destination(&item), None);
         let mut item = GffStruct::new();
         item.add_field(GffField::new(
             "LinkedTo",
-            FieldValue::ExoString(String::new()),
+            FieldValue::ExoString("arrival".into()),
         ));
         item.add_field(GffField::new(
             "LinkedToModule",
-            FieldValue::ResRef(String::new()),
+            FieldValue::ResRef("annex".into()),
         ));
-        assert!(empty_native_link(&item));
+        assert_eq!(native_link_destination(&item), Some(("annex", "arrival")));
     }
 }
