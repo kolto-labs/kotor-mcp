@@ -452,7 +452,7 @@ kq walkmesh-build door-collision.json -o study_gate0.dwk --dry-run
 To get editable JSON from a rebuildable walkmesh:
 
 ```bash
-kq cat room.wok --from room.wok --format walkmesh-source > room.json
+kq cat ./room.wok --format walkmesh-source > room.json
 kq walkmesh-build room.json -o rebuilt.wok
 ```
 

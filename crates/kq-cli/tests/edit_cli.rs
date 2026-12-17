@@ -51,6 +51,34 @@ fn setup_fake_install(dir: &Path) {
 }
 
 #[test]
+fn cat_explicit_file_keeps_bare_resource_lookup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let install = tmp.path().join("install");
+    setup_fake_install(&install);
+    fs::write(install.join("Override/door.nss"), b"// installed").unwrap();
+    let local = tmp.path().join("file kit");
+    fs::create_dir(&local).unwrap();
+    let loose_file = local.join("door.nss");
+    fs::write(&loose_file, b"// loose").unwrap();
+
+    for (target, expected) in [
+        ("door.nss", b"// installed".as_slice()),
+        ("./door.nss", b"// loose".as_slice()),
+        (loose_file.to_str().unwrap(), b"// loose".as_slice()),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kq"))
+            .current_dir(&local)
+            .arg("--install")
+            .arg(&install)
+            .args(["cat", target, "--raw"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{target}: {output:?}");
+        assert_eq!(output.stdout, expected, "{target}");
+    }
+}
+
+#[test]
 fn file_target_requires_in_place_or_output() {
     let tmp = tempfile::tempdir().unwrap();
     let utc = tmp.path().join("hero.utc");
