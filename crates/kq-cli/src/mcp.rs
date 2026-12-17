@@ -496,6 +496,34 @@ fn all_tool_definitions() -> Vec<Value> {
     placeable_p.insert("placeable".into(), json!({"type":"object", "properties":{"template":{"type":"string"}, "position":{"type":"array", "items":{"type":"number"}, "minItems":3, "maxItems":3}, "bearing":{"type":"number", "description":"Bearing in radians."}}, "required":["template","position","bearing"], "additionalProperties":false}));
     let mut trigger_build_p = write_props(false);
     trigger_build_p.insert("blueprint".into(), json!({"type":"object", "properties":{"resref":{"type":"string"},"tag":{"type":"string"},"on_enter":{"type":"string"},"on_exit":{"type":"string"},"transition":{"type":"boolean"}}, "required":["resref","tag"], "anyOf":[{"required":["on_enter"]},{"required":["on_exit"]},{"properties":{"transition":{"const":true}},"required":["transition"]}], "additionalProperties":false}));
+    let mut sound_build_p = write_props(false);
+    sound_build_p.insert("blueprint".into(), json!({
+        "type":"object",
+        "properties":{
+            "resref":{"type":"string"}, "tag":{"type":"string"},
+            "sounds":{"type":"array","minItems":1,"items":{"type":"string"}},
+            "volume":{"type":"integer","minimum":0,"maximum":127},
+            "priority":{"type":"integer","minimum":0,"maximum":255},
+            "active":{"type":"boolean"}, "looping":{"type":"boolean"},
+            "continuous":{"type":"boolean"}, "random":{"type":"boolean"},
+            "interval_ms":{"type":"integer","minimum":0,"maximum":4294967295u64},
+            "distance":{"type":"object","properties":{"min":{"type":"number"},"max":{"type":"number"}},
+                        "required":["min","max"],"additionalProperties":false}
+        },
+        "required":["resref","tag","sounds","volume","priority"],"additionalProperties":false
+    }));
+    let mut sound_add_p = write_props(true);
+    sound_add_p.insert("target".into(), json!({"type":"string"}));
+    sound_add_p.insert(
+        "sound".into(),
+        json!({
+            "type":"object","properties":{
+                "template":{"type":"string"},
+                "position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}
+            },
+            "required":["template","position"],"additionalProperties":false
+        }),
+    );
     let mut door_build_p = write_props(false);
     door_build_p.insert(
         "blueprint".into(),
@@ -1165,6 +1193,8 @@ same ResRef across installs (`other`).",
             &["target", "waypoint"],
         ),
         tool("kq_trigger_build", "Build a trigger blueprint", ToolKind::Write, "Build a generic scripted or transition UTT blueprint; pass dry_run first to preview.", Value::Object(trigger_build_p), &["blueprint"]),
+        tool("kq_sound_build", "Build a sound emitter blueprint", ToolKind::Write, "Build a native UTS; pass dry_run first to preview.", Value::Object(sound_build_p), &["blueprint"]),
+        tool("kq_sound_add", "Place a sound emitter", ToolKind::Write, "Append a native sound emitter to an area GIT; pass dry_run first to preview.", Value::Object(sound_add_p), &["target","sound"]),
         tool("kq_door_build", "Build a door blueprint", ToolKind::Write, "Build a native UTD using a genericdoors.2da row; pass dry_run first to preview.", Value::Object(door_build_p), &["blueprint"]),
         tool("kq_encounter_build", "Build an encounter blueprint", ToolKind::Write, "Build a native UTE with UTC spawn entries and optional respawn settings; pass dry_run first to preview.", Value::Object(encounter_build_p), &["blueprint"]),
         tool("kq_encounter_add", "Place a native encounter", ToolKind::Write, "Append an encounter with activation geometry and spawn points to an area GIT; pass dry_run first to preview.", Value::Object(encounter_p), &["target", "encounter"]),
@@ -1764,7 +1794,7 @@ pub fn build_argv(
             positionals.push(blueprint.to_string());
         }
         "kq_placeable_build" | "kq_door_build" | "kq_item_build" | "kq_store_build"
-        | "kq_creature_build" | "kq_encounter_build" => {
+        | "kq_creature_build" | "kq_encounter_build" | "kq_sound_build" => {
             argv.push(name.trim_start_matches("kq_").replace('_', "-"));
             write_flags(&mut argv, &a)?;
             let blueprint = args
@@ -1772,6 +1802,17 @@ pub fn build_argv(
                 .filter(|value| value.is_object())
                 .ok_or_else(|| "`blueprint` must be an object".to_string())?;
             positionals.push(blueprint.to_string());
+        }
+        "kq_sound_add" => {
+            argv.push("sound-add".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let sound = args
+                .get("sound")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`sound` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.push(sound.to_string());
         }
         "kq_door_add" => {
             argv.push("door-add".into());
@@ -2256,6 +2297,8 @@ mod tests {
             "kq_waypoint_add",
             "kq_placeable_add",
             "kq_door_add",
+            "kq_sound_add",
+            "kq_sound_build",
             "kq_trigger_build",
             "kq_placeable_build",
             "kq_door_build",

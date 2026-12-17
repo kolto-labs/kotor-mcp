@@ -120,6 +120,71 @@ fn walkmesh_build_supports_object_outputs_and_preview() {
 }
 
 #[test]
+fn sound_emitter_build_and_place_use_native_types() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("area.git");
+    let installed = dir.path().join("placed.git");
+    let uts = dir.path().join("study_tone.uts");
+    let area = odyssey_formats::gff::GffFile::new_file("GIT ", "area.git");
+    std::fs::write(&source, area.to_bytes().unwrap()).unwrap();
+    let spec = json!({
+        "resref": "study_tone", "tag": "study_tone", "sounds": ["tone_a", "tone_b"],
+        "active": true, "volume": 107, "priority": 5, "interval_ms": 1500,
+        "distance": {"min": 0.5, "max": 20}
+    });
+    let sound = json!({"template": "study_tone", "position": [2, -3, 0]});
+    let replies = session(
+        dir.path(),
+        &[
+            call(
+                1,
+                "kq_sound_build",
+                json!({"blueprint": spec, "output": uts}),
+            ),
+            call(
+                2,
+                "kq_sound_add",
+                json!({"target": source, "sound": sound, "output": installed, "dry_run": true}),
+            ),
+        ],
+    );
+    for reply in &replies {
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+    }
+    assert!(!installed.exists());
+    let replies = session(
+        dir.path(),
+        &[call(
+            3,
+            "kq_sound_add",
+            json!({"target": source, "sound": sound, "output": installed}),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    use odyssey_formats::gff::{FieldValue as F, GffFile};
+    let blueprint = GffFile::parse(&std::fs::read(uts).unwrap(), "sound.uts").unwrap();
+    assert_eq!(blueprint.type_name().trim(), "UTS");
+    assert_eq!(
+        blueprint.root.field("Interval").unwrap().value,
+        F::Dword(1500)
+    );
+    let F::List(sounds) = &blueprint.root.field("Sounds").unwrap().value else {
+        panic!("missing audio list");
+    };
+    assert_eq!(
+        sounds[1].field("Sound").unwrap().value,
+        F::ResRef("tone_b".into())
+    );
+    let git = GffFile::parse(&std::fs::read(installed).unwrap(), "placed.git").unwrap();
+    let F::List(rows) = &git.root.field("SoundList").unwrap().value else {
+        panic!("missing emitter list");
+    };
+    assert_eq!(rows[0].type_id, 6);
+    assert_eq!(rows[0].field("YPosition").unwrap().value, F::Float(-3.0));
+    assert_eq!(std::fs::read(source).unwrap(), area.to_bytes().unwrap());
+}
+
+#[test]
 fn door_blueprint_matches_cli_and_respects_preview() {
     let dir = tempfile::tempdir().unwrap();
     let preview = dir.path().join("preview.utd");

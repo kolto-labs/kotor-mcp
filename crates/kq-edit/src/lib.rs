@@ -20,6 +20,7 @@ pub mod ops;
 pub mod path;
 pub mod path_graph;
 pub mod placeable;
+pub mod sound_emitter;
 pub mod store;
 pub mod template;
 pub mod texture_convert;

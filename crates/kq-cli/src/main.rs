@@ -63,6 +63,8 @@ mod cmd {
     pub mod placeable_build;
     pub mod rm;
     pub mod set;
+    pub mod sound_add;
+    pub mod sound_build;
     pub mod sound_convert;
     pub mod store_add;
     pub mod store_build;
@@ -194,6 +196,10 @@ enum Command {
     /// Place a named waypoint in an area GIT.
     WaypointAdd(cmd::waypoint_add::Args),
     PlaceableAdd(cmd::placeable_add::Args),
+    /// Build a native UTS sound emitter blueprint from JSON.
+    SoundBuild(cmd::sound_build::Args),
+    /// Place a UTS sound emitter in an area GIT.
+    SoundAdd(cmd::sound_add::Args),
     /// Build a native UTD door blueprint from JSON.
     DoorBuild(cmd::door_build::Args),
     /// Build a reusable native placeable blueprint.
@@ -346,6 +352,8 @@ fn main() -> ExitCode {
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::DoorAdd(a) => cmd::door_add::run(&ctx, a),
         Command::PlaceableAdd(a) => cmd::placeable_add::run(&ctx, a),
+        Command::SoundBuild(a) => cmd::sound_build::run(&ctx, a),
+        Command::SoundAdd(a) => cmd::sound_add::run(&ctx, a),
         Command::DoorBuild(a) => cmd::door_build::run(&ctx, a),
         Command::PlaceableBuild(a) => cmd::placeable_build::run(&ctx, a),
         Command::ItemBuild(a) => cmd::item_build::run(&ctx, a),

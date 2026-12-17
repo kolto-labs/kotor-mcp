@@ -985,6 +985,15 @@ store available to game scripts. Use the engine's `OpenStore` action to open
 the store from a dialogue or script. The MCP tools are `kq_store_build`
 and `kq_store_add`.
 
+Build and place a native sound emitter. Supply its audio ResRefs separately and use a row from the destination game's `prioritygroups.2da` for `priority`:
+
+```sh
+kq -i ROOT sound-build '{"resref":"study_tone","tag":"study_tone","sounds":["tone_a","tone_b"],"volume":100,"priority":5,"active":true,"looping":true,"interval_ms":1500}' --to module:study --dry-run
+kq -i ROOT sound-add atrium.git '{"template":"study_tone","position":[3,1,0]}' --from study.mod --to module:study --dry-run
+```
+
+Set `distance` to a pair of named `min` and `max` distances for positional playback. Omission selects non-positional playback. The emitter starts inactive unless you pass `active: true`. The matching write-enabled MCP tools are `kq_sound_build` and `kq_sound_add`.
+
 Build a generic scripted trigger blueprint, then place it with `trigger-add`:
 
 ```sh
