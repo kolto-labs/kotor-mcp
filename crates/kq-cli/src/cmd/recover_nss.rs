@@ -42,6 +42,7 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
         ])
         .arg(&a.source)
         .arg(&a.includes)
+        .arg(&a.reference)
         .output()
         .context("running Python 3 for include recovery")?;
     ensure!(
@@ -52,31 +53,45 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
     if proposal.stdout.is_empty() {
         return Ok(exit::NO_MATCH);
     }
-    let dir = tempfile::tempdir()?;
-    let source = dir.path().join("candidate.nss");
-    let compiled = dir.path().join("candidate.ncs");
-    fs::write(&source, &proposal.stdout)?;
-    let result = Command::new(a.compiler)
-        .arg("-c")
-        .arg(&source)
-        .args(["-g", a.game.as_str(), "-n"])
-        .arg(a.nwscript)
-        .arg("-i")
-        .arg(a.includes)
-        .arg("-o")
-        .arg(&compiled)
-        .output()
-        .context("running odynsscomp")?;
-    ensure!(
-        result.status.success(),
-        "compiler rejected proposal: {}{}",
-        String::from_utf8_lossy(&result.stderr),
-        String::from_utf8_lossy(&result.stdout)
-    );
-    if fs::read(compiled)? != reference {
-        eprintln!("kq: candidate differs from the supplied NCS");
-        return Ok(exit::DIFFER);
+    // Candidates are NUL-separated. A fresh directory prevents stale output
+    // from an earlier attempt satisfying the byte check for the next source.
+    let mut failure = None;
+    let mut compiled_any = false;
+    for candidate in proposal.stdout.split(|b| *b == 0) {
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("candidate.nss");
+        let compiled = dir.path().join("candidate.ncs");
+        fs::write(&source, candidate)?;
+        let result = Command::new(&a.compiler)
+            .arg("-c")
+            .arg(&source)
+            .args(["-g", a.game.as_str(), "-n"])
+            .arg(&a.nwscript)
+            .arg("-i")
+            .arg(&a.includes)
+            .arg("-o")
+            .arg(&compiled)
+            .output()
+            .context("running odynsscomp")?;
+        if !result.status.success() {
+            failure = Some(format!(
+                "{}{}",
+                String::from_utf8_lossy(&result.stderr),
+                String::from_utf8_lossy(&result.stdout)
+            ));
+            continue;
+        }
+        compiled_any = true;
+        if fs::read(compiled)? == reference {
+            std::io::stdout().lock().write_all(candidate)?;
+            return Ok(exit::OK);
+        }
     }
-    std::io::stdout().lock().write_all(&proposal.stdout)?;
-    Ok(exit::OK)
+    ensure!(
+        compiled_any,
+        "compiler rejected proposals: {}",
+        failure.unwrap_or_default()
+    );
+    eprintln!("kq: candidate differs from the supplied NCS");
+    Ok(exit::DIFFER)
 }

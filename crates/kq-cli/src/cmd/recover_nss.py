@@ -51,7 +51,9 @@ class Library:
                 )
             )
         util_names = [k for k, v in GLOBAL.findall(self.files["k_inc_utility"])]
-        self.layouts = generic_names, util_names
+        # The utility include also contains local declarations in function bodies.
+        self.layouts = generic_names, util_names[:27]
+        self.events = GLOBAL.findall(self.files.get("k_inc_switch", ""))
 
     def candidate(self, s, path):
         if not re.search(r"\b(?:sub\d+|intGLOB_\d+)\b", s):
@@ -75,6 +77,10 @@ class Library:
             {
                 0: [],
                 27: utility,
+                43: ["k_inc_treas_k2"],
+                128: generic,
+                155: utility + generic if globals[0][1] == "0" else generic + utility,
+                171: generic + ["k_inc_debug", "k_inc_treas_k2"],
                 117: generic,
                 144: utility + generic if globals[0][1] == "0" else generic + utility,
                 151: ["k_inc_tat"],
@@ -83,6 +89,13 @@ class Library:
             if n
             else []
         )
+        events = (
+            n
+            and len(self.events) == n
+            and [v for _, v in self.events] == [v for _, v in globals]
+        )
+        if events:
+            roots = ["k_inc_switch"]
         if roots is None or any(root not in self.files for root in roots):
             return
         mapping = {}
@@ -93,6 +106,8 @@ class Library:
                 if globals[0][1] == "0"
                 else generic_names + util_names
             )
+            if events:
+                names = [k for k, _ in self.events]
             if n in (151, 158):
                 names += [k for k, v in GLOBAL.findall(self.files[roots[0]])]
             for i, name in enumerate(names[:n], 1):
@@ -132,6 +147,8 @@ class Library:
         covered = set(roots)
         if n in (144, 151, 158):
             covered.update(utility + generic)
+        if "k_inc_treas_k2" in covered:
+            covered.update(["k_inc_q_crystal", "k_inc_utility", "k_inc_treasure"])
         if "k_inc_generic" in covered:
             covered.update(["k_inc_gensupport", "k_inc_walkways", "k_inc_drop"])
         roots = roots + sorted(used - covered)
@@ -144,6 +161,17 @@ class Library:
         out = replace(s[entry[2] :].strip(), mapping)
         if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(out)):
             return
+        if (
+            events
+            and "GetUserDefinedEventNumber" in out
+            and len(re.findall(r"\bswitch\s*\(", mask(out))) == 1
+        ):
+            constants = {v: k for k, v in self.events}
+            out = re.sub(
+                r"(?m)^(\s*case\s+)(\d+)(\s*:)",
+                lambda m: m[1] + constants.get(m[2], m[2]) + m[3],
+                out,
+            )
         out = rename_locals(out)
         return "".join('#include "' + i + '"\n' for i in roots) + "\n" + out + "\n"
 
@@ -233,10 +261,47 @@ def scope_case_vectors(s):
     return found[0] if len(found) == 1 else None
 
 
-def propose(path, folder):
+def repair_treasure(s):
+    # Both shipped treasure includes assign the index before comparing it.
+    if not s.startswith("// Byte code does not match"):
+        return None
+    fixed = re.sub(r'(\w+ = FindSubString\(\w+, "\["\)) >= 0', r"(\1) >= 0", s)
+    if fixed != s:
+        return fixed.split("\n", 1)[1].lstrip("\n")
+
+
+def encode_source(out):
+    out = re.sub(r"(?m)^ +(?=\t)", "", out)
+    return "".join(line.rstrip() + "\r\n" for line in out.splitlines()).encode("latin1")
+
+
+def utility_prefix(reference):
+    """Recognize all 27 K1 utility initializers up to SAVEBP."""
+    code = bytearray()
+    for value in [*range(20), 1100, -6, -5, -4, -2, -1, 0]:
+        # RSADDI, CONSTI, optional NEGI, CPDOWNSP and MOVSP.
+        code.extend(b"\x02\x03\x04\x03" + abs(value).to_bytes(4, "big"))
+        if value < 0:
+            code.extend(b"\x19\x03")
+        code.extend(bytes.fromhex("01 01 ff ff ff f8 00 04 1b 00 ff ff ff fc"))
+    code.extend(b"\x2a\x00")
+    return any(reference.startswith(code, offset) for offset in (21, 23))
+
+
+def proposals(path, folder, reference):
     s = path.read_text("latin1")
-    scoped = scope_case_vectors(s)
-    out = Library(folder).candidate(scoped or s, path) or scoped
+    if "\x00" in s:
+        raise ValueError("NSS input contains NUL")
+    if (
+        not re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(s))
+        and set(re.findall(r'(?m)^\s*#include\s+"([^"]+)"', s)) <= {"k_inc_debug"}
+        and utility_prefix(reference)
+    ):
+        yield ('#include "k_inc_utility"\r\n\r\n' + s.replace("\n", "\r\n")).encode(
+            "latin1"
+        )
+    repaired = scope_case_vectors(s) or repair_treasure(s)
+    out = Library(folder).candidate(repaired or s, path)
     if (
         not out
         and not re.search(r"\bsub\d+\b", s)
@@ -245,17 +310,21 @@ def propose(path, folder):
         out = rename_locals(s)
     if out and len(list(HEADER.finditer(mask(out)))) == 1:
         out = rename_locals(out)
-    if not out or out == s:
-        return None
-    out = re.sub(r"(?m)^ +(?=\t)", "", out)
-    return ("".join(line.rstrip() + "\r\n" for line in out.splitlines())).encode(
-        "latin1"
-    )
+    if out and out != s:
+        yield encode_source(out)
+    if repaired and repaired != out:
+        if len(list(HEADER.finditer(mask(repaired)))) == 1:
+            repaired = rename_locals(repaired)
+        yield encode_source(repaired)
 
 
 if __name__ == "__main__":
     import sys
 
-    out = propose(Path(sys.argv[1]), Path(sys.argv[2]))
-    if out:
-        sys.stdout.buffer.write(out)
+    sys.stdout.buffer.write(
+        b"\0".join(
+            proposals(
+                Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]).read_bytes()
+            )
+        )
+    )
