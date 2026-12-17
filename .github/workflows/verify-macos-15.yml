@@ -1,7 +1,7 @@
 name: Verify exact source on macOS 15 ARM64
 on:
   push:
-    branches: [cairo/verify-macos-15-31a707ff]
+    branches: [cairo/verify-macos-15-20e30ceb]
 permissions:
   contents: read
 jobs:
@@ -12,11 +12,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 31a707ff9dc9c61711dea0f55944699aff8ccfdc
+          ref: 20e30ceba5978561ae5dc2aac1a2ccf7def6c648
           persist-credentials: false
       - name: Verify the exact source commit and native architecture
         run: |
-          test "$(git rev-parse HEAD)" = 31a707ff9dc9c61711dea0f55944699aff8ccfdc
+          test "$(git rev-parse HEAD)" = 20e30ceba5978561ae5dc2aac1a2ccf7def6c648
           test "$(uname -m)" = arm64
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
