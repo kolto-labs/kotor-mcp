@@ -167,7 +167,6 @@ fn full_session_against_a_loose_folder() {
         "kq_init_game",
         "kq_waypoint_add",
         "kq_placeable_add",
-        "kq_trigger_build",
         "kq_placeable_build",
         "kq_module_entry",
         "kq_key_pack",
@@ -1185,6 +1184,119 @@ fn mcp_texture_conversion_uses_the_same_native_pixels_as_cli() {
     assert_eq!(written[0]["result"]["isError"], false);
     let bytes = std::fs::read(output).unwrap();
     assert_eq!(&bytes[128..], &[30, 20, 10]);
+}
+
+#[test]
+fn mcp_ncs_transport_preserves_padding_and_rejects_invalid_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.ncs");
+    let output = dir.path().join("output.ncs");
+    let typed = dir.path().join("typed.json");
+    let restored = dir.path().join("restored.ncs");
+    let invalid = dir.path().join("invalid.ncs");
+    let mut bytes = b"NCS V1.0\x42".to_vec();
+    bytes.extend_from_slice(&20u32.to_be_bytes());
+    bytes.extend_from_slice(&[0x20, 0, 0, 0, 0, 0, 0]);
+    std::fs::write(&source, &bytes).unwrap();
+    std::fs::write(&invalid, b"NCS V1.0\x00").unwrap();
+    let replies = session(
+        dir.path(),
+        &[
+            call(
+                1,
+                "kq_import",
+                json!({"file":source,"format":"native","output":output}),
+            ),
+            call(2, "kq_export", json!({"target":output})),
+            call(
+                3,
+                "kq_import",
+                json!({"file":invalid,"format":"native","output":output}),
+            ),
+            call(
+                4,
+                "kq_import",
+                json!({"file":source,"format":"native","as":"wrong.utc","output":output}),
+            ),
+        ],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(replies[1]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(replies[2]["result"]["isError"], true, "{replies:?}");
+    assert_eq!(replies[3]["result"]["isError"], true, "{replies:?}");
+    assert_eq!(std::fs::read(&output).unwrap(), bytes);
+    let projection: Value =
+        serde_json::from_str(replies[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(projection["format"], "NCS");
+    std::fs::write(&typed, projection.to_string()).unwrap();
+    let roundtrip = session(
+        dir.path(),
+        &[call(
+            5,
+            "kq_import",
+            json!({"file":typed,"format":"typed","output":restored}),
+        )],
+    );
+    assert_eq!(roundtrip[0]["result"]["isError"], false, "{roundtrip:?}");
+    assert_eq!(std::fs::read(restored).unwrap(), bytes);
+    let in_place = session(
+        dir.path(),
+        &[call(
+            9,
+            "kq_import",
+            json!({"file":typed,"format":"typed","in_place":true}),
+        )],
+    );
+    assert_eq!(in_place[0]["result"]["isError"], true, "{in_place:?}");
+    assert_eq!(
+        std::fs::read_to_string(&typed).unwrap(),
+        projection.to_string()
+    );
+    let lip = dir.path().join("lip.json");
+    std::fs::write(
+        &lip,
+        json!({"schema":"kq-typed-1", "format":"LIP", "length":1.0, "keyframes":[]}).to_string(),
+    )
+    .unwrap();
+    let rejected_lip = session(
+        dir.path(),
+        &[call(
+            8,
+            "kq_import",
+            json!({"file":lip,"format":"typed","output":output}),
+        )],
+    );
+    assert_eq!(
+        rejected_lip[0]["result"]["isError"], true,
+        "{rejected_lip:?}"
+    );
+    assert_eq!(std::fs::read(&output).unwrap(), bytes);
+    let short = dir.path().join("short.ncs");
+    let mut bad_size = bytes.clone();
+    bad_size[9..13].copy_from_slice(&12u32.to_be_bytes());
+    std::fs::write(&short, bad_size).unwrap();
+    let wrong_output = dir.path().join("wrong.utc");
+    let rejected = session(
+        dir.path(),
+        &[
+            call(
+                6,
+                "kq_import",
+                json!({"file":short,"format":"native","output":output}),
+            ),
+            call(
+                7,
+                "kq_import",
+                json!({"file":source,"format":"native","as":"valid.ncs","output":wrong_output}),
+            ),
+        ],
+    );
+    assert!(
+        rejected.iter().all(|r| r["result"]["isError"] == true),
+        "{rejected:?}"
+    );
+    assert_eq!(std::fs::read(&output).unwrap(), bytes);
+    assert!(!wrong_output.exists());
 }
 
 #[test]

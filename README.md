@@ -567,6 +567,8 @@ Pack infers the archive header from the output extension. Use `--kind erf`
 when a runtime requires an ERF header in a file named `savegame.sav`, as reone
 does for its save reader.
 
+Native NCS import and export preserve the validated compiled bytes, including padding. The `kq-typed-1` representation uses `format: "NCS"` and a `data_base64` string; it does not expose instruction editing.
+
 See the [Editing](docs/user-guide.md#editing) section for path syntax, destination defaults, backups, and `kq-typed-1` JSON.
 
 ### `kq dialogue`
