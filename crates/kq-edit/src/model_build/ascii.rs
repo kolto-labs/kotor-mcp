@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::{bail, ensure, Context, Result};
 
-use super::{MeshVertex, StaticMesh};
+use super::{MeshLightmap, MeshVertex, StaticMesh};
 
 type Position = [f32; 3];
 
@@ -21,6 +21,10 @@ struct Geometry {
     texcoords: Vec<[f32; 2]>,
     faces: Vec<Face>,
     texture: Option<String>,
+    lightmap: Option<String>,
+    lightmapped: Option<bool>,
+    lightmap_texcoords: Option<Vec<[f32; 2]>>,
+    lightmap_indices: Option<Vec<[usize; 3]>>,
 }
 
 fn numbers<const N: usize>(fields: &[&str]) -> Result<[f32; N]> {
@@ -45,6 +49,21 @@ fn rows<'a, T>(
             row(&fields).with_context(|| format!("invalid table row on line {line}"))
         })
         .collect()
+}
+
+fn read_uv(values: &[&str]) -> Result<[f32; 2]> {
+    match values {
+        [_, _] => numbers(values),
+        [_, _, depth] if numbers::<1>(&[*depth])? == [0.] => numbers(&values[..2]),
+        _ => bail!("expected U and V with optional zero depth"),
+    }
+}
+
+fn read_indices(values: &[&str]) -> Result<[usize; 3]> {
+    let [a, b, c] = values else {
+        bail!("expected three lightmap UV indices");
+    };
+    Ok([a.parse()?, b.parse()?, c.parse()?])
 }
 
 fn read_face(fields: &[&str]) -> Result<Face> {
@@ -90,7 +109,11 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
     let mut seen = HashSet::new();
     let mut geometry = Geometry::default();
     while let Some((line, fields)) = lines.next() {
-        let key = fields[0].to_ascii_lowercase();
+        let key = match fields[0].to_ascii_lowercase().as_str() {
+            "bitmap2" => "lightmap".to_owned(),
+            "lightmaptverts" => "tverts1".to_owned(),
+            key => key.to_owned(),
+        };
         let args = &fields[1..];
         let mut parse_line = || -> Result<()> {
             if matches!(section, Section::Root | Section::Mesh) {
@@ -151,7 +174,6 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
                     "shadow"
                     | "beaming"
                     | "transparencyhint"
-                    | "lightmapped"
                     | "rotatetexture"
                     | "backgroundgeometry"
                     | "m_bisbackgroundgeometry"
@@ -174,12 +196,23 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
                 (Section::Mesh, "verts", [count]) => {
                     geometry.positions = rows(&mut lines, count, numbers::<3>)?
                 }
+                (Section::Mesh, "lightmap", [value]) => {
+                    geometry.lightmap =
+                        (!value.eq_ignore_ascii_case("null")).then(|| (*value).into());
+                }
+                (Section::Mesh, "lightmapped", values) => {
+                    let [value] = numbers(values)?;
+                    ensure!(value == 0. || value == 1., "lightmapped must be 0 or 1");
+                    geometry.lightmapped = Some(value == 1.);
+                }
                 (Section::Mesh, "tverts", [count]) => {
-                    geometry.texcoords = rows(&mut lines, count, |values| match values {
-                        [_, _] => numbers(values),
-                        [_, _, depth] if numbers::<1>(&[*depth])? == [0.] => numbers(&values[..2]),
-                        _ => bail!("expected U and V with optional zero depth"),
-                    })?;
+                    geometry.texcoords = rows(&mut lines, count, read_uv)?;
+                }
+                (Section::Mesh, "tverts1", [count]) => {
+                    geometry.lightmap_texcoords = Some(rows(&mut lines, count, read_uv)?);
+                }
+                (Section::Mesh, "texindices1", [count]) => {
+                    geometry.lightmap_indices = Some(rows(&mut lines, count, read_indices)?);
                 }
                 (Section::Mesh, "faces", [count]) => {
                     geometry.faces = rows(&mut lines, count, read_face)?
@@ -215,6 +248,22 @@ impl Geometry {
     fn into_mesh(self, name: &str) -> Result<StaticMesh> {
         let texture = self.texture.context("missing diffuse texture")?;
         ensure!(!self.faces.is_empty(), "missing triangle faces");
+        if let Some(lightmapped) = self.lightmapped {
+            ensure!(
+                lightmapped == self.lightmap.is_some(),
+                "lightmapped flag disagrees with the lightmap texture"
+            );
+        }
+        ensure!(
+            self.lightmap.is_some() == self.lightmap_texcoords.is_some(),
+            "lightmap texture and tverts1 must be supplied together"
+        );
+        if let Some(indices) = &self.lightmap_indices {
+            ensure!(
+                self.lightmap.is_some() && indices.len() == self.faces.len(),
+                "texindices1 requires one row per face and a lightmap"
+            );
+        }
         let mut normals = HashMap::<_, [f64; 3]>::new();
         let corner_key = |index, face: &Face, corner| {
             let smooth = if face.group == 0 {
@@ -247,6 +296,7 @@ impl Geometry {
         }
         let mut vertices = Vec::new();
         let mut triangles = Vec::new();
+        let mut lightmap_uvs = Vec::new();
         let mut positions = Vec::new();
         let mut indices = HashMap::new();
         for (index, face) in self.faces.iter().enumerate() {
@@ -254,7 +304,21 @@ impl Geometry {
             for (corner, dst) in triangle.iter_mut().enumerate() {
                 let key = corner_key(index, face, corner);
                 let uv = face.uv[corner];
-                let entry = indices.entry((key, uv));
+                let lightmap_uv = self
+                    .lightmap_texcoords
+                    .as_ref()
+                    .map(|coords| {
+                        let uv = self
+                            .lightmap_indices
+                            .as_ref()
+                            .map_or(uv, |rows| rows[index][corner]);
+                        let coords = coords.get(uv).copied().with_context(|| {
+                            format!("face {index} references a missing lightmap UV")
+                        })?;
+                        Ok::<_, anyhow::Error>((uv, coords))
+                    })
+                    .transpose()?;
+                let entry = indices.entry((key, uv, lightmap_uv.map(|(index, _)| index)));
                 let vertex = match entry {
                     std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
                     std::collections::hash_map::Entry::Vacant(entry) => {
@@ -268,6 +332,9 @@ impl Geometry {
                             key.0
                         );
                         positions.push(key.0);
+                        if let Some((_, coords)) = lightmap_uv {
+                            lightmap_uvs.push(coords);
+                        }
                         vertices.push(MeshVertex {
                             position: self.positions[key.0],
                             normal: [x, y, z].map(|axis| (axis / length) as f32),
@@ -288,6 +355,13 @@ impl Geometry {
             for triangle in &mut triangles {
                 *triangle = triangle.map(|index| positions[usize::from(index)] as u16);
             }
+            if self.lightmap.is_some() {
+                let mut ordered = vec![[0.; 2]; lightmap_uvs.len()];
+                for (index, uv) in positions.iter().copied().zip(lightmap_uvs) {
+                    ordered[index] = uv;
+                }
+                lightmap_uvs = ordered;
+            }
             let mut indexed: Vec<_> = positions.into_iter().zip(vertices).collect();
             indexed.sort_unstable_by_key(|(position, _)| *position);
             vertices = indexed.into_iter().map(|(_, vertex)| vertex).collect();
@@ -297,7 +371,10 @@ impl Geometry {
             texture,
             vertices,
             triangles,
-            lightmap: None,
+            lightmap: self.lightmap.map(|texture| MeshLightmap {
+                texture,
+                coordinates: lightmap_uvs,
+            }),
         })
     }
 }
@@ -326,12 +403,21 @@ pub(super) fn export(mdl: &[u8], mdx: &[u8], path: &std::path::Path) -> Result<S
         mesh.verts.len() == mesh.tverts.len(),
         "static export requires one UV per vertex"
     );
+    let lightmapped = !mesh.tverts1.is_empty();
+    ensure!(
+        !lightmapped || mesh.tverts1.len() == mesh.verts.len(),
+        "static export requires one lightmap UV per vertex"
+    );
     let name = &model.name;
     let mut text = format!(
-        "newmodel {name}\nsetsupermodel {name} NULL\nclassification Tile\nbeginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\nnode trimesh mesh\n  parent {name}\n  bitmap {}\n  verts {}\n",
-        mesh.bitmap,
-        mesh.verts.len()
+        "newmodel {name}\nsetsupermodel {name} NULL\nclassification Tile\nbeginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\nnode trimesh mesh\n  parent {name}\n  bitmap {}\n",
+        mesh.bitmap
     );
+    if lightmapped {
+        writeln!(text, "  bitmap2 {}", mesh.lightmap)?;
+        writeln!(text, "  lightmapped 1")?;
+    }
+    writeln!(text, "  verts {}", mesh.verts.len())?;
     for vertex in &mesh.verts {
         let p = vertex.position;
         writeln!(text, "    {} {} {}", p.x, p.y, p.z)?;
@@ -339,6 +425,16 @@ pub(super) fn export(mdl: &[u8], mdx: &[u8], path: &std::path::Path) -> Result<S
     writeln!(text, "  tverts {}", mesh.tverts.len())?;
     for uv in &mesh.tverts {
         writeln!(text, "    {} {}", uv.x, uv.y)?;
+    }
+    if lightmapped {
+        writeln!(text, "  tverts1 {}", mesh.tverts1.len())?;
+        for uv in &mesh.tverts1 {
+            writeln!(text, "    {} {}", uv.x, uv.y)?;
+        }
+        writeln!(text, "  texindices1 {}", mesh.faces.len())?;
+        for face in &mesh.faces {
+            writeln!(text, "    {} {} {}", face.v1, face.v2, face.v3)?;
+        }
     }
     writeln!(text, "  faces {}", mesh.faces.len())?;
     for face in &mesh.faces {
@@ -405,6 +501,34 @@ donemodel sample
                 .len(),
             6
         );
+    }
+
+    #[test]
+    fn round_trips_independent_lightmap_seams() {
+        let source = INPUT
+            .replace("3 4 1 1", "0 4 1 1")
+            .replace("bitmap stone", "bitmap stone\nbitmap2 atlas\nlightmapped 1")
+            .replace(
+                "faces 2",
+                "tverts1 5\n0 0\n1 0\n0 1\n0.25 0.5\n1 1\ntexindices1 2\n0 1 2\n3 4 1\nfaces 2",
+            );
+        let mesh = parse(&source).unwrap();
+        assert_eq!(mesh.vertices.len(), 5);
+        assert_eq!(mesh.vertices[0].uv, mesh.vertices[3].uv);
+        assert_eq!(mesh.vertices[0].normal, mesh.vertices[3].normal);
+        let lightmap = mesh.lightmap.as_ref().unwrap();
+        assert_eq!(lightmap.texture, "atlas");
+        assert_eq!(lightmap.coordinates[3], [0.25, 0.5]);
+        assert_ne!(lightmap.coordinates[0], lightmap.coordinates[3]);
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let pair = super::super::encode_model(game, &mesh).unwrap();
+            let ascii = export(&pair.mdl, &pair.mdx, std::path::Path::new("sample.mdl")).unwrap();
+            assert!(ascii.contains("texindices1 2"));
+            let rebuilt = super::super::encode_model(game, &parse(&ascii).unwrap()).unwrap();
+            assert_eq!((pair.mdl, pair.mdx), (rebuilt.mdl, rebuilt.mdx));
+        }
+        let missing_uv = parse(&source.replace("3 4 1\nfaces", "5 4 1\nfaces")).unwrap_err();
+        assert!(missing_uv.to_string().contains("missing lightmap UV"));
     }
 
     #[test]

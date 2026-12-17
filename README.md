@@ -357,8 +357,11 @@ kq model-build --game k2 --input floor-ascii.mdl --input-format ascii --output f
 The ASCII importer accepts a dummy root named after the model and one
 untransformed, textured tile mesh. It splits UV seams and hard edges and
 computes area-weighted normals within each smoothing group. It accepts
-single-bit smoothing groups and material 1. ASCII lightmaps, animations,
-additional nodes and custom material properties produce an error. The
+single-bit smoothing groups and material 1. To include a lightmap, give
+its texture with `bitmap2` or `lightmap` and its UVs with `tverts1`. Use
+`texindices1` for a separate UV index triplet per face. Without that table,
+both UV channels use the indices in `faces`. Animations, additional nodes
+and custom material properties produce an error. The
 generated pair uses the standard static mesh node name. Pass
 `"input_format": "ascii"` for the same behavior through MCP.
 
