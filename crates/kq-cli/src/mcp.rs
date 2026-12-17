@@ -193,12 +193,15 @@ fn initialize(params: &Value) -> Value {
     })
 }
 
-const INSTRUCTIONS: &str = "Query and edit a Knights of the Old Republic (KotOR / TSL) \
-install in place without extracting archives. Typical read flow: kq_which to see which copy \
-of a ResRef the game loads, kq_cat/kq_get to read it, kq_grep to search decoded contents. \
-Typical edit flow: preview edits with dry_run=true (returns a kq-delta-1 diff), then apply; \
-install writes go to Override by default with automatic backups and report whether the result \
-is effective or shadowed. Narrow broad queries with `type`, `module`, and `limit` before widening.";
+const INSTRUCTIONS: &str = "Build and edit Knights of the Old Republic (KotOR / TSL) modules. \
+Use kq_info with an explicit install to confirm the game and find module roots. Keep that install \
+on subsequent calls when working across projects. Inspect a module with kq_ls and kq_layout_check. \
+The GIT is the area's placed-object list. Use kq_cat or kq_get to inspect it, and kq_which to find \
+which copy the game loads. Use kq_waypoint_add for a native waypoint and kq_import for resources. \
+Preview writes with dry_run=true, review the diff, then apply to the intended destination. \
+Install writes default to Override with automatic backups and report whether the result is \
+effective or shadowed. Use kq_which or kq_get to verify the persisted result. Playtest the saved \
+module with the game or a compatible external engine.";
 
 fn success(id: Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
@@ -292,7 +295,6 @@ fn tool(
             | "kq_layout_build"
             | "kq_path_build"
             | "kq_walkmesh_build"
-            | "kq_layout_check"
             | "kq_texture_convert"
     ) {
         properties.insert("install".into(), install_prop());
@@ -507,9 +509,14 @@ fn all_tool_definitions() -> Vec<Value> {
             "kq_layout_check",
             "Check room references",
             ToolKind::Read,
-            "Check room references from explicit local Odyssey LYT and VIS files. Returns counts and up to 100 missing references.",
-            json!({"lyt": {"type": "string", "description": "Local LYT file path"}, "vis": {"type": "string", "description": "Local VIS file path"}}),
-            &["lyt", "vis"],
+            "Check room references from an indexed area or two local files. Pass area (and optionally module), or pass both lyt and vis. Returns counts and up to 100 missing references.",
+            json!({
+                "area": {"type": "string", "description": "Indexed area ResRef, for example atrium"},
+                "module": {"type": "string", "description": "Limit indexed lookup to this module"},
+                "lyt": {"type": "string", "description": "Local LYT file path"},
+                "vis": {"type": "string", "description": "Local VIS file path"}
+            }),
+            &[],
         ),
         tool(
             "kq_info",
@@ -1054,6 +1061,8 @@ pub fn build_argv(
     match name {
         "kq_layout_check" => {
             argv.push("layout-check".into());
+            opt(&mut argv, "area", a.str("area")?);
+            opt(&mut argv, "module", a.str("module")?);
             for key in ["lyt", "vis"] {
                 positionals.extend(a.str(key)?.map(str::to_owned));
             }
@@ -1700,7 +1709,6 @@ mod tests {
                         | "kq_layout_build"
                         | "kq_path_build"
                         | "kq_walkmesh_build"
-                        | "kq_layout_check"
                         | "kq_texture_convert"
                 )
             );
