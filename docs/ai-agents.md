@@ -12,6 +12,9 @@ kq reaches agents in three layers. Use as many as your tool supports:
 
 ## The MCP server
 
+See the [project and scene workflow](../README.md#project-and-scene-workflow)
+for selecting a project, inspecting a module, editing assets and playtesting.
+
 ```bash
 kq mcp                            # stdio server (reads + writes, KQ_INSTALL or cwd)
 kq mcp --read-only -i /path/to/game   # stdio server with write tools disabled
@@ -27,6 +30,8 @@ The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revi
 | `kq_info` | `kq info` | Read | Confirm the target and see what it contains |
 | `kq_ls` | `kq ls` | Read | Find resources by name, type, module, or source |
 | `kq_which` | `kq which` | Read | See every copy of a ResRef and which one loads |
+| `kq_layout_check` | `kq layout-check` | Read | Check an indexed `area` (optionally scoped to a `module`) or an explicit LYT/VIS pair |
+| `kq_module_check` | `kq module-check` | Read | Check the IFO entry area's ARE and GIT in indexed `module` resources or in a standalone capsule passed as `install` |
 | `kq_cat` | `kq cat` | Read | Read one decoded resource (JSON, gron, or outline) |
 | `kq_get` | `kq get` | Read | Read a field, 2DA cell, TLK entry, or SSF slot |
 | `kq_export` | `kq export` | Read | Export `kq-typed-1` JSON, decoded JSON, or 2DA CSV |
@@ -39,9 +44,15 @@ The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revi
 | `kq_key_pack` | `kq key-pack` | Write | Build a fresh KEY/BIF tree from archive directories under `input` |
 | `kq_layout_build` | `kq layout-build` | Write | Build native LYT and VIS files from a room layout and directed visibility map |
 | `kq_init_game` | `kq init-game` | Write | Create a Sky Study project in a fresh `output` directory for `game` (`k1` or `k2`), with an optional original title screen (`menu`) |
+| `kq_trigger_add` | `kq trigger-add` | Write | Place a relative polygon trigger referencing an existing UTT blueprint in an area GIT |
 | `kq_waypoint_add` | `kq waypoint-add` | Write | Place a named waypoint in an area GIT with a position, bearing and optional map note |
+| `kq_module_entry` | `kq module-entry` | Write | Change an IFO's entry `area`, `position`, or `facing_degrees` using an `entry` object. Select the source with `from` for indexed IFOs |
 | `kq_walkmesh_build` | `kq walkmesh-build` | Write | Build a [native area walkmesh](../README.md#kq-walkmesh-build-file--o-roomwok) from a JSON `file` on the server into a `.wok` `output` path |
 | `kq_texture_convert` | `kq texture-convert` | Write | Convert standalone TGA and uncompressed TPC textures with an output path and dry run |
+| `kq_gui_resize` | `kq gui-resize` | Write | Resize a loose or indexed GUI layout to explicit width and height with a dry run |
+| `kq_ltr_edit` | `kq ltr-edit` | Write | Edit selected KotOR name probabilities with an output path and dry run |
+| `kq_txi_set` | `kq txi-set` | Write | Set a scalar or coordinate block in loose or indexed TXI metadata with an explicit output and dry run |
+| `kq_path_build` | `kq path-build` | Write | Build a native PTH from ordered navigation points and directed edges |
 | `kq_model_build` | `kq model-build` | Write | Build matching static PC Odyssey MDL and MDX resources with optional lightmap coordinates |
 | `kq_new` | `kq new` | Write | Create a blank or cloned GFF, 2DA, TLK, SSF, or archive |
 | `kq_import` | `kq import` | Write | Import `kq-typed-1` JSON, 2DA CSV, or native bytes into native format |
