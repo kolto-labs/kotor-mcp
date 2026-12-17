@@ -77,6 +77,14 @@ room has an original triangle and walkmesh. The VIS lists each room with
 no edges. Door hooks, room transitions, and retail area behavior require
 separate authoring.
 
+Set `dialog_tlk` to pad the root talk table to a specific entry count.
+For example, `"dialog_tlk": {"entry_count": 100, "entries": [{"strref": 42, "text": "Original caption"}]}`
+leaves entries 0 and 1 intact for the playable study and gives index 42
+original text. Other padded entries are blank. The first appended entry
+can then use index 100. Use only the entry count from a retail talk
+table and supply original text for any string references that the
+fixture's patch needs. Authored text uses non-NUL Latin-1.
+
 To populate a generated RIM or ERF-family archive, add a
 `capsule_members` object keyed by a path also present in `files`.
 For example, `"capsule_members": {"modules/example.rim": ["room.are", "room.git"]}`
