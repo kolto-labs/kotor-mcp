@@ -260,9 +260,25 @@ kq --install ./sky-study waypoint-add atrium.git \
   --from study.mod --to module:study --dry-run
 ```
 
-Positions are in area coordinates. For an embedded English name or map note,
-use `name` or `map_note`. Use `template` for an existing UTW ResRef. Remove
-`--dry-run` to apply the change through the normal backup and write path.
+Positions are in area coordinates. Remove `--dry-run` to apply the change.
+Use `template` to record an existing UTW ResRef on a placement.
+
+To reuse a waypoint's name and map note, build a UTW and pass it to the
+placement command. The placement still supplies its own tag and coordinates.
+
+```sh
+kq --install ./sky-study waypoint-build '{"resref":"study_marker","tag":"marker_template","name":"Study marker","map_note":"Exit to the annex"}' --to module:study
+kq --install ./sky-study waypoint-add atrium.git '{"tag":"study_exit","position":[3,1,0]}' --blueprint study_marker.utw --to module:study --dry-run
+```
+
+Use inline English text or a talk-table reference such as `{"strref":42}`
+in a blueprint. Set `map_note_enabled` to `false` to keep the note text
+without enabling it. `--blueprint` takes an indexed resource or a UTW
+file path and copies the localized fields into the GIT. Explicit
+placement `name` or `map_note` replaces the copied field.
+In MCP, use `kq_waypoint_build` and pass the UTW path or resource name as
+`blueprint` to `kq_waypoint_add`.
+
 
 ## Place an area trigger
 

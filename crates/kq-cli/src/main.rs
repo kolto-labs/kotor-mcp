@@ -74,6 +74,7 @@ mod cmd {
     pub mod unset;
     pub mod walkmesh_build;
     pub mod waypoint_add;
+    pub mod waypoint_build;
     pub mod which;
 }
 
@@ -193,6 +194,8 @@ enum Command {
     DoorAdd(cmd::door_add::Args),
     /// Place a named waypoint in an area GIT.
     WaypointAdd(cmd::waypoint_add::Args),
+    /// Build a reusable native waypoint template.
+    WaypointBuild(cmd::waypoint_build::Args),
     PlaceableAdd(cmd::placeable_add::Args),
     /// Build a native UTD door blueprint from JSON.
     DoorBuild(cmd::door_build::Args),
@@ -344,6 +347,7 @@ fn main() -> ExitCode {
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::TriggerAdd(a) => cmd::trigger_add::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
+        Command::WaypointBuild(a) => cmd::waypoint_build::run(&ctx, a),
         Command::DoorAdd(a) => cmd::door_add::run(&ctx, a),
         Command::PlaceableAdd(a) => cmd::placeable_add::run(&ctx, a),
         Command::DoorBuild(a) => cmd::door_build::run(&ctx, a),

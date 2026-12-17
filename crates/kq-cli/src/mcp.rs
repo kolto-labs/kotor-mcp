@@ -451,11 +451,26 @@ fn all_tool_definitions() -> Vec<Value> {
     );
     set_p.insert("type".into(), json!({ "type": "string", "description": "Explicit GFF field type when creating a missing field (Byte, Short, Int, Float, ExoString, ResRef, ...)." }));
 
+    let mut waypoint_build_p = write_props(false);
+    let localized = json!({"anyOf":[{"type":"string"},{"type":"object","properties":{"strref":{"type":"integer","minimum":0,"maximum":u32::MAX}},"required":["strref"],"additionalProperties":false}]});
+    waypoint_build_p.insert(
+        "blueprint".into(),
+        json!({
+            "type":"object",
+            "properties":{
+                "resref":{"type":"string"},"tag":{"type":"string"},
+                "name":localized,"map_note":localized,"map_note_enabled":{"type":"boolean"}
+            },
+            "required":["resref","tag"],
+            "additionalProperties":false
+        }),
+    );
     let mut waypoint_p = write_props(true);
     waypoint_p.insert(
         "target".into(),
         json!({ "type": "string", "description": "Area GIT path or ResRef." }),
     );
+    waypoint_p.insert("blueprint".into(), json!({"type":"string","description":"Copy name and map-note fields from this UTW path or indexed resource."}));
     waypoint_p.insert("waypoint".into(), json!({
         "type": "object",
         "properties": {
@@ -1156,6 +1171,7 @@ same ResRef across installs (`other`).",
             Value::Object(add_p),
             &["target", "path", "json"],
         ),
+        tool("kq_waypoint_build", "Build a waypoint blueprint", ToolKind::Write, "Build a reusable native UTW with a name and map note; pass dry_run first to preview.", Value::Object(waypoint_build_p), &["blueprint"]),
         tool(
             "kq_waypoint_add",
             "Place a named waypoint",
@@ -1746,6 +1762,7 @@ pub fn build_argv(
         "kq_waypoint_add" => {
             argv.push("waypoint-add".into());
             opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "blueprint", a.str("blueprint")?);
             write_flags(&mut argv, &a)?;
             let waypoint = args
                 .get("waypoint")
@@ -1764,7 +1781,7 @@ pub fn build_argv(
             positionals.push(blueprint.to_string());
         }
         "kq_placeable_build" | "kq_door_build" | "kq_item_build" | "kq_store_build"
-        | "kq_creature_build" | "kq_encounter_build" => {
+        | "kq_creature_build" | "kq_encounter_build" | "kq_waypoint_build" => {
             argv.push(name.trim_start_matches("kq_").replace('_', "-"));
             write_flags(&mut argv, &a)?;
             let blueprint = args
@@ -2253,6 +2270,7 @@ mod tests {
             "kq_add",
             "kq_new",
             "kq_init_game",
+            "kq_waypoint_build",
             "kq_waypoint_add",
             "kq_placeable_add",
             "kq_door_add",
