@@ -10,6 +10,7 @@ pub mod install;
 pub mod key_pack;
 pub mod layout_build;
 pub mod ltr;
+pub mod module_entry;
 pub mod ops;
 pub mod path;
 pub mod path_graph;

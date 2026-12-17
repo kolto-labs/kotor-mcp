@@ -111,6 +111,22 @@ Both editions loaded and resolved the waypoint by tag in reone. PyKotor also
 read the resulting GIT resources and recovered the coordinates, bearing, and
 map-note flags. See [waypoint placement](https://github.com/kolto-labs/kotor-mcp/pull/31).
 
+## Change the module entry point
+
+Use a disposable Sky Study root. Select `study.mod` explicitly because
+multiple modules can contain a resource called `module.ifo`.
+
+```sh
+entry='{"area":"atrium","position":[0,0.5,0],"facing_degrees":90}'
+kq -i "$study_root" module-entry module.ifo "$entry" --from study.mod --to module:study --dry-run
+kq -i "$study_root" module-entry module.ifo "$entry" --from study.mod --to module:study
+```
+
+Pass the same values to `kq_module_entry` using `install`, `target`, `entry`,
+`from`, and `to`. Omit any entry property you want to keep. When supplied,
+`area` must already appear in the IFO's area list. Facing is in degrees from
++X toward +Y. Set `dry_run: true` to preview before writing.
+
 ## Build a layout and visibility pair
 
 `kq layout-build @layout.json -o ./new-layout --dry-run` validates a JSON
