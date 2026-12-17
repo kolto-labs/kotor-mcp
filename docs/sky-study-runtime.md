@@ -158,6 +158,28 @@ The Sky Study replay covers entering
 the scene and crossing its scripted threshold. Saving, loading, and
 stock campaign behavior need separate verification.
 
+## Compile the original study script
+
+The template supplies its own small `nwscript.nss` interface. It declares
+`PrintString`, `GetGlobalBoolean`, and `SetGlobalBoolean` at their shared
+Odyssey action indices. Reserved declarations occupy the unused indices.
+Use the three declared study functions when authoring against this fixture.
+A script that uses other engine functions needs a matching interface.
+
+Install `odynsscomp` from the pinned compiler source, extract the original
+study source, then compile it against the generated root:
+
+```sh
+cargo install --git https://github.com/kolto-labs/odynsscomp \
+  --rev d265fd68f0fbccbee241881ff9c8aa1841bf8d44 --locked odynsscomp-cli
+kq cat --from sky-study-k1/modules/study.mod --raw study_cross.nss > study_cross.nss
+kq --install sky-study-k1 compile study_cross.nss --output study_cross.ncs
+```
+
+The plain template supplies a loose header. If a names-only layout lists
+`nwscript.nss` in a BIF, kq writes the same interface there for indexed
+lookup and compilation.
+
 ## Build the runtime
 
 Both editions were playtested on Linux using public reone commit `020b32fd9eee169c51fb9540a66ad2c1c96e44b7` and the supplied [edition detection patch](reone-original-root.patch). The patch lets reone recognize a generated root from its KEY and one edition-specific INI. Apply it in a disposable reone checkout. It is available under reone's GPL-3.0-or-later terms.
