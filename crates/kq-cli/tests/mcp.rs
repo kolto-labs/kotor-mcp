@@ -128,6 +128,7 @@ fn full_session_against_a_loose_folder() {
         "kq_walkmesh_build",
         "kq_texture_convert",
         "kq_ltr_edit",
+        "kq_trigger_add",
         "kq_import",
         "kq_pack",
         "kq_unpack",
@@ -149,6 +150,77 @@ fn full_session_against_a_loose_folder() {
     assert!(text(6).contains("void main()"));
     assert_eq!(by_id(7)["result"]["isError"], true);
     assert!(text(7).contains("install"));
+}
+
+#[test]
+fn trigger_placement_uses_native_types_and_safe_write_transport() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("area.git");
+    let output = dir.path().join("placed.git");
+    let result = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["new", "git", "area", "-o"])
+        .arg(&target)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{:?}", result);
+    let before = std::fs::read(&target).unwrap();
+    let trigger = json!({"tag":"threshold", "template":"study_gate",
+        "position":[4,2,1], "geometry":[[-1,-2,0],[1,-2,0],[1,2,0],[-1,2,0]]});
+    let replies = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_trigger_add",
+            json!({"target":target, "trigger":trigger, "output":output, "dry_run":true}),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert!(!output.exists());
+    assert_eq!(std::fs::read(&target).unwrap(), before);
+    let replies = session(
+        dir.path(),
+        &[
+            call(
+                2,
+                "kq_trigger_add",
+                json!({"target":target, "trigger":trigger, "output":output, "no_backup":true}),
+            ),
+            call(3, "kq_export", json!({"target":output})),
+            call(
+                4,
+                "kq_trigger_add",
+                json!({"target":target, "trigger": {"tag":"", "template":"study_gate", "position":[0,0,0], "geometry":[[0,0,0],[1,0,0],[0,1,0]]}, "output":output}),
+            ),
+        ],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(replies[2]["result"]["isError"], true);
+    assert_eq!(std::fs::read(&target).unwrap(), before);
+    let text = replies[1]["result"]["content"][0]["text"].as_str().unwrap();
+    let typed: Value = serde_json::from_str(text).unwrap();
+    let instance = &typed["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["label"] == "TriggerList")
+        .unwrap()["value"][0];
+    assert_eq!(instance["struct_id"], 1);
+    let fields = instance["fields"].as_array().unwrap();
+    let field = |name: &str| fields.iter().find(|f| f["label"] == name).unwrap();
+    assert_eq!(field("TemplateResRef")["type"], "ResRef");
+    assert_eq!(field("TemplateResRef")["value"], "study_gate");
+    assert_eq!(field("XPosition")["value"], 4.0);
+    for axis in ["X", "Y", "Z"] {
+        assert_eq!(field(&format!("{axis}Orientation"))["value"], 0.0);
+    }
+    let points = field("Geometry")["value"].as_array().unwrap();
+    assert_eq!(points.len(), 4);
+    assert!(points.iter().all(|p| p["struct_id"] == 3));
+    assert_eq!(points[0]["fields"][0]["label"], "PointX");
+    assert_eq!(points[0]["fields"][0]["value"], -1.0);
+    assert!(!fields
+        .iter()
+        .any(|f| f["label"].as_str().unwrap().starts_with("Script")));
 }
 
 #[test]

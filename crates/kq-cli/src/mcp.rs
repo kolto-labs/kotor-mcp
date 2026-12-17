@@ -464,6 +464,22 @@ fn all_tool_definitions() -> Vec<Value> {
             "facing_degrees": {"type": "number", "description": "Facing in degrees from +X toward +Y."}
         }
     }));
+    let mut trigger_p = write_props(true);
+    trigger_p.insert(
+        "target".into(),
+        json!({ "type": "string", "description": "Area GIT path or ResRef." }),
+    );
+    trigger_p.insert("trigger".into(), json!({
+        "type": "object",
+        "properties": {
+            "tag": { "type": "string", "minLength": 1 },
+            "template": { "type": "string", "minLength": 1, "maxLength": 16, "pattern": "^[A-Za-z0-9_]+$", "description": "Existing UTT ResRef; scripts stay in that blueprint." },
+            "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+            "geometry": { "type": "array", "minItems": 3, "items": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }, "description": "Polygon XYZ points relative to position, with nonzero XY area." }
+        },
+        "required": ["tag", "template", "position", "geometry"],
+        "additionalProperties": false
+    }));
     let mut unset_p = write_props(true);
     unset_p.insert(
         "target".into(),
@@ -876,6 +892,14 @@ same ResRef across installs (`other`).",
                 "no_backup": { "type": "boolean", "description": "Compatibility flag for fresh output." }
             }),
             &["input","output"],
+        ),
+        tool(
+            "kq_trigger_add",
+            "Place a polygon trigger",
+            ToolKind::Write,
+            "Append a native trigger referencing an existing UTT to an area GIT; pass dry_run first to preview.",
+            Value::Object(trigger_p),
+            &["target", "trigger"],
         ),
         tool(
             "kq_init_game",
@@ -1387,6 +1411,17 @@ pub fn build_argv(
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
+        "kq_trigger_add" => {
+            argv.push("trigger-add".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let trigger = args
+                .get("trigger")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`trigger` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.push(trigger.to_string());
+        }
         "kq_init_game" => {
             argv.push("init-game".into());
             let game = a.str("game")?;
@@ -1773,6 +1808,7 @@ mod tests {
             "kq_waypoint_add",
             "kq_module_entry",
             "kq_key_pack",
+            "kq_trigger_add",
             "kq_layout_build",
             "kq_ltr_edit",
             "kq_path_build",
@@ -1790,14 +1826,10 @@ mod tests {
             tools.len(),
             tool_definitions_for(false).len() + write_names.len()
         );
-        for name in write_names {
-            assert!(
-                tools.iter().any(|tool| tool["name"] == name),
-                "missing tool {name}"
-            );
-        }
+        let mut names = std::collections::HashSet::new();
         for t in &tools {
             let name = t["name"].as_str().unwrap();
+            assert!(names.insert(name), "duplicate tool {name}");
             if write_names.contains(&name) {
                 assert_eq!(t["annotations"]["readOnlyHint"], false, "{name}");
                 assert_eq!(t["annotations"]["destructiveHint"], true, "{name}");
@@ -1828,6 +1860,9 @@ mod tests {
                         | "kq_texture_convert"
                 )
             );
+        }
+        for name in write_names {
+            assert!(names.contains(name), "missing write tool {name}");
         }
     }
 

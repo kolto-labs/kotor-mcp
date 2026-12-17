@@ -253,6 +253,27 @@ Positions are in area coordinates. For an embedded English name or map note,
 use `name` or `map_note`. Use `template` for an existing UTW ResRef. Remove
 `--dry-run` to apply the change through the normal backup and write path.
 
+## Place an area trigger
+
+```bash
+kq --install ./sky-study trigger-add atrium.git \
+  '{"tag":"study_threshold","template":"study_gate","position":[4,0,0],"geometry":[[-1,-3,0],[1,-3,0],[1,3,0],[-1,3,0]]}' \
+  --from study.mod --to module:study --dry-run
+```
+
+`template` is the ResRef of an existing UTT blueprint, without `.utt`.
+Its scripts and behavior stay in that blueprint. `position` uses area coordinates;
+`geometry` contains at least three relative XYZ polygon points with nonzero XY
+area. The caller must make the UTT available in the target game. This operation
+does not author transitions. Pass `-` instead of JSON to read stdin. Remove
+`--dry-run` to apply the change with normal backups; `--no-backup`, `--to` and
+`--output` use the same transport as `waypoint-add`.
+
+MCP clients use `kq_trigger_add` with `target`, a `trigger` object containing the
+same four JSON fields, and optional `from`, `to`, `output`, `dry_run` and
+`no_backup` properties. Rust SDK callers share
+`kq_edit::trigger::add_trigger(&mut gff, &Trigger { ... })`.
+
 ## Build KEY/BIF archives
 
 Put each archive's resources directly under its own directory. For example,
