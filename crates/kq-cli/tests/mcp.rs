@@ -318,6 +318,42 @@ fn mcp_gui_resize_preserves_source_and_rescales_the_panel() {
     let invalid = session(dir.path(), &[resize(3, 0, false)]);
     assert_eq!(invalid[0]["result"]["isError"], true);
     assert_eq!(std::fs::read(&output).unwrap(), bytes);
+
+    let batch = dir.path().join("batch");
+    let args = json!({
+        "inputs": [source, output],
+        "resolutions": ["1280x720", "640x480"],
+        "output": batch,
+    });
+    let mut preview = args.clone();
+    preview["dry_run"] = json!(true);
+    let reply = session(dir.path(), &[call(4, "kq_gui_resize_batch", preview)]);
+    assert_eq!(
+        reply[0]["result"]["structuredContent"]["files"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    assert!(!batch.exists());
+
+    let reply = session(dir.path(), &[call(5, "kq_gui_resize_batch", args.clone())]);
+    assert_eq!(reply[0]["result"]["isError"], false, "{reply:?}");
+    assert_eq!(
+        std::fs::read(batch.join("1280x720/menu.gui")).unwrap(),
+        bytes
+    );
+    let existing = session(dir.path(), &[call(6, "kq_gui_resize_batch", args.clone())]);
+    assert_eq!(existing[0]["result"]["isError"], true);
+    let invalid_target = dir.path().join("malformed.gui");
+    std::fs::write(&invalid_target, b"not a native GUI").unwrap();
+    let rejected = dir.path().join("rejected");
+    let mut invalid = args;
+    invalid["inputs"] = json!([source, invalid_target]);
+    invalid["output"] = json!(rejected);
+    let reply = session(dir.path(), &[call(7, "kq_gui_resize_batch", invalid)]);
+    assert_eq!(reply[0]["result"]["isError"], true);
+    assert!(!rejected.exists());
 }
 
 #[test]

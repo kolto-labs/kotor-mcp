@@ -698,6 +698,19 @@ same ResRef across installs (`other`).",
             &["target"],
         ),
         tool(
+            "kq_gui_resize_batch",
+            "Resize a batch of Odyssey GUI layouts",
+            ToolKind::Write,
+            "Resize GUI layouts at multiple resolutions and publish a new directory; pass dry_run first to preview.",
+            json!({
+                "inputs": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "GUI files or indexed resources." },
+                "resolutions": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Target resolutions in WIDTHxHEIGHT form." },
+                "output": { "type": "string", "description": "New output directory." },
+                "dry_run": { "type": "boolean" }
+            }),
+            &["inputs", "resolutions", "output"],
+        ),
+        tool(
             "kq_gui_resize",
             "Resize an Odyssey GUI",
             ToolKind::Write,
@@ -1254,6 +1267,17 @@ pub fn build_argv(
             argv.push("check-txi".into());
             positionals.extend(a.str("target")?.map(str::to_string));
         }
+        "kq_gui_resize_batch" => {
+            argv.push("gui-resize-batch".into());
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            for input in a.strs("inputs")? {
+                opt(&mut argv, "input", Some(input));
+            }
+            for resolution in a.strs("resolutions")? {
+                opt(&mut argv, "resolution", Some(resolution));
+            }
+        }
         "kq_gui_resize" => {
             argv.push("gui-resize".into());
             opt(&mut argv, "from", a.str("from")?);
@@ -1794,6 +1818,7 @@ mod tests {
     #[test]
     fn read_and_write_tool_annotations_and_schemas_are_closed() {
         let write_names = [
+            "kq_gui_resize_batch",
             "kq_gui_resize",
             "kq_txi_set",
             "kq_dialogue_twine_apply",
