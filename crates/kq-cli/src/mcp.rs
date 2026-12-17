@@ -917,8 +917,8 @@ TLK entries, NCS as decompiled NSS (or disassembly with `disasm`). Reads the loa
                 "type": { "type": "string", "description": "Resource type when the name is ambiguous." },
                 "format": {
                     "type": "string",
-                    "enum": ["json", "gron", "outline", "mdl-ascii", "walkmesh-source"],
-                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported static MDL/MDX pair. walkmesh-source: editable JSON for walkmesh-build."
+                    "enum": ["json", "gron", "outline", "mdl-ascii", "walkmesh-source", "walkmesh-ascii"],
+                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported static MDL/MDX pair. walkmesh-source: editable JSON for walkmesh-build. walkmesh-ascii: MDLOps text for an area WOK."
                 },
                 "from": { "type": "string", "description": "Container label from kq_which, or a resource/archive file path." },
                 "module": { "type": "string", "description": "Read the highest-precedence copy from this module root." },
@@ -1399,7 +1399,8 @@ same ResRef across installs (`other`).",
             ToolKind::Write,
             "Build a native .wok, .dwk, or .pwk from typed JSON; pass dry_run first to preview.",
             json!({
-                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position. Each triangle provides vertices and material. WOK accepts walkable and transitions; DWK and PWK accept relative_hooks and absolute_hooks on the mesh." },
+                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position, or a supported ASCII WOK when input_format is ascii." },
+                "input_format": { "type": "string", "enum": ["json", "ascii"], "description": "Default json. Use ascii for a flat ASCII area walkmesh." },
                 "output": { "type": "string", "description": "Output area (.wok), door (.dwk), or placeable (.pwk) walkmesh path." },
                 "dry_run": { "type": "boolean", "description": "Validate and report the encoded size without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up an existing walkmesh." }
@@ -1634,10 +1635,15 @@ pub fn build_argv(
             if let Some(f) = a.str("format")? {
                 if !matches!(
                     f,
-                    "json" | "gron" | "outline" | "mdl-ascii" | "walkmesh-source"
+                    "json"
+                        | "gron"
+                        | "outline"
+                        | "mdl-ascii"
+                        | "walkmesh-source"
+                        | "walkmesh-ascii"
                 ) {
                     return Err(format!(
-                        "`format` must be json, gron, outline, mdl-ascii, or walkmesh-source (got {f})"
+                        "`format` must be json, gron, outline, mdl-ascii, walkmesh-source, or walkmesh-ascii (got {f})"
                     ));
                 }
             }
@@ -2089,8 +2095,17 @@ pub fn build_argv(
             argv.push("walkmesh-build".into());
             let file = a.str("file")?;
             if file == Some("-") {
-                return Err("`file` must be a JSON file path".into());
+                return Err("`file` must be a file path".into());
             }
+            let input_format = a.str("input_format")?;
+            if let Some(format) = input_format {
+                if !matches!(format, "json" | "ascii") {
+                    return Err(format!(
+                        "`input_format` must be json or ascii (got {format})"
+                    ));
+                }
+            }
+            opt(&mut argv, "input-format", input_format);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
@@ -2257,7 +2272,10 @@ fn call_tool(
     };
     if run.code == exit::OK
         && name == "kq_cat"
-        && args.get("format").and_then(Value::as_str) == Some("mdl-ascii")
+        && matches!(
+            args.get("format").and_then(Value::as_str),
+            Some("mdl-ascii" | "walkmesh-ascii")
+        )
     {
         let preview = truncate(run.stdout.clone());
         return Ok(tool_result_with_structured(
