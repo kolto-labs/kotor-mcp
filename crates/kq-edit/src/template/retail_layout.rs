@@ -233,11 +233,11 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                 let (resref, ext) = crate::doc::split_resref_ext(member)?;
                 let kind = ResType::from_extension(ext)
                     .ok_or_else(|| invalid(member, "planned resource type is unknown"))?;
-                let data = if ext == "are" {
-                    scene::are(game, member, "Fixture area")?
-                } else {
-                    resource(member)?
-                        .ok_or_else(|| invalid(member, "planned resource has no writer"))?
+                let data = match ext {
+                    "are" => scene::are(game, member, "Fixture area")?,
+                    "git" => scene::fixture_git(member)?,
+                    _ => resource(member)?
+                        .ok_or_else(|| invalid(member, "planned resource has no writer"))?,
                 };
                 archive.upsert_resource(Resource {
                     resref: resref.into(),
@@ -290,7 +290,11 @@ mod tests {
             .collect(),
             capsule_members: BTreeMap::from([(
                 "Modules/Sample.MOD".into(),
-                vec!["Sample.ARE".into(), "sample.ncs".into()],
+                vec![
+                    "Sample.ARE".into(),
+                    "sample.git".into(),
+                    "sample.ncs".into(),
+                ],
             )]),
         };
         let report =
@@ -310,7 +314,7 @@ mod tests {
         let module = fs::read(root.join("modules/sample.mod")).unwrap();
         let module = crate::Doc::parse(&module, "mod", "sample.mod").unwrap();
         let members = module.archive_members().unwrap();
-        assert_eq!(members.len(), 1);
+        assert_eq!(members.len(), 2);
         assert_eq!(members[0].resref, "sample");
         let crate::Doc::Gff(area) =
             crate::Doc::parse(&members[0].data, "are", "sample.are").unwrap()
@@ -325,9 +329,29 @@ mod tests {
             area.root.field("ChanceRain").map(|field| &field.value),
             Some(odyssey_formats::gff::FieldValue::Int(0))
         ));
+        let crate::Doc::Gff(instances) =
+            crate::Doc::parse(&members[1].data, "git", "sample.git").unwrap()
+        else {
+            panic!("archive instances did not decode as GFF");
+        };
+        let Some(odyssey_formats::gff::FieldValue::Struct(properties)) = instances
+            .root
+            .field("AreaProperties")
+            .map(|field| &field.value)
+        else {
+            panic!("missing typed area properties");
+        };
+        assert!(matches!(
+            properties.field("MusicDay").map(|field| &field.value),
+            Some(odyssey_formats::gff::FieldValue::Int(0))
+        ));
+        assert!(matches!(
+            instances.root.field("TriggerList").map(|field| &field.value),
+            Some(odyssey_formats::gff::FieldValue::List(triggers)) if triggers.is_empty()
+        ));
         assert_eq!(
             report.generated_members["modules/sample.mod"],
-            ["sample.are"]
+            ["sample.are", "sample.git"]
         );
         assert_eq!(
             report.unsupported_members["modules/sample.mod"],

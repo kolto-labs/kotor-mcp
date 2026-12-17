@@ -245,8 +245,8 @@ pub(super) fn are(game: Game, path: &str, name: &str) -> Result<Vec<u8>> {
     Ok(file.to_bytes()?)
 }
 
-fn git() -> Result<Vec<u8>> {
-    let mut file = GffFile::new_file("GIT ", "atrium.git");
+fn area_instances(path: &str) -> GffFile {
+    let mut file = GffFile::new_file("GIT ", path);
     let root = &mut file.root;
     fields(root, &["UseTemplates"], F::Byte(1));
     let mut properties = GffStruct::new();
@@ -282,6 +282,17 @@ fn git() -> Result<Vec<u8>> {
         ],
         F::List(vec![]),
     );
+    file
+}
+
+pub(super) fn fixture_git(path: &str) -> Result<Vec<u8>> {
+    let mut file = area_instances(path);
+    fields(&mut file.root, &["TriggerList"], F::List(vec![]));
+    Ok(file.to_bytes()?)
+}
+
+fn git() -> Result<Vec<u8>> {
+    let mut file = area_instances("atrium.git");
     let mut trigger = GffStruct::new();
     trigger.type_id = 1;
     trigger_fields(&mut trigger);
@@ -305,7 +316,7 @@ fn git() -> Result<Vec<u8>> {
         points.push(point);
     }
     fields(&mut trigger, &["Geometry"], F::List(points));
-    fields(root, &["TriggerList"], F::List(vec![trigger]));
+    fields(&mut file.root, &["TriggerList"], F::List(vec![trigger]));
     Ok(file.to_bytes()?)
 }
 

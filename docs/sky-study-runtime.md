@@ -41,9 +41,12 @@ For example, `"capsule_members": {"modules/example.rim": ["room.are", "room.git"
 adds original ARE and GIT records at those resource names. The report
 lists written and unsupported entries per archive. Only names come from
 the inventory. Capsule ARE records include typed area settings, map
-coordinates, and edition-specific fields. Patches that expect additional
-fields, area instances, table rows, or scripts need authored fixtures for
-those targets. Starter archives keep their original contents.
+coordinates, and edition-specific fields. Capsule GIT records include
+typed audio properties and empty instance lists. Patches can update
+an audio index or append an instance to those lists. Patches that
+modify a particular existing instance, table row, or script need
+authored fixtures for those targets. Starter archives keep their original
+contents.
 
 Use `--menu` with `--layout` to include the original title screen. If the
 layout includes the K2 save/load panel in Override, kq writes the controls
