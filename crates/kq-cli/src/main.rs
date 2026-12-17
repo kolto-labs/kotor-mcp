@@ -37,6 +37,7 @@ mod cmd {
     pub mod layout_build;
     pub mod layout_check;
     pub mod ls;
+    pub mod ltr_edit;
     pub mod merge;
     pub mod mod_install;
     pub mod new;
@@ -171,6 +172,8 @@ enum Command {
     KeyPack(cmd::key_pack::Args),
     /// Build native layout and directed visibility resources from JSON.
     LayoutBuild(cmd::layout_build::Args),
+    /// Edit KotOR LTR name-generation probabilities from JSON.
+    LtrEdit(cmd::ltr_edit::Args),
     /// Build an Odyssey navigation path graph (.pth) from typed JSON.
     PathBuild(cmd::path_build::Args),
     /// Build an Odyssey area walkmesh (.wok) from typed JSON.
@@ -273,6 +276,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::KeyPack(a) => cmd::key_pack::run(&ctx, a),
         Command::LayoutBuild(a) => cmd::layout_build::run(&ctx, a),
+        Command::LtrEdit(a) => cmd::ltr_edit::run(&ctx, a),
         Command::PathBuild(a) => cmd::path_build::run(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
