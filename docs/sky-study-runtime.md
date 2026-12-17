@@ -43,7 +43,10 @@ lists written and unsupported entries per archive. Only names come from
 the inventory. Capsule ARE records include typed area settings, map
 coordinates, and edition-specific fields. Capsule GIT records include
 typed audio properties and empty instance lists. Patches can update
-an audio index or append an instance to those lists. Patches that
+an audio index or append an instance to those lists. A capsule's
+`module.ifo` lists its generated ARE members and points to that area
+as the entry when there is exactly one. The entry remains unset for
+capsules with zero or multiple areas. Patches that
 modify a particular existing instance, table row, or script need
 authored fixtures for those targets. Starter archives keep their original
 contents.

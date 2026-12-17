@@ -236,6 +236,13 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                 let data = match ext {
                     "are" => scene::are(game, member, "Fixture area")?,
                     "git" => scene::fixture_git(member)?,
+                    "ifo" if resref == "module" => {
+                        let areas: Vec<_> = members
+                            .iter()
+                            .filter_map(|name| name.strip_suffix(".are"))
+                            .collect();
+                        scene::fixture_ifo(member, &areas)?
+                    }
                     _ => resource(member)?
                         .ok_or_else(|| invalid(member, "planned resource has no writer"))?,
                 };
@@ -291,6 +298,7 @@ mod tests {
             capsule_members: BTreeMap::from([(
                 "Modules/Sample.MOD".into(),
                 vec![
+                    "module.ifo".into(),
                     "Sample.ARE".into(),
                     "sample.git".into(),
                     "sample.ncs".into(),
@@ -314,10 +322,31 @@ mod tests {
         let module = fs::read(root.join("modules/sample.mod")).unwrap();
         let module = crate::Doc::parse(&module, "mod", "sample.mod").unwrap();
         let members = module.archive_members().unwrap();
-        assert_eq!(members.len(), 2);
-        assert_eq!(members[0].resref, "sample");
+        assert_eq!(members.len(), 3);
+        assert_eq!(members[0].resref, "module");
+        let crate::Doc::Gff(header) =
+            crate::Doc::parse(&members[0].data, "ifo", "module.ifo").unwrap()
+        else {
+            panic!("module header did not decode as GFF");
+        };
+        use odyssey_formats::gff::FieldValue;
+        assert!(matches!(
+            header.root.field("Mod_Entry_Area").map(|field| &field.value),
+            Some(FieldValue::ResRef(area)) if area == "sample"
+        ));
+        let Some(FieldValue::List(areas)) =
+            header.root.field("Mod_Area_list").map(|field| &field.value)
+        else {
+            panic!("module header has no area list");
+        };
+        assert_eq!(areas.len(), 1);
+        assert!(matches!(
+            areas[0].field("Area_Name").map(|field| &field.value),
+            Some(FieldValue::ResRef(area)) if area == "sample"
+        ));
+        assert_eq!(members[1].resref, "sample");
         let crate::Doc::Gff(area) =
-            crate::Doc::parse(&members[0].data, "are", "sample.are").unwrap()
+            crate::Doc::parse(&members[1].data, "are", "sample.are").unwrap()
         else {
             panic!("archive area did not decode as GFF");
         };
@@ -330,7 +359,7 @@ mod tests {
             Some(odyssey_formats::gff::FieldValue::Int(0))
         ));
         let crate::Doc::Gff(instances) =
-            crate::Doc::parse(&members[1].data, "git", "sample.git").unwrap()
+            crate::Doc::parse(&members[2].data, "git", "sample.git").unwrap()
         else {
             panic!("archive instances did not decode as GFF");
         };
@@ -351,7 +380,7 @@ mod tests {
         ));
         assert_eq!(
             report.generated_members["modules/sample.mod"],
-            ["sample.are", "sample.git"]
+            ["module.ifo", "sample.are", "sample.git"]
         );
         assert_eq!(
             report.unsupported_members["modules/sample.mod"],

@@ -24,11 +24,11 @@ fn localized(text: &str) -> Result<F> {
     Ok(F::ExoLocString(value))
 }
 
-fn ifo() -> Result<Vec<u8>> {
-    let mut file = GffFile::new_file("IFO ", "module.ifo");
+fn module_header(path: &str, name: &str, areas: &[&str]) -> Result<GffFile> {
+    let mut file = GffFile::new_file("IFO ", path);
     let root = &mut file.root;
     fields(root, &["Mod_ID"], F::Void(vec![]));
-    fields(root, &["Mod_Name"], localized("Sky Study")?);
+    fields(root, &["Mod_Name"], localized(name)?);
     fields(
         root,
         &["Mod_Description"],
@@ -39,7 +39,11 @@ fn ifo() -> Result<Vec<u8>> {
         &["Mod_Tag", "Mod_VO_ID", "Mod_Hak"],
         F::ExoString(String::new()),
     );
-    fields(root, &["Mod_Entry_Area"], F::ResRef("atrium".into()));
+    let entry_area = match areas {
+        [area] => *area,
+        _ => "",
+    };
+    fields(root, &["Mod_Entry_Area"], F::ResRef(entry_area.into()));
     fields(
         root,
         &[
@@ -51,10 +55,16 @@ fn ifo() -> Result<Vec<u8>> {
         F::Float(0.0),
     );
     fields(root, &["Mod_Entry_Dir_X"], F::Float(1.0));
-    let mut area = GffStruct::new();
-    area.type_id = 6;
-    fields(&mut area, &["Area_Name"], F::ResRef("atrium".into()));
-    fields(root, &["Mod_Area_list"], F::List(vec![area]));
+    let areas = areas
+        .iter()
+        .map(|name| {
+            let mut area = GffStruct::new();
+            area.type_id = 6;
+            fields(&mut area, &["Area_Name"], F::ResRef((*name).into()));
+            area
+        })
+        .collect();
+    fields(root, &["Mod_Area_list"], F::List(areas));
     fields(
         root,
         &[
@@ -99,6 +109,15 @@ fn ifo() -> Result<Vec<u8>> {
         F::List(vec![]),
     );
 
+    Ok(file)
+}
+
+pub(super) fn fixture_ifo(path: &str, areas: &[&str]) -> Result<Vec<u8>> {
+    Ok(module_header(path, "Fixture module", areas)?.to_bytes()?)
+}
+
+fn ifo() -> Result<Vec<u8>> {
+    let mut file = module_header("module.ifo", "Sky Study", &["atrium"])?;
     let mut player = GffStruct::new();
     fields(&mut player, &["FirstName"], localized("Reed")?);
     fields(&mut player, &["Appearance_Type"], F::Word(0));
@@ -108,7 +127,7 @@ fn ifo() -> Result<Vec<u8>> {
         F::Short(20),
     );
     fields(&mut player, &["IsPC"], F::Byte(1));
-    fields(root, &["Mod_PlayerList"], F::List(vec![player]));
+    fields(&mut file.root, &["Mod_PlayerList"], F::List(vec![player]));
     Ok(file.to_bytes()?)
 }
 
