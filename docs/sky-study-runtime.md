@@ -4,7 +4,7 @@ Sky Study uses Odyssey data formats for both KotOR editions. Generate each game 
 
 ```sh
 cargo install --git https://github.com/kolto-labs/kotor-mcp \
-  --rev 2e58548f800f49bc641cde9259c8aa88c5eabd44 --locked kq-cli
+  --rev 75b185d0c7f853caa91c72990aef10f805ddb736 --locked kq-cli
 kq init-game --game k1 --output "$PWD/sky-study-k1"
 kq init-game --game k2 --output "$PWD/sky-study-k2"
 ```
@@ -69,6 +69,26 @@ rm -f "$commands"
 Hold **W** until you pass the threshold, then cross it again with **S**. The runtime log shows a first crossing and a repeat crossing. These messages are emitted by the compiled original script included in the module. This launch route covers movement, collision and an in-session global state change. It enters the room directly and does not exercise the retail menus or save/reload.
 
 [Public reone source](https://github.com/OpenKotOR/reone/tree/020b32fd9eee169c51fb9540a66ad2c1c96e44b7)
+
+## Play authored sound emitters
+
+If you're testing an original sound emitter with several clips, apply the
+[sound audibility patch](reone-sound-audibility.patch) before rebuilding reone.
+The pinned runtime resets all emitters' audibility each frame. This can stop a
+clip early even when the emitter stays in range. The patch keeps eligible
+emitters audible across frames and uses the existing distance and priority
+rules. It is available under reone's GPL-3.0-or-later terms.
+
+```sh
+git -C sky-study-reone apply "$KQ_SOURCE/docs/reone-sound-audibility.patch"
+cmake --build sky-study-reone/build --target engine
+```
+
+Build the emitter with `kq sound-build` from a checkout that includes the
+sound authoring tools. Use `kq sound-add` to place it in the module. Supply
+its original audio files and the priority table row the blueprint references.
+Both game editions played a repeated two-tone list after applying this patch.
+[Sound authoring PR](https://github.com/kolto-labs/kotor-mcp/pull/82)
 
 ## Inspect and edit the study module
 
