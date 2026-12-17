@@ -117,6 +117,15 @@ preserves each room name and writes neutral ambient and audio defaults
 with the native field types for each edition. Room-specific audio and
 weather behavior need authored values.
 
+Use `capsule_git_instances` to supply the original template resource names
+at the indices a patch expects. For example,
+`"capsule_git_instances": {"modules/example.rim": {"room.git": {"placeables": ["crate_a", "crate_a"]}}}`
+adds two separate instance records. The supported lists are `creatures`,
+`doors`, and `placeables`. Each list preserves order and repeated template
+names, with neutral positions and no door destinations. A template
+reference does not create its target blueprint. Include that resource in
+the inventory if a patch needs to resolve it.
+
 When building the module inventory, use
 `kq ls --install /path/to/retail --no-cache --source module-rim`. Group
 the emitted member names by their root-relative archive paths. The

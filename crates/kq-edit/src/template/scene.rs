@@ -321,8 +321,92 @@ fn area_instances(path: &str) -> GffFile {
     file
 }
 
-pub(super) fn fixture_git(path: &str) -> Result<Vec<u8>> {
+fn placed_creature(reference: &str) -> GffStruct {
+    let mut object = GffStruct::new();
+    object.type_id = 4;
+    fields(
+        &mut object,
+        &["TemplateResRef"],
+        F::ResRef(reference.into()),
+    );
+    fields(
+        &mut object,
+        &["XPosition", "YPosition", "ZPosition", "XOrientation"],
+        F::Float(0.0),
+    );
+    fields(&mut object, &["YOrientation"], F::Float(1.0));
+    object
+}
+
+fn placed_object(game: Game, reference: &str, door: bool) -> GffStruct {
+    let mut object = GffStruct::new();
+    object.type_id = if door { 8 } else { 9 };
+    fields(
+        &mut object,
+        &["TemplateResRef"],
+        F::ResRef(reference.into()),
+    );
+    fields(&mut object, &["X", "Y", "Z", "Bearing"], F::Float(0.0));
+    if door {
+        fields(
+            &mut object,
+            &["Tag", "LinkedTo"],
+            F::ExoString(String::new()),
+        );
+        fields(&mut object, &["LinkedToModule"], F::ResRef(String::new()));
+        fields(&mut object, &["LinkedToFlags"], F::Byte(0));
+        fields(
+            &mut object,
+            &["TransitionDestin"],
+            F::ExoLocString(ExoLocString::new(u32::MAX)),
+        );
+    }
+    if game == Game::K2 {
+        fields(&mut object, &["TweakColor"], F::Dword(0));
+        fields(&mut object, &["UseTweakColor"], F::Byte(0));
+    }
+    object
+}
+
+pub(super) fn fixture_git(
+    game: Game,
+    path: &str,
+    instances: Option<&super::GitInstances>,
+) -> Result<Vec<u8>> {
     let mut file = area_instances(path);
+    if let Some(instances) = instances {
+        for (label, list) in [
+            (
+                "Creature List",
+                instances
+                    .creatures
+                    .iter()
+                    .map(|name| placed_creature(name))
+                    .collect(),
+            ),
+            (
+                "Door List",
+                instances
+                    .doors
+                    .iter()
+                    .map(|name| placed_object(game, name, true))
+                    .collect(),
+            ),
+            (
+                "Placeable List",
+                instances
+                    .placeables
+                    .iter()
+                    .map(|name| placed_object(game, name, false))
+                    .collect(),
+            ),
+        ] {
+            file.root
+                .field_mut(label)
+                .expect("fixture GIT has a typed instance list")
+                .value = F::List(list);
+        }
+    }
     fields(&mut file.root, &["TriggerList"], F::List(vec![]));
     Ok(file.to_bytes()?)
 }
