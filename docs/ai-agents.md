@@ -41,7 +41,7 @@ The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revi
 | `kq_init_game` | `kq init-game` | Write | Create a Sky Study project in a fresh `output` directory for `game` (`k1` or `k2`), with an optional original title screen (`menu`) |
 | `kq_waypoint_add` | `kq waypoint-add` | Write | Place a named waypoint in an area GIT with a position, bearing and optional map note |
 | `kq_walkmesh_build` | `kq walkmesh-build` | Write | Build a [native area walkmesh](../README.md#kq-walkmesh-build-file--o-roomwok) from a JSON `file` on the server into a `.wok` `output` path |
-| `kq_texture_convert` | `kq texture-convert` | Write | Convert loose or indexed TGA and 2D TPC textures, including compressed TPC export |
+| `kq_texture_convert` | `kq texture-convert` | Write | Convert loose or indexed TGA, TPC and DDS textures, with separate Microsoft and compact BioWare DDS output |
 | `kq_path_build` | `kq path-build` | Write | Build a native PTH from ordered navigation points and directed edges |
 | `kq_new` | `kq new` | Write | Create a blank or cloned GFF, 2DA, TLK, SSF, or archive |
 | `kq_import` | `kq import` | Write | Import `kq-typed-1` JSON, 2DA CSV, or native bytes into native format |

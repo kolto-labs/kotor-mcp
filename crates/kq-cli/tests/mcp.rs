@@ -508,6 +508,98 @@ fn mcp_sound_convert_previews_and_wraps_indexed_mp3_without_transcoding() {
 }
 
 #[test]
+fn mcp_texture_convert_preserves_dds_blocks_and_native_alpha() {
+    use odyssey_formats::{
+        bioware_dds::{self, BlockCompression},
+        dds,
+        tpc::Texture,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("compact.dds");
+    let standard = dir.path().join("standard.dds");
+    let tpc_file = dir.path().join("texture.tpc");
+    let blocks = [[0x10; 16], [0x20; 16], [0x30; 16]];
+    let native = bioware_dds::Texture {
+        width: 4,
+        height: 4,
+        compression: BlockCompression::Bc3,
+        alpha_bits: 0.25f32.to_bits(),
+        levels: blocks.iter().map(|level| level.as_slice()).collect(),
+        trailing: &[],
+    };
+    std::fs::write(&input, native.to_bytes().unwrap()).unwrap();
+    let request = json!({"input": input, "output": tpc_file, "to": "tpc"});
+    let mut preview = request.clone();
+    preview["dry_run"] = json!(true);
+    let replies = session(dir.path(), &[call(1, "kq_texture_convert", preview)]);
+    let reply = &replies[0]["result"];
+    assert_eq!(reply["isError"], false, "{reply}");
+    assert!(!tpc_file.exists());
+
+    let replies = session(
+        dir.path(),
+        &[
+            call(2, "kq_texture_convert", request),
+            call(
+                3,
+                "kq_texture_convert",
+                json!({"input": tpc_file, "output": standard, "to": "dds"}),
+            ),
+        ],
+    );
+    assert!(
+        replies.iter().all(|r| r["result"]["isError"] == false),
+        "{replies:?}"
+    );
+    let tpc = Texture::parse(&std::fs::read(tpc_file).unwrap()).unwrap();
+    assert_eq!(tpc.alpha_test.to_bits(), native.alpha_bits);
+    let encoded = std::fs::read(&standard).unwrap();
+    let dds = dds::Texture::parse(&encoded).unwrap();
+    assert_eq!(dds.levels, native.levels);
+
+    let tga = dir.path().join("mip.tga");
+    let replies = session(
+        dir.path(),
+        &[call(
+            7,
+            "kq_texture_convert",
+            json!({"input": standard, "output": tga, "to": "tga", "level": 1}),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false);
+    let bytes = std::fs::read(tga).unwrap();
+    assert_eq!(&bytes[12..16], &[2, 0, 2, 0]);
+    assert_eq!(bytes[17] & 0x20, 0x20);
+
+    let orphan = dir.path().join("suffix.dds");
+    let rejected = dir.path().join("rejected.dds");
+    let retained = dir.path().join("retained.dds");
+    let mut native = native;
+    native.trailing = b"opaque";
+    let bytes = native.to_bytes().unwrap();
+    std::fs::write(&orphan, &bytes).unwrap();
+    let replies = session(
+        dir.path(),
+        &[
+            call(
+                4,
+                "kq_texture_convert",
+                json!({"input": orphan, "output": rejected, "to": "dds"}),
+            ),
+            call(
+                5,
+                "kq_texture_convert",
+                json!({"input": orphan, "output": retained, "to": "bioware-dds"}),
+            ),
+        ],
+    );
+    assert_eq!(replies[0]["result"]["isError"], true);
+    assert!(!rejected.exists());
+    assert_eq!(replies[1]["result"]["isError"], false);
+    assert_eq!(std::fs::read(retained).unwrap(), bytes);
+}
+
+#[test]
 fn mcp_generate_patch_previews_and_writes_an_override_change() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().join("base");

@@ -11,18 +11,20 @@ use crate::{container, exit, parse_ref, read, Ctx};
 enum OutputFormat {
     Tga,
     Tpc,
+    Dds,
+    BiowareDds,
 }
 
 #[derive(clap::Args)]
 pub struct Args {
-    /// A TGA or TPC file path or indexed texture resource.
+    /// A TGA, TPC or DDS file path or indexed texture resource.
     input: PathBuf,
 
     /// Read the indexed texture from this container.
     #[arg(long)]
     from: Option<String>,
 
-    /// Convert TGA to TPC or export one TPC level to an uncompressed TGA.
+    /// Output container. Both DDS variants require pre-compressed BC1/BC3 blocks.
     #[arg(long, value_enum)]
     to: OutputFormat,
 
@@ -30,7 +32,7 @@ pub struct Args {
     #[arg(short = 'o', long)]
     output: PathBuf,
 
-    /// TPC mip level to export, numbered from zero.
+    /// Source mip level to export as TGA, numbered from zero.
     #[arg(long)]
     level: Option<usize>,
 
@@ -44,23 +46,40 @@ pub struct Args {
 }
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
-    let input = load(ctx, &args)?;
-    let (texture, bytes, level) = match args.to {
+    let (input, is_dds) = load(ctx, &args)?;
+    let microsoft_dds = input.starts_with(b"DDS ");
+    let (texture, trailing) = if is_dds || microsoft_dds {
+        texture_convert::from_dds(&input)?
+    } else if matches!(args.to, OutputFormat::Tpc) {
+        (texture_convert::from_tga(&input)?, &[][..])
+    } else {
+        (texture_convert::Texture::parse(&input)?, &[][..])
+    };
+
+    let level = if matches!(args.to, OutputFormat::Tga) {
+        Some(args.level.unwrap_or(0))
+    } else {
+        ensure!(
+            args.level.is_none(),
+            "--level applies only when exporting to TGA"
+        );
+        None
+    };
+    let bytes = match args.to {
         OutputFormat::Tga => {
-            let texture = texture_convert::Texture::parse(&input)?;
-            let level = args.level.unwrap_or(0);
-            let bytes = texture_convert::to_tga(&texture, level)?;
-            (texture, bytes, Some(level))
+            // Standard DDS rows start at the top. TPC and compact DDS use the
+            // existing Odyssey bottom-origin projection.
+            texture_convert::to_tga_with_origin(&texture, level.unwrap_or(0), microsoft_dds)?
         }
         OutputFormat::Tpc => {
             ensure!(
-                args.level.is_none(),
-                "--level applies only when exporting to TGA"
+                trailing.is_empty(),
+                "TPC cannot retain the source's opaque DDS suffix"
             );
-            let texture = texture_convert::from_tga(&input)?;
-            let bytes = texture.to_bytes()?;
-            (texture, bytes, None)
+            texture.to_bytes()?
         }
+        OutputFormat::Dds => texture_convert::to_dds(&texture, trailing)?,
+        OutputFormat::BiowareDds => texture_convert::to_bioware_dds(&texture, trailing)?,
     };
     let backup = if args.dry_run {
         None
@@ -98,26 +117,38 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     Ok(exit::OK)
 }
 
-fn load(ctx: &Ctx, args: &Args) -> Result<Vec<u8>> {
+fn load(ctx: &Ctx, args: &Args) -> Result<(Vec<u8>, bool)> {
     if args.from.is_none() && (args.input.exists() || args.input.components().count() > 1) {
-        return fs::read(&args.input)
-            .with_context(|| format!("cannot read {}", args.input.display()));
+        let is_dds = args
+            .input
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("dds"));
+        let bytes = fs::read(&args.input)
+            .with_context(|| format!("cannot read {}", args.input.display()))?;
+        return Ok((bytes, is_dds));
     }
 
     let target = args
         .input
         .to_str()
         .context("indexed resource names must be UTF-8")?;
-    let expected = match args.to {
-        OutputFormat::Tga => "tpc",
+    let default_extension = match args.to {
+        OutputFormat::Tga | OutputFormat::Dds | OutputFormat::BiowareDds => "tpc",
         OutputFormat::Tpc => "tga",
     };
-    let kind = ResType::from_extension(expected).expect("texture resource type");
+    let default_kind = ResType::from_extension(default_extension).expect("texture resource type");
+    let dds_kind = ResType::from_extension("dds").expect("DDS resource type");
     let (name, resource_type) = parse_ref(target, None)?;
+    let kind = resource_type.unwrap_or(default_kind);
     ensure!(
-        resource_type.is_none_or(|value| value == kind),
-        "expected an indexed {expected} resource"
+        kind == default_kind || kind == dds_kind,
+        "expected an indexed {default_extension} or DDS resource"
     );
+    let expected = if kind == dds_kind {
+        "dds"
+    } else {
+        default_extension
+    };
     let index = ctx.index()?;
     let entry = match args.from.as_deref() {
         Some(label) => container::find(&index, &name, Some(kind), "--from", label)
@@ -126,5 +157,5 @@ fn load(ctx: &Ctx, args: &Args) -> Result<Vec<u8>> {
             .resolve(&name, Some(kind))
             .with_context(|| format!("{name}.{expected} was not found"))?,
     };
-    read::read(&index, entry)
+    Ok((read::read(&index, entry)?, kind == dds_kind))
 }

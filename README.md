@@ -199,6 +199,24 @@ kq texture-convert floor.tga --to tpc -o floor.tpc
 kq texture-convert floor.tpc --to tga --level 0 -o floor.tga --dry-run
 ```
 
+Use `--to dds` for Microsoft DDS interchange or `--to bioware-dds` for
+the compact BioWare resource. DDS import accepts both containers and can write
+a TPC or export a single TGA mip. DDS output retains the full compressed mip
+chain and source block order. An external editor may display a different
+vertical orientation. TPC TXI text stays in the source, and Microsoft DDS has
+no field for the BioWare alpha value.
+
+```sh
+kq texture-convert texture.tpc --to dds -o texture.dds --dry-run
+kq texture-convert texture.dds --to tpc -o texture.tpc
+kq texture-convert texture.tpc --to bioware-dds -o compact.dds
+```
+
+The same two output choices are available in `kq_texture_convert`. Give an
+indexed DDS resource with its `.dds` extension. A compact DDS with opaque
+trailing bytes can be rewritten as compact DDS or viewed as TGA. Other
+conversions reject that suffix to avoid dropping its bytes.
+
 ## Create a starter game root
 
 Generate Sky Study, an original room with a walkable platform, a player model, an entry camera and a scripted threshold. Enter the rectangle at X 3–5 and Y −3–3 to set the `STUDY_GATE` global and log a first crossing. Leave and re-enter to log a repeat crossing. The module includes the editable `study_cross.nss` source and its compiled script. Choose an existing parent and a new directory name.
@@ -246,6 +264,7 @@ and `no_backup`. Output is published as a complete directory.
 
 
 ## Commands
+
 
 ### `kq walkmesh-build FILE -o ROOM.wok`
 

@@ -1,6 +1,78 @@
-//! Pixel-preserving conversion between Odyssey TPC and uncompressed Targa.
+//! Texture conversion for Odyssey TPC, uncompressed Targa, and BC1/BC3 DDS.
+
+use anyhow::{ensure, Context, Result as AnyResult};
+use odyssey_formats::{bioware_dds, bioware_dds::BlockCompression, dds};
 
 pub use odyssey_formats::tpc::{PixelFormat, Texture, TpcError};
+
+/// Read a legacy DDS container without decoding or reordering its blocks.
+pub fn from_dds(bytes: &[u8]) -> AnyResult<(Texture, &[u8])> {
+    let (width, height, format, alpha_test, levels, trailing) = if bytes.starts_with(b"DDS ") {
+        let image = dds::Texture::parse(bytes)?;
+        (
+            image.width,
+            image.height,
+            image.format,
+            1.0,
+            image.levels,
+            &[][..],
+        )
+    } else {
+        let image = bioware_dds::Texture::parse(bytes)?;
+        let width = u16::try_from(image.width).context("BioWare DDS width exceeds TPC range")?;
+        let height = u16::try_from(image.height).context("BioWare DDS height exceeds TPC range")?;
+        let format = match image.compression {
+            BlockCompression::Bc1 => PixelFormat::Bc1,
+            BlockCompression::Bc3 => PixelFormat::Bc3,
+        };
+        (
+            width,
+            height,
+            format,
+            image.alpha(),
+            image.levels,
+            image.trailing,
+        )
+    };
+    let mut levels = levels.into_iter();
+    let first = levels.next().context("DDS has no base level")?;
+    let mut texture = Texture::new(width, height, format, first.to_vec());
+    texture.alpha_test = alpha_test;
+    texture.levels.extend(levels.map(<[u8]>::to_vec));
+    Ok((texture, trailing))
+}
+
+/// Wrap a compressed texture in the legacy Microsoft DDS container.
+pub fn to_dds(texture: &Texture, trailing: &[u8]) -> AnyResult<Vec<u8>> {
+    ensure!(
+        trailing.is_empty(),
+        "Microsoft DDS cannot retain the source's opaque suffix"
+    );
+    Ok(dds::encode(
+        texture.width,
+        texture.height,
+        texture.format,
+        &texture.levels,
+    )?)
+}
+
+/// Write a compact BioWare DDS, preserving the alpha word and native suffix.
+pub fn to_bioware_dds(texture: &Texture, trailing: &[u8]) -> AnyResult<Vec<u8>> {
+    let compression = match texture.format {
+        PixelFormat::Bc1 => BlockCompression::Bc1,
+        PixelFormat::Bc3 => BlockCompression::Bc3,
+        _ => anyhow::bail!("BioWare DDS output requires BC1 or BC3 blocks"),
+    };
+    Ok(bioware_dds::Texture {
+        width: texture.width.into(),
+        height: texture.height.into(),
+        compression,
+        alpha_bits: texture.alpha_test.to_bits(),
+        levels: texture.levels.iter().map(Vec::as_slice).collect(),
+        trailing,
+    }
+    .to_bytes()?)
+}
 
 const TGA_HEADER_SIZE: usize = 18;
 
@@ -62,6 +134,15 @@ pub fn from_tga(bytes: &[u8]) -> Result<Texture, TpcError> {
 /// Export one 2D texture level to an uncompressed TGA image.
 /// The mip chain and embedded TXI remain in the source texture.
 pub fn to_tga(texture: &Texture, level: usize) -> Result<Vec<u8>, TpcError> {
+    to_tga_with_origin(texture, level, false)
+}
+
+/// Export the stored rows and set the corresponding Targa origin flag.
+pub fn to_tga_with_origin(
+    texture: &Texture,
+    level: usize,
+    top_left: bool,
+) -> Result<Vec<u8>, TpcError> {
     let mip = texture.decode_mip(level)?;
     let (data_type, stride, alpha) = match mip.format {
         PixelFormat::Gray => (3, 1, 0),
@@ -74,7 +155,7 @@ pub fn to_tga(texture: &Texture, level: usize) -> Result<Vec<u8>, TpcError> {
     bytes[12..14].copy_from_slice(&mip.width.to_le_bytes());
     bytes[14..16].copy_from_slice(&mip.height.to_le_bytes());
     bytes[16] = (stride * 8) as u8;
-    bytes[17] = alpha;
+    bytes[17] = alpha | (u8::from(top_left) << 5);
     bytes.extend_from_slice(&mip.pixels);
     if stride > 1 {
         for pixel in bytes[TGA_HEADER_SIZE..].chunks_exact_mut(stride) {
