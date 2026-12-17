@@ -171,10 +171,12 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         if let Some(links) = &report.links {
             for link in links {
                 println!(
-                    "{} {} {}: {}",
+                    "{} {} {} -> {} / {}: {}",
                     link.area,
                     link.kind,
                     link.index,
+                    link.module.as_deref().unwrap_or("<missing module>"),
+                    link.tag.as_deref().unwrap_or("<missing tag>"),
                     link.problem.as_deref().unwrap_or("valid")
                 );
             }
@@ -190,6 +192,20 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         ctx.out.json_value(&report)?;
     }
     Ok(if valid { exit::OK } else { exit::DIFFER })
+}
+
+fn empty_native_link(item: &GffStruct) -> bool {
+    let tag = match item.field("LinkedTo").map(|f| &f.value) {
+        None => true,
+        Some(FieldValue::ExoString(value)) => value.is_empty(),
+        _ => false,
+    };
+    let module = match item.field("LinkedToModule").map(|f| &f.value) {
+        None => true,
+        Some(FieldValue::ResRef(value)) => value.is_empty(),
+        _ => false,
+    };
+    tag && module
 }
 
 fn audit_links(
@@ -219,14 +235,7 @@ fn audit_links(
                 {
                     continue
                 }
-                Some(FieldValue::Byte(0))
-                    if string_field(item, "LinkedTo").unwrap_or("").is_empty()
-                        && string_field(item, "LinkedToModule")
-                            .unwrap_or("")
-                            .is_empty() =>
-                {
-                    continue
-                }
+                Some(FieldValue::Byte(0)) if empty_native_link(item) => continue,
                 None => 255,
                 Some(FieldValue::Byte(v)) => *v,
                 _ => 255,
@@ -312,4 +321,33 @@ fn check_destination(
     } else {
         "destination tag not found in entry area".into()
     }))
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+    use odyssey_formats::gff::GffField;
+    #[test]
+    fn empty_link_rejects_wrong_native_types() {
+        let mut item = GffStruct::new();
+        assert!(empty_native_link(&item));
+        item.add_field(GffField::new("LinkedTo", FieldValue::ResRef(String::new())));
+        assert!(!empty_native_link(&item));
+        let mut item = GffStruct::new();
+        item.add_field(GffField::new(
+            "LinkedToModule",
+            FieldValue::ExoString(String::new()),
+        ));
+        assert!(!empty_native_link(&item));
+        let mut item = GffStruct::new();
+        item.add_field(GffField::new(
+            "LinkedTo",
+            FieldValue::ExoString(String::new()),
+        ));
+        item.add_field(GffField::new(
+            "LinkedToModule",
+            FieldValue::ResRef(String::new()),
+        ));
+        assert!(empty_native_link(&item));
+    }
 }
