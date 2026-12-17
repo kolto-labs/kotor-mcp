@@ -873,6 +873,14 @@ kq placeable-build '{"resref":"study_switch","tag":"study_switch","name":"Study 
 
 Remove `--dry-run` to write the UTP. `on_used` is optional and requires a usable, non-static object. The corresponding write-enabled MCP tool is `kq_placeable_build` with a `blueprint` object and the usual write options. Use `placeable-add` to place the resulting blueprint in an area GIT; provide the referenced compiled NCS separately.
 
+Build an indestructible generic door blueprint for an existing `genericdoors.2da` row and its model:
+
+```sh
+kq door-build '{"resref":"study_gate","tag":"study_gate","name":"Study gate","generic_type":7}' -o study_gate.utd --dry-run
+```
+
+Use the row index for your installation in `generic_type`. Remove `--dry-run` to write the UTD. Set `lock_dc` to make the door start locked, and supply `on_open` if you have a compiled script for that event. A door in an area GIT must reference the UTD through `TemplateResRef`. For MCP, pass the same `blueprint` object to `kq_door_build` with the usual write options.
+
 Build a generic scripted trigger blueprint, then place it with `trigger-add`:
 
 ```sh

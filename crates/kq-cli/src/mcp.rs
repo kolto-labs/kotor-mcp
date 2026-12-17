@@ -453,6 +453,21 @@ fn all_tool_definitions() -> Vec<Value> {
     placeable_p.insert("placeable".into(), json!({"type":"object", "properties":{"template":{"type":"string"}, "position":{"type":"array", "items":{"type":"number"}, "minItems":3, "maxItems":3}, "bearing":{"type":"number", "description":"Bearing in radians."}}, "required":["template","position","bearing"], "additionalProperties":false}));
     let mut trigger_build_p = write_props(false);
     trigger_build_p.insert("blueprint".into(), json!({"type":"object", "properties":{"resref":{"type":"string"},"tag":{"type":"string"},"on_enter":{"type":"string"},"on_exit":{"type":"string"},"transition":{"type":"boolean"}}, "required":["resref","tag"], "anyOf":[{"required":["on_enter"]},{"required":["on_exit"]},{"properties":{"transition":{"const":true}},"required":["transition"]}], "additionalProperties":false}));
+    let mut door_build_p = write_props(false);
+    door_build_p.insert(
+        "blueprint".into(),
+        json!({
+            "type":"object",
+            "properties":{
+                "resref":{"type":"string"}, "tag":{"type":"string"}, "name":{"type":"string"},
+                "generic_type":{"type":"integer", "minimum":0, "maximum":255},
+                "lock_dc":{"type":"integer", "minimum":0, "maximum":255},
+                "on_open":{"type":"string"}
+            },
+            "required":["resref","tag","name","generic_type"],
+            "additionalProperties":false
+        }),
+    );
     let mut placeable_build_p = write_props(false);
     placeable_build_p.insert("blueprint".into(), json!({"type":"object", "properties":{"resref":{"type":"string"},"tag":{"type":"string"},"name":{"type":"string"},"appearance":{"type":"integer", "minimum":0},"static_object":{"type":"boolean"},"usable":{"type":"boolean"},"on_used":{"type":"string"}}, "required":["resref","tag","name","appearance","static_object","usable"], "additionalProperties":false}));
     let mut module_entry_p = write_props(true);
@@ -943,6 +958,7 @@ same ResRef across installs (`other`).",
             &["target", "waypoint"],
         ),
         tool("kq_trigger_build", "Build a trigger blueprint", ToolKind::Write, "Build a generic scripted or transition UTT blueprint; pass dry_run first to preview.", Value::Object(trigger_build_p), &["blueprint"]),
+        tool("kq_door_build", "Build a door blueprint", ToolKind::Write, "Build a native UTD using a genericdoors.2da row; pass dry_run first to preview.", Value::Object(door_build_p), &["blueprint"]),
         tool("kq_placeable_build", "Build a placeable blueprint", ToolKind::Write, "Build a native UTP blueprint; pass dry_run first to preview.", Value::Object(placeable_build_p), &["blueprint"]),
         tool("kq_placeable_add", "Place a placeable", ToolKind::Write, "Append a native placeable to an area GIT; pass dry_run first to preview.", Value::Object(placeable_p), &["target", "placeable"]),
         tool(
@@ -1523,8 +1539,8 @@ pub fn build_argv(
                 .ok_or_else(|| "`blueprint` must be an object".to_string())?;
             positionals.push(blueprint.to_string());
         }
-        "kq_placeable_build" => {
-            argv.push("placeable-build".into());
+        "kq_placeable_build" | "kq_door_build" => {
+            argv.push(name.trim_start_matches("kq_").replace('_', "-"));
             write_flags(&mut argv, &a)?;
             let blueprint = args
                 .get("blueprint")
@@ -1971,6 +1987,7 @@ mod tests {
             "kq_placeable_add",
             "kq_trigger_build",
             "kq_placeable_build",
+            "kq_door_build",
             "kq_module_entry",
             "kq_key_pack",
             "kq_trigger_add",

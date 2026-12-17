@@ -75,6 +75,63 @@ fn mcp_init_game_previews_and_creates_original_menu_assets() {
 }
 
 #[test]
+fn door_blueprint_matches_cli_and_respects_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let preview = dir.path().join("preview.utd");
+    let mcp_output = dir.path().join("mcp.utd");
+    let cli_output = dir.path().join("cli.utd");
+    let blueprint = json!({
+        "resref": "study_gate", "tag": "StudyGate", "name": "Study gate",
+        "generic_type": 7, "lock_dc": 23, "on_open": "study_open"
+    });
+    let replies = session(
+        dir.path(),
+        &[
+            call(
+                1,
+                "kq_door_build",
+                json!({
+                    "blueprint": blueprint, "output": preview, "dry_run": true
+                }),
+            ),
+            call(
+                2,
+                "kq_door_build",
+                json!({
+                    "blueprint": blueprint, "output": mcp_output
+                }),
+            ),
+        ],
+    );
+    for reply in &replies {
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+    }
+    assert!(!preview.exists());
+    let result = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .current_dir(dir.path())
+        .arg("door-build")
+        .arg(blueprint.to_string())
+        .arg("-o")
+        .arg(&cli_output)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{:?}", result);
+    let mcp_bytes = std::fs::read(mcp_output).unwrap();
+    assert_eq!(mcp_bytes, std::fs::read(cli_output).unwrap());
+    let gff = odyssey_formats::gff::GffFile::parse(&mcp_bytes, "study_gate.utd").unwrap();
+    use odyssey_formats::gff::FieldValue as F;
+    assert_eq!(gff.type_name().trim(), "UTD");
+    for (field, expected) in [
+        ("GenericType", F::Byte(7)),
+        ("Locked", F::Byte(1)),
+        ("OpenLockDC", F::Byte(23)),
+        ("OnOpen", F::ResRef("study_open".into())),
+    ] {
+        assert_eq!(gff.root.field(field).unwrap().value, expected);
+    }
+}
+
+#[test]
 fn placeable_blueprint_build_preserves_native_use_script() {
     let dir = tempfile::tempdir().unwrap();
     let preview = dir.path().join("preview.utp");
