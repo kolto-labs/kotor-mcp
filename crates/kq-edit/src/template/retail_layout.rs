@@ -26,6 +26,8 @@ pub struct RetailLayout {
     #[serde(default)]
     pub capsule_area_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     #[serde(default)]
+    pub capsule_git_instances: BTreeMap<String, BTreeMap<String, GitInstances>>,
+    #[serde(default)]
     pub bif_members: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub bif_table_shapes: BTreeMap<String, TableShape>,
@@ -148,6 +150,15 @@ impl TalkTableShape {
     }
 }
 
+/// Ordered template references for the most common placed GIT objects.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GitInstances {
+    pub creatures: Vec<String>,
+    pub doors: Vec<String>,
+    pub placeables: Vec<String>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct RetailLayoutReport {
     pub starter_files: Vec<String>,
@@ -157,6 +168,10 @@ pub struct RetailLayoutReport {
     pub generated_members: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub capsule_area_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    #[serde(skip)]
+    capsule_git_instances: BTreeMap<String, BTreeMap<String, GitInstances>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub shaped_capsule_gits: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub unsupported_members: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -204,6 +219,46 @@ fn extension(path: &str) -> String {
         .to_ascii_lowercase()
 }
 
+fn capsule_plans<T: Clone>(
+    requested: &BTreeMap<String, BTreeMap<String, T>>,
+    generated: &BTreeMap<String, &String>,
+    generated_members: &BTreeMap<String, Vec<String>>,
+    ext: &str,
+) -> Result<BTreeMap<String, BTreeMap<String, T>>> {
+    let mut plans = BTreeMap::new();
+    for (archive, entries) in requested {
+        let Some(path) = generated.get(&archive.to_ascii_lowercase()) else {
+            return Err(invalid(archive, "expected a generated capsule in files"));
+        };
+        let Some(members) = generated_members
+            .get(*path)
+            .filter(|_| crate::doc::archive_kind(&extension(path)).is_some())
+        else {
+            return Err(invalid(
+                archive,
+                "expected a capsule with generated members",
+            ));
+        };
+        let mut normalized = BTreeMap::new();
+        for (member, entry) in entries {
+            let name = member.to_ascii_lowercase();
+            if extension(&name) != ext || members.binary_search(&name).is_err() {
+                return Err(invalid(
+                    member,
+                    &format!("expected a generated {ext} member in this capsule"),
+                ));
+            }
+            if normalized.insert(name, entry.clone()).is_some() {
+                return Err(invalid(member, "duplicate capsule member plan"));
+            }
+        }
+        if plans.insert((*path).clone(), normalized).is_some() {
+            return Err(invalid(archive, "duplicate capsule plan"));
+        }
+    }
+    Ok(plans)
+}
+
 /// Check the complete path tree before producing any output.
 pub(super) fn plan(
     layout: &RetailLayout,
@@ -240,6 +295,8 @@ pub(super) fn plan(
         unsupported_files: Vec::new(),
         generated_members: BTreeMap::new(),
         capsule_area_rooms: BTreeMap::new(),
+        capsule_git_instances: BTreeMap::new(),
+        shaped_capsule_gits: BTreeMap::new(),
         unsupported_members: BTreeMap::new(),
         shaped_bif_tables: Vec::new(),
         bif_room_layouts: BTreeMap::new(),
@@ -411,29 +468,14 @@ pub(super) fn plan(
                 .insert((*path).clone(), unsupported);
         }
     }
-    for (archive, areas) in &layout.capsule_area_rooms {
-        let Some(path) = generated.get(&archive.to_ascii_lowercase()) else {
-            return Err(invalid(archive, "expected a generated capsule in files"));
-        };
-        let Some(members) = report
-            .generated_members
-            .get(*path)
-            .filter(|_| crate::doc::archive_kind(&extension(path)).is_some())
-        else {
-            return Err(invalid(
-                archive,
-                "expected a capsule with generated members",
-            ));
-        };
-        let mut normalized = BTreeMap::new();
+    report.capsule_area_rooms = capsule_plans(
+        &layout.capsule_area_rooms,
+        &generated,
+        &report.generated_members,
+        "are",
+    )?;
+    for areas in report.capsule_area_rooms.values() {
         for (area, rooms) in areas {
-            let name = area.to_ascii_lowercase();
-            if !name.ends_with(".are") || members.binary_search(&name).is_err() {
-                return Err(invalid(
-                    area,
-                    "expected a generated ARE member in this capsule",
-                ));
-            }
             // RoomName is an ExoString. It can contain markers such as a
             // leading asterisk that would be invalid in a BIF model name.
             if rooms
@@ -442,17 +484,29 @@ pub(super) fn plan(
             {
                 return Err(invalid(area, "expected printable Latin-1 room names"));
             }
-            if normalized.insert(name, rooms.clone()).is_some() {
-                return Err(invalid(area, "duplicate ARE room list"));
+        }
+    }
+    report.capsule_git_instances = capsule_plans(
+        &layout.capsule_git_instances,
+        &generated,
+        &report.generated_members,
+        "git",
+    )?;
+    for (path, areas) in &report.capsule_git_instances {
+        for (area, instances) in areas {
+            if instances
+                .creatures
+                .iter()
+                .chain(&instances.doors)
+                .chain(&instances.placeables)
+                .any(|name| !model_name(name))
+            {
+                return Err(invalid(area, "expected a 1–16 character template ResRef"));
             }
         }
-        if report
-            .capsule_area_rooms
-            .insert((*path).clone(), normalized)
-            .is_some()
-        {
-            return Err(invalid(archive, "duplicate capsule room plan"));
-        }
+        report
+            .shaped_capsule_gits
+            .insert(path.clone(), areas.keys().cloned().collect());
     }
     for (area, rooms) in &report.bif_room_layouts {
         if ["lyt", "vis"]
@@ -569,7 +623,13 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                             .map_or(&[][..], Vec::as_slice);
                         scene::are(game, member, "Fixture area", rooms)?
                     }
-                    "git" => scene::fixture_git(member)?,
+                    "git" => {
+                        let instances = report
+                            .capsule_git_instances
+                            .get(path)
+                            .and_then(|areas| areas.get(member));
+                        scene::fixture_git(game, member, instances)?
+                    }
                     "ifo" if resref == "module" => {
                         let areas: Vec<_> = members
                             .iter()
@@ -680,6 +740,16 @@ mod tests {
             capsule_area_rooms: BTreeMap::from([(
                 "Modules/Sample.MOD".into(),
                 BTreeMap::from([("Sample.ARE".into(), vec!["Room_B".into(), "*side".into()])]),
+            )]),
+            capsule_git_instances: BTreeMap::from([(
+                "Modules/Sample.MOD".into(),
+                BTreeMap::from([(
+                    "Sample.GIT".into(),
+                    GitInstances {
+                        placeables: vec!["repeat".into(), "repeat".into()],
+                        ..GitInstances::default()
+                    },
+                )]),
             )]),
             bif_members: BTreeMap::from([
                 (
@@ -839,6 +909,23 @@ mod tests {
             properties.field("MusicDay").map(|field| &field.value),
             Some(odyssey_formats::gff::FieldValue::Int(0))
         ));
+        let Some(FieldValue::List(placeables)) =
+            instances.root.field("Placeable List").map(|f| &f.value)
+        else {
+            panic!("missing placeable list");
+        };
+        assert_eq!(placeables.len(), 2);
+        for placeable in placeables {
+            assert_eq!(placeable.type_id, 9);
+            assert!(matches!(
+                placeable.field("TemplateResRef").map(|f| &f.value),
+                Some(FieldValue::ResRef(value)) if value == "repeat"
+            ));
+            assert!(matches!(
+                placeable.field("UseTweakColor").map(|f| &f.value),
+                Some(FieldValue::Byte(0))
+            ));
+        }
         assert!(matches!(
             instances.root.field("TriggerList").map(|field| &field.value),
             Some(odyssey_formats::gff::FieldValue::List(triggers)) if triggers.is_empty()
@@ -898,6 +985,7 @@ mod tests {
                 files: paths.into_iter().map(str::to_owned).collect(),
                 capsule_members: BTreeMap::new(),
                 capsule_area_rooms: BTreeMap::new(),
+                capsule_git_instances: BTreeMap::new(),
                 bif_members: BTreeMap::new(),
                 bif_table_shapes: BTreeMap::new(),
                 bif_room_layouts: BTreeMap::new(),
