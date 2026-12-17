@@ -7,7 +7,7 @@ use std::{
 use anyhow::{bail, ensure, Context, Result};
 use kq_edit::{install::publish_new_directory, texture_convert};
 use kq_format::{bwm, layout::LytFile, mdl, ResType};
-use kq_index::{Index, Resource, SourceKind};
+use kq_index::{Index, Resource};
 use odyssey_formats::walkmesh::translate_area;
 use serde_json::json;
 
@@ -143,10 +143,11 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             } else {
                 (bytes, Vec::new())
             };
-            let txi = find_asset(&index, &module, &name, &[resource_type("txi")])
-                .map(|resource| read::read(&index, resource))
-                .transpose()?
-                .unwrap_or(embedded_txi);
+            let txi =
+                container::find_room_asset(&index, Some(&module), &name, &[resource_type("txi")])
+                    .map(|resource| read::read(&index, resource))
+                    .transpose()?
+                    .unwrap_or(embedded_txi);
             let folder_path = Path::new(&area).join(folder);
             write(folder_path.join(format!("{name}.tga")), &pixels)?;
             if !txi.is_empty() {
@@ -215,7 +216,7 @@ fn asset<'a>(
     name: &str,
     kinds: &[ResType],
 ) -> Result<&'a Resource> {
-    find_asset(index, module, name, kinds).with_context(|| {
+    container::find_room_asset(index, Some(module), name, kinds).with_context(|| {
         let extensions = kinds
             .iter()
             .map(ToString::to_string)
@@ -223,27 +224,4 @@ fn asset<'a>(
             .join("/");
         format!("missing {name} ({extensions}) for module {module}")
     })
-}
-
-fn find_asset<'a>(
-    index: &'a Index,
-    module: &str,
-    name: &str,
-    kinds: &[ResType],
-) -> Option<&'a Resource> {
-    index
-        .lookup(name)
-        .iter()
-        .map(|&id| &index.resources[id as usize])
-        .find(|resource| {
-            let source = index.source(resource);
-            kinds.contains(&resource.restype)
-                && (matches!(
-                    source.kind,
-                    SourceKind::Override | SourceKind::TexturePack | SourceKind::Chitin
-                ) || source
-                    .module_root
-                    .as_deref()
-                    .is_some_and(|root| root.eq_ignore_ascii_case(module)))
-        })
 }

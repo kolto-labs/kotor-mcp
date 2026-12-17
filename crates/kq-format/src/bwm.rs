@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use crate::error::Result;
+use crate::error::{FormatError, Result};
 use crate::reader::Reader;
 
 #[derive(Clone, Copy, Debug)]
@@ -51,6 +51,15 @@ pub fn sniff(data: &[u8]) -> bool {
 }
 
 pub fn read(data: &[u8], path: &Path) -> Result<Bwm> {
+    read_mesh(data, path, false)
+}
+
+/// Read a WOK for validation, checking that each serialized transition identifies a unique edge.
+pub fn read_for_layout_audit(data: &[u8], path: &Path) -> Result<Bwm> {
+    read_mesh(data, path, true)
+}
+
+fn read_mesh(data: &[u8], path: &Path, strict_edges: bool) -> Result<Bwm> {
     let mut r = Reader::new(data, path);
     r.expect_signature("BWM V1.0")?;
     r.seek(8)?;
@@ -74,12 +83,14 @@ pub fn read(data: &[u8], path: &Path) -> Result<Bwm> {
     let _ = r.u32()?;
     let _ = r.u32()?;
 
+    r.slice_at(vertices_offset, vertices_count.saturating_mul(12))?;
     r.seek(vertices_offset)?;
     let mut vertices = Vec::with_capacity(vertices_count);
     for _ in 0..vertices_count {
         vertices.push(Vec3::read(&mut r)?);
     }
 
+    r.slice_at(indices_offset, face_count.saturating_mul(12))?;
     r.seek(indices_offset)?;
     let mut faces = Vec::with_capacity(face_count);
     for _ in 0..face_count {
@@ -95,7 +106,10 @@ pub fn read(data: &[u8], path: &Path) -> Result<Bwm> {
         face.material = r.u32()?;
     }
 
-    if edges_count > 0 && edges_offset < data.len() {
+    if edges_count > 0 && (strict_edges || edges_offset < data.len()) {
+        if strict_edges {
+            r.slice_at(edges_offset, edges_count.saturating_mul(8))?;
+        }
         r.seek(edges_offset)?;
         for _ in 0..edges_count {
             let edge_index = r.u32()? as usize;
@@ -106,7 +120,19 @@ pub fn read(data: &[u8], path: &Path) -> Result<Bwm> {
             let face_index = edge_index / 3;
             let edge = edge_index % 3;
             if let Some(face) = faces.get_mut(face_index) {
-                face.transitions[edge] = Some(transition);
+                if face.transitions[edge].replace(transition).is_some() && strict_edges {
+                    return Err(FormatError::Malformed {
+                        path: path.to_path_buf(),
+                        message: format!("duplicate walkmesh transition for edge {edge_index}"),
+                    });
+                }
+            } else if strict_edges {
+                return Err(FormatError::Malformed {
+                    path: path.to_path_buf(),
+                    message: format!(
+                        "transition references nonexistent walkmesh edge {edge_index}"
+                    ),
+                });
             }
         }
     }

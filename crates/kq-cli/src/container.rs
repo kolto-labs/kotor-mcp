@@ -6,7 +6,7 @@
 //! to type instead.
 
 use kq_format::ResType;
-use kq_index::{Index, Resource};
+use kq_index::{Index, Resource, SourceKind};
 
 /// Find `name` (of type `want`, when given) inside the container `from`.
 ///
@@ -73,6 +73,29 @@ pub fn find_in_module<'a>(
     }
 
     Ok(matches.into_iter().next())
+}
+
+/// Resolve a room dependency using the selected module and the shared sources.
+pub fn find_room_asset<'a>(
+    index: &'a Index,
+    module: Option<&str>,
+    name: &str,
+    kinds: &[ResType],
+) -> Option<&'a Resource> {
+    index
+        .lookup(name)
+        .iter()
+        .map(|&id| &index.resources[id as usize])
+        .find(|resource| {
+            let source = index.source(resource);
+            kinds.contains(&resource.restype)
+                && (matches!(
+                    source.kind,
+                    SourceKind::Override | SourceKind::TexturePack | SourceKind::Chitin
+                ) || module
+                    .zip(source.module_root.as_deref())
+                    .is_some_and(|(requested, root)| root.eq_ignore_ascii_case(requested)))
+        })
 }
 
 /// The one container label `from` names, matched without regard to case.
