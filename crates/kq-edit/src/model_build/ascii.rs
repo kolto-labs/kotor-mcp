@@ -247,6 +247,7 @@ impl Geometry {
         }
         let mut vertices = Vec::new();
         let mut triangles = Vec::new();
+        let mut positions = Vec::new();
         let mut indices = HashMap::new();
         for (index, face) in self.faces.iter().enumerate() {
             let mut triangle = [0; 3];
@@ -266,6 +267,7 @@ impl Geometry {
                             "smoothing group normals cancel at vertex {}",
                             key.0
                         );
+                        positions.push(key.0);
                         vertices.push(MeshVertex {
                             position: self.positions[key.0],
                             normal: [x, y, z].map(|axis| (axis / length) as f32),
@@ -278,6 +280,18 @@ impl Geometry {
             }
             triangles.push(triangle);
         }
+        // Keep the source index order when every original vertex survives
+        // with one UV/normal. Seam-split meshes retain encounter order.
+        if vertices.len() == self.positions.len()
+            && positions.iter().copied().collect::<HashSet<_>>().len() == positions.len()
+        {
+            for triangle in &mut triangles {
+                *triangle = triangle.map(|index| positions[usize::from(index)] as u16);
+            }
+            let mut indexed: Vec<_> = positions.into_iter().zip(vertices).collect();
+            indexed.sort_unstable_by_key(|(position, _)| *position);
+            vertices = indexed.into_iter().map(|(_, vertex)| vertex).collect();
+        }
         Ok(StaticMesh {
             name: name.into(),
             texture,
@@ -286,6 +300,62 @@ impl Geometry {
             lightmap: None,
         })
     }
+}
+
+/// Build a flat tile projection and check it with the same compiler that
+/// consumes it. A structural match alone cannot verify every binary field.
+pub(super) fn export(mdl: &[u8], mdx: &[u8], path: &std::path::Path) -> Result<String> {
+    use kq_format::mdl::{self, NodeKind};
+    use std::fmt::Write;
+
+    ensure!(mdl::sniff_binary(mdl), "expected a PC binary MDL");
+    let model = mdl::read_with_mdx(mdl, mdx, path)?;
+    let game = kq_index::Game::parse(&model.game).context("unknown model edition")?;
+    let root = model.root.as_deref().context("model has no root node")?;
+    let [node] = root.children.as_slice() else {
+        bail!("static ASCII export requires exactly one mesh");
+    };
+    ensure!(
+        root.kind == NodeKind::Dummy
+            && node.kind == NodeKind::Trimesh
+            && model.animations.is_empty(),
+        "static ASCII export requires an unanimated dummy root and trimesh"
+    );
+    let mesh = node.mesh.as_ref().context("model has no mesh geometry")?;
+    ensure!(
+        mesh.verts.len() == mesh.tverts.len(),
+        "static export requires one UV per vertex"
+    );
+    let name = &model.name;
+    let mut text = format!(
+        "newmodel {name}\nsetsupermodel {name} NULL\nclassification Tile\nbeginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\nnode trimesh mesh\n  parent {name}\n  bitmap {}\n  verts {}\n",
+        mesh.bitmap,
+        mesh.verts.len()
+    );
+    for vertex in &mesh.verts {
+        let p = vertex.position;
+        writeln!(text, "    {} {} {}", p.x, p.y, p.z)?;
+    }
+    writeln!(text, "  tverts {}", mesh.tverts.len())?;
+    for uv in &mesh.tverts {
+        writeln!(text, "    {} {}", uv.x, uv.y)?;
+    }
+    writeln!(text, "  faces {}", mesh.faces.len())?;
+    for face in &mesh.faces {
+        writeln!(
+            text,
+            "    {} {} {} 1 {} {} {} {}",
+            face.v1, face.v2, face.v3, face.t1, face.t2, face.t3, face.material
+        )?;
+    }
+    writeln!(text, "endnode\nendmodelgeom {name}\ndonemodel {name}")?;
+
+    let compiled = super::encode_model(game, &parse(&text)?)?;
+    ensure!(
+        compiled.mdl == mdl && compiled.mdx == mdx,
+        "this MDL/MDX pair cannot round-trip through the static ASCII compiler"
+    );
+    Ok(text)
 }
 
 #[cfg(test)]
@@ -335,6 +405,15 @@ donemodel sample
                 .len(),
             6
         );
+    }
+
+    #[test]
+    fn refuses_to_export_a_pair_with_non_recompilable_normals() {
+        let mut mesh = parse(INPUT).unwrap();
+        mesh.vertices[0].normal = [1., 0., 0.];
+        let pair = super::super::encode_model(kq_index::Game::K2, &mesh).unwrap();
+        let error = export(&pair.mdl, &pair.mdx, std::path::Path::new("sample.mdl")).unwrap_err();
+        assert!(error.to_string().contains("cannot round-trip"));
     }
 
     #[test]

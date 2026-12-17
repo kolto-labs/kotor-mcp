@@ -29,6 +29,8 @@ pub enum Format {
     Outline,
     /// The decoded value as JSON.
     Json,
+    /// Recompilable ASCII for a supported static MDL/MDX pair.
+    MdlAscii,
     /// The resource's exact bytes.
     Raw,
 }
@@ -223,6 +225,7 @@ pub fn render(decoded: &Decoded, format: Format, root: &str) -> Result<String> {
     use std::fmt::Write;
     let mut s = String::new();
     match (decoded, format) {
+        (_, Format::MdlAscii) => anyhow::bail!("mdl-ascii requires a matching binary MDL/MDX pair"),
         (Decoded::Value(value), Format::Gron) => text::gron(root, value, &mut s)?,
         (Decoded::Value(value), Format::Outline) => text::outline(value, &mut s)?,
         (Decoded::Value(value), Format::Json) => {

@@ -362,6 +362,19 @@ additional nodes and custom material properties produce an error. The
 generated pair uses the standard static mesh node name. Pass
 `"input_format": "ascii"` for the same behavior through MCP.
 
+To export a supported PC static tile as recompilable ASCII:
+
+```sh
+kq cat floor.mdl --from floor-assets/floor.mdl --format mdl-ascii > floor-ascii.mdl
+```
+
+Keep the loose MDX beside the MDL, or select the archive that contains both
+resources. kq checks that rebuilding the exported text reproduces the
+original MDL and MDX byte for byte before printing it. Models with data the
+static compiler cannot preserve produce an error. MCP `kq_cat` accepts
+`"format": "mdl-ascii"` and returns the full text in
+`structuredContent.ascii`.
+
 ## Build KEY/BIF archives
 
 Put each archive's resources directly under its own directory. For example,
