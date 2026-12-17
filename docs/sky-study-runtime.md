@@ -161,6 +161,25 @@ its original audio files and the priority table row the blueprint references.
 Both game editions played a repeated two-tone list after applying this patch.
 [Sound authoring PR](https://github.com/kolto-labs/kotor-mcp/pull/82)
 
+## Read vector returns from NWScript
+
+If an authored script reads components from a vector returned by a native
+routine such as `GetPosition`, apply the [vector return patch](reone-vector-return.patch)
+to the reone checkout before rebuilding the engine.
+
+```sh
+git -C sky-study-reone apply "$KQ_SOURCE/docs/reone-vector-return.patch"
+cmake --build sky-study-reone/build --target engine create_shaderpack
+```
+
+The documented reone revision puts vector return values on the stack in Z, Y,
+X order, but its vector reader and the compiler use X, Y, Z order. A script
+reading `GetPosition(object).x` can pick up Z. The patch changes the return
+order. In both original editions, a script looked up two placeables with the
+same tag and checked all three components after a mod moved the second
+instance. Both checks passed in the patched runtime. This patch is available
+under reone's GPL-3.0-or-later terms.
+
 ## Inspect and edit the study module
 
 Use a fresh Sky Study root for this exercise. Set `study_root` to its absolute
