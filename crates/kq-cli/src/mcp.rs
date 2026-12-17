@@ -1459,7 +1459,7 @@ same ResRef across installs (`other`).",
             json!({
                 "archive": { "type": "string", "description": "Archive file path or install container label." },
                 "output": { "type": "string", "description": "Destination directory for extracted files." },
-                "filter": { "type": "string", "description": "Case-insensitive member filename pattern. Use * and ? as wildcards, or plain text for a substring." },
+                "filter": { "type": "string", "description": "Case-insensitive member ResRef or filename pattern. Use * and ? as wildcards, or plain text for a substring." },
                 "dry_run": { "type": "boolean", "description": "List entries without extracting." },
             }),
             &["archive", "output"],

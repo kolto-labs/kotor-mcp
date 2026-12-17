@@ -17,7 +17,7 @@ pub struct Args {
     #[arg(short = 'o', long, value_name = "DIR")]
     output: PathBuf,
 
-    /// Match member filenames (case-insensitive; * and ? are wildcards).
+    /// Match member ResRefs or filenames (case-insensitive; * and ? are wildcards).
     #[arg(long, value_name = "PATTERN")]
     filter: Option<String>,
 
@@ -44,11 +44,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             None => format!("type{}", entry.restype.0),
         };
         let file_name = format!("{}.{ext}", entry.resref);
-        if args
-            .filter
-            .as_ref()
-            .is_some_and(|pattern| !glob::matches(pattern, &file_name))
-        {
+        if args.filter.as_ref().is_some_and(|pattern| {
+            !glob::matches(pattern, &entry.resref) && !glob::matches(pattern, &file_name)
+        }) {
             continue;
         }
         let start = entry.offset as usize;

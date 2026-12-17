@@ -75,7 +75,7 @@ fn unpack_filter_previews_and_extracts_only_matching_members() {
         &[call(
             4,
             "kq_unpack",
-            json!({"archive": archive, "output": output, "filter": "hello.?ss"}),
+            json!({"archive": archive, "output": output, "filter": "hell?"}),
         )],
     );
     assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
