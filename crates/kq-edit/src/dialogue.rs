@@ -44,6 +44,15 @@ pub enum Text {
 #[serde(deny_unknown_fields)]
 pub struct TableText {
     strref: u32,
+    #[serde(default)]
+    english: String,
+}
+
+impl Text {
+    /// A talk-table reference with optional inline English text.
+    pub fn with_strref(strref: u32, english: String) -> Self {
+        Self::Table(TableText { strref, english })
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -177,17 +186,15 @@ fn encode_nodes(
             }
             let mut fields = GffStruct::new();
             fields.type_id = index as u32;
-            let text = match &node.text {
-                Text::English(text) => {
-                    check_text(text, format!("{path}.text"))?;
-                    let mut localized = ExoLocString::new(u32::MAX);
-                    if !text.is_empty() {
-                        localized.add_string(0, text)?;
-                    }
-                    localized
-                }
-                Text::Table(text) => ExoLocString::new(text.strref),
+            let (strref, english) = match &node.text {
+                Text::English(english) => (u32::MAX, english),
+                Text::Table(text) => (text.strref, &text.english),
             };
+            check_text(english, format!("{path}.text"))?;
+            let mut text = ExoLocString::new(strref);
+            if !english.is_empty() {
+                text.add_string(0, english)?;
+            }
             put(
                 &mut fields,
                 [

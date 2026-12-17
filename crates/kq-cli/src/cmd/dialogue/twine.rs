@@ -1,8 +1,10 @@
 //! A dialogue graph projection using PyKotor's Twine JSON interchange.
 
 mod apply;
+mod import;
 
 pub(super) use apply::apply;
+pub(super) use import::import;
 
 use std::fmt::Write as _;
 
