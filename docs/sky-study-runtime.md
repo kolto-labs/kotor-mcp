@@ -72,6 +72,22 @@ Listed LTR name tables use original cumulative letter probabilities that
 alternate consonants and vowels. The generated tables share this name
 pattern across resource names and game editions.
 
+Listed BMPs use an original uncompressed 24-bit pattern. Set
+`"bmp_sizes": {"launcher/example.bmp": [182, 52]}` to preserve the
+width and height for a listed path. BMPs without dimensions are 8×8.
+Listed PDF and RTF paths contain original fixture documentation.
+An app-ID `*_install.vdf` contains an empty Steam install script.
+The retail launcher, executables and native libraries stay outside
+the generated root.
+
+A listed loose `override/<resref>.mdl` uses the indexed fixture
+model when `bif_members` contains both the MDL and MDX for the same
+name. This retains an Override file at its original path while keeping
+its vertex data compatible with the MDX stored in the BIF. Loose MDLs
+without that pair remain unsupported.
+For `kq cat --format mdl-ascii`, select the BIF copy with `--from` so
+the exporter reads both model files from the same source.
+
 To generate a named BIF layout, list its `.lyt` in `bif_members` and add
 that layout's ordered room names under `bif_room_layouts`. For example,
 `"bif_room_layouts": {"sample": ["room_a", "room_b", "room_a"]}` preserves
