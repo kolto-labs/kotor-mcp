@@ -368,6 +368,78 @@ fn item_blueprint_and_placeable_inventory_use_native_fields() {
 }
 
 #[test]
+fn waypoint_blueprint_copies_localized_fields_and_disabled_map_note() {
+    use odyssey_formats::gff::{FieldValue as F, GffFile};
+
+    let dir = tempfile::tempdir().unwrap();
+    let template = dir.path().join("marker.utw");
+    let area = dir.path().join("study.git");
+    let output = dir.path().join("placed.git");
+    let original = GffFile::new_file("GIT ", "study.git").to_bytes().unwrap();
+    std::fs::write(&area, &original).unwrap();
+    let spec = json!({"resref":"marker","tag":"template_tag","name":"Marker","map_note":{"strref":42},"map_note_enabled":false});
+    let waypoint = json!({"tag":"placed","position":[4,-1.25,0],"bearing_degrees":90});
+    let result = session(
+        dir.path(),
+        &[
+            call(
+                1,
+                "kq_waypoint_build",
+                json!({"blueprint":spec,"output":template}),
+            ),
+            call(
+                2,
+                "kq_waypoint_add",
+                json!({"target":area,"waypoint":waypoint,"blueprint":template,"output":output,"dry_run":true}),
+            ),
+        ],
+    );
+    assert_eq!(result[0]["result"]["isError"], false);
+    assert_eq!(result[1]["result"]["structuredContent"]["dry_run"], true);
+    assert!(!output.exists());
+
+    let result = session(
+        dir.path(),
+        &[call(
+            3,
+            "kq_waypoint_add",
+            json!({"target":area,"waypoint":waypoint,"blueprint":template,"output":output}),
+        )],
+    );
+    assert_eq!(result[0]["result"]["isError"], false);
+    assert_eq!(std::fs::read(area).unwrap(), original);
+
+    let blueprint = GffFile::parse(&std::fs::read(template).unwrap(), "marker.utw").unwrap();
+    let placed = GffFile::parse(&std::fs::read(output).unwrap(), "placed.git").unwrap();
+    let F::List(waypoints) = &placed.root.field("WaypointList").unwrap().value else {
+        panic!("expected native waypoint list");
+    };
+    let entry = &waypoints[0];
+    assert_eq!(entry.type_id, 5);
+    assert!(matches!(&entry.field("Tag").unwrap().value, F::ExoString(tag) if tag == "placed"));
+    assert!(
+        matches!(&entry.field("TemplateResRef").unwrap().value, F::ResRef(name) if name == "marker")
+    );
+    assert!(matches!(
+        entry.field("HasMapNote").unwrap().value,
+        F::Byte(1)
+    ));
+    assert!(matches!(
+        entry.field("MapNoteEnabled").unwrap().value,
+        F::Byte(0)
+    ));
+    for label in ["LocalizedName", "MapNote"] {
+        let Some(F::ExoLocString(expected)) = blueprint.root.field(label).map(|field| &field.value)
+        else {
+            panic!("expected a localized string");
+        };
+        assert!(
+            matches!(&entry.field(label).unwrap().value, F::ExoLocString(actual) if actual == expected)
+        );
+    }
+}
+
+#[test]
 fn encounter_build_and_placement_preserve_native_coordinates_and_existing_lists() {
     use odyssey_formats::gff::{FieldValue as F, GffField, GffFile};
 
