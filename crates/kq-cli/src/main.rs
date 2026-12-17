@@ -22,6 +22,7 @@ mod cmd {
     pub mod cache;
     pub mod cat;
     pub mod compile;
+    pub mod recover_nss;
     pub mod creature_add;
     pub mod creature_build;
     pub mod delta;
@@ -187,6 +188,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Print an NSS reconstruction only if it compiles to the supplied NCS.
+    RecoverNss(cmd::recover_nss::Args),
     /// Create an original Sky Study game root in a new directory.
     InitGame(cmd::init_game::Args),
     /// Place a polygon trigger referencing an existing UTT in an area GIT.
@@ -378,6 +381,7 @@ fn main() -> ExitCode {
         Command::TxiSet(a) => cmd::txi::set(&ctx, a),
         Command::Dialogue(a) => cmd::dialogue::run(&ctx, a),
         Command::Compile(a) => cmd::compile::run(&ctx, a),
+        Command::RecoverNss(a) => cmd::recover_nss::run(&ctx, a),
         Command::Delta(a) => cmd::delta::run(&ctx, a),
         Command::ModuleDiff(a) => cmd::module_diff::run(&ctx, a),
         Command::InstallDiff(a) => cmd::install_diff::run(&ctx, a),

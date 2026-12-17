@@ -1005,3 +1005,31 @@ Remove `--dry-run` to write the UTT. For a generic region, provide the ResRef of
 For a waypoint-linked module transition, build the UTT with `{"resref":"study_exit","tag":"study_exit","transition":true}`. In the `trigger-add` placement JSON, add `"transition":{"module":"destination","waypoint":"arrival_tag"}` alongside the existing position and geometry. The module is a ResRef and the waypoint is its destination tag. Supply both the destination module and its waypoint separately.
 
 Use `kq -i ROOT module-check MODULE --links` to audit door and trigger links in the entry area, or add `--all-areas` to inspect every declared area. The read-only MCP equivalent is `kq_module_check` with `links: true`. Each finding names its source area and destination; missing or malformed destinations make the check fail. Destination lookup is limited to the named module's entry GIT. Door tags use the instance tag or its module-scoped UTD tag; unresolved templates are reported instead of assumed valid.
+## Recovering NWScript includes
+
+If a decompiler has turned shared functions into names like `sub1`, you can try
+`kq recover-nss`. You need Python 3, `odynsscomp` on PATH, the game's
+`nwscript.nss`, and a directory with its `k_inc_*.nss` files. Use the NCS
+from the same module as the source. Two modules can use the same filename for
+different scripts.
+
+```sh
+kq recover-nss yav50_suvspawn.nss --game 1 \
+  --reference yav50_suvspawn.ncs --includes ./includes \
+  --nwscript ./includes/nwscript.nss > candidate.nss
+```
+
+Use `--game 2` for TSL. Always redirect to a separate file. Your shell truncates
+the destination before kq reads the source. The command prints raw NSS only
+when the compiler reproduces every byte. Exit 3 means no proposal, 5 means
+different bytes, and 1 means an input or compiler error.
+
+The matcher compares parameter types, calls, literals, and known layouts of
+global variables. It infers local names from their initializers. A byte match
+doesn't establish original spellings, comments, or include boundaries. Some
+older scripts call engine routines with fewer parameters than the shipped
+declarations specify. Keep alternate declarations separate and record which
+file you used when reporting a match.
+
+The read-only MCP tool `kq_recover_nss` takes `source`, `reference`, `includes`,
+`nwscript`, and `game` ("1" or "2"). The server selects the compiler from PATH.

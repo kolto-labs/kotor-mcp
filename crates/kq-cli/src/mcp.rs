@@ -1114,6 +1114,20 @@ same ResRef across installs (`other`).",
             &["package"],
         ),
         tool(
+            "kq_recover_nss",
+            "Recover NWScript includes",
+            ToolKind::Read,
+            "Return reconstructed source only when odynsscomp reproduces the supplied NCS. Use matching local game files. Names and include boundaries are inferred.",
+            json!({
+                "source": {"type":"string"},
+                "reference": {"type":"string"},
+                "includes": {"type":"string"},
+                "nwscript": {"type":"string"},
+                "game": {"type":"string","enum":["1","2"]},
+            }),
+            &["source", "reference", "includes", "nwscript", "game"],
+        ),
+        tool(
             "kq_compile",
             "Compile NWScript",
             ToolKind::Write,
@@ -1711,6 +1725,13 @@ pub fn build_argv(
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             positionals.extend(a.str("package")?.map(str::to_string));
         }
+        "kq_recover_nss" => {
+            argv.push("recover-nss".into());
+            for key in ["game", "reference", "includes", "nwscript"] {
+                opt(&mut argv, key, a.str(key)?);
+            }
+            positionals.extend(a.str("source")?.map(str::to_string));
+        }
         "kq_compile" => {
             argv.push("compile".into());
             opt(&mut argv, "game", a.str("game")?);
@@ -2098,6 +2119,9 @@ fn call_tool(
         Ok(run) => run,
         Err(e) => return Ok(tool_result(format!("could not run kq: {e:#}"), true)),
     };
+    if name == "kq_recover_nss" && run.code == exit::DIFFER {
+        return Ok(tool_result(run.stderr.trim().to_owned(), true));
+    }
     Ok(interpret(run))
 }
 
