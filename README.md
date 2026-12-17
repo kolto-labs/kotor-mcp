@@ -752,7 +752,11 @@ door positions. A kit with doors emits an area GIT with its door list. Use
 `--base-git FILE` to append those doors to a copy of an existing GIT and
 retain its other placements. A conflicting door tag stops the build.
 Use the source edition and the same door appearance resources when installing
-the output. Room tracks and obstacles remain outside the connected kit.
+the output. The build also moves LYT tracks and obstacles and carries their
+model pairs, including empty MDX files. Those placements come from the LYT.
+Keep the target area's minigame settings and scripts when assembling a module.
+Connected kit export also reads 2D BC1 and BC3 TPC textures and writes their
+base mip as TGA with any TXI sidecar.
 The MCP tools are `kq_kit_export` with `connected: true` and
 `kq_kit_build`, which accepts `base_git` for the GIT overlay.
 
