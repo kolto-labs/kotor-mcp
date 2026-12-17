@@ -760,6 +760,9 @@ base mip as TGA with any TXI sidecar. Add `--preserve-tpc` to copy the source
 TPC bytes and any separate TXI sidecar. This keeps mip chains, cubemaps, and
 animated textures available when building the kit. For MCP, set
 `preserve_tpc: true` alongside `connected: true`.
+Connected export checks VIS room references. Use `--prune-vis` or MCP
+`prune_vis: true` to drop observer rows and targets for rooms absent from
+the LYT. The exported VIS keeps all visibility links between listed rooms.
 The MCP tools are `kq_kit_export` with `connected: true` and
 `kq_kit_build`, which accepts `base_git` for the GIT overlay.
 
