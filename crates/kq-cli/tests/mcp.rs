@@ -177,6 +177,77 @@ fn mcp_check_txi_reports_validity_and_line_numbers() {
 }
 
 #[test]
+fn mcp_gui_resize_preserves_source_and_rescales_the_panel() {
+    use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
+
+    fn control(rect: [i32; 4]) -> GffStruct {
+        let mut extent = GffStruct::new();
+        for (label, value) in ["LEFT", "TOP", "WIDTH", "HEIGHT"].into_iter().zip(rect) {
+            extent.add_field(GffField::new(label, FieldValue::Int(value)));
+        }
+        let mut control = GffStruct::new();
+        control.add_field(GffField::new("EXTENT", FieldValue::Struct(extent)));
+        control
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("menu.gui");
+    let output = dir.path().join("wide.gui");
+    let mut gui = GffFile::new_file("GUI ", "menu.gui");
+    gui.root = control([0, 0, 640, 480]);
+    let mut listbox = control([1, 2, 30, 40]);
+    listbox.add_field(GffField::new(
+        "SCROLLBAR",
+        FieldValue::Struct(control([-3, 1, 10, 10])),
+    ));
+    gui.root
+        .add_field(GffField::new("CONTROLS", FieldValue::List(vec![listbox])));
+    let original = gui.to_bytes().unwrap();
+    std::fs::write(&source, &original).unwrap();
+
+    let resize = |id, width, dry_run| {
+        call(
+            id,
+            "kq_gui_resize",
+            json!({
+                "target": source, "width": width, "height": 720,
+                "output": output, "dry_run": dry_run
+            }),
+        )
+    };
+    let preview = session(dir.path(), &[resize(1, 1280, true)]);
+    assert_eq!(
+        preview[0]["result"]["structuredContent"]["source_size"],
+        json!([640, 480])
+    );
+    assert!(!output.exists());
+
+    let applied = session(dir.path(), &[resize(2, 1280, false)]);
+    assert_eq!(applied[0]["result"]["isError"], false, "{applied:?}");
+    let bytes = std::fs::read(&output).unwrap();
+    let resized = kq_edit::Doc::parse(&bytes, "gui", "wide.gui").unwrap();
+    let kq_edit::Doc::Gff(gui) = resized else {
+        panic!("expected GUI")
+    };
+    assert_eq!(
+        gui.field_at(r"EXTENT\WIDTH").unwrap().unwrap().value,
+        FieldValue::Int(1280)
+    );
+    assert_eq!(
+        gui.field_at(r"CONTROLS\0\SCROLLBAR\EXTENT\LEFT")
+            .unwrap()
+            .unwrap()
+            .value,
+        FieldValue::Int(-6)
+    );
+    assert_eq!(std::fs::read(&source).unwrap(), original);
+
+    let invalid = session(dir.path(), &[resize(3, 0, false)]);
+    assert_eq!(invalid[0]["result"]["isError"], true);
+    assert_eq!(std::fs::read(&output).unwrap(), bytes);
+}
+
+#[test]
 fn mcp_txi_set_previews_and_preserves_other_directives() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("texture.txi");

@@ -29,6 +29,7 @@ mod cmd {
     pub mod get;
     pub mod graph;
     pub mod grep;
+    pub mod gui_resize;
     pub mod import;
     pub mod info;
     pub mod init_game;
@@ -184,6 +185,8 @@ enum Command {
     ModuleCheck(cmd::module_check::Args),
     /// Convert a standalone Odyssey texture between TGA and TPC
     TextureConvert(cmd::texture_convert::Args),
+    /// Resize an Odyssey GUI layout and its nested controls.
+    GuiResize(cmd::gui_resize::Args),
     /// Summarize the installation.
     Info(cmd::info::Args),
     /// List resources.
@@ -284,6 +287,7 @@ fn main() -> ExitCode {
         Command::LayoutCheck(a) => cmd::layout_check::run(&ctx, a),
         Command::ModuleCheck(a) => cmd::module_check::run(&ctx, a),
         Command::TextureConvert(a) => cmd::texture_convert::run(&ctx, a),
+        Command::GuiResize(a) => cmd::gui_resize::run(&ctx, a),
         Command::Info(a) => cmd::info::run(&ctx, a),
         Command::Ls(a) => cmd::ls::run(&ctx, a),
         Command::Which(a) => cmd::which::run(&ctx, a),
