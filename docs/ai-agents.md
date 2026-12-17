@@ -12,6 +12,9 @@ kq reaches agents in three layers. Use as many as your tool supports:
 
 ## The MCP server
 
+See the [project and scene workflow](../README.md#project-and-scene-workflow)
+for selecting a project, inspecting a module, editing assets and playtesting.
+
 ```bash
 kq mcp                            # stdio server (reads + writes, KQ_INSTALL or cwd)
 kq mcp --read-only -i /path/to/game   # stdio server with write tools disabled
@@ -27,6 +30,7 @@ The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revi
 | `kq_info` | `kq info` | Read | Confirm the target and see what it contains |
 | `kq_ls` | `kq ls` | Read | Find resources by name, type, module, or source |
 | `kq_which` | `kq which` | Read | See every copy of a ResRef and which one loads |
+| `kq_layout_check` | `kq layout-check` | Read | Check an indexed `area` (optionally scoped to a `module`) or an explicit LYT/VIS pair |
 | `kq_cat` | `kq cat` | Read | Read one decoded resource (JSON, gron, or outline) |
 | `kq_get` | `kq get` | Read | Read a field, 2DA cell, TLK entry, or SSF slot |
 | `kq_export` | `kq export` | Read | Export `kq-typed-1` JSON, decoded JSON, or 2DA CSV |

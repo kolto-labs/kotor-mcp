@@ -35,6 +35,46 @@ pub fn find<'a>(
         })
 }
 
+/// Find the highest-precedence matching resource within one module.
+pub fn find_in_module<'a>(
+    index: &'a Index,
+    name: &str,
+    want: Option<ResType>,
+    module: &str,
+) -> anyhow::Result<Option<&'a Resource>> {
+    let matches: Vec<&Resource> = index
+        .lookup(name)
+        .iter()
+        .map(|&i| &index.resources[i as usize])
+        .filter(|r| want.is_none_or(|t| r.restype == t))
+        .filter(|r| {
+            index
+                .source(r)
+                .module_root
+                .as_deref()
+                .is_some_and(|root| root.eq_ignore_ascii_case(module))
+        })
+        .collect();
+
+    if want.is_none() {
+        let mut types: Vec<ResType> = matches.iter().map(|r| r.restype).collect();
+        types.sort_unstable();
+        types.dedup();
+        if types.len() > 1 {
+            let names = types
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            anyhow::bail!(
+                "resource {name} has multiple types in module {module}: {names}; specify --type"
+            );
+        }
+    }
+
+    Ok(matches.into_iter().next())
+}
+
 /// The one container label `from` names, matched without regard to case.
 fn label<'a>(
     index: &'a Index,
