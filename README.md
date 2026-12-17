@@ -718,7 +718,9 @@ discover indexed Override resources and root talk tables in both installations.
 Use `--module study.mod` to compare GFF changes inside that archive in both
 installations. Pass explicit resources or scan the archive. Other copies of
 those resources do not affect the comparison. The generated GFF sections
-target that archive through `!Destination`. Repeat `--module` to include more
+target that archive through `!Destination`. New resources go into the target
+archive through `InstallList` and preserve any conflicting copy already
+installed there. Repeat `--module` to include more
 archives in the same package. Scan mode discovers changes in each archive,
 while explicit resource names must exist in every selected archive. The
 command reports unsupported changes, including removals, before writing.
