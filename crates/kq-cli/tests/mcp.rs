@@ -145,13 +145,50 @@ fn unpack_key_resolves_named_members_across_bifs() {
     );
     assert_eq!(std::fs::read(output.join("example.txt")).unwrap(), b"notes");
 
+    let named = dir.path().join("named");
+    let archive = root.join("data/scripts.bif");
+    let unrelated = dir.path().join("other.bif");
+    std::fs::copy(&archive, &unrelated).unwrap();
+    let rejected = dir.path().join("rejected");
+    let bare = dir.path().join("bare");
+    let replies = session(
+        dir.path(),
+        &[
+            call(
+                4,
+                "kq_unpack",
+                json!({"archive": archive, "output": named, "key_file": key, "filter": "exampl?"}),
+            ),
+            call(
+                5,
+                "kq_unpack",
+                json!({"archive": unrelated, "output": rejected, "key_file": key}),
+            ),
+            call(6, "kq_unpack", json!({"archive": archive, "output": bare})),
+        ],
+    );
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["files"],
+        json!(["example.nss"])
+    );
+    assert_eq!(
+        std::fs::read(named.join("example.nss")).unwrap(),
+        b"void main() {}"
+    );
+    assert_eq!(replies[1]["result"]["isError"], true, "{replies:?}");
+    assert!(!rejected.exists());
+    assert_eq!(
+        std::fs::read(bare.join("0.nss")).unwrap(),
+        b"void main() {}"
+    );
+
     // A filtered read only needs the BIFs that contain matching resources.
     std::fs::remove_file(root.join("data/notes.bif")).unwrap();
     let scripts = dir.path().join("scripts");
     let replies = session(
         dir.path(),
         &[call(
-            4,
+            7,
             "kq_unpack",
             json!({"archive": key, "output": scripts, "filter": "*.nss"}),
         )],

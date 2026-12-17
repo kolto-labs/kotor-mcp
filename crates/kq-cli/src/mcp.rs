@@ -1459,6 +1459,7 @@ same ResRef across installs (`other`).",
             json!({
                 "archive": { "type": "string", "description": "Archive file path or install container label." },
                 "output": { "type": "string", "description": "Destination directory for extracted files." },
+                "key_file": { "type": "string", "description": "KEY file to resolve member names when extracting one BIF." },
                 "filter": { "type": "string", "description": "Case-insensitive member ResRef or filename pattern. Use * and ? as wildcards, or plain text for a substring." },
                 "dry_run": { "type": "boolean", "description": "List entries without extracting." },
             }),
@@ -2156,6 +2157,7 @@ pub fn build_argv(
         "kq_unpack" => {
             argv.push("unpack".into());
             opt(&mut argv, "output", a.str("output")?);
+            opt(&mut argv, "key-file", a.str("key_file")?);
             opt(&mut argv, "filter", a.str("filter")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             positionals.extend(a.str("archive")?.map(str::to_string));
