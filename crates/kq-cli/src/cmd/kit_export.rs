@@ -172,9 +172,28 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             let image = asset(&index, &module, &name, &[tga, tpc])?;
             let bytes = read::read(&index, image)?;
             let (pixels, embedded_txi) = if image.restype == tpc {
-                let texture = texture_convert::Texture::parse(&bytes)?;
-                let pixels = texture_convert::to_tga(&texture, 0)
-                    .with_context(|| format!("converting {name}.tpc for the kit"))?;
+                let texture = texture_convert::Texture::parse(&bytes)
+                    .with_context(|| format!("reading {name}.tpc for the kit"))?;
+                let pixels = (|| {
+                    if args.connected
+                        && matches!(
+                            texture.format,
+                            texture_convert::PixelFormat::Bc1 | texture_convert::PixelFormat::Bc3
+                        )
+                    {
+                        let mip = texture.decode_mip(0)?;
+                        let base = texture_convert::Texture::new(
+                            mip.width,
+                            mip.height,
+                            mip.format,
+                            mip.pixels.into_owned(),
+                        );
+                        texture_convert::to_tga(&base, 0)
+                    } else {
+                        texture_convert::to_tga(&texture, 0)
+                    }
+                })()
+                .with_context(|| format!("converting {name}.tpc for the kit"))?;
                 (pixels, texture.txi)
             } else {
                 (bytes, Vec::new())
