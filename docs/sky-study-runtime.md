@@ -68,6 +68,10 @@ nonwalkable surface and neutral use hooks. These files exercise
 collision resource lookup and replacement. Geometry, transitions,
 and use positions for a specific room or object still need authoring.
 
+Listed LTR name tables use original cumulative letter probabilities that
+alternate consonants and vowels. The generated tables share this name
+pattern across resource names and game editions.
+
 To generate a named BIF layout or visibility file, list the `.lyt` or
 `.vis` in `bif_members` and add the ordered room names under
 `bif_room_layouts`, for example `"bif_room_layouts": {"sample": ["room_a", "room_b"]}`.
