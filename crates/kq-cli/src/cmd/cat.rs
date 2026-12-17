@@ -168,8 +168,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     }
 
     if format == Format::WalkmeshAscii {
-        let ascii =
-            kq_edit::walkmesh::area_ascii_from_binary(&bytes, Path::new(&resource.filename()))?;
+        let ascii = kq_edit::walkmesh::ascii_from_binary(&bytes, Path::new(&resource.filename()))?;
         w.write_all(ascii.as_bytes())?;
         return Ok(exit::OK);
     }

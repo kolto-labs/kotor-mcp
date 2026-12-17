@@ -16,7 +16,7 @@ pub struct Args {
     #[arg(value_name = "FILE")]
     file: String,
 
-    /// ASCII is supported for area WOK output.
+    /// ASCII is supported for area WOK or placeable PWK output.
     #[arg(long, value_enum, default_value = "json")]
     input_format: InputFormat,
 
@@ -39,14 +39,14 @@ enum InputFormat {
     Ascii,
 }
 
-fn read_ascii(file: &str) -> Result<WalkmeshSource> {
+fn read_ascii(file: &str) -> Result<String> {
     let mut text = String::new();
     if file == "-" {
         stdin().lock().read_to_string(&mut text)?;
     } else {
         text = std::fs::read_to_string(file).with_context(|| format!("reading {file}"))?;
     }
-    WalkmeshSource::from_ascii(&text).with_context(|| format!("parsing ASCII WOK from {file}"))
+    Ok(text)
 }
 
 fn read_source<T: serde::de::DeserializeOwned>(file: &str) -> Result<T> {
@@ -69,7 +69,8 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         "wok" => {
             let source = match args.input_format {
                 InputFormat::Json => read_source(&args.file)?,
-                InputFormat::Ascii => read_ascii(&args.file)?,
+                InputFormat::Ascii => WalkmeshSource::from_ascii(&read_ascii(&args.file)?)
+                    .with_context(|| format!("parsing ASCII WOK from {}", args.file))?,
             };
             (
                 source.encode()?,
@@ -77,11 +78,17 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 source.triangles.len(),
             )
         }
-        "dwk" | "pwk" if args.input_format == InputFormat::Ascii => {
-            bail!("ASCII walkmesh input requires .wok output");
+        "dwk" if args.input_format == InputFormat::Ascii => {
+            bail!("ASCII walkmesh input requires .wok or .pwk output");
         }
         "dwk" | "pwk" => {
-            let source: ObjectWalkmeshSource = read_source(&args.file)?;
+            let source = match args.input_format {
+                InputFormat::Json => read_source(&args.file)?,
+                InputFormat::Ascii => {
+                    ObjectWalkmeshSource::from_placeable_ascii(&read_ascii(&args.file)?)
+                        .with_context(|| format!("parsing ASCII PWK from {}", args.file))?
+                }
+            };
             (
                 source.encode()?,
                 source.vertices.len(),

@@ -918,7 +918,7 @@ TLK entries, NCS as decompiled NSS (or disassembly with `disasm`). Reads the loa
                 "format": {
                     "type": "string",
                     "enum": ["json", "gron", "outline", "mdl-ascii", "walkmesh-source", "walkmesh-ascii"],
-                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported static MDL/MDX pair. walkmesh-source: editable JSON for walkmesh-build. walkmesh-ascii: MDLOps text for an area WOK."
+                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported static MDL/MDX pair. walkmesh-source: editable JSON for walkmesh-build. walkmesh-ascii: MDLOps text for an area WOK or placeable PWK."
                 },
                 "from": { "type": "string", "description": "Container label from kq_which, or a resource/archive file path." },
                 "module": { "type": "string", "description": "Read the highest-precedence copy from this module root." },
@@ -1399,8 +1399,8 @@ same ResRef across installs (`other`).",
             ToolKind::Write,
             "Build a native .wok, .dwk, or .pwk from typed JSON; pass dry_run first to preview.",
             json!({
-                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position, or a supported ASCII WOK when input_format is ascii." },
-                "input_format": { "type": "string", "enum": ["json", "ascii"], "description": "Default json. Use ascii for a flat ASCII area walkmesh." },
+                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position, or a supported ASCII WOK or PWK when input_format is ascii." },
+                "input_format": { "type": "string", "enum": ["json", "ascii"], "description": "Default json. Use ascii for a flat ASCII area or placeable walkmesh." },
                 "output": { "type": "string", "description": "Output area (.wok), door (.dwk), or placeable (.pwk) walkmesh path." },
                 "dry_run": { "type": "boolean", "description": "Validate and report the encoded size without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up an existing walkmesh." }

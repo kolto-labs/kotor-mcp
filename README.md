@@ -471,12 +471,13 @@ kq cat room.wok --from room.wok --format walkmesh-ascii > room.wok.ascii
 kq walkmesh-build room.wok.ascii --input-format ascii -o rebuilt.wok
 ```
 
-ASCII accepts a single WOK node, including counted MDLOps `roomlinks` and
+Area ASCII accepts a single WOK node, including counted MDLOps `roomlinks` and
 PyKotor `node aabb` output. The builder derives its own AABB and adjacency
-tables. Use JSON for custom walkability overrides, door collision and
-placeable collision. MCP `kq_cat` returns ASCII in
-`structuredContent.ascii`, and `kq_walkmesh_build` accepts
-`"input_format": "ascii"`.
+tables. For a placeable, run the same commands with a PWK and use
+`use01` and `use02` dummy positions for the relative hooks. Use JSON for
+absolute hooks, door collision and custom area walkability. MCP `kq_cat`
+returns ASCII in `structuredContent.ascii`, and `kq_walkmesh_build`
+accepts `"input_format": "ascii"`.
 
 ### `kq info`
 

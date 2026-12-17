@@ -84,6 +84,11 @@ pub struct ObjectWalkmeshTriangle {
 }
 
 impl ObjectWalkmeshSource {
+    /// Parse MDLOps placeable geometry and relative use01/use02 hooks.
+    pub fn from_placeable_ascii(text: &str) -> anyhow::Result<Self> {
+        ascii::parse_placeable(text)
+    }
+
     /// Encode a type 0 walkmesh with no area navigation tables.
     pub fn encode(&self) -> Result<Vec<u8>> {
         let triangles: Vec<_> = self
@@ -193,16 +198,26 @@ impl WalkmeshBuildSource {
     }
 }
 
-/// Export an area walkmesh to the MDLOps WOK dialect if its metadata fits.
-pub fn area_ascii_from_binary(bytes: &[u8], path: &Path) -> anyhow::Result<String> {
+/// Export an area WOK or placeable PWK to MDLOps text when its metadata fits.
+pub fn ascii_from_binary(bytes: &[u8], path: &Path) -> anyhow::Result<String> {
     use anyhow::{bail, Context};
 
-    let WalkmeshBuildSource::Area(mesh) = WalkmeshBuildSource::from_binary(bytes, path)? else {
-        bail!("walkmesh-ascii requires an area WOK");
-    };
     let name = path
         .file_stem()
         .and_then(|name| name.to_str())
-        .context("missing WOK name")?;
-    ascii::write(&mesh, name)
+        .context("missing walkmesh name")?;
+    match WalkmeshBuildSource::from_binary(bytes, path)? {
+        WalkmeshBuildSource::Area(mesh) => ascii::write(&mesh, name),
+        WalkmeshBuildSource::Object(mesh)
+            if path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("pwk")) =>
+        {
+            ascii::write_placeable(&mesh, name)
+        }
+        WalkmeshBuildSource::Object(_) => {
+            bail!("walkmesh-ascii supports WOK and PWK; use walkmesh-source for DWK")
+        }
+    }
 }
