@@ -780,13 +780,14 @@ same ResRef across installs (`other`).",
             "kq_generate_patch",
             "Generate a TSLPatcher package",
             ToolKind::Write,
-            "Compare selected resources or scan for changes in two installations of the same game. Set module to compare within one .mod archive. Writes a new package directory; pass dry_run first to preview.",
+            "Compare selected resources or scan for changes in two installations of the same game. Provide module or modules to scope GFF changes to specific MOD archives. Writes a new package directory; pass dry_run first to preview.",
             json!({
                 "base": { "type": "string", "description": "Original installation root." },
                 "modified": { "type": "string", "description": "Modified installation root." },
                 "output": { "type": "string", "description": "New package directory." },
                 "resources": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Resource names with extensions. Omit when scan is true." },
-                "module": { "type": "string", "description": "Compare GFF changes inside this .mod archive, such as study.mod." },
+                "module": { "type": "string", "description": "Compare GFF changes inside one .mod archive, such as study.mod." },
+                "modules": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Compare GFF changes in multiple MOD archives. Omit module when using modules." },
                 "scan": { "type": "boolean", "description": "Discover resources in the selected archive or in Override and the root talk table. Omit resources when enabled." },
                 "dry_run": { "type": "boolean" },
                 "no_backup": { "type": "boolean", "description": "Accepted for write-tool compatibility. Package output is always a fresh directory." },
@@ -1280,7 +1281,15 @@ pub fn build_argv(
         }
         "kq_generate_patch" => {
             argv.push("generate-patch".into());
-            opt(&mut argv, "module", a.str("module")?);
+            let module = a.str("module")?;
+            let modules = a.strs("modules")?;
+            if module.is_some() && !modules.is_empty() {
+                return Err("pass either module or modules".into());
+            }
+            opt(&mut argv, "module", module);
+            for name in modules {
+                opt(&mut argv, "module", Some(name));
+            }
             flag(&mut argv, "scan", a.bool("scan")?);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
