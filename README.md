@@ -906,6 +906,20 @@ to 100. Use `prop_upgrade` only for KotOR II. The builders support
 `--dry-run` and the corresponding MCP tools, `kq_item_build` and
 `kq_placeable_build`, accept the same blueprint objects.
 
+Build a merchant and place it in an area GIT. Supply each item's UTI in
+the module or Override. An `infinite` entry remains stocked after purchase.
+
+```sh
+kq store-build '{"resref":"study_shop","tag":"study_shop","name":"Study shop","mark_up":25,"mark_down":10,"can_buy":true,"can_sell":true,"inventory":[{"item":"study_token","infinite":true}]}' -o study_shop.utm
+kq store-add atrium.git '{"template":"study_shop","position":[3,1,0],"bearing":0}' --to module:study --dry-run
+```
+
+The pricing fields are the native UTM `MarkUp` and `MarkDown` values.
+`on_open` optionally names a compiled script. Merchant placement makes the
+store available to game scripts. Use the engine's `OpenStore` action to open
+the store from a dialogue or script. The MCP tools are `kq_store_build`
+and `kq_store_add`.
+
 Build a generic scripted trigger blueprint, then place it with `trigger-add`:
 
 ```sh

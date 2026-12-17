@@ -69,6 +69,25 @@ pub(crate) fn valid_resref(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+pub(crate) fn inventory_entry(index: usize, resref: &str) -> Result<GffStruct> {
+    let slot = u16::try_from(index)
+        .ok()
+        .filter(|_| valid_resref(resref))
+        .ok_or_else(|| EditError::InvalidValue {
+            path: format!("inventory[{index}]"),
+            expected_type: "a valid UTI ResRef and an inventory index in the WORD range".into(),
+        })?;
+    let mut entry = GffStruct::new();
+    entry.type_id = u32::from(slot);
+    entry.add_field(GffField::new(
+        "InventoryRes",
+        F::ResRef(resref.to_ascii_lowercase()),
+    ));
+    entry.add_field(GffField::new("Repos_PosX", F::Word(slot)));
+    entry.add_field(GffField::new("Repos_PosY", F::Word(0)));
+    Ok(entry)
+}
+
 fn invalid(path: &str, expected: &str) -> EditError {
     EditError::InvalidValue {
         path: path.into(),
