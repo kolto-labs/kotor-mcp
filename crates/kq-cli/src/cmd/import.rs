@@ -32,6 +32,10 @@ pub struct Args {
     #[arg(short = 'f', long, value_enum, default_value = "auto")]
     format: ImportFormat,
 
+    /// Check LIP duration and nondecreasing keyframe times before writing.
+    #[arg(long)]
+    validate_timeline: bool,
+
     #[command(flatten)]
     write: WriteFlags,
 }
@@ -47,6 +51,13 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     };
 
     let mut doc = parse_import(&raw_bytes, &args.file, args.format, args.as_name.as_deref())?;
+
+    if args.validate_timeline {
+        match &doc {
+            Doc::Lip(lip) => lip.validate_timeline()?,
+            _ => bail!("--validate-timeline requires a LIP track"),
+        }
+    }
 
     let filename = if let Some(explicit) = &args.as_name {
         let (canonical, _) = valid_resref_filename(explicit)?;
