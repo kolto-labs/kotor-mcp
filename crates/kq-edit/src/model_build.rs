@@ -1,4 +1,6 @@
 //! Build and publish a matching PC Odyssey MDL/MDX pair from original geometry.
+mod ascii;
+
 use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
@@ -114,4 +116,9 @@ pub fn model_build(
         crate::install::publish_new_directory(&root, &report.output)?;
     }
     Ok(report)
+}
+
+/// Parse a flat ASCII model that the static tile encoder can represent.
+pub fn static_mesh_from_ascii(text: &str) -> Result<StaticMesh> {
+    ascii::parse(text).map_err(|err| crate::EditError::Format(format!("{err:#}")))
 }

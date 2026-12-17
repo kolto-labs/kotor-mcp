@@ -1345,10 +1345,11 @@ same ResRef across installs (`other`).",
             "kq_model_build",
             "Build a static Odyssey model",
             ToolKind::Write,
-            "Encode a textured mesh from JSON to paired MDL/MDX files in a fresh directory; pass dry_run first to preview.",
+            "Encode a textured mesh from JSON or static ASCII MDL to paired MDL/MDX files in a fresh directory; pass dry_run first to preview.",
             json!({
                 "game": { "type": "string", "enum": ["k1", "k2"] },
-                "input": { "type": "string", "description": "Mesh JSON with name, texture, vertices, triangles and optional lightmap." },
+                "input": { "type": "string", "description": "Mesh JSON or flat ASCII MDL path." },
+                "input_format": { "type": "string", "enum": ["json", "ascii"], "default": "json" },
                 "output": { "type": "string", "description": "Fresh directory under an existing parent." },
                 "dry_run": { "type": "boolean", "description": "Validate and report encoded sizes without writing." },
                 "no_backup": { "type": "boolean", "description": "Compatibility flag for fresh output." }
@@ -2059,6 +2060,7 @@ pub fn build_argv(
             }
             opt(&mut argv, "game", game);
             opt(&mut argv, "input", a.str("input")?);
+            opt(&mut argv, "input-format", a.str("input_format")?);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
