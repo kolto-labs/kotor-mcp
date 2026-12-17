@@ -396,7 +396,7 @@ fn all_tool_definitions() -> Vec<Value> {
         "Pack a directory of resource files into a `.mod`, `.erf`, `.rim`, or `.sav` archive.{WRITE_SUFFIX}"
     );
     let unpack_desc = format!(
-        "Extract resources from an archive (`.mod`, `.erf`, `.rim`, `.sav`, `.bif`) into a directory.{WRITE_SUFFIX}"
+        "Extract resources from a KEY/BIF index or archive (`.mod`, `.erf`, `.rim`, `.sav`, `.bif`) into a directory.{WRITE_SUFFIX}"
     );
     let rm_desc = format!(
         "Remove a resource from `override` or from a writable container archive.{WRITE_SUFFIX}"

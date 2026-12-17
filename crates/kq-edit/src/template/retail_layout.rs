@@ -1,8 +1,10 @@
 //! Materialize original resources from an edition-specific list of stock paths.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+use kq_format::ResType;
+use odyssey_formats::erf::{ErfFile, Resource};
 use serde::{Deserialize, Serialize};
 
 use super::{gui, menu, scene, Game};
@@ -14,6 +16,8 @@ use crate::{new_doc, EditError, Result};
 pub struct RetailLayout {
     pub game: Game,
     pub files: Vec<String>,
+    #[serde(default)]
+    pub capsule_members: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -21,6 +25,10 @@ pub struct RetailLayoutReport {
     pub starter_files: Vec<String>,
     pub generated_files: Vec<String>,
     pub unsupported_files: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub generated_members: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub unsupported_members: BTreeMap<String, Vec<String>>,
 }
 
 fn invalid(path: &str, message: &str) -> EditError {
@@ -86,6 +94,8 @@ pub(super) fn plan(
         starter_files: Vec::new(),
         generated_files: Vec::new(),
         unsupported_files: Vec::new(),
+        generated_members: BTreeMap::new(),
+        unsupported_members: BTreeMap::new(),
     };
     for (key, path) in requested {
         if let Some((actual, true)) = tree.get(&key) {
@@ -116,6 +126,61 @@ pub(super) fn plan(
             report.generated_files.push(actual);
         } else {
             report.unsupported_files.push(actual);
+        }
+    }
+    let generated: BTreeMap<_, _> = report
+        .generated_files
+        .iter()
+        .map(|path| (path.to_ascii_lowercase(), path))
+        .collect();
+    for (capsule, members) in &layout.capsule_members {
+        let Some(path) = generated.get(&capsule.to_ascii_lowercase()) else {
+            return Err(invalid(capsule, "expected a generated archive in files"));
+        };
+        if crate::doc::archive_kind(&extension(path)).is_none() {
+            return Err(invalid(capsule, "expected an ERF-family or RIM archive"));
+        }
+        let mut seen = BTreeSet::new();
+        let mut supported = Vec::new();
+        let mut unsupported = Vec::new();
+        for member in members {
+            let name = member.to_ascii_lowercase();
+            let (resref, ext) = crate::doc::split_resref_ext(&name)?;
+            if !portable_segment(member)
+                || !resref
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_+-!".contains(&b))
+                || resref.len() > 16
+            {
+                return Err(invalid(member, "expected a flat Odyssey resource name"));
+            }
+            let kind = ResType::from_extension(ext);
+            if !seen.insert((
+                resref.to_string(),
+                kind.map(|t| t.0),
+                kind.is_none().then_some(ext.to_string()),
+            )) {
+                return Err(invalid(member, "duplicate archive resource"));
+            }
+            if kind.is_some() && resource(&name)?.is_some() {
+                supported.push(name);
+            } else {
+                unsupported.push(name);
+            }
+        }
+        supported.sort();
+        unsupported.sort();
+        if report
+            .generated_members
+            .insert((*path).clone(), supported)
+            .is_some()
+        {
+            return Err(invalid(capsule, "duplicate archive plan"));
+        }
+        if !unsupported.is_empty() {
+            report
+                .unsupported_members
+                .insert((*path).clone(), unsupported);
         }
     }
     Ok(report)
@@ -154,14 +219,45 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
-pub(super) fn write(root: &Path, report: &RetailLayoutReport) -> Result<()> {
+pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Result<()> {
     for path in &report.generated_files {
         // BIF files are published with their KEY directory by the template.
         if extension(path) == "bif" {
             continue;
         }
-        let bytes =
-            resource(path)?.ok_or_else(|| invalid(path, "planned resource has no writer"))?;
+        let bytes = if let Some(members) = report.generated_members.get(path) {
+            let kind = crate::doc::archive_kind(&extension(path))
+                .ok_or_else(|| invalid(path, "planned archive has no writer"))?;
+            let mut archive = ErfFile::create(path, kind);
+            for member in members {
+                let (resref, ext) = crate::doc::split_resref_ext(member)?;
+                let kind = ResType::from_extension(ext)
+                    .ok_or_else(|| invalid(member, "planned resource type is unknown"))?;
+                let data = match ext {
+                    "are" => scene::are(game, member, "Fixture area")?,
+                    "git" => scene::fixture_git(member)?,
+                    "ifo" if resref == "module" => {
+                        let areas: Vec<_> = members
+                            .iter()
+                            .filter_map(|name| name.strip_suffix(".are"))
+                            .collect();
+                        scene::fixture_ifo(member, &areas)?
+                    }
+                    _ => resource(member)?
+                        .ok_or_else(|| invalid(member, "planned resource has no writer"))?,
+                };
+                archive.upsert_resource(Resource {
+                    resref: resref.into(),
+                    res_type: kind.0,
+                    reserved_erf: 0,
+                    reserved_rim: 0,
+                    data,
+                })?;
+            }
+            archive.to_bytes()?
+        } else {
+            resource(path)?.ok_or_else(|| invalid(path, "planned resource has no writer"))?
+        };
         let dest = root.join(path);
         fs::create_dir_all(dest.parent().unwrap())?;
         fs::write(dest, bytes)?;
@@ -199,6 +295,15 @@ mod tests {
             .into_iter()
             .map(str::to_owned)
             .collect(),
+            capsule_members: BTreeMap::from([(
+                "Modules/Sample.MOD".into(),
+                vec![
+                    "module.ifo".into(),
+                    "Sample.ARE".into(),
+                    "sample.git".into(),
+                    "sample.ncs".into(),
+                ],
+            )]),
         };
         let report =
             init_game_with_layout(Game::K2, &root, &GameRootOptions::default(), Some(&layout))
@@ -215,7 +320,72 @@ mod tests {
         let bif = fs::read(root.join("data/templates.bif")).unwrap();
         assert_eq!(&bif[..8], b"BIFFV1  ");
         let module = fs::read(root.join("modules/sample.mod")).unwrap();
-        assert!(crate::Doc::parse(&module, "mod", "sample.mod").is_ok());
+        let module = crate::Doc::parse(&module, "mod", "sample.mod").unwrap();
+        let members = module.archive_members().unwrap();
+        assert_eq!(members.len(), 3);
+        assert_eq!(members[0].resref, "module");
+        let crate::Doc::Gff(header) =
+            crate::Doc::parse(&members[0].data, "ifo", "module.ifo").unwrap()
+        else {
+            panic!("module header did not decode as GFF");
+        };
+        use odyssey_formats::gff::FieldValue;
+        assert!(matches!(
+            header.root.field("Mod_Entry_Area").map(|field| &field.value),
+            Some(FieldValue::ResRef(area)) if area == "sample"
+        ));
+        let Some(FieldValue::List(areas)) =
+            header.root.field("Mod_Area_list").map(|field| &field.value)
+        else {
+            panic!("module header has no area list");
+        };
+        assert_eq!(areas.len(), 1);
+        assert!(matches!(
+            areas[0].field("Area_Name").map(|field| &field.value),
+            Some(FieldValue::ResRef(area)) if area == "sample"
+        ));
+        assert_eq!(members[1].resref, "sample");
+        let crate::Doc::Gff(area) =
+            crate::Doc::parse(&members[1].data, "are", "sample.are").unwrap()
+        else {
+            panic!("archive area did not decode as GFF");
+        };
+        assert!(matches!(
+            area.root.field("Comments").map(|field| &field.value),
+            Some(odyssey_formats::gff::FieldValue::ExoString(comment)) if comment.is_empty()
+        ));
+        assert!(matches!(
+            area.root.field("ChanceRain").map(|field| &field.value),
+            Some(odyssey_formats::gff::FieldValue::Int(0))
+        ));
+        let crate::Doc::Gff(instances) =
+            crate::Doc::parse(&members[2].data, "git", "sample.git").unwrap()
+        else {
+            panic!("archive instances did not decode as GFF");
+        };
+        let Some(odyssey_formats::gff::FieldValue::Struct(properties)) = instances
+            .root
+            .field("AreaProperties")
+            .map(|field| &field.value)
+        else {
+            panic!("missing typed area properties");
+        };
+        assert!(matches!(
+            properties.field("MusicDay").map(|field| &field.value),
+            Some(odyssey_formats::gff::FieldValue::Int(0))
+        ));
+        assert!(matches!(
+            instances.root.field("TriggerList").map(|field| &field.value),
+            Some(odyssey_formats::gff::FieldValue::List(triggers)) if triggers.is_empty()
+        ));
+        assert_eq!(
+            report.generated_members["modules/sample.mod"],
+            ["module.ifo", "sample.are", "sample.git"]
+        );
+        assert_eq!(
+            report.unsupported_members["modules/sample.mod"],
+            ["sample.ncs"]
+        );
         let save_load = fs::read(root.join("override/SaveLoad_P.GUI")).unwrap();
         let crate::Doc::Gff(parsed) = crate::Doc::parse(&save_load, "gui", "saveload.gui").unwrap()
         else {
@@ -249,6 +419,7 @@ mod tests {
             let layout = RetailLayout {
                 game: Game::K1,
                 files: paths.into_iter().map(str::to_owned).collect(),
+                capsule_members: BTreeMap::new(),
             };
             assert!(init_game_with_layout(
                 Game::K1,
