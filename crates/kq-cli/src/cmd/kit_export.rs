@@ -4,17 +4,17 @@ use std::{
 };
 
 use anyhow::{ensure, Context, Result};
-use kq_edit::texture_convert;
+use kq_edit::{door::DoorGroup, texture_convert};
 use kq_format::{
     bwm,
     layout::{check, check_walkmeshes, LytFile, VisFile},
     mdl, ResType,
 };
 use kq_index::{Index, Resource};
-use odyssey_formats::walkmesh::translate_area;
+use odyssey_formats::{gff::GffFile, walkmesh::translate_area};
 use serde_json::json;
 
-use super::kit_output::{resref, Manifest, Output, FORMAT};
+use super::kit_output::{resref, Manifest, Output, DOORS, FORMAT};
 use crate::{container, exit, read, Ctx};
 
 #[derive(clap::Args)]
@@ -47,7 +47,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         .with_context(|| format!("reading {}", index.virt_path(lyt)))?;
     ensure!(!layout.rooms.is_empty(), "{area}.lyt has no rooms");
     ensure!(
-        layout.door_hooks.is_empty(),
+        args.connected || layout.door_hooks.is_empty(),
         "{area}.lyt contains door hooks; kit export supports rooms without door connections"
     );
 
@@ -177,6 +177,37 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         }
     }
 
+    let mut door_placements = None;
+    if args.connected {
+        if let Some(git) =
+            container::find_room_asset(&index, Some(&module), &area, &[resource_type("git")])
+        {
+            let label = index.virt_path(git);
+            let git = GffFile::parse(&read::read(&index, git)?, &label)?;
+            let doors = DoorGroup::from_git(&git)?;
+            if !doors.is_empty() {
+                let mut placement = GffFile::new_file("GIT ", DOORS);
+                doors.append_at(&mut placement, [0.0; 3])?;
+                for template in doors
+                    .templates()
+                    .map(resref)
+                    .collect::<Result<BTreeSet<_>>>()?
+                {
+                    let file = asset(&index, &module, &template, &[resource_type("utd")])?;
+                    let bytes = read::read(&index, file)?;
+                    let filename = format!("{template}.utd");
+                    let utd = GffFile::parse(&bytes, &filename)?;
+                    ensure!(
+                        utd.type_name().trim() == "UTD",
+                        "{filename} is not a door blueprint"
+                    );
+                    write_asset(filename.into(), &bytes)?;
+                }
+                door_placements = Some(placement.to_bytes()?);
+            }
+        }
+    }
+
     if args.connected {
         let graph = check_walkmeshes(&layout, &world_walkmeshes);
         ensure!(
@@ -197,7 +228,11 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             format: FORMAT.into(),
             area: area.clone(),
             assets: assets.into_iter().collect(),
+            door_placements: door_placements.is_some(),
         };
+        if let Some(bytes) = door_placements {
+            output.add(DOORS.into(), &bytes)?;
+        }
         output.add("kit.json".into(), &serde_json::to_vec_pretty(&manifest)?)?;
     } else {
         let manifest = json!({

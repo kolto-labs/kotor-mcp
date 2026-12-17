@@ -7,6 +7,8 @@ use anyhow::{bail, ensure, Context, Result};
 use kq_edit::install::publish_new_directory;
 use serde::{Deserialize, Serialize};
 
+pub(super) const DOORS: &str = "door-placements.git";
+
 pub(super) const FORMAT: &str = "kq-connected-room-kit-1";
 
 #[derive(Deserialize, Serialize)]
@@ -14,6 +16,8 @@ pub(super) struct Manifest {
     pub format: String,
     pub area: String,
     pub assets: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub door_placements: bool,
 }
 
 pub(super) struct Output {

@@ -716,6 +716,7 @@ same ResRef across installs (`other`).",
                 "kit": { "type": "string", "description": "Connected room kit directory." },
                 "offset": { "type": "string", "description": "Optional translation X,Y,Z from source placement." },
                 "output": { "type": "string", "description": "New resource directory." },
+                "base_git": { "type": "string", "description": "Append door placements to a copy of this area GIT." },
                 "dry_run": { "type": "boolean" }
             }),
             &["kit", "output"],
@@ -1312,6 +1313,7 @@ pub fn build_argv(
             argv.push("kit-build".into());
             opt(&mut argv, "offset", a.str("offset")?);
             opt(&mut argv, "output", a.str("output")?);
+            opt(&mut argv, "base-git", a.str("base_git")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             positionals.extend(a.str("kit")?.map(str::to_owned));
         }
