@@ -53,6 +53,7 @@ The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revi
 | `kq_ltr_edit` | `kq ltr-edit` | Write | Edit selected KotOR name probabilities with an output path and dry run |
 | `kq_txi_set` | `kq txi-set` | Write | Set a scalar or coordinate block in loose or indexed TXI metadata with an explicit output and dry run |
 | `kq_path_build` | `kq path-build` | Write | Build a native PTH from ordered navigation points and directed edges |
+| `kq_model_build` | `kq model-build` | Write | Build matching static PC Odyssey MDL and MDX resources with optional lightmap coordinates |
 | `kq_new` | `kq new` | Write | Create a blank or cloned GFF, 2DA, TLK, SSF, or archive |
 | `kq_import` | `kq import` | Write | Import `kq-typed-1` JSON, 2DA CSV, or native bytes into native format |
 | `kq_pack` | `kq pack` | Write | Pack a directory into an archive. An optional `kind` overrides the output extension |

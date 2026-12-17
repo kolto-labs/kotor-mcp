@@ -1,0 +1,117 @@
+//! Build and publish a matching PC Odyssey MDL/MDX pair from original geometry.
+use crate::{fresh_root, Result};
+use kq_index::Game;
+use odyssey_formats::mdl::{
+    encode_static_mesh, encode_static_mesh_with_lightmap, Edition, Lightmap, Vertex,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+/// JSON authoring input. Vertices may be duplicated across UV seams.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StaticMesh {
+    pub name: String,
+    pub texture: String,
+    pub vertices: Vec<MeshVertex>,
+    pub triangles: Vec<[u16; 3]>,
+    #[serde(default)]
+    pub lightmap: Option<MeshLightmap>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeshLightmap {
+    pub texture: String,
+    pub coordinates: Vec<[f32; 2]>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeshVertex {
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    pub uv: [f32; 2],
+}
+
+#[derive(Debug, Serialize)]
+pub struct ModelReport {
+    pub game: Game,
+    pub output: PathBuf,
+    pub mdl: String,
+    pub mdx: String,
+    pub mdl_bytes: usize,
+    pub mdx_bytes: usize,
+    pub vertices: usize,
+    pub triangles: usize,
+    pub dry_run: bool,
+}
+
+/// Encode both resources before publishing their fresh directory in one rename.
+pub fn model_build(
+    game: Game,
+    mesh: &StaticMesh,
+    output: &Path,
+    dry_run: bool,
+) -> Result<ModelReport> {
+    let output = fresh_root::destination(output)?;
+    let edition = match game {
+        Game::K1 => Edition::K1,
+        Game::K2 => Edition::K2,
+    };
+    let vertices: Vec<_> = mesh
+        .vertices
+        .iter()
+        .map(|v| Vertex {
+            position: v.position,
+            normal: v.normal,
+            uv: v.uv,
+        })
+        .collect();
+    let pair = match &mesh.lightmap {
+        Some(map) => encode_static_mesh_with_lightmap(
+            edition,
+            &mesh.name,
+            &mesh.texture,
+            &vertices,
+            &mesh.triangles,
+            Lightmap {
+                texture: &map.texture,
+                coordinates: &map.coordinates,
+            },
+        ),
+        None => encode_static_mesh(
+            edition,
+            &mesh.name,
+            &mesh.texture,
+            &vertices,
+            &mesh.triangles,
+        ),
+    }
+    .map_err(|e| crate::EditError::Format(e.to_string()))?;
+    let report = ModelReport {
+        game,
+        output,
+        mdl: format!("{}.mdl", mesh.name),
+        mdx: format!("{}.mdx", mesh.name),
+        mdl_bytes: pair.mdl.len(),
+        mdx_bytes: pair.mdx.len(),
+        vertices: vertices.len(),
+        triangles: mesh.triangles.len(),
+        dry_run,
+    };
+    if !dry_run {
+        let staging = tempfile::Builder::new()
+            .prefix(".kq-model-")
+            .tempdir_in(report.output.parent().unwrap())?;
+        let root = staging.path().join("root");
+        fs::create_dir(&root)?;
+        fs::write(root.join(&report.mdl), pair.mdl)?;
+        fs::write(root.join(&report.mdx), pair.mdx)?;
+        crate::install::publish_new_directory(&root, &report.output)?;
+    }
+    Ok(report)
+}

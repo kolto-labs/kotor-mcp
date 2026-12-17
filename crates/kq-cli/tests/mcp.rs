@@ -954,6 +954,7 @@ fn full_session_against_a_loose_folder() {
         "kq_module_entry",
         "kq_key_pack",
         "kq_path_build",
+        "kq_model_build",
         "kq_walkmesh_build",
         "kq_texture_convert",
         "kq_ltr_edit",

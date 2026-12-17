@@ -54,6 +54,7 @@ mod cmd {
     pub mod ltr_edit;
     pub mod merge;
     pub mod mod_install;
+    pub mod model_build;
     pub mod module_check;
     pub mod module_diff;
     pub mod module_entry;
@@ -243,6 +244,8 @@ enum Command {
     ModuleEntry(cmd::module_entry::Args),
     /// Build an Odyssey navigation path graph (.pth) from typed JSON.
     PathBuild(cmd::path_build::Args),
+    /// Build a static PC Odyssey MDL and MDX pair from typed JSON.
+    ModelBuild(cmd::model_build::Args),
     /// Build an Odyssey area or object walkmesh from typed JSON.
     WalkmeshBuild(cmd::walkmesh_build::Args),
     /// Check visibility and door-hook references against room placements.
@@ -356,6 +359,7 @@ fn main() -> ExitCode {
         Command::LtrEdit(a) => cmd::ltr_edit::run(&ctx, a),
         Command::ModuleEntry(a) => cmd::module_entry::run(&ctx, a),
         Command::PathBuild(a) => cmd::path_build::run(&ctx, a),
+        Command::ModelBuild(a) => cmd::model_build::run(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::TriggerAdd(a) => cmd::trigger_add::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),

@@ -320,6 +320,34 @@ same four JSON fields, and optional `from`, `to`, `output`, `dry_run` and
 `no_backup` properties. Rust SDK callers share
 `kq_edit::trigger::add_trigger(&mut gff, &Trigger { ... })`.
 
+## Build a static Odyssey model
+
+Save this triangle as `floor.json`. Coordinates use model space, normals have unit length, and each triangle indexes three vertices in counterclockwise order. Duplicate vertices at texture seams or hard edges.
+
+```json
+{
+  "name": "floor",
+  "texture": "stone",
+  "vertices": [
+    {"position": [0, 0, 0], "normal": [0, 0, 1], "uv": [0, 0]},
+    {"position": [2, 0, 0], "normal": [0, 0, 1], "uv": [1, 0]},
+    {"position": [0, 2, 0], "normal": [0, 0, 1], "uv": [0, 1]}
+  ],
+  "triangles": [[0, 1, 2]]
+}
+```
+
+```sh
+kq model-build --game k1 --input floor.json --output floor-assets --dry-run
+kq model-build --game k1 --input floor.json --output floor-assets
+```
+
+A room can set `"lightmap": {"texture": "my_lightmap", "coordinates": [[0, 0], [1, 0], [0, 1]]}`
+on the JSON input, with one coordinate pair per vertex. Provide that
+lightmap resource in the game alongside the diffuse texture.
+
+The second command publishes `floor.mdl` and `floor.mdx` together in the new directory. Use `--game k2` for the PC sequel. This writer supports one static mesh, a diffuse texture and optional lightmap coordinates. Supply both textures and any room collision separately. The MCP tool `kq_model_build` accepts the same game, input file and output directory.
+
 ## Build KEY/BIF archives
 
 Put each archive's resources directly under its own directory. For example,

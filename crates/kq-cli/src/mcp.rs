@@ -296,6 +296,7 @@ fn tool(
             | "kq_layout_build"
             | "kq_ltr_edit"
             | "kq_path_build"
+            | "kq_model_build"
             | "kq_walkmesh_build"
             | "kq_texture_convert"
     ) {
@@ -1341,6 +1342,20 @@ same ResRef across installs (`other`).",
             &["game","output"],
         ),
         tool(
+            "kq_model_build",
+            "Build a static Odyssey model",
+            ToolKind::Write,
+            "Encode a textured mesh from JSON to paired MDL/MDX files in a fresh directory; pass dry_run first to preview.",
+            json!({
+                "game": { "type": "string", "enum": ["k1", "k2"] },
+                "input": { "type": "string", "description": "Mesh JSON with name, texture, vertices, triangles and optional lightmap." },
+                "output": { "type": "string", "description": "Fresh directory under an existing parent." },
+                "dry_run": { "type": "boolean", "description": "Validate and report encoded sizes without writing." },
+                "no_backup": { "type": "boolean", "description": "Compatibility flag for fresh output." }
+            }),
+            &["game", "input", "output"],
+        ),
+        tool(
             "kq_ltr_edit",
             "Edit KotOR name probabilities",
             ToolKind::Write,
@@ -2036,6 +2051,18 @@ pub fn build_argv(
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
+        "kq_model_build" => {
+            argv.push("model-build".into());
+            let game = a.str("game")?;
+            if !matches!(game, Some("k1" | "k2")) {
+                return Err("`game` must be k1 or k2".into());
+            }
+            opt(&mut argv, "game", game);
+            opt(&mut argv, "input", a.str("input")?);
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+        }
         "kq_path_build" => {
             argv.push("path-build".into());
             let file = a.str("file")?;
@@ -2436,6 +2463,7 @@ mod tests {
             "kq_layout_build",
             "kq_ltr_edit",
             "kq_path_build",
+            "kq_model_build",
             "kq_walkmesh_build",
             "kq_texture_convert",
             "kq_import",
@@ -2481,6 +2509,7 @@ mod tests {
                         | "kq_layout_build"
                         | "kq_ltr_edit"
                         | "kq_path_build"
+                        | "kq_model_build"
                         | "kq_walkmesh_build"
                         | "kq_texture_convert"
                 )
