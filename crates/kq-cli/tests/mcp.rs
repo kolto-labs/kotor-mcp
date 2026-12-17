@@ -303,6 +303,100 @@ fn item_blueprint_and_placeable_inventory_use_native_fields() {
 }
 
 #[test]
+fn encounter_build_and_placement_preserve_native_coordinates_and_existing_lists() {
+    use odyssey_formats::gff::{FieldValue as F, GffField, GffFile};
+
+    let root = tempfile::tempdir().unwrap();
+    let area = root.path().join("study.git");
+    let ute = root.path().join("ambush.ute");
+    let output = root.path().join("placed.git");
+    let mut git = GffFile::new_file("GIT ", "study.git");
+    git.root
+        .add_field(GffField::new("Creature List", F::List(Vec::new())));
+    let original = git.to_bytes().unwrap();
+    std::fs::write(&area, &original).unwrap();
+    let blueprint = json!({
+        "resref":"ambush","tag":"ambush","faction":2,"difficulty_index":1,
+        "recommended_creatures":1,"max_creatures":2,
+        "creatures":[{"template":"keeper","appearance":0,"challenge_rating":1.5,"guaranteed_count":1}],
+        "respawn":{"delay_seconds":30,"count":2}
+    });
+    let placement = json!({
+        "template":"ambush","position":[2,1,0],"geometry":[[-1,-1,0],[1,-1,0],[1,2,0]],
+        "spawn_points":[{"position":[3,-1.5,0],"orientation":0.75}]
+    });
+    let preview = session(
+        root.path(),
+        &[call(
+            1,
+            "kq_encounter_add",
+            json!({"target":area,"encounter":placement,"output":output,"dry_run":true}),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["structuredContent"]["dry_run"], true);
+    assert!(!output.exists());
+
+    let result = session(
+        root.path(),
+        &[
+            call(
+                2,
+                "kq_encounter_build",
+                json!({"blueprint":blueprint,"output":ute}),
+            ),
+            call(
+                3,
+                "kq_encounter_add",
+                json!({"target":area,"encounter":placement,"output":output}),
+            ),
+        ],
+    );
+    assert!(result
+        .iter()
+        .all(|reply| reply["result"]["isError"] == false));
+    assert_eq!(std::fs::read(area).unwrap(), original);
+
+    let blueprint = GffFile::parse(&std::fs::read(ute).unwrap(), "ambush.ute").unwrap();
+    assert!(matches!(
+        blueprint.root.field("SpawnOption").unwrap().value,
+        F::Int(1)
+    ));
+    assert!(matches!(
+        blueprint.root.field("Reset").unwrap().value,
+        F::Byte(1)
+    ));
+    let F::List(creatures) = &blueprint.root.field("CreatureList").unwrap().value else {
+        panic!("expected native creature list");
+    };
+    assert!(matches!(
+        creatures[0].field("GuaranteedCount").unwrap().value,
+        F::Int(1)
+    ));
+
+    let placed = GffFile::parse(&std::fs::read(output).unwrap(), "placed.git").unwrap();
+    assert!(
+        matches!(&placed.root.field("Creature List").unwrap().value, F::List(creatures) if creatures.is_empty())
+    );
+    let F::List(encounters) = &placed.root.field("Encounter List").unwrap().value else {
+        panic!("expected native encounter list");
+    };
+    assert_eq!(encounters[0].type_id, 7);
+    let F::List(vertices) = &encounters[0].field("Geometry").unwrap().value else {
+        panic!("expected relative vertices");
+    };
+    assert_eq!(vertices[0].type_id, 1);
+    assert!(matches!(
+        vertices[0].field("X").unwrap().value,
+        F::Float(-1.0)
+    ));
+    let F::List(spawns) = &encounters[0].field("SpawnPointList").unwrap().value else {
+        panic!("expected absolute spawn points");
+    };
+    assert_eq!(spawns[0].type_id, 2);
+    assert!(matches!(spawns[0].field("X").unwrap().value, F::Float(3.0)));
+}
+
+#[test]
 fn creature_blueprint_and_placement_use_native_fields() {
     use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
 

@@ -28,6 +28,8 @@ mod cmd {
     pub mod dialogue;
     pub mod door_add;
     pub mod door_build;
+    pub mod encounter_add;
+    pub mod encounter_build;
     pub mod export;
     pub mod generate_patch;
     pub mod get;
@@ -206,6 +208,10 @@ enum Command {
     CreatureBuild(cmd::creature_build::Args),
     /// Place a creature blueprint in an area's GIT.
     CreatureAdd(cmd::creature_add::Args),
+    /// Build a native encounter blueprint.
+    EncounterBuild(cmd::encounter_build::Args),
+    /// Place an encounter in an area's GIT.
+    EncounterAdd(cmd::encounter_add::Args),
     /// Build a reusable generic trigger blueprint.
     TriggerBuild(cmd::trigger_build::Args),
     /// Build a new chitin.key and data/*.bif from resource directories.
@@ -347,6 +353,8 @@ fn main() -> ExitCode {
         Command::StoreAdd(a) => cmd::store_add::run(&ctx, a),
         Command::CreatureBuild(a) => cmd::creature_build::run(&ctx, a),
         Command::CreatureAdd(a) => cmd::creature_add::run(&ctx, a),
+        Command::EncounterBuild(a) => cmd::encounter_build::run(&ctx, a),
+        Command::EncounterAdd(a) => cmd::encounter_add::run(&ctx, a),
         Command::TriggerBuild(a) => cmd::trigger_build::run(&ctx, a),
         Command::WalkmeshBuild(a) => cmd::walkmesh_build::run(&ctx, a),
         Command::LayoutCheck(a) => cmd::layout_check::run(&ctx, a),

@@ -33,6 +33,18 @@ fn invalid(path: &str, expected: &str) -> EditError {
     }
 }
 
+pub(crate) fn has_polygon_area(vertices: &[[f32; 3]]) -> bool {
+    if vertices.len() < 3 {
+        return false;
+    }
+    let twice_area: f64 = vertices
+        .iter()
+        .zip(vertices.iter().cycle().skip(1))
+        .map(|(a, b)| f64::from(a[0]) * f64::from(b[1]) - f64::from(b[0]) * f64::from(a[1]))
+        .sum();
+    twice_area != 0.0
+}
+
 /// Append a native trigger and return its zero-based TriggerList index.
 /// The caller is responsible for making the referenced UTT available to the game.
 /// Validation completes before modifying the GIT.
@@ -102,13 +114,7 @@ pub fn add_trigger(area: &mut GffFile, placement: &Trigger) -> Result<usize> {
             "at least three relative XYZ polygon points",
         ));
     }
-    let twice_area: f64 = placement
-        .geometry
-        .iter()
-        .zip(placement.geometry.iter().cycle().skip(1))
-        .map(|(a, b)| f64::from(a[0]) * f64::from(b[1]) - f64::from(b[0]) * f64::from(a[1]))
-        .sum();
-    if twice_area == 0.0 {
+    if !has_polygon_area(&placement.geometry) {
         return Err(invalid("Geometry", "polygon with nonzero XY area"));
     }
 
