@@ -138,7 +138,7 @@ pub fn write_to_install(
 ) -> Result<WriteReport> {
     if let Dest::File(path) = dest {
         let install = discover::open(install_root)?;
-        let report = write_file_within_install(&install, path, bytes, no_backup, identity)?;
+        let report = write_file_within_install(&install, path, bytes, no_backup, identity, None)?;
         return Ok(report);
     }
 
@@ -161,7 +161,7 @@ pub fn write_to_install(
         Dest::File(_) => unreachable!(),
     };
 
-    write_file_within_install(&install, &target_path, bytes, no_backup, identity)
+    write_file_within_install(&install, &target_path, bytes, no_backup, identity, None)
 }
 
 /// Write an encoded resource into `dest`, inserting into `<name>.mod` when
@@ -189,12 +189,17 @@ pub fn write_resource_to_install(
             let mut mod_doc = Doc::parse(&raw_mod, "mod", &mod_path.to_string_lossy())?;
             mod_doc.add_archive_member(filename, bytes, true)?;
             let updated_mod = mod_doc.encode()?;
+            let scope = mod_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(kq_index::index::module_root);
             return write_file_within_install(
                 &install,
                 &mod_path,
                 &updated_mod,
                 no_backup,
                 identity.as_ref(),
+                scope.as_deref(),
             );
         }
     }
@@ -273,6 +278,7 @@ fn write_file_within_install(
     bytes: &[u8],
     no_backup: bool,
     identity: Option<&ResRefIdentity>,
+    module_scope: Option<&str>,
 ) -> Result<WriteReport> {
     if let Some(parent) = target_path.parent() {
         fs::create_dir_all(parent)?;
@@ -300,25 +306,36 @@ fn write_file_within_install(
 
     let canonical_written =
         fs::canonicalize(target_path).unwrap_or_else(|_| target_path.to_path_buf());
-    let (effective, shadowed_by, warning) = match identity {
-        Some(id) => match idx.resolve(&id.resref, Some(id.restype)) {
-            Some(winner) => {
-                let winner_file = fs::canonicalize(idx.file(winner))
-                    .unwrap_or_else(|_| idx.file(winner).to_path_buf());
-                if paths_equal(&winner_file, &canonical_written) {
-                    (true, None, None)
-                } else {
-                    let virt = idx.virt_path(winner);
-                    let warn = format!(
-                        "written copy at {} is shadowed by {}",
-                        target_path.display(),
-                        virt
-                    );
-                    (false, Some(virt), Some(warn))
-                }
+    let winner = identity.and_then(|id| {
+        idx.lookup(&id.resref)
+            .iter()
+            .map(|&entry| &idx.resources[entry as usize])
+            .find(|resource| {
+                resource.restype == id.restype
+                    && module_scope.is_none_or(|scope| {
+                        idx.source(resource)
+                            .module_root
+                            .as_deref()
+                            .is_none_or(|root| root == scope)
+                    })
+            })
+    });
+    let (effective, shadowed_by, warning) = match winner {
+        Some(winner) => {
+            let winner_file = fs::canonicalize(idx.file(winner))
+                .unwrap_or_else(|_| idx.file(winner).to_path_buf());
+            if paths_equal(&winner_file, &canonical_written) {
+                (true, None, None)
+            } else {
+                let virt = idx.virt_path(winner);
+                let warn = format!(
+                    "written copy at {} is shadowed by {}",
+                    target_path.display(),
+                    virt
+                );
+                (false, Some(virt), Some(warn))
             }
-            None => (true, None, None),
-        },
+        }
         None => (true, None, None),
     };
 
@@ -404,4 +421,40 @@ fn civil_from_days(days_since_unix_epoch: i64) -> (i64, u32, u32) {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if m <= 2 { y + 1 } else { y };
     (year, m as u32, d as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn module_write_checks_its_own_module_and_override() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("game");
+        crate::template::init_game(kq_index::Game::K1, &root, false).unwrap();
+        let study = root.join("modules/study.mod");
+        let annex = root.join("modules/annex.mod");
+        let source = fs::read(study).unwrap();
+        fs::write(&annex, &source).unwrap();
+        let payload = odyssey_formats::gff::GffFile::new_file("GIT ", "atrium.git")
+            .to_bytes()
+            .unwrap();
+        let target = Dest::Module("STUDY.MOD".into());
+        let report =
+            write_resource_to_install(&root, &target, "atrium.git", &payload, true, false).unwrap();
+        assert!(report.effective, "{report:?}");
+        assert_eq!(report.shadowed_by, None);
+        assert_eq!(fs::read(&annex).unwrap(), source);
+
+        write_resource_to_install(&root, &Dest::Override, "atrium.git", &payload, true, false)
+            .unwrap();
+        let report =
+            write_resource_to_install(&root, &target, "atrium.git", &payload, true, false).unwrap();
+        assert!(!report.effective, "{report:?}");
+        assert!(report
+            .shadowed_by
+            .unwrap()
+            .eq_ignore_ascii_case("Override/atrium.git"));
+        assert_eq!(fs::read(&annex).unwrap(), source);
+    }
 }
