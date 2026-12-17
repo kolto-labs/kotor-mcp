@@ -463,6 +463,21 @@ The export checks that the builder accepts the source before printing it.
 In MCP, pass `"format": "walkmesh-source"` to `kq_cat` and use its
 `structuredContent` as the builder input.
 
+For MDLOps ASCII interchange, use `walkmesh-ascii` and select ASCII input
+when rebuilding:
+
+```bash
+kq cat room.wok --from room.wok --format walkmesh-ascii > room.wok.ascii
+kq walkmesh-build room.wok.ascii --input-format ascii -o rebuilt.wok
+```
+
+ASCII accepts a single WOK node, including counted MDLOps `roomlinks` and
+PyKotor `node aabb` output. The builder derives its own AABB and adjacency
+tables. Use JSON for custom walkability overrides, door collision and
+placeable collision. MCP `kq_cat` returns ASCII in
+`structuredContent.ascii`, and `kq_walkmesh_build` accepts
+`"input_format": "ascii"`.
+
 ### `kq info`
 
 Summarize the target: game, resource counts, containers, modules.
