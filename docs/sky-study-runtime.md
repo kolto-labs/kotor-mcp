@@ -84,6 +84,13 @@ modify a particular existing instance, table row, or script need
 authored fixtures for those targets. Starter archives keep their original
 contents.
 
+Names ending in `.ncs` resolve to valid bytecode containing a single return
+instruction. Names ending in `.nss` resolve to a comment-only source
+placeholder. Use these entries to exercise script lookup and replacement.
+A mod that calls a retail script or compiles against its declarations
+needs an authored implementation. The playable study scripts keep their
+original behavior.
+
 When building the module inventory, use
 `kq ls --install /path/to/retail --no-cache --source module-rim`. Group
 the emitted member names by their root-relative archive paths. The

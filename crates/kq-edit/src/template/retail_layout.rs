@@ -8,7 +8,7 @@ use odyssey_formats::erf::{ErfFile, Resource};
 use odyssey_formats::twoda;
 use serde::{Deserialize, Serialize};
 
-use super::{gui, menu, scene, Game};
+use super::{encounter, gui, menu, scene, Game};
 use crate::{new_doc, EditError, Result};
 
 /// Names only. The generator never opens a retail installation.
@@ -347,6 +347,8 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
     };
     let bytes = match ext.as_str() {
         "wav" => menu::tone(0, 50),
+        "ncs" => encounter::return_only_bytecode(),
+        "nss" => b"// Original fixture source placeholder\r\n".to_vec(),
         "gui" => gui::placeholder_panel()?,
         "wok" => scene::fixture_area_walkmesh()?,
         "dwk" | "pwk" => scene::fixture_object_walkmesh()?,
@@ -467,6 +469,7 @@ mod tests {
                     "Sample.ARE".into(),
                     "sample.git".into(),
                     "sample.ncs".into(),
+                    "sample.nss".into(),
                 ],
             )]),
             bif_members: BTreeMap::from([
@@ -536,7 +539,7 @@ mod tests {
         let module = fs::read(root.join("modules/sample.mod")).unwrap();
         let module = crate::Doc::parse(&module, "mod", "sample.mod").unwrap();
         let members = module.archive_members().unwrap();
-        assert_eq!(members.len(), 3);
+        assert_eq!(members.len(), 5);
         assert_eq!(members[0].resref, "module");
         let crate::Doc::Gff(header) =
             crate::Doc::parse(&members[0].data, "ifo", "module.ifo").unwrap()
@@ -594,11 +597,23 @@ mod tests {
         ));
         assert_eq!(
             report.generated_members["modules/sample.mod"],
-            ["module.ifo", "sample.are", "sample.git"]
+            [
+                "module.ifo",
+                "sample.are",
+                "sample.git",
+                "sample.ncs",
+                "sample.nss"
+            ]
         );
+        assert!(!report
+            .unsupported_members
+            .contains_key("modules/sample.mod"));
+        let script = kq_format::ncs::read(&members[3].data, Path::new("sample.ncs")).unwrap();
+        assert_eq!(script.instructions.len(), 1);
+        assert_eq!(script.instructions[0].op, "RETN");
         assert_eq!(
-            report.unsupported_members["modules/sample.mod"],
-            ["sample.ncs"]
+            members[4].data,
+            b"// Original fixture source placeholder\r\n"
         );
         let save_load = fs::read(root.join("override/SaveLoad_P.GUI")).unwrap();
         let crate::Doc::Gff(parsed) = crate::Doc::parse(&save_load, "gui", "saveload.gui").unwrap()
