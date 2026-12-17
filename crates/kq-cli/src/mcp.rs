@@ -527,8 +527,11 @@ fn all_tool_definitions() -> Vec<Value> {
             "kq_module_check",
             "Check a module entry area",
             ToolKind::Read,
-            "Check the module IFO and the entry area's ARE and GIT resources. Pass module for an indexed installation, or install pointing to a standalone module capsule.",
-            json!({"module": {"type": "string", "description": "Module root in an indexed installation, for example study."}}),
+            "Check the module IFO and the entry area's ARE and GIT resources. Optionally check every declared area. Pass module for an indexed installation, or install pointing to a standalone module capsule.",
+            json!({
+                "module": {"type": "string", "description": "Module root in an indexed installation, for example study."},
+                "all_areas": {"type": "boolean", "description": "Check the IFO area list and the ARE/GIT pair for each declared area."}
+            }),
             &[],
         ),
         tool(
@@ -697,6 +700,32 @@ same ResRef across installs (`other`).",
             "Validate an indexed TXI resource or sidecar, including coordinate blocks and supported rendering settings.",
             json!({"target": {"type":"string", "description":"TXI resource name or file path."}}),
             &["target"],
+        ),
+        tool(
+            "kq_kit_export",
+            "Export an Odyssey indoor kit",
+            ToolKind::Write,
+            "Export standalone rooms and material dependencies from a selected module area; pass dry_run first to preview.",
+            json!({
+                "module": { "type": "string", "description": "Module root." },
+                "area": { "type": "string", "description": "Area ResRef." },
+                "output": { "type": "string", "description": "New kit directory." },
+                "dry_run": { "type": "boolean" }
+            }),
+            &["module", "area", "output"],
+        ),
+        tool(
+            "kq_gui_resize_batch",
+            "Resize a batch of Odyssey GUI layouts",
+            ToolKind::Write,
+            "Resize GUI layouts at multiple resolutions and publish a new directory; pass dry_run first to preview.",
+            json!({
+                "inputs": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "GUI files or indexed resources." },
+                "resolutions": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Target resolutions in WIDTHxHEIGHT form." },
+                "output": { "type": "string", "description": "New output directory." },
+                "dry_run": { "type": "boolean" }
+            }),
+            &["inputs", "resolutions", "output"],
         ),
         tool(
             "kq_gui_resize",
@@ -1165,6 +1194,7 @@ pub fn build_argv(
     match name {
         "kq_module_check" => {
             argv.push("module-check".into());
+            flag(&mut argv, "all-areas", a.bool("all_areas")?);
             positionals.extend(a.str("module")?.map(str::to_owned));
         }
         "kq_layout_check" => {
@@ -1268,6 +1298,24 @@ pub fn build_argv(
         "kq_check_txi" => {
             argv.push("check-txi".into());
             positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_kit_export" => {
+            argv.push("kit-export".into());
+            for key in ["module", "area", "output"] {
+                opt(&mut argv, key, a.str(key)?);
+            }
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+        }
+        "kq_gui_resize_batch" => {
+            argv.push("gui-resize-batch".into());
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            for input in a.strs("inputs")? {
+                opt(&mut argv, "input", Some(input));
+            }
+            for resolution in a.strs("resolutions")? {
+                opt(&mut argv, "resolution", Some(resolution));
+            }
         }
         "kq_gui_resize" => {
             argv.push("gui-resize".into());
@@ -1821,6 +1869,8 @@ mod tests {
     #[test]
     fn read_and_write_tool_annotations_and_schemas_are_closed() {
         let write_names = [
+            "kq_kit_export",
+            "kq_gui_resize_batch",
             "kq_gui_resize",
             "kq_txi_set",
             "kq_dialogue_twine_apply",
