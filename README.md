@@ -475,9 +475,23 @@ Area ASCII accepts a single WOK node, including counted MDLOps `roomlinks` and
 PyKotor `node aabb` output. The builder derives its own AABB and adjacency
 tables. For a placeable, run the same commands with a PWK and use
 `use01` and `use02` dummy positions for the relative hooks. Use JSON for
-absolute hooks, door collision and custom area walkability. MCP `kq_cat`
+absolute PWK hooks and custom area walkability. MCP `kq_cat`
 returns ASCII in `structuredContent.ascii`, and `kq_walkmesh_build`
 accepts `"input_format": "ascii"`.
+
+To compile a combined MDLOps ASCII DWK, select each door state explicitly:
+
+```bash
+kq walkmesh-build door.dwk.ascii --input-format ascii --door-state closed -o door0.dwk
+kq walkmesh-build door.dwk.ascii --input-format ascii --door-state open1 -o door1.dwk
+kq walkmesh-build door.dwk.ascii --input-format ascii --door-state open2 -o door2.dwk
+```
+
+The combined file must provide three named meshes and the four door hook
+dummies. The output uses the selected mesh and derives its hook slots
+using the MDLOps conventions. Pass `"door_state"` to `kq_walkmesh_build`
+for the same selection. To extract editable source from an individual
+binary DWK, use `cat --format walkmesh-source`.
 
 ### `kq info`
 

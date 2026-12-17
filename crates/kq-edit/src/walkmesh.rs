@@ -83,7 +83,33 @@ pub struct ObjectWalkmeshTriangle {
     pub material: u32,
 }
 
+/// State selected from a combined MDLOps door walkmesh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DoorWalkmeshState {
+    Closed,
+    Open1,
+    Open2,
+}
+
+impl std::str::FromStr for DoorWalkmeshState {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
+        match value {
+            "closed" => Ok(Self::Closed),
+            "open1" => Ok(Self::Open1),
+            "open2" => Ok(Self::Open2),
+            _ => Err("door state must be closed, open1, or open2"),
+        }
+    }
+}
+
 impl ObjectWalkmeshSource {
+    /// Read one native state from the combined MDLOps ASCII door geometry.
+    pub fn from_door_ascii(text: &str, state: DoorWalkmeshState) -> anyhow::Result<Self> {
+        ascii::parse_door(text, state)
+    }
+
     /// Parse MDLOps placeable geometry and relative use01/use02 hooks.
     pub fn from_placeable_ascii(text: &str) -> anyhow::Result<Self> {
         ascii::parse_placeable(text)
