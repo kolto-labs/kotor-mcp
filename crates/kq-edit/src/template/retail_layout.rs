@@ -30,6 +30,53 @@ pub struct RetailLayout {
 pub struct TableShape {
     pub columns: Vec<String>,
     pub row_labels: Vec<String>,
+    #[serde(default)]
+    pub cells: Vec<TableCell>,
+}
+
+/// One authored value at a zero-based row index and a named column.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TableCell {
+    pub row: usize,
+    pub column: String,
+    pub value: String,
+}
+
+impl TableShape {
+    fn encode(&self, name: &str) -> Result<Vec<u8>> {
+        let columns: Vec<_> = self.columns.iter().map(String::as_str).collect();
+        let rows: Vec<_> = self
+            .row_labels
+            .iter()
+            .map(|label| (label.as_str(), vec![twoda::default_cell(); columns.len()]))
+            .collect();
+        let mut table = twoda::build(&columns, &rows);
+        let mut seen = BTreeSet::new();
+        for cell in &self.cells {
+            let mut matching = columns
+                .iter()
+                .enumerate()
+                .filter(|(_, column)| column.eq_ignore_ascii_case(&cell.column));
+            let (Some((column, _)), None) = (matching.next(), matching.next()) else {
+                return Err(invalid(
+                    name,
+                    &format!("expected a unique 2DA column: {}", cell.column),
+                ));
+            };
+            if cell.row >= rows.len() || cell.value.contains('\0') {
+                return Err(invalid(
+                    name,
+                    "2DA cell has an out-of-range row or a NUL value",
+                ));
+            }
+            if !seen.insert((cell.row, column)) {
+                return Err(invalid(name, "duplicate authored 2DA cell"));
+            }
+            table.set_cell(cell.row, column, &cell.value)?;
+        }
+        Ok(table.to_bytes()?)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -261,6 +308,9 @@ pub(super) fn plan(
         {
             return Err(invalid(name, "invalid 2DA column or row labels"));
         }
+        if !shape.cells.is_empty() {
+            shape.encode(name)?;
+        }
         if report
             .table_shapes
             .insert(normalized, shape.clone())
@@ -379,15 +429,7 @@ pub(super) fn bif_member<'a>(
     let kind = ResType::from_extension(ext)
         .ok_or_else(|| invalid(name, "planned resource type is unknown"))?;
     let data = match (ext, layout.table_shapes.get(name)) {
-        ("2da", Some(shape)) => {
-            let columns: Vec<_> = shape.columns.iter().map(String::as_str).collect();
-            let rows: Vec<_> = shape
-                .row_labels
-                .iter()
-                .map(|label| (label.as_str(), vec![twoda::default_cell(); columns.len()]))
-                .collect();
-            twoda::build(&columns, &rows).to_bytes()?
-        }
+        ("2da", Some(shape)) => shape.encode(name)?,
         ("mdl", _) => scene::fixture_model(game, resref)?.mdl,
         ("mdx", _) => scene::fixture_model(game, resref)?.mdx,
         _ => resource(name)?.ok_or_else(|| invalid(name, "planned resource has no writer"))?,
@@ -448,6 +490,11 @@ mod tests {
                 TableShape {
                     columns: vec!["displayname".into(), "icon".into()],
                     row_labels: vec!["0".into(), "3".into()],
+                    cells: vec![TableCell {
+                        row: 1,
+                        column: "ICON".into(),
+                        value: "fixture_icon".into(),
+                    }],
                 },
             )]),
         };
@@ -473,6 +520,9 @@ mod tests {
         assert!(key.windows(b"fixture".len()).any(|w| w == b"fixture"));
         assert!(bif.windows(b"2DA V2.b".len()).any(|w| w == b"2DA V2.b"));
         assert_eq!(report.shaped_bif_tables, ["fixture.2da"]);
+        assert!(bif
+            .windows(b"fixture_icon".len())
+            .any(|w| w == b"fixture_icon"));
         assert!(bif
             .windows(b"displayname".len())
             .any(|w| w == b"displayname"));
