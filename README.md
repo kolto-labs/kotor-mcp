@@ -847,3 +847,5 @@ kq trigger-build '{"resref":"study_region","tag":"study_region","on_enter":"stud
 ```
 
 Remove `--dry-run` to write the UTT. Supply at least one of `on_enter` or `on_exit` as a compiled NCS ResRef; scripts are installed separately. `kq_trigger_build` provides the same write-enabled MCP workflow using a `blueprint` object and the usual write options. This authors generic regions, not traps or transitions.
+
+For a waypoint-linked module transition, build the UTT with `{"resref":"study_exit","tag":"study_exit","transition":true}`. In the `trigger-add` placement JSON, add `"transition":{"module":"destination","waypoint":"arrival_tag"}` alongside the existing position and geometry. The module is a ResRef and the waypoint is its destination tag. Supply both the destination module and its waypoint separately.
