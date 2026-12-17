@@ -5,7 +5,11 @@ use std::path::Path;
 
 use kq_format::ResType;
 use odyssey_formats::erf::{ErfFile, Resource};
-use odyssey_formats::twoda;
+use odyssey_formats::{
+    lyt::{LytFile, Placement},
+    twoda,
+    vis::VisFile,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{encounter, gui, menu, scene, Game};
@@ -23,6 +27,8 @@ pub struct RetailLayout {
     pub bif_members: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub bif_table_shapes: BTreeMap<String, TableShape>,
+    #[serde(default)]
+    pub bif_room_layouts: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -90,6 +96,8 @@ pub struct RetailLayoutReport {
     pub unsupported_members: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shaped_bif_tables: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub bif_room_layouts: BTreeMap<String, Vec<String>>,
     #[serde(skip)]
     table_shapes: BTreeMap<String, TableShape>,
 }
@@ -99,6 +107,10 @@ fn invalid(path: &str, message: &str) -> EditError {
         path: path.into(),
         message: message.into(),
     }
+}
+
+fn model_name(name: &str) -> bool {
+    (1..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 fn portable_segment(segment: &str) -> bool {
@@ -160,6 +172,7 @@ pub(super) fn plan(
         generated_members: BTreeMap::new(),
         unsupported_members: BTreeMap::new(),
         shaped_bif_tables: Vec::new(),
+        bif_room_layouts: BTreeMap::new(),
         table_shapes: BTreeMap::new(),
     };
     for (key, path) in requested {
@@ -198,7 +211,29 @@ pub(super) fn plan(
         .iter()
         .map(|path| (path.to_ascii_lowercase(), path))
         .collect();
+    for (area, rooms) in &layout.bif_room_layouts {
+        if !model_name(area) || rooms.is_empty() {
+            return Err(invalid(area, "expected an area name and at least one room"));
+        }
+        let mut seen = BTreeSet::new();
+        let mut normalized = Vec::with_capacity(rooms.len());
+        for room in rooms {
+            let name = room.to_ascii_lowercase();
+            if !model_name(&name) || !seen.insert(name.clone()) {
+                return Err(invalid(room, "expected a unique room model name"));
+            }
+            normalized.push(name);
+        }
+        if report
+            .bif_room_layouts
+            .insert(area.to_ascii_lowercase(), normalized)
+            .is_some()
+        {
+            return Err(invalid(area, "duplicate area room layout"));
+        }
+    }
     let mut seen_bif_members = BTreeSet::new();
+    let mut generated_bif_names = BTreeSet::new();
     let mut bif_tables = BTreeSet::new();
     let bif_model_parts: BTreeSet<_> = layout
         .bif_members
@@ -257,12 +292,16 @@ pub(super) fn plan(
                 _ => None,
             };
             let model_pair = is_bif
-                && resref
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                && model_name(resref)
                 && companion
                     .is_some_and(|ext| bif_model_parts.contains(&format!("{resref}.{ext}")));
-            if let (Some(kind), true) = (kind, model_pair || resource(&name)?.is_some()) {
+            let room_layout = is_bif
+                && matches!(ext, "lyt" | "vis")
+                && report.bif_room_layouts.contains_key(resref);
+            if let (Some(kind), true) = (
+                kind,
+                model_pair || room_layout || resource(&name)?.is_some(),
+            ) {
                 if is_bif && !seen_bif_members.insert((resref.to_string(), kind.0)) {
                     return Err(invalid(
                         member,
@@ -271,6 +310,9 @@ pub(super) fn plan(
                 }
                 if is_bif && ext == "2da" {
                     bif_tables.insert(name.clone());
+                }
+                if is_bif {
+                    generated_bif_names.insert(name.clone());
                 }
                 supported.push(name);
             } else {
@@ -290,6 +332,22 @@ pub(super) fn plan(
             report
                 .unsupported_members
                 .insert((*path).clone(), unsupported);
+        }
+    }
+    for (area, rooms) in &report.bif_room_layouts {
+        if ["lyt", "vis"]
+            .iter()
+            .all(|ext| !generated_bif_names.contains(&format!("{area}.{ext}")))
+        {
+            return Err(invalid(area, "expected a listed BIF LYT or VIS resource"));
+        }
+        for room in rooms {
+            for ext in ["mdl", "mdx", "wok"] {
+                let member = format!("{room}.{ext}");
+                if !generated_bif_names.contains(&member) {
+                    return Err(invalid(&member, "expected a generated BIF room resource"));
+                }
+            }
         }
     }
     for (name, shape) in &layout.bif_table_shapes {
@@ -434,6 +492,26 @@ pub(super) fn bif_member<'a>(
         ("2da", Some(shape)) => shape.encode(name)?,
         ("mdl", _) => scene::fixture_model(game, resref)?.mdl,
         ("mdx", _) => scene::fixture_model(game, resref)?.mdx,
+        ("lyt", _) => LytFile {
+            rooms: layout.bif_room_layouts[resref]
+                .iter()
+                .enumerate()
+                .map(|(index, room)| Placement {
+                    model: room.clone(),
+                    position: [4.0 * index as f32, 0.0, 0.0],
+                })
+                .collect(),
+            ..Default::default()
+        }
+        .to_bytes()?,
+        ("vis", _) => VisFile {
+            rooms: layout.bif_room_layouts[resref]
+                .iter()
+                .map(|room| (room.clone(), BTreeSet::new()))
+                .collect(),
+            ..Default::default()
+        }
+        .to_bytes()?,
         _ => resource(name)?.ok_or_else(|| invalid(name, "planned resource has no writer"))?,
     };
     Ok((resref, kind.0, data))
@@ -481,6 +559,9 @@ mod tests {
                         "loadscreen.gui".into(),
                         "example.gui".into(),
                         "example.mdx".into(),
+                        "example.wok".into(),
+                        "sample.lyt".into(),
+                        "sample.vis".into(),
                     ],
                 ),
                 (
@@ -488,6 +569,7 @@ mod tests {
                     vec!["example.mdl".into(), "orphan.mdl".into()],
                 ),
             ]),
+            bif_room_layouts: BTreeMap::from([("Sample".into(), vec!["Example".into()])]),
             bif_table_shapes: BTreeMap::from([(
                 "Fixture.2DA".into(),
                 TableShape {
@@ -523,6 +605,11 @@ mod tests {
         assert!(key.windows(b"fixture".len()).any(|w| w == b"fixture"));
         assert!(bif.windows(b"2DA V2.b".len()).any(|w| w == b"2DA V2.b"));
         assert_eq!(report.shaped_bif_tables, ["fixture.2da"]);
+        assert_eq!(report.bif_room_layouts["sample"], ["example"]);
+        assert!(bif
+            .windows(b"roomcount 1".len())
+            .any(|w| w == b"roomcount 1"));
+        assert!(bif.windows(b"example 0".len()).any(|w| w == b"example 0"));
         assert!(bif
             .windows(b"fixture_icon".len())
             .any(|w| w == b"fixture_icon"));
@@ -651,6 +738,7 @@ mod tests {
                 capsule_members: BTreeMap::new(),
                 bif_members: BTreeMap::new(),
                 bif_table_shapes: BTreeMap::new(),
+                bif_room_layouts: BTreeMap::new(),
             };
             assert!(init_game_with_layout(
                 Game::K1,
