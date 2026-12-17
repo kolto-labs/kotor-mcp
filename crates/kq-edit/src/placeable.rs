@@ -42,10 +42,7 @@ pub fn add_placeable(area: &mut GffFile, placement: &Placeable) -> Result<usize>
     let mut item = GffStruct::new();
     item.type_id = 9;
     for (name, value) in [
-        (
-            "TemplateResRef",
-            F::ResRef(placement.template.clone().into()),
-        ),
+        ("TemplateResRef", F::ResRef(placement.template.clone())),
         ("X", F::Float(x)),
         ("Y", F::Float(y)),
         ("Z", F::Float(z)),
