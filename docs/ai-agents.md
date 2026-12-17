@@ -31,6 +31,7 @@ The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revi
 | `kq_ls` | `kq ls` | Read | Find resources by name, type, module, or source |
 | `kq_which` | `kq which` | Read | See every copy of a ResRef and which one loads |
 | `kq_layout_check` | `kq layout-check` | Read | Check an indexed `area` (optionally scoped to a `module`) or an explicit LYT/VIS pair |
+| `kq_module_check` | `kq module-check` | Read | Check the IFO entry area's ARE and GIT in indexed `module` resources or in a standalone capsule passed as `install` |
 | `kq_cat` | `kq cat` | Read | Read one decoded resource (JSON, gron, or outline) |
 | `kq_get` | `kq get` | Read | Read a field, 2DA cell, TLK entry, or SSF slot |
 | `kq_export` | `kq export` | Read | Export `kq-typed-1` JSON, decoded JSON, or 2DA CSV |
@@ -47,6 +48,7 @@ The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revi
 | `kq_waypoint_add` | `kq waypoint-add` | Write | Place a named waypoint in an area GIT with a position, bearing and optional map note |
 | `kq_walkmesh_build` | `kq walkmesh-build` | Write | Build a [native area walkmesh](../README.md#kq-walkmesh-build-file--o-roomwok) from a JSON `file` on the server into a `.wok` `output` path |
 | `kq_texture_convert` | `kq texture-convert` | Write | Convert standalone TGA and uncompressed TPC textures with an output path and dry run |
+| `kq_gui_resize` | `kq gui-resize` | Write | Resize a loose or indexed GUI layout to explicit width and height with a dry run |
 | `kq_ltr_edit` | `kq ltr-edit` | Write | Edit selected KotOR name probabilities with an output path and dry run |
 | `kq_txi_set` | `kq txi-set` | Write | Set a scalar or coordinate block in loose or indexed TXI metadata with an explicit output and dry run |
 | `kq_path_build` | `kq path-build` | Write | Build a native PTH from ordered navigation points and directed edges |
