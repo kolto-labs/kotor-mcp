@@ -31,6 +31,7 @@ The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revi
 | `kq_ls` | `kq ls` | Read | Find resources by name, type, module, or source |
 | `kq_which` | `kq which` | Read | See every copy of a ResRef and which one loads |
 | `kq_layout_check` | `kq layout-check` | Read | Check an indexed `area` (optionally scoped to a `module`) or an explicit LYT/VIS pair |
+| `kq_module_check` | `kq module-check` | Read | Check the IFO entry area's ARE and GIT in indexed `module` resources or in a standalone capsule passed as `install` |
 | `kq_cat` | `kq cat` | Read | Read one decoded resource (JSON, gron, or outline) |
 | `kq_get` | `kq get` | Read | Read a field, 2DA cell, TLK entry, or SSF slot |
 | `kq_export` | `kq export` | Read | Export `kq-typed-1` JSON, decoded JSON, or 2DA CSV |

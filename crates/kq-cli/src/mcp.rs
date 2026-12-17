@@ -490,6 +490,14 @@ fn all_tool_definitions() -> Vec<Value> {
 
     vec![
         tool(
+            "kq_module_check",
+            "Check a module entry area",
+            ToolKind::Read,
+            "Check the module IFO and the entry area's ARE and GIT resources. Pass module for an indexed installation, or install pointing to a standalone module capsule.",
+            json!({"module": {"type": "string", "description": "Module root in an indexed installation, for example study."}}),
+            &[],
+        ),
+        tool(
             "kq_layout_check",
             "Check room references",
             ToolKind::Read,
@@ -1074,6 +1082,10 @@ pub fn build_argv(
     let mut positionals: Vec<String> = Vec::new();
 
     match name {
+        "kq_module_check" => {
+            argv.push("module-check".into());
+            positionals.extend(a.str("module")?.map(str::to_owned));
+        }
         "kq_layout_check" => {
             argv.push("layout-check".into());
             opt(&mut argv, "area", a.str("area")?);

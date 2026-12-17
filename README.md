@@ -672,6 +672,7 @@ located instruction tree (`….instructions[123].name = "GetObjectByTag"`).
 | List or extract an archive | `kq --install ARCHIVE ls` or `kq unpack ARCHIVE -o DIRECTORY`. |
 | Find the copy a game loads | `kq --install ROOT which NAME.EXT`, followed by `cat` or `get`. |
 | Inspect an area's room references | `kq --install ROOT layout-check --area AREA --module MODULE`. Existing LYT/VIS paths also work. |
+| Verify a module's entry area | `kq --install ROOT module-check MODULE` or `kq --install MODULE.mod module-check`. Checks the IFO and the entry area's ARE and GIT within the selected module or capsule. Exit 5 reports missing resources, invalid GFF, or the wrong resource type. |
 | Convert a texture | `kq texture-convert INPUT --to tga -o OUTPUT.tga`. Choose the destination explicitly. |
 | Generate a module patch | See [`kq generate-patch`](#kq-generate-patch). |
 
