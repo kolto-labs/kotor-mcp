@@ -408,7 +408,8 @@ fn all_tool_definitions() -> Vec<Value> {
     let dialogue_nodes = json!({"type":"array","items":{"type":"object","properties":{
         "id":{"type":"string"},
         "text":{"oneOf":[{"type":"string"},{"type":"object","properties":{
-            "strref":{"type":"integer","minimum":0,"maximum":u32::MAX}
+            "strref":{"type":"integer","minimum":0,"maximum":u32::MAX},
+            "english":{"type":"string"}
         },"required":["strref"],"additionalProperties":false}]},
         "links": dialogue_links, "speaker":{"type":"string"},"listener":{"type":"string"},
         "script":{"type":"string"},"script2":{"type":"string"},"sound":{"type":"string"},
@@ -431,6 +432,15 @@ fn all_tool_definitions() -> Vec<Value> {
     dialogue_apply.insert(
         "story".into(),
         json!({ "type": "string", "description": "Path to edited JSON from kq_dialogue_twine_export." }),
+    );
+    let mut dialogue_import = write_props(false);
+    dialogue_import.insert(
+        "story".into(),
+        json!({ "type": "string", "description": "Path to the Twine JSON story." }),
+    );
+    dialogue_import.insert(
+        "resref".into(),
+        json!({ "type": "string", "description": "ResRef for the new DLG, without the extension." }),
     );
     let mut dialogue_redirect = dialogue_write;
     dialogue_redirect.insert(
@@ -1141,6 +1151,14 @@ same ResRef across installs (`other`).",
             &["target"],
         ),
         tool(
+            "kq_dialogue_twine_import",
+            "Build dialogue from Twine",
+            ToolKind::Write,
+            &format!("Build a new KotOR dialogue from a tagged Twine JSON graph.{WRITE_SUFFIX}"),
+            Value::Object(dialogue_import),
+            &["story", "resref"],
+        ),
+        tool(
             "kq_dialogue_twine_apply",
             "Apply Twine dialogue edits",
             ToolKind::Write,
@@ -1746,6 +1764,16 @@ pub fn build_argv(
             argv.extend(["dialogue".into(), "twine-export".into()]);
             opt(&mut argv, "from", a.str("from")?);
             positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_dialogue_twine_import" => {
+            argv.extend(["dialogue".into(), "twine-import".into()]);
+            write_flags(&mut argv, &a)?;
+            let story = a.str("story")?.ok_or("`story` is required")?;
+            if story == "-" {
+                return Err("`story` must be a file path for MCP".into());
+            }
+            positionals.push(story.to_string());
+            positionals.extend(a.str("resref")?.map(str::to_string));
         }
         "kq_dialogue_twine_apply" => {
             argv.extend(["dialogue".into(), "twine-apply".into()]);
@@ -2375,6 +2403,7 @@ mod tests {
             "kq_txi_set",
             "kq_dialogue_build",
             "kq_dialogue_twine_apply",
+            "kq_dialogue_twine_import",
             "kq_compile",
             "kq_dialogue_redirect",
             "kq_mod_install",

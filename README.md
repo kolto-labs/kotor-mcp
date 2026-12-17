@@ -712,6 +712,22 @@ conditions and other fields. Text changes affect only the inline translation
 shown in the export. Edit talk-table references and unprojected fields through
 the typed GFF or TLK API. The MCP write tool is `kq_dialogue_twine_apply`.
 
+To create a DLG from a Twine JSON story exported by kq or PyKotor, use
+`twine-import`. Give each passage a unique name and ID, tag it `entry` or
+`reply`, and point `startnode` at an entry ID. Links go after the text and
+alternate between entries and replies. Link captions are only used in Twine.
+
+```sh
+kq dialogue twine-import ./story.json conversation --dry-run
+kq dialogue twine-import ./story.json conversation --output ./conversation.dlg
+```
+
+Import carries over the passage text, start and link order, and supported
+`metadata.custom` fields (`strref`, `speaker`, `sound`, and `vo_resref`).
+It reads `kq-startnodes` when present. Use `twine-apply` on the original DLG
+when you need to retain its scripts, conditions, and other translations.
+The MCP write tool is `kq_dialogue_twine_import`.
+
 ### `kq faction`
 
 Inspect the faction list and directional standings in a KotOR save.

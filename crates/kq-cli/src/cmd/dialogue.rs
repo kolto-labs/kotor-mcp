@@ -26,6 +26,8 @@ enum Action {
     Graph(Input),
     /// Export the dialogue graph as PyKotor-compatible Twine JSON.
     TwineExport(Input),
+    /// Build a new native dialogue from a Twine JSON graph.
+    TwineImport(TwineImport),
     /// Apply passage text and retarget existing links from an edited Twine export.
     TwineApply(TwineApply),
     /// Point an existing link to another node.
@@ -48,6 +50,16 @@ struct Input {
     /// Read an indexed resource from this container.
     #[arg(long)]
     from: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct TwineImport {
+    /// Twine JSON file, or '-' to read from stdin.
+    story: PathBuf,
+    /// ResRef for the new DLG, without the extension.
+    resref: String,
+    #[command(flatten)]
+    write: WriteFlags,
 }
 
 #[derive(clap::Args)]
@@ -112,6 +124,18 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             };
             ctx.out
                 .json_value(&twine::export(file, &loaded.filename)?)?;
+        }
+        Action::TwineImport(args) => {
+            let json = if args.story.as_os_str() == "-" {
+                io::read_to_string(io::stdin().lock())?
+            } else {
+                fs::read_to_string(&args.story)
+                    .with_context(|| format!("cannot read {}", args.story.display()))?
+            };
+            let spec = twine::import(&json, args.resref)?;
+            let filename = format!("{}.dlg", spec.resref.to_ascii_lowercase());
+            let doc = Doc::Gff(dialogue::build_blueprint(&spec)?);
+            return write_blueprint(ctx, &args.write, &filename, doc);
         }
         Action::TwineApply(args) => {
             edit(ctx, args.input, &args.write, |file| {

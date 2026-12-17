@@ -1235,6 +1235,65 @@ fn layout_check_returns_missing_visibility_room() {
 }
 
 #[test]
+fn mcp_twine_import_builds_dialogue_and_previews_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let story_path = dir.path().join("story.json");
+    let output = dir.path().join("created.dlg");
+    let mut story = json!({
+        "startnode": 2,
+        "kq-startnodes": ["2", "1"],
+        "passages": [
+            {"name":"Other entry", "pid":"1", "tags":["entry"], "text":"Later."},
+            {"name":"Welcome", "pid":"2", "tags":["entry"], "text":"Welcome. [[Answer|Reply]]",
+             "metadata":{"custom":{"strref":"12", "speaker":"guide"}}},
+            {"name":"Reply", "pid":"3", "tags":["reply"], "text":"Again? [[Welcome<-Again]]"}
+        ]
+    });
+    std::fs::write(&story_path, serde_json::to_vec(&story).unwrap()).unwrap();
+
+    let import = |id, dry_run| {
+        call(
+            id,
+            "kq_dialogue_twine_import",
+            json!({
+                "story": story_path, "resref": "created", "output": output, "dry_run": dry_run
+            }),
+        )
+    };
+    let preview = session(dir.path(), &[import(1, true)]);
+    assert_eq!(preview[0]["result"]["structuredContent"]["dry_run"], true);
+    assert!(!output.exists());
+
+    let applied = session(dir.path(), &[import(2, false)]);
+    assert_eq!(applied[0]["result"]["isError"], false, "{applied:?}");
+    let created = std::fs::read(&output).unwrap();
+    let exported = session(
+        dir.path(),
+        &[call(
+            3,
+            "kq_dialogue_twine_export",
+            json!({"target":output}),
+        )],
+    );
+    let graph = &exported[0]["result"]["structuredContent"];
+    assert_eq!(graph["kq-startnodes"], json!(["2", "1"]));
+    assert_eq!(graph["passages"][1]["text"], "Welcome. [[reply 0]]");
+    assert_eq!(
+        graph["passages"][1]["metadata"]["custom"],
+        json!({"strref":"12","speaker":"guide"})
+    );
+    assert_eq!(graph["passages"][2]["text"], "Again? [[entry 1]]");
+
+    for invalid in ["Other entry", "Missing"] {
+        story["passages"][1]["text"] = json!(format!("[[{invalid}]]"));
+        std::fs::write(&story_path, serde_json::to_vec(&story).unwrap()).unwrap();
+        let failed = session(dir.path(), &[import(4, false)]);
+        assert_eq!(failed[0]["result"]["isError"], true, "{failed:?}");
+        assert_eq!(std::fs::read(&output).unwrap(), created);
+    }
+}
+
+#[test]
 fn mcp_twine_apply_preserves_the_link_condition_and_other_translation() {
     use odyssey_formats::gff::{ExoLocString, FieldValue, GffField, GffFile, GffStruct};
 
