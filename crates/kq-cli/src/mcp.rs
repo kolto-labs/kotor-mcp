@@ -701,6 +701,19 @@ same ResRef across installs (`other`).",
             &["target"],
         ),
         tool(
+            "kq_kit_export",
+            "Export an Odyssey indoor kit",
+            ToolKind::Write,
+            "Export standalone rooms and material dependencies from a selected module area; pass dry_run first to preview.",
+            json!({
+                "module": { "type": "string", "description": "Module root." },
+                "area": { "type": "string", "description": "Area ResRef." },
+                "output": { "type": "string", "description": "New kit directory." },
+                "dry_run": { "type": "boolean" }
+            }),
+            &["module", "area", "output"],
+        ),
+        tool(
             "kq_gui_resize_batch",
             "Resize a batch of Odyssey GUI layouts",
             ToolKind::Write,
@@ -1271,6 +1284,13 @@ pub fn build_argv(
             argv.push("check-txi".into());
             positionals.extend(a.str("target")?.map(str::to_string));
         }
+        "kq_kit_export" => {
+            argv.push("kit-export".into());
+            for key in ["module", "area", "output"] {
+                opt(&mut argv, key, a.str(key)?);
+            }
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+        }
         "kq_gui_resize_batch" => {
             argv.push("gui-resize-batch".into());
             opt(&mut argv, "output", a.str("output")?);
@@ -1822,6 +1842,7 @@ mod tests {
     #[test]
     fn read_and_write_tool_annotations_and_schemas_are_closed() {
         let write_names = [
+            "kq_kit_export",
             "kq_gui_resize_batch",
             "kq_gui_resize",
             "kq_txi_set",

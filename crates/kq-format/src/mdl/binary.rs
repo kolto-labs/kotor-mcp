@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use super::model::*;
+use super::{model::*, push_reference, ModelReferences};
 use crate::error::{FormatError, Result};
 use crate::reader::{decode_cstr, Reader};
 
@@ -71,27 +71,10 @@ pub fn sniff(data: &[u8]) -> bool {
 /// Bitmap / lightmap strings sit this many bytes into a trimesh header.
 const TRIMESH_BITMAP_OFF: usize = 88;
 
-/// Collect supermodel + trimesh bitmap/lightmap names without MDX or verts.
-pub(crate) fn texture_refs(mdl: &[u8]) -> Vec<String> {
-    match collect_texture_refs(mdl) {
-        Ok(mut out) => {
-            out.sort();
-            out.dedup();
-            out
-        }
-        Err(_) => Vec::new(),
-    }
-}
-
-fn push_ref(out: &mut Vec<String>, name: &str) {
-    if !name.is_empty() && !name.eq_ignore_ascii_case("null") {
-        out.push(name.to_ascii_lowercase());
-    }
-}
-
-fn collect_texture_refs(mdl: &[u8]) -> Result<Vec<String>> {
+/// Collect dependencies from the geometry header and mesh nodes.
+pub(super) fn model_references(mdl: &[u8]) -> Result<ModelReferences> {
     if mdl.len() < PREAMBLE + NODE_HEADER {
-        return Ok(Vec::new());
+        return Ok(ModelReferences::default());
     }
     let geom = &mdl[PREAMBLE..];
     let path = Path::new("<mdl-texture-refs>");
@@ -116,8 +99,8 @@ fn collect_texture_refs(mdl: &[u8]) -> Result<Vec<String>> {
     let _anim_scale = r.f32()?;
     let supermodel = r.fixed_string_cased(32)?;
 
-    let mut out = Vec::new();
-    push_ref(&mut out, &supermodel);
+    let mut out = ModelReferences::default();
+    push_reference(&mut out.supermodels, &supermodel);
 
     let mut visited = HashSet::new();
     walk_node_refs(geom, path, root_off, &mut visited, &mut out);
@@ -129,7 +112,7 @@ fn walk_node_refs(
     path: &Path,
     off: usize,
     visited: &mut HashSet<usize>,
-    out: &mut Vec<String>,
+    out: &mut ModelReferences,
 ) {
     if !visited.insert(off) {
         return;
@@ -163,10 +146,10 @@ fn walk_node_refs(
             .saturating_add(TRIMESH_BITMAP_OFF);
         if names_off.saturating_add(64) <= geom.len() && r.seek(names_off).is_ok() {
             if let Ok(bitmap) = r.fixed_string_cased(32) {
-                push_ref(out, &bitmap);
+                push_reference(&mut out.textures, &bitmap);
             }
             if let Ok(lightmap) = r.fixed_string_cased(32) {
-                push_ref(out, &lightmap);
+                push_reference(&mut out.lightmaps, &lightmap);
             }
         }
     }
