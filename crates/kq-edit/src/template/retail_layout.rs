@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::{menu, scene, Game};
+use super::{gui, menu, scene, Game};
 use crate::{new_doc, EditError, Result};
 
 /// Names only. The generator never opens a retail installation.
@@ -122,6 +122,9 @@ pub(super) fn plan(
 }
 
 fn resource(path: &str) -> Result<Option<Vec<u8>>> {
+    if path.eq_ignore_ascii_case("override/saveload_p.gui") {
+        return Ok(Some(gui::panel(gui::SAVE_LOAD)?));
+    }
     let ext = extension(path);
     let image = || {
         scene::texture(8, |x, y| {
@@ -134,6 +137,7 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
     };
     let bytes = match ext.as_str() {
         "wav" => menu::tone(0, 50),
+        "gui" => gui::panel(&[])?,
         "tga" => image(),
         "tpc" => crate::texture_convert::from_tga(&image())
             .and_then(|texture| texture.to_bytes())
@@ -187,6 +191,7 @@ mod tests {
             files: [
                 "data/templates.bif",
                 "modules/sample.mod",
+                "Override/SaveLoad_P.GUI",
                 "streamvoice/sample.wav",
                 "swkotor2.exe",
                 "dialog.tlk",
@@ -211,6 +216,20 @@ mod tests {
         assert_eq!(&bif[..8], b"BIFFV1  ");
         let module = fs::read(root.join("modules/sample.mod")).unwrap();
         assert!(crate::Doc::parse(&module, "mod", "sample.mod").is_ok());
+        let save_load = fs::read(root.join("override/SaveLoad_P.GUI")).unwrap();
+        let crate::Doc::Gff(parsed) = crate::Doc::parse(&save_load, "gui", "saveload.gui").unwrap()
+        else {
+            panic!("save/load screen did not decode as GFF");
+        };
+        let controls = parsed.root.field("CONTROLS").unwrap();
+        let odyssey_formats::gff::FieldValue::List(controls) = &controls.value else {
+            panic!("save/load screen has no control list");
+        };
+        assert!(controls.iter().any(|control| {
+            control.field("TAG").is_some_and(|field| {
+                matches!(&field.value, odyssey_formats::gff::FieldValue::ExoString(tag) if tag == "LB_GAMES")
+            }) && control.field("PROTOITEM").is_some()
+        }));
         let sound = fs::read(root.join("streamvoice/sample.wav")).unwrap();
         assert_eq!(&sound[..4], b"RIFF");
         assert!(sound[44..].iter().all(|byte| *byte == 0));

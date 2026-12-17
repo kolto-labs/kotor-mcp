@@ -35,6 +35,12 @@ structures. The JSON report separates `starter_files`, `generated_files`,
 and `unsupported_files`. It leaves unsupported executable and codec
 paths absent. Paths shared with Sky Study use the starter's casing.
 
+Use `--menu` with `--layout` to include the original title screen. If the
+layout includes the K2 save/load panel in Override, kq writes the controls
+that reone binds while starting up. The Sky Study replay covers entering
+the scene and crossing its scripted threshold. Saving, loading, and
+stock campaign behavior need separate verification.
+
 ## Build the runtime
 
 Both editions were playtested on Linux using public reone commit `020b32fd9eee169c51fb9540a66ad2c1c96e44b7` and the supplied [edition detection patch](reone-original-root.patch). The patch lets reone recognize a generated root from its KEY and one edition-specific INI. Apply it in a disposable reone checkout. It is available under reone's GPL-3.0-or-later terms.
