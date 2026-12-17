@@ -45,6 +45,7 @@ mod cmd {
     pub mod merge;
     pub mod mod_install;
     pub mod module_check;
+    pub mod module_diff;
     pub mod module_entry;
     pub mod new;
     pub mod pack;
@@ -231,6 +232,8 @@ enum Command {
     /// Compare two decoded resources.
     #[command(visible_alias = "compare")]
     Delta(cmd::delta::Args),
+    /// Compare resource payloads inside two module archives.
+    ModuleDiff(cmd::module_diff::Args),
     /// Apply a `kq delta` document to a resource.
     Patch(cmd::patch::Args),
     /// Three-way merge of decoded resources.
@@ -329,6 +332,7 @@ fn main() -> ExitCode {
         Command::Dialogue(a) => cmd::dialogue::run(&ctx, a),
         Command::Compile(a) => cmd::compile::run(&ctx, a),
         Command::Delta(a) => cmd::delta::run(&ctx, a),
+        Command::ModuleDiff(a) => cmd::module_diff::run(&ctx, a),
         Command::Patch(a) => cmd::patch::run(&ctx, a),
         Command::Merge(a) => cmd::merge::run(&ctx, a),
         Command::Get(a) => cmd::get::run(&ctx, a),

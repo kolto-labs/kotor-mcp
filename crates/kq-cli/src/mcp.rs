@@ -678,6 +678,18 @@ same ResRef across installs (`other`).",
             &["left"],
         ),
         tool(
+            "kq_module_diff",
+            "Compare two module archives",
+            ToolKind::Read,
+            "List added, removed, and modified resource payloads in two named module archives.",
+            json!({
+                "left": { "type": "string", "description": "Left archive filename." },
+                "right": { "type": "string", "description": "Right archive filename. Defaults to left with other." },
+                "other": { "type": "string", "description": "Look up the right archive in this installation." },
+            }),
+            &["left"],
+        ),
+        tool(
             "kq_get",
             "Read a field or resource",
             ToolKind::Read,
@@ -1292,6 +1304,12 @@ pub fn build_argv(
             flag(&mut argv, "shadow", a.bool("shadow")?);
             positionals.extend(a.str("left")?.map(str::to_string));
             positionals.extend(a.str("right")?.map(str::to_string));
+        }
+        "kq_module_diff" => {
+            argv.push("module-diff".into());
+            opt(&mut argv, "other", a.str("other")?);
+            positionals.extend(a.str("left")?.map(str::to_owned));
+            positionals.extend(a.str("right")?.map(str::to_owned));
         }
         "kq_get" => {
             argv.push("get".into());

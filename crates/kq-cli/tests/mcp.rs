@@ -1341,3 +1341,77 @@ fn trigger_blueprint_build_previews_and_writes_native_scripts() {
     assert_eq!(field("ScriptOnEnter")["value"], "enter_script");
     assert_eq!(field("ScriptOnExit")["value"], "exit_script");
 }
+
+#[test]
+fn module_diff_compares_named_archive_payloads() {
+    use odyssey_formats::erf::{ArchiveKind, ErfFile, Resource};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let modules = root.join("Modules");
+    let overrides = root.join("Override");
+    std::fs::create_dir(&modules).unwrap();
+    std::fs::create_dir(&overrides).unwrap();
+    std::fs::write(root.join("chitin.key"), []).unwrap();
+    std::fs::write(overrides.join("script.nss"), b"ignored").unwrap();
+
+    let write_archive = |name, kind, files: &[(&str, &[u8])]| {
+        let mut archive = ErfFile::create(name, kind);
+        for (resref, data) in files {
+            archive
+                .upsert_resource(Resource {
+                    resref: (*resref).into(),
+                    res_type: 2009, // NSS
+                    reserved_erf: 0,
+                    reserved_rim: 0,
+                    data: data.to_vec(),
+                })
+                .unwrap();
+        }
+        std::fs::write(modules.join(name), archive.to_bytes().unwrap()).unwrap();
+    };
+    write_archive(
+        "before.rim",
+        ArchiveKind::Rim,
+        &[("removed", b""), ("script", b"ab"), ("shared", b"keep")],
+    );
+    write_archive(
+        "after.mod",
+        ArchiveKind::Mod,
+        &[("shared", b"keep"), ("script", b"ac"), ("added", b"")],
+    );
+    write_archive(
+        "repacked.erf",
+        ArchiveKind::Erf,
+        &[("shared", b"keep"), ("script", b"ab"), ("removed", b"")],
+    );
+    std::fs::write(modules.join("broken.mod"), b"not an archive").unwrap();
+
+    let call_diff = |id, right| {
+        call(
+            id,
+            "kq_module_diff",
+            json!({"left": "BEFORE.RIM", "right": right}),
+        )
+    };
+    let replies = session(
+        root,
+        &[
+            call_diff(1, "after.mod"),
+            call_diff(2, "repacked.erf"),
+            call_diff(3, "broken.mod"),
+        ],
+    );
+    let diff = &replies[0]["result"];
+    assert_eq!(diff["isError"], false, "{diff}");
+    assert_eq!(
+        diff["structuredContent"]["changes"],
+        json!([
+            {"resref":"added","type_id":2009,"filename":"added.nss","change":"added","before_size":null,"after_size":0},
+            {"resref":"removed","type_id":2009,"filename":"removed.nss","change":"removed","before_size":0,"after_size":null},
+            {"resref":"script","type_id":2009,"filename":"script.nss","change":"modified","before_size":2,"after_size":2}
+        ])
+    );
+    assert_eq!(replies[1]["result"]["structuredContent"]["equal"], true);
+    assert_eq!(replies[2]["result"]["isError"], true);
+}
