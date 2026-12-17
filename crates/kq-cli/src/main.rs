@@ -21,7 +21,6 @@ mod cmd {
     pub mod add;
     pub mod cache;
     pub mod cat;
-    pub mod check_txi;
     pub mod compile;
     pub mod delta;
     pub mod dialogue;
@@ -30,6 +29,7 @@ mod cmd {
     pub mod get;
     pub mod graph;
     pub mod grep;
+    pub mod gui_resize;
     pub mod import;
     pub mod info;
     pub mod init_game;
@@ -37,16 +37,22 @@ mod cmd {
     pub mod layout_build;
     pub mod layout_check;
     pub mod ls;
+    pub mod ltr_edit;
     pub mod merge;
     pub mod mod_install;
     pub mod model_build;
+    pub mod module_check;
+    pub mod module_entry;
     pub mod new;
     pub mod pack;
     pub mod patch;
+    pub mod path_build;
     pub mod rm;
     pub mod set;
     pub mod sound_convert;
     pub mod texture_convert;
+    pub mod trigger_add;
+    pub mod txi;
     pub mod unpack;
     pub mod unset;
     pub mod walkmesh_build;
@@ -164,20 +170,32 @@ struct Cli {
 enum Command {
     /// Create an original Sky Study game root in a new directory.
     InitGame(cmd::init_game::Args),
+    /// Place a polygon trigger referencing an existing UTT in an area GIT.
+    TriggerAdd(cmd::trigger_add::Args),
     /// Place a named waypoint in an area GIT.
     WaypointAdd(cmd::waypoint_add::Args),
     /// Build a new chitin.key and data/*.bif from resource directories.
     KeyPack(cmd::key_pack::Args),
     /// Build native layout and directed visibility resources from JSON.
     LayoutBuild(cmd::layout_build::Args),
+    /// Edit KotOR LTR name-generation probabilities from JSON.
+    LtrEdit(cmd::ltr_edit::Args),
+    /// Change the area, position, or facing at a module's entry point.
+    ModuleEntry(cmd::module_entry::Args),
+    /// Build an Odyssey navigation path graph (.pth) from typed JSON.
+    PathBuild(cmd::path_build::Args),
     /// Build a static PC Odyssey MDL and MDX pair from typed JSON.
     ModelBuild(cmd::model_build::Args),
     /// Build an Odyssey area walkmesh (.wok) from typed JSON.
     WalkmeshBuild(cmd::walkmesh_build::Args),
     /// Check visibility and door-hook references against room placements.
     LayoutCheck(cmd::layout_check::Args),
+    /// Verify a module's entry IFO and its corresponding ARE and GIT resources.
+    ModuleCheck(cmd::module_check::Args),
     /// Convert a standalone Odyssey texture between TGA and TPC
     TextureConvert(cmd::texture_convert::Args),
+    /// Resize an Odyssey GUI layout and its nested controls.
+    GuiResize(cmd::gui_resize::Args),
     /// Summarize the installation.
     Info(cmd::info::Args),
     /// List resources.
@@ -188,7 +206,9 @@ enum Command {
     /// Print a resource.
     Cat(cmd::cat::Args),
     /// Check a texture metadata sidecar or indexed TXI resource.
-    CheckTxi(cmd::check_txi::Args),
+    CheckTxi(cmd::txi::CheckArgs),
+    /// Edit a scalar or coordinate block in TXI metadata.
+    TxiSet(cmd::txi::SetArgs),
     /// Inspect or retarget links in a KotOR dialogue.
     Dialogue(cmd::dialogue::Args),
     /// Compile an NWScript resource with an installed odynsscomp.
@@ -268,17 +288,24 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::KeyPack(a) => cmd::key_pack::run(&ctx, a),
         Command::LayoutBuild(a) => cmd::layout_build::run(&ctx, a),
+        Command::LtrEdit(a) => cmd::ltr_edit::run(&ctx, a),
+        Command::ModuleEntry(a) => cmd::module_entry::run(&ctx, a),
+        Command::PathBuild(a) => cmd::path_build::run(&ctx, a),
         Command::ModelBuild(a) => cmd::model_build::run(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
+        Command::TriggerAdd(a) => cmd::trigger_add::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::WalkmeshBuild(a) => cmd::walkmesh_build::run(&ctx, a),
         Command::LayoutCheck(a) => cmd::layout_check::run(&ctx, a),
+        Command::ModuleCheck(a) => cmd::module_check::run(&ctx, a),
         Command::TextureConvert(a) => cmd::texture_convert::run(&ctx, a),
+        Command::GuiResize(a) => cmd::gui_resize::run(&ctx, a),
         Command::Info(a) => cmd::info::run(&ctx, a),
         Command::Ls(a) => cmd::ls::run(&ctx, a),
         Command::Which(a) => cmd::which::run(&ctx, a),
         Command::Cat(a) => cmd::cat::run(&ctx, a),
-        Command::CheckTxi(a) => cmd::check_txi::run(&ctx, a),
+        Command::CheckTxi(a) => cmd::txi::check(&ctx, a),
+        Command::TxiSet(a) => cmd::txi::set(&ctx, a),
         Command::Dialogue(a) => cmd::dialogue::run(&ctx, a),
         Command::Compile(a) => cmd::compile::run(&ctx, a),
         Command::Delta(a) => cmd::delta::run(&ctx, a),

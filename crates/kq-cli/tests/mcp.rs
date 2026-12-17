@@ -109,6 +109,7 @@ fn full_session_against_a_loose_folder() {
         "kq_cat",
         "kq_grep",
         "kq_layout_check",
+        "kq_module_check",
         "kq_graph",
         "kq_delta",
         "kq_get",
@@ -121,10 +122,14 @@ fn full_session_against_a_loose_folder() {
         "kq_new",
         "kq_init_game",
         "kq_waypoint_add",
+        "kq_module_entry",
         "kq_key_pack",
+        "kq_path_build",
         "kq_model_build",
         "kq_walkmesh_build",
         "kq_texture_convert",
+        "kq_ltr_edit",
+        "kq_trigger_add",
         "kq_import",
         "kq_pack",
         "kq_unpack",
@@ -146,6 +151,77 @@ fn full_session_against_a_loose_folder() {
     assert!(text(6).contains("void main()"));
     assert_eq!(by_id(7)["result"]["isError"], true);
     assert!(text(7).contains("install"));
+}
+
+#[test]
+fn trigger_placement_uses_native_types_and_safe_write_transport() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("area.git");
+    let output = dir.path().join("placed.git");
+    let result = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["new", "git", "area", "-o"])
+        .arg(&target)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{:?}", result);
+    let before = std::fs::read(&target).unwrap();
+    let trigger = json!({"tag":"threshold", "template":"study_gate",
+        "position":[4,2,1], "geometry":[[-1,-2,0],[1,-2,0],[1,2,0],[-1,2,0]]});
+    let replies = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_trigger_add",
+            json!({"target":target, "trigger":trigger, "output":output, "dry_run":true}),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert!(!output.exists());
+    assert_eq!(std::fs::read(&target).unwrap(), before);
+    let replies = session(
+        dir.path(),
+        &[
+            call(
+                2,
+                "kq_trigger_add",
+                json!({"target":target, "trigger":trigger, "output":output, "no_backup":true}),
+            ),
+            call(3, "kq_export", json!({"target":output})),
+            call(
+                4,
+                "kq_trigger_add",
+                json!({"target":target, "trigger": {"tag":"", "template":"study_gate", "position":[0,0,0], "geometry":[[0,0,0],[1,0,0],[0,1,0]]}, "output":output}),
+            ),
+        ],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(replies[2]["result"]["isError"], true);
+    assert_eq!(std::fs::read(&target).unwrap(), before);
+    let text = replies[1]["result"]["content"][0]["text"].as_str().unwrap();
+    let typed: Value = serde_json::from_str(text).unwrap();
+    let instance = &typed["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["label"] == "TriggerList")
+        .unwrap()["value"][0];
+    assert_eq!(instance["struct_id"], 1);
+    let fields = instance["fields"].as_array().unwrap();
+    let field = |name: &str| fields.iter().find(|f| f["label"] == name).unwrap();
+    assert_eq!(field("TemplateResRef")["type"], "ResRef");
+    assert_eq!(field("TemplateResRef")["value"], "study_gate");
+    assert_eq!(field("XPosition")["value"], 4.0);
+    for axis in ["X", "Y", "Z"] {
+        assert_eq!(field(&format!("{axis}Orientation"))["value"], 0.0);
+    }
+    let points = field("Geometry")["value"].as_array().unwrap();
+    assert_eq!(points.len(), 4);
+    assert!(points.iter().all(|p| p["struct_id"] == 3));
+    assert_eq!(points[0]["fields"][0]["label"], "PointX");
+    assert_eq!(points[0]["fields"][0]["value"], -1.0);
+    assert!(!fields
+        .iter()
+        .any(|f| f["label"].as_str().unwrap().starts_with("Script")));
 }
 
 #[test]
@@ -172,6 +248,110 @@ fn mcp_check_txi_reports_validity_and_line_numbers() {
         .as_str()
         .unwrap()
         .contains("expected 0 or 1"));
+}
+
+#[test]
+fn mcp_gui_resize_preserves_source_and_rescales_the_panel() {
+    use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
+
+    fn control(rect: [i32; 4]) -> GffStruct {
+        let mut extent = GffStruct::new();
+        for (label, value) in ["LEFT", "TOP", "WIDTH", "HEIGHT"].into_iter().zip(rect) {
+            extent.add_field(GffField::new(label, FieldValue::Int(value)));
+        }
+        let mut control = GffStruct::new();
+        control.add_field(GffField::new("EXTENT", FieldValue::Struct(extent)));
+        control
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("menu.gui");
+    let output = dir.path().join("wide.gui");
+    let mut gui = GffFile::new_file("GUI ", "menu.gui");
+    gui.root = control([0, 0, 640, 480]);
+    let mut listbox = control([1, 2, 30, 40]);
+    listbox.add_field(GffField::new(
+        "SCROLLBAR",
+        FieldValue::Struct(control([-3, 1, 10, 10])),
+    ));
+    gui.root
+        .add_field(GffField::new("CONTROLS", FieldValue::List(vec![listbox])));
+    let original = gui.to_bytes().unwrap();
+    std::fs::write(&source, &original).unwrap();
+
+    let resize = |id, width, dry_run| {
+        call(
+            id,
+            "kq_gui_resize",
+            json!({
+                "target": source, "width": width, "height": 720,
+                "output": output, "dry_run": dry_run
+            }),
+        )
+    };
+    let preview = session(dir.path(), &[resize(1, 1280, true)]);
+    assert_eq!(
+        preview[0]["result"]["structuredContent"]["source_size"],
+        json!([640, 480])
+    );
+    assert!(!output.exists());
+
+    let applied = session(dir.path(), &[resize(2, 1280, false)]);
+    assert_eq!(applied[0]["result"]["isError"], false, "{applied:?}");
+    let bytes = std::fs::read(&output).unwrap();
+    let resized = kq_edit::Doc::parse(&bytes, "gui", "wide.gui").unwrap();
+    let kq_edit::Doc::Gff(gui) = resized else {
+        panic!("expected GUI")
+    };
+    assert_eq!(
+        gui.field_at(r"EXTENT\WIDTH").unwrap().unwrap().value,
+        FieldValue::Int(1280)
+    );
+    assert_eq!(
+        gui.field_at(r"CONTROLS\0\SCROLLBAR\EXTENT\LEFT")
+            .unwrap()
+            .unwrap()
+            .value,
+        FieldValue::Int(-6)
+    );
+    assert_eq!(std::fs::read(&source).unwrap(), original);
+
+    let invalid = session(dir.path(), &[resize(3, 0, false)]);
+    assert_eq!(invalid[0]["result"]["isError"], true);
+    assert_eq!(std::fs::read(&output).unwrap(), bytes);
+}
+
+#[test]
+fn mcp_txi_set_previews_and_preserves_other_directives() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("texture.txi");
+    let output = dir.path().join("edited.txi");
+    let original = b"mipmap 1\r\n# Keep the earlier setting\r\nMipmap  0 \r\n";
+    std::fs::write(&source, original).unwrap();
+
+    let set = |id, value, dry_run| {
+        call(
+            id,
+            "kq_txi_set",
+            json!({
+                "target": source, "directive": "mipmap", "value": value,
+                "output": output, "dry_run": dry_run
+            }),
+        )
+    };
+    let preview = session(dir.path(), &[set(1, "1", true)]);
+    assert_eq!(preview[0]["result"]["structuredContent"]["dry_run"], true);
+    assert!(!output.exists());
+
+    let applied = session(dir.path(), &[set(2, "1", false)]);
+    assert_eq!(applied[0]["result"]["isError"], false, "{applied:?}");
+    let expected = b"mipmap 1\r\n# Keep the earlier setting\r\nMipmap  1 \r\n";
+    assert_eq!(std::fs::read(&output).unwrap(), expected);
+    assert_eq!(std::fs::read(&source).unwrap(), original);
+
+    let invalid = session(dir.path(), &[set(3, "2", false)]);
+    assert_eq!(invalid[0]["result"]["isError"], true, "{invalid:?}");
+    assert_eq!(std::fs::read(&output).unwrap(), expected);
 }
 
 #[test]
@@ -668,6 +848,50 @@ fn mcp_generate_patch_scans_one_module_and_ignores_override() {
         base_bytes
     );
     assert_eq!(std::fs::read(module).unwrap(), modified_bytes);
+
+    for root in [&base, &modified] {
+        std::fs::write(root.join("modules/second.mod"), &base_bytes).unwrap();
+    }
+    let second_edit = session(
+        &modified,
+        &[call(
+            9,
+            "kq_set",
+            json!({"target": "module.ifo", "from": "second.mod",
+                "path": "Mod_Version", "value": "22", "to": "module:second", "no_backup": true}),
+        )],
+    );
+    assert_eq!(
+        second_edit[0]["result"]["isError"], false,
+        "{second_edit:?}"
+    );
+    let multi = dir.path().join("multi");
+    let runs = session(
+        dir.path(),
+        &[call(
+            10,
+            "kq_generate_patch",
+            json!({
+                "base": base, "modified": modified, "output": multi,
+                "modules": ["study.mod", "second.mod"], "scan": true,
+            }),
+        )],
+    );
+    let result = &runs[0]["result"];
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(
+        result["structuredContent"]["changed"],
+        json!([
+            r"Modules\second.mod\module.ifo",
+            r"Modules\study.mod\module.ifo"
+        ])
+    );
+    let ini = std::fs::read_to_string(multi.join("tslpatchdata/changes.ini")).unwrap();
+    for (slot, archive, version) in [(0, "study.mod", 9), (1, "second.mod", 22)] {
+        assert!(ini.contains(&format!(
+            "[mod-{slot}-module.ifo]\n!Destination=Modules\\{archive}\n!SourceFile=module.ifo\n!SaveAs=module.ifo\nMod_Version={version}\n"
+        )));
+    }
 
     let removed = session(
         &modified,

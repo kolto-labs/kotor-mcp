@@ -1,4 +1,4 @@
-//! LTR — Markov tables used to generate random character names.
+//! LTR Markov tables used to generate random character names.
 //!
 //! Layout (V1.0): `"LTR "`, `"V1.0"`, a letter count that must be 28, then
 //! start/middle/end probability triples for singles, then the same for each
@@ -6,8 +6,9 @@
 
 use std::path::Path;
 
-use crate::error::Result;
+use crate::error::{FormatError, Result};
 use crate::reader::Reader;
+use odyssey_formats::ltr::{Context, LtrError, LtrFile, Position};
 
 /// KotOR's 28-letter name alphabet, in table order.
 pub const LETTERS: &[u8; 28] = b"abcdefghijklmnopqrstuvwxyz'-";
@@ -40,51 +41,48 @@ pub fn read(data: &[u8], path: &Path) -> Result<Ltr> {
             "LTR files that do not handle exactly 28 characters are not supported (got {letter_count})"
         )));
     }
-    let n = letter_count as usize;
-
-    let mut singles = Vec::with_capacity(n);
-    let start = read_row(&mut r, n)?;
-    let middle = read_row(&mut r, n)?;
-    let end = read_row(&mut r, n)?;
-    for i in 0..n {
-        singles.push(Chance {
-            start: start[i],
-            middle: middle[i],
-            end: end[i],
-        });
-    }
-
-    // Consume doubles and triples so a truncated file still errors instead of
-    // silently accepting a header-only stub. The values are not projected —
-    // a 28³ table is not what `kq cat` should dump.
-    for _ in 0..n {
-        consume_block(&mut r, n)?;
-    }
-    for _ in 0..n {
-        for _ in 0..n {
-            consume_block(&mut r, n)?;
+    // The shared reader owns the wire layout and validates every probability table.
+    // KQ historically accepts an arbitrary suffix, so retry only the complete
+    // prefix whose size the shared reader reports, without repeating its sizing.
+    let file = match LtrFile::parse(data) {
+        Err(LtrError::WrongSize { expected, actual }) if actual > expected => {
+            LtrFile::parse(&data[..expected])
         }
+        result => result,
     }
+    .map_err(|error| match error {
+        LtrError::WrongSize { actual, .. } => {
+            // Retain the old cursor's first incomplete float and error category.
+            let word = std::mem::size_of::<f32>();
+            let offset = r.position() + (actual - r.position()) / word * word;
+            FormatError::Truncated {
+                path: path.to_path_buf(),
+                offset,
+                needed: word,
+                len: actual,
+            }
+        }
+        error => r.malformed(error.to_string()),
+    })?;
+    let distribution = |position| {
+        file.probabilities_bits(Context::Single, position)
+            .expect("the shared LTR codec always provides single-letter distributions")
+    };
+    let singles = distribution(Position::Start)
+        .iter()
+        .zip(distribution(Position::Middle))
+        .zip(distribution(Position::End))
+        .map(|((&start, &middle), &end)| Chance {
+            start: f32::from_bits(start),
+            middle: f32::from_bits(middle),
+            end: f32::from_bits(end),
+        })
+        .collect();
 
     Ok(Ltr {
         letter_count,
         singles,
     })
-}
-
-fn read_row(r: &mut Reader<'_>, n: usize) -> Result<Vec<f32>> {
-    let mut row = Vec::with_capacity(n);
-    for _ in 0..n {
-        row.push(r.f32()?);
-    }
-    Ok(row)
-}
-
-fn consume_block(r: &mut Reader<'_>, n: usize) -> Result<()> {
-    for _ in 0..(n * 3) {
-        let _ = r.f32()?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

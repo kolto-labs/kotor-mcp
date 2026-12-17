@@ -193,12 +193,15 @@ fn initialize(params: &Value) -> Value {
     })
 }
 
-const INSTRUCTIONS: &str = "Query and edit a Knights of the Old Republic (KotOR / TSL) \
-install in place without extracting archives. Typical read flow: kq_which to see which copy \
-of a ResRef the game loads, kq_cat/kq_get to read it, kq_grep to search decoded contents. \
-Typical edit flow: preview edits with dry_run=true (returns a kq-delta-1 diff), then apply; \
-install writes go to Override by default with automatic backups and report whether the result \
-is effective or shadowed. Narrow broad queries with `type`, `module`, and `limit` before widening.";
+const INSTRUCTIONS: &str = "Build and edit Knights of the Old Republic (KotOR / TSL) modules. \
+Use kq_info with an explicit install to confirm the game and find module roots. Keep that install \
+on subsequent calls when working across projects. Inspect a module with kq_ls and kq_layout_check. \
+The GIT is the area's placed-object list. Use kq_cat or kq_get to inspect it, and kq_which to find \
+which copy the game loads. Use kq_waypoint_add for a native waypoint and kq_import for resources. \
+Preview writes with dry_run=true, review the diff, then apply to the intended destination. \
+Install writes default to Override with automatic backups and report whether the result is \
+effective or shadowed. Use kq_which or kq_get to verify the persisted result. Playtest the saved \
+module with the game or a compatible external engine.";
 
 fn success(id: Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
@@ -290,9 +293,10 @@ fn tool(
             | "kq_generate_patch"
             | "kq_key_pack"
             | "kq_layout_build"
+            | "kq_ltr_edit"
+            | "kq_path_build"
             | "kq_model_build"
             | "kq_walkmesh_build"
-            | "kq_layout_check"
             | "kq_texture_convert"
     ) {
         properties.insert("install".into(), install_prop());
@@ -444,6 +448,39 @@ fn all_tool_definitions() -> Vec<Value> {
         "required": ["tag", "position"],
         "additionalProperties": false
     }));
+    let mut module_entry_p = write_props(true);
+    module_entry_p.insert(
+        "target".into(),
+        json!({"type": "string", "description": "Module IFO file or indexed resource name."}),
+    );
+    module_entry_p.insert("from".into(), json!({"type": "string", "description": "Required source module when the target is indexed."}));
+    module_entry_p.insert("to".into(), json!({"type": "string", "description": "Explicit module destination, `module:<name>`. For a file destination, pass `output`."}));
+    module_entry_p.insert("entry".into(), json!({
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+            "area": {"type": "string", "description": "Area ResRef declared in the IFO."},
+            "position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+            "facing_degrees": {"type": "number", "description": "Facing in degrees from +X toward +Y."}
+        }
+    }));
+    let mut trigger_p = write_props(true);
+    trigger_p.insert(
+        "target".into(),
+        json!({ "type": "string", "description": "Area GIT path or ResRef." }),
+    );
+    trigger_p.insert("trigger".into(), json!({
+        "type": "object",
+        "properties": {
+            "tag": { "type": "string", "minLength": 1 },
+            "template": { "type": "string", "minLength": 1, "maxLength": 16, "pattern": "^[A-Za-z0-9_]+$", "description": "Existing UTT ResRef; scripts stay in that blueprint." },
+            "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+            "geometry": { "type": "array", "minItems": 3, "items": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }, "description": "Polygon XYZ points relative to position, with nonzero XY area." }
+        },
+        "required": ["tag", "template", "position", "geometry"],
+        "additionalProperties": false
+    }));
     let mut unset_p = write_props(true);
     unset_p.insert(
         "target".into(),
@@ -487,12 +524,25 @@ fn all_tool_definitions() -> Vec<Value> {
 
     vec![
         tool(
+            "kq_module_check",
+            "Check a module entry area",
+            ToolKind::Read,
+            "Check the module IFO and the entry area's ARE and GIT resources. Pass module for an indexed installation, or install pointing to a standalone module capsule.",
+            json!({"module": {"type": "string", "description": "Module root in an indexed installation, for example study."}}),
+            &[],
+        ),
+        tool(
             "kq_layout_check",
             "Check room references",
             ToolKind::Read,
-            "Check room references from explicit local Odyssey LYT and VIS files. Returns counts and up to 100 missing references.",
-            json!({"lyt": {"type": "string", "description": "Local LYT file path"}, "vis": {"type": "string", "description": "Local VIS file path"}}),
-            &["lyt", "vis"],
+            "Check room references from an indexed area or two local files. Pass area (and optionally module), or pass both lyt and vis. Returns counts and up to 100 missing references.",
+            json!({
+                "area": {"type": "string", "description": "Indexed area ResRef, for example atrium"},
+                "module": {"type": "string", "description": "Limit indexed lookup to this module"},
+                "lyt": {"type": "string", "description": "Local LYT file path"},
+                "vis": {"type": "string", "description": "Local VIS file path"}
+            }),
+            &[],
         ),
         tool(
             "kq_info",
@@ -649,6 +699,38 @@ same ResRef across installs (`other`).",
             &["target"],
         ),
         tool(
+            "kq_gui_resize",
+            "Resize an Odyssey GUI",
+            ToolKind::Write,
+            "Resize a GUI layout and its nested controls into an explicit output file; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "GUI file or indexed resource." },
+                "width": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+                "height": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+                "from": { "type": "string", "description": "Source container label or archive path." },
+                "output": { "type": "string", "description": "Destination .gui file." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" }
+            }),
+            &["target", "width", "height", "output"],
+        ),
+        tool(
+            "kq_txi_set",
+            "Edit TXI metadata",
+            ToolKind::Write,
+            "Edit a scalar directive or coordinate block in a loose or indexed TXI and write a sidecar with an automatic backup on overwrite; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "TXI resource name or file path." },
+                "directive": { "type": "string", "description": "Directive name, upperleftcoords, or lowerrightcoords." },
+                "value": { "type": "string", "description": "Scalar value or a JSON array of coordinate triples." },
+                "from": { "type": "string", "description": "Read from this container label or archive path." },
+                "output": { "type": "string", "description": "Output TXI path." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" }
+            }),
+            &["target", "directive", "value", "output"],
+        ),
+        tool(
             "kq_dialogue_graph",
             "Inspect dialogue links",
             ToolKind::Read,
@@ -732,13 +814,14 @@ same ResRef across installs (`other`).",
             "kq_generate_patch",
             "Generate a TSLPatcher package",
             ToolKind::Write,
-            "Compare selected resources or scan for changes in two installations of the same game. Set module to compare within one .mod archive. Writes a new package directory; pass dry_run first to preview.",
+            "Compare selected resources or scan for changes in two installations of the same game. Provide module or modules to scope GFF changes to specific MOD archives. Writes a new package directory; pass dry_run first to preview.",
             json!({
                 "base": { "type": "string", "description": "Original installation root." },
                 "modified": { "type": "string", "description": "Modified installation root." },
                 "output": { "type": "string", "description": "New package directory." },
                 "resources": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Resource names with extensions. Omit when scan is true." },
-                "module": { "type": "string", "description": "Compare GFF changes inside this .mod archive, such as study.mod." },
+                "module": { "type": "string", "description": "Compare GFF changes inside one .mod archive, such as study.mod." },
+                "modules": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Compare GFF changes in multiple MOD archives. Omit module when using modules." },
                 "scan": { "type": "boolean", "description": "Discover resources in the selected archive or in Override and the root talk table. Omit resources when enabled." },
                 "dry_run": { "type": "boolean" },
                 "no_backup": { "type": "boolean", "description": "Accepted for write-tool compatibility. Package output is always a fresh directory." },
@@ -778,6 +861,14 @@ same ResRef across installs (`other`).",
             &["target", "waypoint"],
         ),
         tool(
+            "kq_module_entry",
+            "Edit a module entry point",
+            ToolKind::Write,
+            "Set the entry area, position, or facing in a native IFO; pass dry_run first to preview.",
+            Value::Object(module_entry_p),
+            &["target", "entry"],
+        ),
+        tool(
             "kq_layout_build",
             "Build layout and visibility resources",
             ToolKind::Write,
@@ -802,6 +893,14 @@ same ResRef across installs (`other`).",
                 "no_backup": { "type": "boolean", "description": "Compatibility flag for fresh output." }
             }),
             &["input","output"],
+        ),
+        tool(
+            "kq_trigger_add",
+            "Place a polygon trigger",
+            ToolKind::Write,
+            "Append a native trigger referencing an existing UTT to an area GIT; pass dry_run first to preview.",
+            Value::Object(trigger_p),
+            &["target", "trigger"],
         ),
         tool(
             "kq_init_game",
@@ -830,6 +929,42 @@ same ResRef across installs (`other`).",
                 "no_backup": { "type": "boolean", "description": "Compatibility flag for fresh output." }
             }),
             &["game", "input", "output"],
+        ),
+        tool(
+            "kq_ltr_edit",
+            "Edit KotOR name probabilities",
+            ToolKind::Write,
+            "Set specific probabilities in a native KotOR LTR while preserving every other value; pass dry_run first to preview.",
+            json!({
+                "input": { "type": "string", "description": "Existing LTR file." },
+                "output": { "type": "string", "description": "Destination LTR file." },
+                "edits": { "type": "array", "minItems": 1, "items": {
+                    "type": "object", "additionalProperties": false,
+                    "properties": {
+                        "context": { "type": "string", "maxLength": 2, "description": "Zero, one or two preceding characters." },
+                        "position": { "type": "string", "enum": ["start", "middle", "end"] },
+                        "letter": { "type": "string", "minLength": 1, "maxLength": 1 },
+                        "chance": { "type": "number", "minimum": 0, "maximum": 1 }
+                    },
+                    "required": ["position", "letter", "chance"]
+                } },
+                "dry_run": { "type": "boolean", "description": "Validate and preview without writing." },
+                "no_backup": { "type": "boolean", "description": "Skip backing up an existing destination." }
+            }),
+            &["input", "output", "edits"],
+        ),
+        tool(
+            "kq_path_build",
+            "Build a native Odyssey path graph",
+            ToolKind::Write,
+            "Encode path points and directed destinations from a JSON file; pass dry_run first to preview.",
+            json!({
+                "file": { "type": "string", "description": "Path graph JSON file." },
+                "output": { "type": "string", "description": "Output .pth path." },
+                "dry_run": { "type": "boolean", "description": "Validate without writing." },
+                "no_backup": { "type": "boolean", "description": "Skip backing up an existing output." }
+            }),
+            &["file", "output"],
         ),
         tool(
             "kq_walkmesh_build",
@@ -1028,8 +1163,14 @@ pub fn build_argv(
     let mut positionals: Vec<String> = Vec::new();
 
     match name {
+        "kq_module_check" => {
+            argv.push("module-check".into());
+            positionals.extend(a.str("module")?.map(str::to_owned));
+        }
         "kq_layout_check" => {
             argv.push("layout-check".into());
+            opt(&mut argv, "area", a.str("area")?);
+            opt(&mut argv, "module", a.str("module")?);
             for key in ["lyt", "vis"] {
                 positionals.extend(a.str(key)?.map(str::to_owned));
             }
@@ -1128,6 +1269,29 @@ pub fn build_argv(
             argv.push("check-txi".into());
             positionals.extend(a.str("target")?.map(str::to_string));
         }
+        "kq_gui_resize" => {
+            argv.push("gui-resize".into());
+            opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "output", a.str("output")?);
+            for key in ["width", "height"] {
+                if let Some(value) = a.uint(key)? {
+                    argv.push(format!("--{key}={value}"));
+                }
+            }
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_txi_set" => {
+            argv.push("txi-set".into());
+            opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            for key in ["target", "directive", "value"] {
+                positionals.extend(a.str(key)?.map(str::to_string));
+            }
+        }
         "kq_dialogue_graph" => {
             argv.extend(["dialogue".into(), "graph".into()]);
             opt(&mut argv, "from", a.str("from")?);
@@ -1181,7 +1345,15 @@ pub fn build_argv(
         }
         "kq_generate_patch" => {
             argv.push("generate-patch".into());
-            opt(&mut argv, "module", a.str("module")?);
+            let module = a.str("module")?;
+            let modules = a.strs("modules")?;
+            if module.is_some() && !modules.is_empty() {
+                return Err("pass either module or modules".into());
+            }
+            opt(&mut argv, "module", module);
+            for name in modules {
+                opt(&mut argv, "module", Some(name));
+            }
             flag(&mut argv, "scan", a.bool("scan")?);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
@@ -1227,6 +1399,17 @@ pub fn build_argv(
             positionals.extend(a.str("target")?.map(str::to_string));
             positionals.push(waypoint.to_string());
         }
+        "kq_module_entry" => {
+            argv.push("module-entry".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let entry = args
+                .get("entry")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`entry` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.push(entry.to_string());
+        }
         "kq_layout_build" => {
             argv.push("layout-build".into());
             write_flags(&mut argv, &a)?;
@@ -1242,6 +1425,17 @@ pub fn build_argv(
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
+        }
+        "kq_trigger_add" => {
+            argv.push("trigger-add".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let trigger = args
+                .get("trigger")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`trigger` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.push(trigger.to_string());
         }
         "kq_init_game" => {
             argv.push("init-game".into());
@@ -1267,6 +1461,17 @@ pub fn build_argv(
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
+        "kq_path_build" => {
+            argv.push("path-build".into());
+            let file = a.str("file")?;
+            if file == Some("-") {
+                return Err("`file` must be a JSON file path".into());
+            }
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(file.map(str::to_string));
+        }
         "kq_walkmesh_build" => {
             argv.push("walkmesh-build".into());
             let file = a.str("file")?;
@@ -1288,6 +1493,18 @@ pub fn build_argv(
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             positionals.extend(a.str("input")?.map(str::to_string));
+        }
+        "kq_ltr_edit" => {
+            argv.push("ltr-edit".into());
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            let edits = args
+                .get("edits")
+                .filter(|value| value.is_array())
+                .ok_or_else(|| "`edits` must be an array".to_string())?;
+            positionals.extend(a.str("input")?.map(str::to_string));
+            positionals.push(edits.to_string());
         }
         "kq_new" => {
             argv.push("new".into());
@@ -1604,6 +1821,8 @@ mod tests {
     #[test]
     fn read_and_write_tool_annotations_and_schemas_are_closed() {
         let write_names = [
+            "kq_gui_resize",
+            "kq_txi_set",
             "kq_dialogue_twine_apply",
             "kq_compile",
             "kq_dialogue_redirect",
@@ -1614,8 +1833,12 @@ mod tests {
             "kq_new",
             "kq_init_game",
             "kq_waypoint_add",
+            "kq_module_entry",
             "kq_key_pack",
+            "kq_trigger_add",
             "kq_layout_build",
+            "kq_ltr_edit",
+            "kq_path_build",
             "kq_model_build",
             "kq_walkmesh_build",
             "kq_texture_convert",
@@ -1631,14 +1854,10 @@ mod tests {
             tools.len(),
             tool_definitions_for(false).len() + write_names.len()
         );
-        for name in write_names {
-            assert!(
-                tools.iter().any(|tool| tool["name"] == name),
-                "missing tool {name}"
-            );
-        }
+        let mut names = std::collections::HashSet::new();
         for t in &tools {
             let name = t["name"].as_str().unwrap();
+            assert!(names.insert(name), "duplicate tool {name}");
             if write_names.contains(&name) {
                 assert_eq!(t["annotations"]["readOnlyHint"], false, "{name}");
                 assert_eq!(t["annotations"]["destructiveHint"], true, "{name}");
@@ -1663,12 +1882,16 @@ mod tests {
                         | "kq_generate_patch"
                         | "kq_key_pack"
                         | "kq_layout_build"
+                        | "kq_ltr_edit"
+                        | "kq_path_build"
                         | "kq_model_build"
                         | "kq_walkmesh_build"
-                        | "kq_layout_check"
                         | "kq_texture_convert"
                 )
             );
+        }
+        for name in write_names {
+            assert!(names.contains(name), "missing write tool {name}");
         }
     }
 
