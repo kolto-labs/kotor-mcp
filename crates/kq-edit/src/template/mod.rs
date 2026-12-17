@@ -151,7 +151,36 @@ pub fn init_game_with_layout(
         .iter()
         .flat_map(retail_layout::bif_paths)
         .collect();
-    let keybif = cursor_archive(&extra_bifs)?;
+    let mut contents = Vec::new();
+    for path in &extra_bifs {
+        let members = report
+            .retail_layout
+            .iter()
+            .filter_map(|layout| layout.generated_members.get(*path))
+            .flatten()
+            .map(|name| retail_layout::bif_member(name))
+            .collect::<Result<Vec<_>>>()?;
+        contents.push(members);
+    }
+    let indexed: Vec<Vec<_>> = contents
+        .iter()
+        .map(|members| {
+            members
+                .iter()
+                .map(|(resref, resource_type, data)| BifResource {
+                    resref,
+                    resource_type: *resource_type,
+                    data,
+                })
+                .collect()
+        })
+        .collect();
+    let archives: Vec<_> = extra_bifs
+        .iter()
+        .zip(&indexed)
+        .map(|(path, resources)| BifArchive { path, resources })
+        .collect();
+    let keybif = cursor_archive(&archives)?;
     fs::write(root.join("chitin.key"), keybif.key)?;
     fs::write(root.join("data/cursors.bif"), &keybif.bifs[0])?;
     for (path, bytes) in extra_bifs.into_iter().zip(keybif.bifs.iter().skip(1)) {
@@ -242,7 +271,7 @@ pub fn init_game_with_layout(
     Ok(report)
 }
 
-fn cursor_archive(extra_bifs: &[&str]) -> Result<keybif::KeyBif> {
+fn cursor_archive(extra_bifs: &[BifArchive<'_>]) -> Result<keybif::KeyBif> {
     // RT_CURSOR payload: two hotspot words, a BITMAPINFOHEADER, a 256-entry
     // BGRA palette, and the XOR and AND bitmaps of a 16-pixel arrow.
     let mut cursor = vec![0u8; 4];
@@ -286,9 +315,6 @@ fn cursor_archive(extra_bifs: &[&str]) -> Result<keybif::KeyBif> {
         path: "data/cursors.bif",
         resources: &resources,
     }];
-    archives.extend(extra_bifs.iter().map(|path| BifArchive {
-        path,
-        resources: &[],
-    }));
+    archives.extend_from_slice(extra_bifs);
     Ok(keybif::encode(&archives)?)
 }

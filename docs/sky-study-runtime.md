@@ -35,6 +35,14 @@ structures. The JSON report separates `starter_files`, `generated_files`,
 and `unsupported_files`. It leaves unsupported executable and codec
 paths absent. Paths shared with Sky Study use the starter's casing.
 
+Use `bif_members` to populate a generated BIF listed in `files`.
+For example, `"bif_members": {"data/templates.bif": ["example.uti"]}`
+writes an original item record and adds its resource key to
+`chitin.key`. Group names from `kq ls --source chitin --no-cache` by
+BIF path when building this inventory. kq rejects duplicate resource
+keys across BIFs. The report lists supported and unsupported members
+for each archive.
+
 To populate a generated RIM or ERF-family archive, add a
 `capsule_members` object keyed by a path also present in `files`.
 For example, `"capsule_members": {"modules/example.rim": ["room.are", "room.git"]}`
@@ -58,9 +66,17 @@ the emitted member names by their root-relative archive paths. The
 would omit many physical archive members, including most `module.ifo`
 records. Keep archive members scoped to their individual archives.
 
-Use `--menu` with `--layout` to include the original title screen. If the
-layout includes the K2 save/load panel in Override, kq writes the controls
-that reone binds while starting up. The Sky Study replay covers entering
+Use `--menu` with `--layout` to include the original title screen. When
+the layout includes save/load or loading panels in a BIF or in Override,
+kq writes the controls that reone binds while starting up and opening
+a module. Other generated GUI placeholders carry the
+`KQ_FIXTURE_PLACEHOLDER` tag so they remain addressable in the fixture
+without supplying a working screen. For these fixtures, apply the
+[placeholder panel patch](reone-fixture-panels.patch) after the project
+menu patch. This lets reone treat marked screens as unavailable.
+The patch is available under reone's GPL-3.0-or-later terms.
+
+The Sky Study replay covers entering
 the scene and crossing its scripted threshold. Saving, loading, and
 stock campaign behavior need separate verification.
 
