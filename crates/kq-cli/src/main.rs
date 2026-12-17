@@ -29,6 +29,7 @@ mod cmd {
     pub mod get;
     pub mod graph;
     pub mod grep;
+    pub mod gui_resize;
     pub mod import;
     pub mod info;
     pub mod init_game;
@@ -36,8 +37,10 @@ mod cmd {
     pub mod layout_build;
     pub mod layout_check;
     pub mod ls;
+    pub mod ltr_edit;
     pub mod merge;
     pub mod mod_install;
+    pub mod module_check;
     pub mod new;
     pub mod pack;
     pub mod patch;
@@ -170,14 +173,20 @@ enum Command {
     KeyPack(cmd::key_pack::Args),
     /// Build native layout and directed visibility resources from JSON.
     LayoutBuild(cmd::layout_build::Args),
+    /// Edit KotOR LTR name-generation probabilities from JSON.
+    LtrEdit(cmd::ltr_edit::Args),
     /// Build an Odyssey navigation path graph (.pth) from typed JSON.
     PathBuild(cmd::path_build::Args),
     /// Build an Odyssey area walkmesh (.wok) from typed JSON.
     WalkmeshBuild(cmd::walkmesh_build::Args),
     /// Check visibility and door-hook references against room placements.
     LayoutCheck(cmd::layout_check::Args),
+    /// Verify a module's entry IFO and its corresponding ARE and GIT resources.
+    ModuleCheck(cmd::module_check::Args),
     /// Convert a standalone Odyssey texture between TGA and TPC
     TextureConvert(cmd::texture_convert::Args),
+    /// Resize an Odyssey GUI layout and its nested controls.
+    GuiResize(cmd::gui_resize::Args),
     /// Summarize the installation.
     Info(cmd::info::Args),
     /// List resources.
@@ -270,12 +279,15 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::KeyPack(a) => cmd::key_pack::run(&ctx, a),
         Command::LayoutBuild(a) => cmd::layout_build::run(&ctx, a),
+        Command::LtrEdit(a) => cmd::ltr_edit::run(&ctx, a),
         Command::PathBuild(a) => cmd::path_build::run(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::WalkmeshBuild(a) => cmd::walkmesh_build::run(&ctx, a),
         Command::LayoutCheck(a) => cmd::layout_check::run(&ctx, a),
+        Command::ModuleCheck(a) => cmd::module_check::run(&ctx, a),
         Command::TextureConvert(a) => cmd::texture_convert::run(&ctx, a),
+        Command::GuiResize(a) => cmd::gui_resize::run(&ctx, a),
         Command::Info(a) => cmd::info::run(&ctx, a),
         Command::Ls(a) => cmd::ls::run(&ctx, a),
         Command::Which(a) => cmd::which::run(&ctx, a),
