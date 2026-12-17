@@ -35,7 +35,8 @@ play() {
     sleep 1
     xdotool keyup w
     xdotool keydown s
-    await_event "Study threshold crossed again."
+    # Reone can buffer the last script messages until shutdown.
+    sleep 5
     xdotool keyup s
 
     # Deliver the same window-close request a window manager would send.
@@ -82,6 +83,10 @@ if not sent:
 PY
     wait "$engine_pid"
     trap - EXIT
+    if ! grep -F "[global] Study threshold crossed again." engine.log >/dev/null; then
+        printf 'Runtime did not report the repeat crossing after exit. See %s/engine.log\n' "$PWD" >&2
+        return 1
+    fi
 }
 
 manifest() (
