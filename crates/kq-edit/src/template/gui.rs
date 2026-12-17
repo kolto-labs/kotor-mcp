@@ -103,6 +103,15 @@ pub(super) fn panel(widgets: &[(&str, i32)]) -> Result<Vec<u8>> {
     Ok(file.to_bytes()?)
 }
 
+pub(super) fn placeholder_panel() -> Result<Vec<u8>> {
+    let mut file = GffFile::new_file("GUI ", "placeholder.gui");
+    file.root = control(2, "KQ_FIXTURE_PLACEHOLDER", [0, 0, 800, 600]);
+    file.root.type_id = u32::MAX;
+    file.root
+        .add_field(GffField::new("CONTROLS", F::List(Vec::new())));
+    Ok(file.to_bytes()?)
+}
+
 // Control interface used when reone opens the K2 main menu and binds save/load.
 pub(super) const SAVE_LOAD: &[(&str, i32)] = &[
     ("BTN_BACK", 6),
@@ -113,6 +122,13 @@ pub(super) const SAVE_LOAD: &[(&str, i32)] = &[
     ("LBL_PLANETNAME", 4),
     ("LBL_SCREENSHOT", 4),
     ("LB_GAMES", 11),
+];
+
+pub(super) const LOADING_SCREEN: &[(&str, i32)] = &[
+    ("LBL_HINT", 4),
+    ("LBL_LOADING", 4),
+    ("LBL_LOGO", 4),
+    ("PB_PROGRESS", 10),
 ];
 
 // Named public control contracts read by reone's HUD. The layout and widget

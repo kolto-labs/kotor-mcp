@@ -18,6 +18,8 @@ pub struct RetailLayout {
     pub files: Vec<String>,
     #[serde(default)]
     pub capsule_members: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub bif_members: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -133,12 +135,27 @@ pub(super) fn plan(
         .iter()
         .map(|path| (path.to_ascii_lowercase(), path))
         .collect();
-    for (capsule, members) in &layout.capsule_members {
-        let Some(path) = generated.get(&capsule.to_ascii_lowercase()) else {
-            return Err(invalid(capsule, "expected a generated archive in files"));
+    let mut seen_bif_members = BTreeSet::new();
+    let archives = layout
+        .capsule_members
+        .iter()
+        .map(|(path, members)| (path, members, false))
+        .chain(
+            layout
+                .bif_members
+                .iter()
+                .map(|(path, members)| (path, members, true)),
+        );
+    for (archive, members, is_bif) in archives {
+        let Some(path) = generated.get(&archive.to_ascii_lowercase()) else {
+            return Err(invalid(archive, "expected a generated archive in files"));
         };
-        if crate::doc::archive_kind(&extension(path)).is_none() {
-            return Err(invalid(capsule, "expected an ERF-family or RIM archive"));
+        let ext = extension(path);
+        if is_bif && ext != "bif" {
+            return Err(invalid(archive, "expected a BIF archive"));
+        }
+        if !is_bif && crate::doc::archive_kind(&ext).is_none() {
+            return Err(invalid(archive, "expected an ERF-family or RIM archive"));
         }
         let mut seen = BTreeSet::new();
         let mut supported = Vec::new();
@@ -146,7 +163,8 @@ pub(super) fn plan(
         for member in members {
             let name = member.to_ascii_lowercase();
             let (resref, ext) = crate::doc::split_resref_ext(&name)?;
-            if !portable_segment(member)
+            if member.contains('/')
+                || !portable_segment(member)
                 || !resref
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"_+-!".contains(&b))
@@ -162,7 +180,13 @@ pub(super) fn plan(
             )) {
                 return Err(invalid(member, "duplicate archive resource"));
             }
-            if kind.is_some() && resource(&name)?.is_some() {
+            if let (Some(kind), Some(_)) = (kind, resource(&name)?) {
+                if is_bif && !seen_bif_members.insert((resref.to_string(), kind.0)) {
+                    return Err(invalid(
+                        member,
+                        "duplicate resource across KEY/BIF archives",
+                    ));
+                }
                 supported.push(name);
             } else {
                 unsupported.push(name);
@@ -175,7 +199,7 @@ pub(super) fn plan(
             .insert((*path).clone(), supported)
             .is_some()
         {
-            return Err(invalid(capsule, "duplicate archive plan"));
+            return Err(invalid(archive, "duplicate archive plan"));
         }
         if !unsupported.is_empty() {
             report
@@ -187,8 +211,16 @@ pub(super) fn plan(
 }
 
 fn resource(path: &str) -> Result<Option<Vec<u8>>> {
-    if path.eq_ignore_ascii_case("override/saveload_p.gui") {
+    let filename = path.rsplit('/').next().unwrap_or(path);
+    if filename.eq_ignore_ascii_case("saveload.gui")
+        || filename.eq_ignore_ascii_case("saveload_p.gui")
+    {
         return Ok(Some(gui::panel(gui::SAVE_LOAD)?));
+    }
+    if filename.eq_ignore_ascii_case("loadscreen.gui")
+        || filename.eq_ignore_ascii_case("loadscreen_p.gui")
+    {
+        return Ok(Some(gui::panel(gui::LOADING_SCREEN)?));
     }
     let ext = extension(path);
     let image = || {
@@ -202,7 +234,7 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
     };
     let bytes = match ext.as_str() {
         "wav" => menu::tone(0, 50),
-        "gui" => gui::panel(&[])?,
+        "gui" => gui::placeholder_panel()?,
         "tga" => image(),
         "tpc" => crate::texture_convert::from_tga(&image())
             .and_then(|texture| texture.to_bytes())
@@ -273,6 +305,14 @@ pub(super) fn bif_paths(report: &RetailLayoutReport) -> impl Iterator<Item = &st
         .map(String::as_str)
 }
 
+pub(super) fn bif_member(name: &str) -> Result<(&str, u16, Vec<u8>)> {
+    let (resref, ext) = crate::doc::split_resref_ext(name)?;
+    let kind = ResType::from_extension(ext)
+        .ok_or_else(|| invalid(name, "planned resource type is unknown"))?;
+    let data = resource(name)?.ok_or_else(|| invalid(name, "planned resource has no writer"))?;
+    Ok((resref, kind.0, data))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,6 +344,15 @@ mod tests {
                     "sample.ncs".into(),
                 ],
             )]),
+            bif_members: BTreeMap::from([(
+                "data/templates.bif".into(),
+                vec![
+                    "fixture.2da".into(),
+                    "saveload.gui".into(),
+                    "loadscreen.gui".into(),
+                    "example.gui".into(),
+                ],
+            )]),
         };
         let report =
             init_game_with_layout(Game::K2, &root, &GameRootOptions::default(), Some(&layout))
@@ -319,6 +368,15 @@ mod tests {
             .any(|w| w == b"templates.bif"));
         let bif = fs::read(root.join("data/templates.bif")).unwrap();
         assert_eq!(&bif[..8], b"BIFFV1  ");
+        assert!(key.windows(b"fixture".len()).any(|w| w == b"fixture"));
+        assert!(bif.windows(b"2DA V2.b".len()).any(|w| w == b"2DA V2.b"));
+        assert!(bif.windows(b"LB_GAMES".len()).any(|w| w == b"LB_GAMES"));
+        assert!(bif
+            .windows(b"PB_PROGRESS".len())
+            .any(|w| w == b"PB_PROGRESS"));
+        assert!(bif
+            .windows(b"KQ_FIXTURE_PLACEHOLDER".len())
+            .any(|w| w == b"KQ_FIXTURE_PLACEHOLDER"));
         let module = fs::read(root.join("modules/sample.mod")).unwrap();
         let module = crate::Doc::parse(&module, "mod", "sample.mod").unwrap();
         let members = module.archive_members().unwrap();
@@ -420,6 +478,7 @@ mod tests {
                 game: Game::K1,
                 files: paths.into_iter().map(str::to_owned).collect(),
                 capsule_members: BTreeMap::new(),
+                bif_members: BTreeMap::new(),
             };
             assert!(init_game_with_layout(
                 Game::K1,
