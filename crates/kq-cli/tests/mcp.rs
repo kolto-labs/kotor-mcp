@@ -167,6 +167,7 @@ fn full_session_against_a_loose_folder() {
         "kq_init_game",
         "kq_waypoint_add",
         "kq_placeable_add",
+        "kq_trigger_build",
         "kq_placeable_build",
         "kq_module_entry",
         "kq_key_pack",
@@ -1184,4 +1185,47 @@ fn mcp_texture_conversion_uses_the_same_native_pixels_as_cli() {
     assert_eq!(written[0]["result"]["isError"], false);
     let bytes = std::fs::read(output).unwrap();
     assert_eq!(&bytes[128..], &[30, 20, 10]);
+}
+
+#[test]
+fn trigger_blueprint_build_previews_and_writes_native_scripts() {
+    let dir = tempfile::tempdir().unwrap();
+    let preview = dir.path().join("preview.utt");
+    let output = dir.path().join("region.utt");
+    let blueprint = json!({"resref":"region", "tag":"region", "on_enter":"enter_script", "on_exit":"exit_script"});
+    let replies = session(
+        dir.path(),
+        &[
+            call(
+                1,
+                "kq_trigger_build",
+                json!({"blueprint":blueprint, "output":preview, "dry_run":true}),
+            ),
+            call(
+                2,
+                "kq_trigger_build",
+                json!({"blueprint":blueprint, "output":output}),
+            ),
+            call(3, "kq_export", json!({"target":output})),
+            call(
+                4,
+                "kq_trigger_build",
+                json!({"blueprint":{"resref":"region", "tag":"region"}, "output":dir.path().join("bad.utt")}),
+            ),
+        ],
+    );
+    for reply in &replies[..3] {
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+    }
+    assert_eq!(replies[3]["result"]["isError"], true);
+    assert!(!preview.exists());
+    assert!(std::fs::read(&output).unwrap().starts_with(b"UTT V3.2"));
+    let typed: Value =
+        serde_json::from_str(replies[2]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let fields = typed["fields"].as_array().unwrap();
+    let field = |name: &str| fields.iter().find(|v| v["label"] == name).unwrap();
+    assert_eq!(field("Type")["type"], "Int");
+    assert_eq!(field("Type")["value"], 0);
+    assert_eq!(field("ScriptOnEnter")["value"], "enter_script");
+    assert_eq!(field("ScriptOnExit")["value"], "exit_script");
 }

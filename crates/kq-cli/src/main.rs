@@ -57,6 +57,7 @@ mod cmd {
     pub mod sound_convert;
     pub mod texture_convert;
     pub mod trigger_add;
+    pub mod trigger_build;
     pub mod txi;
     pub mod unpack;
     pub mod unset;
@@ -182,6 +183,8 @@ enum Command {
     PlaceableAdd(cmd::placeable_add::Args),
     /// Build a reusable native placeable blueprint.
     PlaceableBuild(cmd::placeable_build::Args),
+    /// Build a reusable generic trigger blueprint.
+    TriggerBuild(cmd::trigger_build::Args),
     /// Build a new chitin.key and data/*.bif from resource directories.
     KeyPack(cmd::key_pack::Args),
     /// Export Odyssey room assets as a Holocron kit or a native connected kit.
@@ -310,6 +313,7 @@ fn main() -> ExitCode {
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::PlaceableAdd(a) => cmd::placeable_add::run(&ctx, a),
         Command::PlaceableBuild(a) => cmd::placeable_build::run(&ctx, a),
+        Command::TriggerBuild(a) => cmd::trigger_build::run(&ctx, a),
         Command::WalkmeshBuild(a) => cmd::walkmesh_build::run(&ctx, a),
         Command::LayoutCheck(a) => cmd::layout_check::run(&ctx, a),
         Command::ModuleCheck(a) => cmd::module_check::run(&ctx, a),

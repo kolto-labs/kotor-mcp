@@ -837,3 +837,11 @@ kq placeable-build '{"resref":"study_switch","tag":"study_switch","name":"Study 
 ```
 
 Remove `--dry-run` to write the UTP. `on_used` is optional and requires a usable, non-static object. The corresponding write-enabled MCP tool is `kq_placeable_build` with a `blueprint` object and the usual write options. Use `placeable-add` to place the resulting blueprint in an area GIT; provide the referenced compiled NCS separately.
+
+Build a generic scripted trigger blueprint, then place it with `trigger-add`:
+
+```sh
+kq trigger-build '{"resref":"study_region","tag":"study_region","on_enter":"study_enter"}' -o study_region.utt --dry-run
+```
+
+Remove `--dry-run` to write the UTT. Supply at least one of `on_enter` or `on_exit` as a compiled NCS ResRef; scripts are installed separately. `kq_trigger_build` provides the same write-enabled MCP workflow using a `blueprint` object and the usual write options. This authors generic regions, not traps or transitions.
