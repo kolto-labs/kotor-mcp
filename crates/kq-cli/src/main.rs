@@ -50,6 +50,7 @@ mod cmd {
     pub mod pack;
     pub mod patch;
     pub mod path_build;
+    pub mod placeable_add;
     pub mod rm;
     pub mod set;
     pub mod sound_convert;
@@ -177,6 +178,7 @@ enum Command {
     TriggerAdd(cmd::trigger_add::Args),
     /// Place a named waypoint in an area GIT.
     WaypointAdd(cmd::waypoint_add::Args),
+    PlaceableAdd(cmd::placeable_add::Args),
     /// Build a new chitin.key and data/*.bif from resource directories.
     KeyPack(cmd::key_pack::Args),
     /// Export Odyssey room assets as a Holocron kit or a native connected kit.
@@ -303,6 +305,7 @@ fn main() -> ExitCode {
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::TriggerAdd(a) => cmd::trigger_add::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
+        Command::PlaceableAdd(a) => cmd::placeable_add::run(&ctx, a),
         Command::WalkmeshBuild(a) => cmd::walkmesh_build::run(&ctx, a),
         Command::LayoutCheck(a) => cmd::layout_check::run(&ctx, a),
         Command::ModuleCheck(a) => cmd::module_check::run(&ctx, a),
