@@ -1,0 +1,42 @@
+name: Compare KEY/BIF extraction with PyKotor on Linux
+on:
+  push:
+    branches: [cairo/verify-pykotor-key-cb09e332]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: cb09e332cabc9998395173c3c4a84ec8d15d0f1c
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = cb09e332cabc9998395173c3c4a84ec8d15d0f1c
+      - uses: dtolnay/rust-toolchain@1.82.0
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked -p kq-cli
+      - name: Compare with original PyKotor KEY/BIF fixtures
+        run: |
+          python3 - <<'PYTHON'
+          import base64, hashlib, json, subprocess, tempfile
+          from pathlib import Path
+          files={'chitin.key': 'S0VZIFYxICACAAAAAwAAAEAAAAB4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFsAAABYAAAAEQAAADwAAABpAAAADwAAAGRhdGEvc2NyaXB0cy5iaWYAZGF0YS9ub3Rlcy5iaWYAcF9jYW5kMDEAAAAAAAAAANkHAAAAAG90aGVyX3NjcmlwdAAAAADZBwEAAABwX2NhbmQwMQAAAAAAAAAACgAAABAA', 'data/notes.bif': 'QklGRlYxICABAAAAAAAAABQAAAAAABAAJAAAABgAAAAKAAAAaW5kZXBlbmRlbnQgZml4dHVyZSBub3Rl', 'data/scripts.bif': 'QklGRlYxICACAAAAAAAAABQAAAAAAAAANAAAAA4AAADZBwAAAQAAAEQAAAAXAAAA2QcAAHZvaWQgbWFpbigpIHt9AAB2b2lkIG1haW4oKSB7IHJldHVybjsgfQ=='}
+          expected={'*.NSS': {'other_script.nss': '65516f852bcc81456b5d16c64aa225920406b7bbbe2e6049cdeaa68cb93bff10', 'p_cand01.nss': '340c8ac2b0e649293267ee27410a6ec6904b9e6244717604f851f1191dab59c5'}, 'p_cand??': {'p_cand01.txt': '49b487c1d1e6ae246b76357eb3bb8849d0c2dc48be17965ccd92d9396d59a558', 'p_cand01.nss': '340c8ac2b0e649293267ee27410a6ec6904b9e6244717604f851f1191dab59c5'}}
+          binary=Path("target/debug/kq").resolve()
+          with tempfile.TemporaryDirectory() as tmp:
+              root=Path(tmp)
+              for name,data in files.items():
+                  path=root/name
+                  path.parent.mkdir(parents=True,exist_ok=True)
+                  path.write_bytes(base64.b64decode(data))
+              for i,(pattern,wanted) in enumerate(expected.items()):
+                  dest=root/f"output-{i}"
+                  args=[str(binary),"unpack",str(root/"chitin.key"),"-o",str(dest),"--filter",pattern]
+                  preview=json.loads(subprocess.check_output([*args,"--dry-run"]))
+                  assert sorted(preview["files"])==sorted(wanted) and not dest.exists()
+                  report=json.loads(subprocess.check_output(args))
+                  actual={f.name:hashlib.sha256(f.read_bytes()).hexdigest() for f in dest.iterdir()}
+                  assert sorted(report["files"])==sorted(wanted) and actual==wanted
+                  print(pattern, "matched PyKotor KEY/BIF hashes for", ", ".join(sorted(actual)))
+          PYTHON
