@@ -92,12 +92,28 @@ pub(super) fn panel(widgets: &[(&str, i32)]) -> Result<Vec<u8>> {
         let mut widget = control(kind, tag, [i % 32 * 2, 550 + i / 32 * 2, 1, 1]);
         widget.add_field(GffField::new("ID", F::Int(i + 1)));
         widget.add_field(GffField::new("Obj_Parent", F::ExoString(ROOT.into())));
+        if kind == 11 {
+            let item = control(6, "FIXTURE_LIST_ITEM", [0, 0, 1, 1]);
+            widget.add_field(GffField::new("PROTOITEM", F::Struct(item)));
+        }
         controls.push(widget);
     }
     file.root
         .add_field(GffField::new("CONTROLS", F::List(controls)));
     Ok(file.to_bytes()?)
 }
+
+// Control interface used when reone opens the K2 main menu and binds save/load.
+pub(super) const SAVE_LOAD: &[(&str, i32)] = &[
+    ("BTN_BACK", 6),
+    ("BTN_DELETE", 6),
+    ("BTN_SAVELOAD", 6),
+    ("LBL_AREANAME", 4),
+    ("LBL_PANELNAME", 4),
+    ("LBL_PLANETNAME", 4),
+    ("LBL_SCREENSHOT", 4),
+    ("LB_GAMES", 11),
+];
 
 // Named public control contracts read by reone's HUD. The layout and widget
 // records above were authored numerically for this scene.
