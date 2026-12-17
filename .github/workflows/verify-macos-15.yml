@@ -1,0 +1,73 @@
+name: Verify exact source on macOS 15 ARM64
+on:
+  push:
+    branches: [cairo/verify-macos-15-44a12502]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-15
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 44a125022f7670be597d124545577761baac6e50
+          persist-credentials: false
+      - name: Verify the exact source commit and native architecture
+        run: |
+          test "$(git rev-parse HEAD)" = 44a125022f7670be597d124545577761baac6e50
+          test "$(uname -m)" = arm64
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --workspace --all-targets
+      - run: cargo test --locked --workspace
+      - name: Verify candidate installer scripts using the published release
+        env:
+          KQ_REPO: kolto-labs/kotor-mcp
+          KQ_VERSION: v0.4.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          export KQ_INSTALL_DIR="$RUNNER_TEMP/kq-install/bin"
+          export CARGO_INSTALL_ROOT="$RUNNER_TEMP/kq-cargo-default"
+          test -s scripts/install.sh
+          test -s scripts/install.ps1
+          pwsh -NoProfile -Command '
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              "$PWD/scripts/install.ps1", [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count) { throw ($errors | Out-String) }
+          '
+          sh -n scripts/install.sh
+          sh scripts/install.sh
+          test -x "$KQ_INSTALL_DIR/kq"
+          test "$("$KQ_INSTALL_DIR/kq" --version)" = "kq ${KQ_VERSION#v}"
+          "$KQ_INSTALL_DIR/kq" --help
+
+      - name: Compare extraction with original PyKotor fixtures
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import base64, hashlib, json, subprocess, tempfile
+          from pathlib import Path
+          archives = {'erf': 'RVJGIFYxLjAAAAAAAAAAAAMAAACgAAAAoAAAAOgAAAAAAAAAAAAAAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHBfY2FuZDAxAAAAAAAAAAAAAAAA2QcAAHVucmVsYXRlZAAAAAAAAAABAAAA2QcAAHBfY2FuZDAxAAAAAAAAAAACAAAACgAAAAABAAAOAAAADgEAABcAAAAlAQAABQAAAHZvaWQgbWFpbigpIHt9dm9pZCBtYWluKCkgeyByZXR1cm47IH1ub3Rlcw==', 'rim': 'UklNIFYxLjAAAAAAAwAAAHgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAcF9jYW5kMDEAAAAAAAAAANkHAAAAAAAA4AAAAA4AAAB1bnJlbGF0ZWQAAAAAAAAA2QcAAAEAAAAAAQAAFwAAAHBfY2FuZDAxAAAAAAAAAAAKAAAAAgAAACgBAAAFAAAAAAAAAAAAAAB2b2lkIG1haW4oKSB7fQAAAAAAAAAAAAAAAAAAAAAAAHZvaWQgbWFpbigpIHsgcmV0dXJuOyB9AAAAAAAAAAAAAAAAAAAAAABub3RlcwAAAAAAAAAAAAAAAAAAAAAAAAA='}
+          expected = {'erf:*.NSS': {'unrelated.nss': '65516f852bcc81456b5d16c64aa225920406b7bbbe2e6049cdeaa68cb93bff10', 'p_cand01.nss': '340c8ac2b0e649293267ee27410a6ec6904b9e6244717604f851f1191dab59c5'}, 'erf:p_cand??': {'p_cand01.txt': 'ab5aa97074c454a0632057e704220d9a6678fbf773a0a5806fc09b8173b07309', 'p_cand01.nss': '340c8ac2b0e649293267ee27410a6ec6904b9e6244717604f851f1191dab59c5'}, 'rim:*.NSS': {'unrelated.nss': '65516f852bcc81456b5d16c64aa225920406b7bbbe2e6049cdeaa68cb93bff10', 'p_cand01.nss': '340c8ac2b0e649293267ee27410a6ec6904b9e6244717604f851f1191dab59c5'}, 'rim:p_cand??': {'p_cand01.txt': 'ab5aa97074c454a0632057e704220d9a6678fbf773a0a5806fc09b8173b07309', 'p_cand01.nss': '340c8ac2b0e649293267ee27410a6ec6904b9e6244717604f851f1191dab59c5'}}
+          binary = Path("target/debug/kq").resolve()
+          with tempfile.TemporaryDirectory() as scratch:
+              root = Path(scratch)
+              for ext, original in archives.items():
+                  source = root / f"original.{ext}"
+                  source.write_bytes(base64.b64decode(original))
+                  for i, pattern in enumerate(("*.NSS","p_cand??")):
+                      output = root / f"output-{ext}-{i}"
+                      args = [str(binary), "unpack", str(source), "-o", str(output), "--filter", pattern]
+                      wanted = expected[f"{ext}:{pattern}"]
+                      preview = json.loads(subprocess.check_output([*args, "--dry-run"]))
+                      assert sorted(preview["files"]) == sorted(wanted) and not output.exists()
+                      report = json.loads(subprocess.check_output(args))
+                      actual = {f.name:hashlib.sha256(f.read_bytes()).hexdigest() for f in output.iterdir()}
+                      assert sorted(report["files"]) == sorted(wanted) and actual == wanted
+                      print(ext, pattern, "matched PyKotor hashes for", ", ".join(sorted(wanted)))
+          PYTHON
