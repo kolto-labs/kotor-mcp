@@ -176,6 +176,39 @@ fn mcp_check_txi_reports_validity_and_line_numbers() {
 }
 
 #[test]
+fn mcp_txi_set_previews_and_preserves_other_directives() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("texture.txi");
+    let output = dir.path().join("edited.txi");
+    let original = b"mipmap 1\r\n# Keep the earlier setting\r\nMipmap  0 \r\n";
+    std::fs::write(&source, original).unwrap();
+
+    let set = |id, value, dry_run| {
+        call(
+            id,
+            "kq_txi_set",
+            json!({
+                "target": source, "directive": "mipmap", "value": value,
+                "output": output, "dry_run": dry_run
+            }),
+        )
+    };
+    let preview = session(dir.path(), &[set(1, "1", true)]);
+    assert_eq!(preview[0]["result"]["structuredContent"]["dry_run"], true);
+    assert!(!output.exists());
+
+    let applied = session(dir.path(), &[set(2, "1", false)]);
+    assert_eq!(applied[0]["result"]["isError"], false, "{applied:?}");
+    let expected = b"mipmap 1\r\n# Keep the earlier setting\r\nMipmap  1 \r\n";
+    assert_eq!(std::fs::read(&output).unwrap(), expected);
+    assert_eq!(std::fs::read(&source).unwrap(), original);
+
+    let invalid = session(dir.path(), &[set(3, "2", false)]);
+    assert_eq!(invalid[0]["result"]["isError"], true, "{invalid:?}");
+    assert_eq!(std::fs::read(&output).unwrap(), expected);
+}
+
+#[test]
 fn layout_check_returns_missing_visibility_room() {
     let dir = tempfile::tempdir().unwrap();
     let lyt = dir.path().join("room.lyt");
