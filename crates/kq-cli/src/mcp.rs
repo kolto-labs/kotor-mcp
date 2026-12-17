@@ -733,6 +733,8 @@ same ResRef across installs (`other`).",
                 "area": { "type": "string", "description": "Area ResRef." },
                 "output": { "type": "string", "description": "New kit directory." },
                 "connected": { "type": "boolean", "description": "Export an ordered native room group instead of a standalone Holocron kit." },
+                "preserve_tpc": { "type": "boolean", "description": "Keep native TPC bytes and any loose TXI sidecar in a connected kit." },
+                "prune_vis": { "type": "boolean", "description": "Drop VIS observers and targets for rooms absent from the LYT in a connected kit." },
                 "dry_run": { "type": "boolean" }
             }),
             &["module", "area", "output"],
@@ -1326,6 +1328,8 @@ pub fn build_argv(
                 opt(&mut argv, key, a.str(key)?);
             }
             flag(&mut argv, "connected", a.bool("connected")?);
+            flag(&mut argv, "preserve-tpc", a.bool("preserve_tpc")?);
+            flag(&mut argv, "prune-vis", a.bool("prune_vis")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
         }
         "kq_gui_resize_batch" => {
