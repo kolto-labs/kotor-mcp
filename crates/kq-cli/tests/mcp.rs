@@ -2593,6 +2593,21 @@ fn model_build_accepts_static_ascii_over_mcp() {
     assert_eq!(mesh.faces.len(), 1);
     assert_eq!(mesh.tverts.len(), 3);
 
+    std::fs::remove_file(output.join("floor.mdx")).unwrap();
+    std::fs::write(output.join("FLOOR.MDX"), &mdx).unwrap();
+    let inspected = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_cat",
+            json!({"resref":"floor.mdl","from":output.join("floor.mdl")}),
+        )],
+    );
+    assert_eq!(inspected[0]["result"]["isError"], false, "{inspected:?}");
+    let uvs = &inspected[0]["result"]["structuredContent"]["content"]["root"]["children"][0]
+        ["mesh"]["tverts"];
+    assert_eq!(uvs.as_array().unwrap().len(), 3);
+
     let exported = session(
         dir.path(),
         &[call(

@@ -205,9 +205,7 @@ fn static_model_ascii(index: &Index, mdl: &Resource, bytes: &[u8]) -> Result<Str
         SourceKind::Loose | SourceKind::Override
     ) && mdl.offset == 0;
     let mdx = if index.kind == kq_index::RootKind::File {
-        let sibling = index.file(mdl).with_extension("mdx");
-        std::fs::read(&sibling)
-            .with_context(|| format!("reading companion {}", sibling.display()))?
+        read::loose_mdx(index.file(mdl))?.context("the selected model has no matching MDX")?
     } else {
         let companion = index
             .lookup(&mdl.resref)
