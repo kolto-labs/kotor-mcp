@@ -776,6 +776,50 @@ fn mcp_generate_patch_scans_one_module_and_ignores_override() {
     );
     assert_eq!(std::fs::read(module).unwrap(), modified_bytes);
 
+    for root in [&base, &modified] {
+        std::fs::write(root.join("modules/second.mod"), &base_bytes).unwrap();
+    }
+    let second_edit = session(
+        &modified,
+        &[call(
+            9,
+            "kq_set",
+            json!({"target": "module.ifo", "from": "second.mod",
+                "path": "Mod_Version", "value": "22", "to": "module:second", "no_backup": true}),
+        )],
+    );
+    assert_eq!(
+        second_edit[0]["result"]["isError"], false,
+        "{second_edit:?}"
+    );
+    let multi = dir.path().join("multi");
+    let runs = session(
+        dir.path(),
+        &[call(
+            10,
+            "kq_generate_patch",
+            json!({
+                "base": base, "modified": modified, "output": multi,
+                "modules": ["study.mod", "second.mod"], "scan": true,
+            }),
+        )],
+    );
+    let result = &runs[0]["result"];
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(
+        result["structuredContent"]["changed"],
+        json!([
+            r"Modules\second.mod\module.ifo",
+            r"Modules\study.mod\module.ifo"
+        ])
+    );
+    let ini = std::fs::read_to_string(multi.join("tslpatchdata/changes.ini")).unwrap();
+    for (slot, archive, version) in [(0, "study.mod", 9), (1, "second.mod", 22)] {
+        assert!(ini.contains(&format!(
+            "[mod-{slot}-module.ifo]\n!Destination=Modules\\{archive}\n!SourceFile=module.ifo\n!SaveAs=module.ifo\nMod_Version={version}\n"
+        )));
+    }
+
     let removed = session(
         &modified,
         &[call(
