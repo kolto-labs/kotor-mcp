@@ -24,6 +24,8 @@ pub struct RetailLayout {
     #[serde(default)]
     pub capsule_members: BTreeMap<String, Vec<String>>,
     #[serde(default)]
+    pub capsule_area_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    #[serde(default)]
     pub bif_members: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub bif_table_shapes: BTreeMap<String, TableShape>,
@@ -154,6 +156,8 @@ pub struct RetailLayoutReport {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub generated_members: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub capsule_area_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub unsupported_members: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shaped_bif_tables: Vec<String>,
@@ -235,6 +239,7 @@ pub(super) fn plan(
         generated_files: Vec::new(),
         unsupported_files: Vec::new(),
         generated_members: BTreeMap::new(),
+        capsule_area_rooms: BTreeMap::new(),
         unsupported_members: BTreeMap::new(),
         shaped_bif_tables: Vec::new(),
         bif_room_layouts: BTreeMap::new(),
@@ -406,6 +411,49 @@ pub(super) fn plan(
                 .insert((*path).clone(), unsupported);
         }
     }
+    for (archive, areas) in &layout.capsule_area_rooms {
+        let Some(path) = generated.get(&archive.to_ascii_lowercase()) else {
+            return Err(invalid(archive, "expected a generated capsule in files"));
+        };
+        let Some(members) = report
+            .generated_members
+            .get(*path)
+            .filter(|_| crate::doc::archive_kind(&extension(path)).is_some())
+        else {
+            return Err(invalid(
+                archive,
+                "expected a capsule with generated members",
+            ));
+        };
+        let mut normalized = BTreeMap::new();
+        for (area, rooms) in areas {
+            let name = area.to_ascii_lowercase();
+            if !name.ends_with(".are") || members.binary_search(&name).is_err() {
+                return Err(invalid(
+                    area,
+                    "expected a generated ARE member in this capsule",
+                ));
+            }
+            // RoomName is an ExoString. It can contain markers such as a
+            // leading asterisk that would be invalid in a BIF model name.
+            if rooms
+                .iter()
+                .any(|room| room.is_empty() || room.chars().any(|c| c.is_control() || c > '\u{ff}'))
+            {
+                return Err(invalid(area, "expected printable Latin-1 room names"));
+            }
+            if normalized.insert(name, rooms.clone()).is_some() {
+                return Err(invalid(area, "duplicate ARE room list"));
+            }
+        }
+        if report
+            .capsule_area_rooms
+            .insert((*path).clone(), normalized)
+            .is_some()
+        {
+            return Err(invalid(archive, "duplicate capsule room plan"));
+        }
+    }
     for (area, rooms) in &report.bif_room_layouts {
         if ["lyt", "vis"]
             .iter()
@@ -513,7 +561,14 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                 let kind = ResType::from_extension(ext)
                     .ok_or_else(|| invalid(member, "planned resource type is unknown"))?;
                 let data = match ext {
-                    "are" => scene::are(game, member, "Fixture area")?,
+                    "are" => {
+                        let rooms = report
+                            .capsule_area_rooms
+                            .get(path)
+                            .and_then(|areas| areas.get(member))
+                            .map_or(&[][..], Vec::as_slice);
+                        scene::are(game, member, "Fixture area", rooms)?
+                    }
                     "git" => scene::fixture_git(member)?,
                     "ifo" if resref == "module" => {
                         let areas: Vec<_> = members
@@ -621,6 +676,10 @@ mod tests {
                     "sample.ncs".into(),
                     "sample.nss".into(),
                 ],
+            )]),
+            capsule_area_rooms: BTreeMap::from([(
+                "Modules/Sample.MOD".into(),
+                BTreeMap::from([("Sample.ARE".into(), vec!["Room_B".into(), "*side".into()])]),
             )]),
             bif_members: BTreeMap::from([
                 (
@@ -740,6 +799,22 @@ mod tests {
         else {
             panic!("archive area did not decode as GFF");
         };
+        let Some(FieldValue::List(rooms)) = area.root.field("Rooms").map(|field| &field.value)
+        else {
+            panic!("missing room list");
+        };
+        assert_eq!(rooms.len(), 2);
+        for (room, name) in rooms.iter().zip(["Room_B", "*side"]) {
+            assert_eq!(room.type_id, 0);
+            assert!(matches!(
+                room.field("RoomName").map(|f| &f.value),
+                Some(FieldValue::ExoString(value)) if value == name
+            ));
+            assert!(matches!(
+                room.field("DisableWeather").map(|f| &f.value),
+                Some(FieldValue::Byte(0))
+            ));
+        }
         assert!(matches!(
             area.root.field("Comments").map(|field| &field.value),
             Some(odyssey_formats::gff::FieldValue::ExoString(comment)) if comment.is_empty()
@@ -822,6 +897,7 @@ mod tests {
                 game: Game::K1,
                 files: paths.into_iter().map(str::to_owned).collect(),
                 capsule_members: BTreeMap::new(),
+                capsule_area_rooms: BTreeMap::new(),
                 bif_members: BTreeMap::new(),
                 bif_table_shapes: BTreeMap::new(),
                 bif_room_layouts: BTreeMap::new(),
