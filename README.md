@@ -566,15 +566,56 @@ Formats (`-f`):
 
 ### `kq delta LEFT RIGHT`
 
-Compare two decoded resources. Output is a `kq-delta-1` document (JSON Patch
+Compare two decoded resources with `delta`, `diff` or `compare`. Output is a
+`kq-delta-1` document (JSON Patch
 ops). `--text` prints `+`/`-` gron lines. Exit `5` when they differ.
 
 ```bash
 kq delta n_bastila.utc --shadow
 kq delta appearance.2da --from Override --against 'data/2da.bif'
 kq delta a.json b.json
+kq diff original.ncs rebuilt.ncs
+kq diff -u before.nss after.nss -o changes.diff
+kq diff -U5 --disasm original.ncs rebuilt.ncs
+kq diff --hex original.ncs rebuilt.ncs
+kq diff --stat appearance.2da --shadow
 kq delta n_bastila.utc --other /path/to/vanilla -o change.json
 ```
+
+Use `-u`, `--unified`, `--udiff` or `--format=udiff` for a unified diff.
+The default is three context lines. Set `-U0` for changed lines alone,
+or `--unified=5` for five lines of context. Choose `--diff-algorithm`
+from `myers` (default), `patience` or `lcs`. Use `--stat` for a summary
+or `--numstat` for tab-separated counts of additions and deletions.
+Identical views emit nothing and exit 0. Differences exit 5.
+
+Line reports compare decoded text, including decompiled NCS source, or
+pretty-printed JSON for structured data. `--disasm` shows one NCS
+instruction per line. If two NCS files have identical displayed content
+and different bytes, the report falls back to hex. `--hex` always compares
+raw payloads in 16-byte rows. A unified patch applies to the displayed
+text. Keep the default structural JSON for `kq patch`.
+
+MCP clients can request `format` (`unified`, `udiff`, `stat` or `numstat`),
+`context`, `diff_algorithm`, `disasm` and `hex` through `kq_delta`.
+
+For two NCS V1.0 resources, `delta` also compares the entire byte streams.
+The `ncs` field reports `exact`, both SHA-256 hashes and zero-based offsets
+of the first file and post-header differences with instruction context.
+A byte difference sets `equal` to false and returns exit 5 even when the
+decoded `ops` list is empty. The `changes` count and `kq patch` refer only
+to decoded operations. The same checks run through the read-only MCP tool
+`kq_delta` with `left` and `right`. See the
+[corpus verification guide](docs/reconstruction/README.md) for batch analysis.
+For a source proposal, use [`kq reconstruct`](docs/reconstruction/strategy-comparison.md)
+or the read-only `kq_reconstruct` MCP tool. The [combined recovery workflow](docs/reconstruction/recovery.md)
+adds cross-script evidence and recompiles all changed consumers.
+
+Use `-R` to reverse a comparison, `--quiet` to return just the exit
+status, and `--stat -p` for a summary and patch. Advanced modes such as
+`--word-diff`, `--check`, `-w`, `-S`, `-G`, `-W` and filesystem tree
+comparison with `--no-index` require Git on PATH. See
+[Git-style comparisons](docs/user-guide.md#git-style-comparisons).
 
 ### `kq module-diff LEFT [RIGHT]`
 

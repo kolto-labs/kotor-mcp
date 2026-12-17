@@ -64,6 +64,7 @@ mod cmd {
     pub mod path_build;
     pub mod placeable_add;
     pub mod placeable_build;
+    pub mod reconstruct;
     pub mod rm;
     pub mod set;
     pub mod sound_add;
@@ -275,9 +276,11 @@ enum Command {
     Dialogue(cmd::dialogue::Args),
     /// Compile an NWScript resource with an installed odynsscomp.
     Compile(cmd::compile::Args),
-    /// Compare two decoded resources.
-    #[command(visible_alias = "compare")]
-    Delta(cmd::delta::Args),
+    /// Reconstruct NWScript with exact compiled byte verification.
+    Reconstruct(cmd::reconstruct::Args),
+    /// Compare decoded resources and check full byte equality for NCS pairs.
+    #[command(visible_aliases = ["compare", "diff"])]
+    Delta(Box<cmd::delta::Args>),
     /// Compare resource payloads inside two module archives.
     ModuleDiff(cmd::module_diff::Args),
     /// Compare indexed resource copies across two KotOR installations.
@@ -394,7 +397,8 @@ fn main() -> ExitCode {
         Command::TxiSet(a) => cmd::txi::set(&ctx, a),
         Command::Dialogue(a) => cmd::dialogue::run(&ctx, a),
         Command::Compile(a) => cmd::compile::run(&ctx, a),
-        Command::Delta(a) => cmd::delta::run(&ctx, a),
+        Command::Reconstruct(a) => cmd::reconstruct::run(&ctx, a),
+        Command::Delta(a) => cmd::delta::run(&ctx, *a),
         Command::ModuleDiff(a) => cmd::module_diff::run(&ctx, a),
         Command::InstallDiff(a) => cmd::install_diff::run(&ctx, a),
         Command::Patch(a) => cmd::patch::run(&ctx, a),

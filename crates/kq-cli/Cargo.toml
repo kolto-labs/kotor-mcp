@@ -16,6 +16,8 @@ kq-edit = { path = "../kq-edit" }
 kq-format = { path = "../kq-format" }
 kq-index = { path = "../kq-index" }
 kq-ncs = { path = "../kq-ncs" }
+kq-reconstruct = { path = "../kq-reconstruct" }
+kotor-ncs = { workspace = true }
 anyhow = { workspace = true }
 base64 = "0.22"
 clap = { workspace = true }
@@ -27,3 +29,4 @@ regex = "1"
 kotor-diff = { workspace = true }
 tempfile = "3"
 sha2 = "0.10"
+similar = "2.7"
