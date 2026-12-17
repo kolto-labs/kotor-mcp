@@ -3,6 +3,8 @@ mod encounter;
 mod font;
 mod gui;
 mod menu;
+mod retail_layout;
+pub use retail_layout::{RetailLayout, RetailLayoutReport};
 mod scene;
 
 use std::fs;
@@ -26,6 +28,8 @@ pub struct GameRootReport {
     pub files: Vec<&'static str>,
     pub dry_run: bool,
     pub capability: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retail_layout: Option<RetailLayoutReport>,
 }
 
 /// Optional parts of Sky Study and how to produce them.
@@ -54,6 +58,16 @@ pub fn init_game_with_options(
     game: Game,
     output: &Path,
     options: &GameRootOptions,
+) -> Result<GameRootReport> {
+    init_game_with_layout(game, output, options, None)
+}
+
+/// Add original format-valid stand-ins at paths from a names-only retail layout.
+pub fn init_game_with_layout(
+    game: Game,
+    output: &Path,
+    options: &GameRootOptions,
+    layout: Option<&RetailLayout>,
 ) -> Result<GameRootReport> {
     let destination = crate::fresh_root::destination(output)?;
     let (voice_dir, ini_name) = match game {
@@ -86,16 +100,29 @@ pub fn init_game_with_options(
         files.push(menu::layout_path(game));
         files.extend(menu::asset_paths());
     }
+    let directories = vec![
+        "data",
+        "modules",
+        "override",
+        "lips",
+        "rims",
+        "texturepacks",
+        "streammusic",
+        "streamsounds",
+        voice_dir,
+        "saves",
+    ];
+    let retail_layout = layout
+        .map(|layout| retail_layout::plan(layout, game, &directories, &files))
+        .transpose()?;
     let report = GameRootReport {
         game,
         output: destination,
         dry_run: options.dry_run,
         entry_module: "study",
         capability: "Original editor-ready scene with a room, walkmesh, player model, camera and scripted threshold. A compatible runtime is required for play.",
-        directories: vec![
-            "data", "modules", "override", "lips", "rims", "texturepacks",
-            "streammusic", "streamsounds", voice_dir, "saves",
-        ],
+        directories,
+        retail_layout,
         files,
     };
     if options.dry_run {
@@ -119,9 +146,19 @@ pub fn init_game_with_options(
         game.as_str()
     );
     fs::write(root.join(ini_name), ini)?;
-    let keybif = cursor_archive()?;
+    let extra_bifs: Vec<_> = report
+        .retail_layout
+        .iter()
+        .flat_map(retail_layout::bif_paths)
+        .collect();
+    let keybif = cursor_archive(&extra_bifs)?;
     fs::write(root.join("chitin.key"), keybif.key)?;
     fs::write(root.join("data/cursors.bif"), &keybif.bifs[0])?;
+    for (path, bytes) in extra_bifs.into_iter().zip(keybif.bifs.iter().skip(1)) {
+        let dest = root.join(path);
+        fs::create_dir_all(dest.parent().unwrap())?;
+        fs::write(dest, bytes)?;
+    }
     let mut tlk = TlkFile::new_file();
     for text in ["Sky Study", "Reed"] {
         tlk.add_entry(TlkEntry {
@@ -198,11 +235,14 @@ pub fn init_game_with_options(
     if options.menu {
         menu::write(&root, game)?;
     }
+    if let Some(layout) = &report.retail_layout {
+        retail_layout::write(&root, layout)?;
+    }
     crate::install::publish_new_directory(&root, &report.output)?;
     Ok(report)
 }
 
-fn cursor_archive() -> Result<keybif::KeyBif> {
+fn cursor_archive(extra_bifs: &[&str]) -> Result<keybif::KeyBif> {
     // RT_CURSOR payload: two hotspot words, a BITMAPINFOHEADER, a 256-entry
     // BGRA palette, and the XOR and AND bitmaps of a 16-pixel arrow.
     let mut cursor = vec![0u8; 4];
@@ -242,8 +282,13 @@ fn cursor_archive() -> Result<keybif::KeyBif> {
             data: &group,
         });
     }
-    Ok(keybif::encode(&[BifArchive {
+    let mut archives = vec![BifArchive {
         path: "data/cursors.bif",
         resources: &resources,
-    }])?)
+    }];
+    archives.extend(extra_bifs.iter().map(|path| BifArchive {
+        path,
+        resources: &[],
+    }));
+    Ok(keybif::encode(&archives)?)
 }

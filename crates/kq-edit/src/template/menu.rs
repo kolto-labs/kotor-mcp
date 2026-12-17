@@ -58,7 +58,7 @@ pub(super) fn write(root: &Path, game: Game) -> Result<()> {
     Ok(())
 }
 
-fn tone(frequency: u32, milliseconds: u32) -> Vec<u8> {
+pub(super) fn tone(frequency: u32, milliseconds: u32) -> Vec<u8> {
     const RATE: u32 = 22_050;
     let frames = RATE * milliseconds / 1_000;
     let bytes = frames * 2;
@@ -76,6 +76,10 @@ fn tone(frequency: u32, milliseconds: u32) -> Vec<u8> {
     wave.extend(b"data");
     wave.extend(bytes.to_le_bytes());
     for frame in 0..frames {
+        if frequency == 0 {
+            wave.extend([0, 0]);
+            continue;
+        }
         let phase = (frame * frequency) % RATE;
         let triangle = (2 * phase.min(RATE - phase)) as i32 - (RATE / 2) as i32;
         let decay = ((frames - frame) * 3_000 / frames) as i32;
