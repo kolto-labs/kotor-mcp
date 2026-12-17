@@ -83,7 +83,38 @@ pub struct ObjectWalkmeshTriangle {
     pub material: u32,
 }
 
+/// State selected from a combined MDLOps door walkmesh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DoorWalkmeshState {
+    Closed,
+    Open1,
+    Open2,
+}
+
+impl std::str::FromStr for DoorWalkmeshState {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
+        match value {
+            "closed" => Ok(Self::Closed),
+            "open1" => Ok(Self::Open1),
+            "open2" => Ok(Self::Open2),
+            _ => Err("door state must be closed, open1, or open2"),
+        }
+    }
+}
+
 impl ObjectWalkmeshSource {
+    /// Read one native state from the combined MDLOps ASCII door geometry.
+    pub fn from_door_ascii(text: &str, state: DoorWalkmeshState) -> anyhow::Result<Self> {
+        ascii::parse_door(text, state)
+    }
+
+    /// Parse MDLOps placeable geometry and relative use01/use02 hooks.
+    pub fn from_placeable_ascii(text: &str) -> anyhow::Result<Self> {
+        ascii::parse_placeable(text)
+    }
+
     /// Encode a type 0 walkmesh with no area navigation tables.
     pub fn encode(&self) -> Result<Vec<u8>> {
         let triangles: Vec<_> = self
@@ -193,16 +224,26 @@ impl WalkmeshBuildSource {
     }
 }
 
-/// Export an area walkmesh to the MDLOps WOK dialect if its metadata fits.
-pub fn area_ascii_from_binary(bytes: &[u8], path: &Path) -> anyhow::Result<String> {
+/// Export an area WOK or placeable PWK to MDLOps text when its metadata fits.
+pub fn ascii_from_binary(bytes: &[u8], path: &Path) -> anyhow::Result<String> {
     use anyhow::{bail, Context};
 
-    let WalkmeshBuildSource::Area(mesh) = WalkmeshBuildSource::from_binary(bytes, path)? else {
-        bail!("walkmesh-ascii requires an area WOK");
-    };
     let name = path
         .file_stem()
         .and_then(|name| name.to_str())
-        .context("missing WOK name")?;
-    ascii::write(&mesh, name)
+        .context("missing walkmesh name")?;
+    match WalkmeshBuildSource::from_binary(bytes, path)? {
+        WalkmeshBuildSource::Area(mesh) => ascii::write(&mesh, name),
+        WalkmeshBuildSource::Object(mesh)
+            if path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("pwk")) =>
+        {
+            ascii::write_placeable(&mesh, name)
+        }
+        WalkmeshBuildSource::Object(_) => {
+            bail!("walkmesh-ascii supports WOK and PWK; use walkmesh-source for DWK")
+        }
+    }
 }

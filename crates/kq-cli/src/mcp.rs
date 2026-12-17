@@ -918,7 +918,7 @@ TLK entries, NCS as decompiled NSS (or disassembly with `disasm`). Reads the loa
                 "format": {
                     "type": "string",
                     "enum": ["json", "gron", "outline", "mdl-ascii", "walkmesh-source", "walkmesh-ascii"],
-                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported static MDL/MDX pair. walkmesh-source: editable JSON for walkmesh-build. walkmesh-ascii: MDLOps text for an area WOK."
+                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported static MDL/MDX pair. walkmesh-source: editable JSON for walkmesh-build. walkmesh-ascii: MDLOps text for an area WOK or placeable PWK."
                 },
                 "from": { "type": "string", "description": "Container label from kq_which, or a resource/archive file path." },
                 "module": { "type": "string", "description": "Read the highest-precedence copy from this module root." },
@@ -1399,8 +1399,9 @@ same ResRef across installs (`other`).",
             ToolKind::Write,
             "Build a native .wok, .dwk, or .pwk from typed JSON; pass dry_run first to preview.",
             json!({
-                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position, or a supported ASCII WOK when input_format is ascii." },
-                "input_format": { "type": "string", "enum": ["json", "ascii"], "description": "Default json. Use ascii for a flat ASCII area walkmesh." },
+                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position, or an ASCII WOK, PWK, or combined MDLOps DWK." },
+                "input_format": { "type": "string", "enum": ["json", "ascii"], "description": "Default json. Use ascii for supported WOK, PWK and DWK text." },
+                "door_state": { "type": "string", "enum": ["closed", "open1", "open2"], "description": "Required for ASCII DWK output. Select one collision state from the combined file." },
                 "output": { "type": "string", "description": "Output area (.wok), door (.dwk), or placeable (.pwk) walkmesh path." },
                 "dry_run": { "type": "boolean", "description": "Validate and report the encoded size without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up an existing walkmesh." }
@@ -2106,6 +2107,15 @@ pub fn build_argv(
                 }
             }
             opt(&mut argv, "input-format", input_format);
+            let door_state = a.str("door_state")?;
+            if let Some(state) = door_state {
+                if !matches!(state, "closed" | "open1" | "open2") {
+                    return Err(format!(
+                        "door_state must be closed, open1, or open2 (got {state})"
+                    ));
+                }
+            }
+            opt(&mut argv, "door-state", door_state);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);

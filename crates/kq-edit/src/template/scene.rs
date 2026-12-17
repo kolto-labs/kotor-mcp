@@ -405,6 +405,37 @@ fn platform_walkmesh() -> Result<Vec<u8>> {
     .encode()
 }
 
+pub(super) fn fixture_model(game: Game, name: &str) -> Result<ModelBytes> {
+    let edition = match game {
+        Game::K1 => Edition::K1,
+        Game::K2 => Edition::K2,
+    };
+    let vertices = [
+        Vertex {
+            position: [-0.5, -0.5, 0.],
+            normal: [0., 0., 1.],
+            uv: [0., 0.],
+        },
+        Vertex {
+            position: [0.5, -0.5, 0.],
+            normal: [0., 0., 1.],
+            uv: [1., 0.],
+        },
+        Vertex {
+            position: [0., 0.5, 0.],
+            normal: [0., 0., 1.],
+            uv: [0.5, 1.],
+        },
+    ];
+    Ok(encode_static_mesh(
+        edition,
+        name,
+        "studytex",
+        &vertices,
+        &[[0, 1, 2]],
+    )?)
+}
+
 fn study_meshes(game: Game) -> Result<(ModelBytes, ModelBytes)> {
     let edition = match game {
         Game::K1 => Edition::K1,
