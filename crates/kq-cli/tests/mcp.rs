@@ -1671,6 +1671,73 @@ fn mcp_generate_patch_scans_one_module_and_ignores_override() {
 }
 
 #[test]
+fn mcp_generate_patch_keeps_same_named_new_module_resources_separate() {
+    use odyssey_formats::gff::{FieldValue, GffField, GffFile};
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    let modified = dir.path().join("modified");
+    let output = dir.path().join("package");
+    let prepared = session(
+        dir.path(),
+        &[
+            call(1, "kq_init_game", json!({"game":"k2","output":base})),
+            call(2, "kq_init_game", json!({"game":"k2","output":modified})),
+        ],
+    );
+    assert!(prepared
+        .iter()
+        .all(|reply| reply["result"]["isError"] == false));
+    let baseline = std::fs::read(base.join("modules/study.mod")).unwrap();
+    std::fs::write(base.join("modules/second.mod"), &baseline).unwrap();
+    let mut payloads = Vec::new();
+    for (index, module) in ["study.mod", "second.mod"].into_iter().enumerate() {
+        let mut fixture = GffFile::new_file("UTS ", "tone.uts");
+        fixture
+            .root
+            .add_field(GffField::new("Tag", FieldValue::ExoString(module.into())));
+        let data = fixture.to_bytes().unwrap();
+        let mut archive = kq_edit::Doc::parse(&baseline, "mod", module).unwrap();
+        archive
+            .add_archive_member("tone.uts", &data, false)
+            .unwrap();
+        std::fs::write(
+            modified.join("modules").join(module),
+            archive.encode().unwrap(),
+        )
+        .unwrap();
+        payloads.push(data);
+        assert!(!output.join(format!("tslpatchdata/module-{index}")).exists());
+    }
+    let mut args = json!({
+        "base":base,"modified":modified,"output":output,
+        "modules":["study.mod","second.mod"],"scan":true,"dry_run":true
+    });
+    let preview = session(dir.path(), &[call(3, "kq_generate_patch", args.clone())]);
+    assert_eq!(preview[0]["result"]["isError"], false, "{preview:?}");
+    assert!(!output.exists());
+    args["dry_run"] = json!(false);
+    let replies = session(dir.path(), &[call(4, "kq_generate_patch", args)]);
+    let result = &replies[0]["result"];
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(
+        result["structuredContent"]["changed"],
+        json!([
+            r"Modules\second.mod\tone.uts",
+            r"Modules\study.mod\tone.uts"
+        ])
+    );
+    let ini = std::fs::read_to_string(output.join("tslpatchdata/changes.ini")).unwrap();
+    for (index, payload) in payloads.iter().enumerate() {
+        let folder = format!("module-{index}");
+        assert!(ini.contains(&format!("!SourceFolder={folder}\nFile0=tone.uts\n")));
+        assert_eq!(
+            &std::fs::read(output.join("tslpatchdata").join(folder).join("tone.uts")).unwrap(),
+            payload
+        );
+    }
+}
+
+#[test]
 fn mcp_layout_build_previews_publishes_and_rejects_existing_or_invalid_output() {
     let dir = tempfile::tempdir().unwrap();
     let output = dir.path().join("layout");
