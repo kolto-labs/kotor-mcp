@@ -81,6 +81,9 @@ fn companion_mdx(index: &Index, r: &Resource) -> Option<Vec<u8>> {
     if r.restype.extension() != Some("mdl") {
         return None;
     }
+    if index.kind == kq_index::RootKind::File {
+        return read::loose_mdx(index.file(r)).ok().flatten();
+    }
     for ext in ["mdx", "mdx2"] {
         let Some(ty) = ResType::from_extension(ext) else {
             continue;
