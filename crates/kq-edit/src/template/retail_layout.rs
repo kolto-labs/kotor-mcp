@@ -234,7 +234,7 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
     };
     let bytes = match ext.as_str() {
         "wav" => menu::tone(0, 50),
-        "gui" => gui::panel(&[])?,
+        "gui" => gui::placeholder_panel()?,
         "tga" => image(),
         "tpc" => crate::texture_convert::from_tga(&image())
             .and_then(|texture| texture.to_bytes())
@@ -350,6 +350,7 @@ mod tests {
                     "fixture.2da".into(),
                     "saveload.gui".into(),
                     "loadscreen.gui".into(),
+                    "example.gui".into(),
                 ],
             )]),
         };
@@ -373,6 +374,9 @@ mod tests {
         assert!(bif
             .windows(b"PB_PROGRESS".len())
             .any(|w| w == b"PB_PROGRESS"));
+        assert!(bif
+            .windows(b"KQ_FIXTURE_PLACEHOLDER".len())
+            .any(|w| w == b"KQ_FIXTURE_PLACEHOLDER"));
         let module = fs::read(root.join("modules/sample.mod")).unwrap();
         let module = crate::Doc::parse(&module, "mod", "sample.mod").unwrap();
         let members = module.archive_members().unwrap();

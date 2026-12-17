@@ -69,7 +69,14 @@ records. Keep archive members scoped to their individual archives.
 Use `--menu` with `--layout` to include the original title screen. When
 the layout includes save/load or loading panels in a BIF or in Override,
 kq writes the controls that reone binds while starting up and opening
-a module. The Sky Study replay covers entering
+a module. Other generated GUI placeholders carry the
+`KQ_FIXTURE_PLACEHOLDER` tag so they remain addressable in the fixture
+without supplying a working screen. For these fixtures, apply the
+[placeholder panel patch](reone-fixture-panels.patch) after the project
+menu patch. This lets reone treat marked screens as unavailable.
+The patch is available under reone's GPL-3.0-or-later terms.
+
+The Sky Study replay covers entering
 the scene and crossing its scripted threshold. Saving, loading, and
 stock campaign behavior need separate verification.
 
