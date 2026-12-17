@@ -77,6 +77,7 @@ path. Use either edition. Find the area instance list in `study.mod`, then
 preview and save an original waypoint in that module.
 
 ```sh
+kq -i "$study_root" module-check study
 kq -i "$study_root" ls --module study --type git
 waypoint='{"tag":"study_arrival","position":[1.25,-2.5,0],"bearing_degrees":90,"name":"Arrival","map_note":"Arrival point"}'
 kq -i "$study_root" waypoint-add atrium.git "$waypoint" --to module:study --dry-run
@@ -92,6 +93,7 @@ To follow the same steps from an MCP client, pass the absolute root as
 
 | Tool | Other arguments |
 | --- | --- |
+| `kq_module_check` | `module: "study"` |
 | `kq_ls` | `module: ["study"]`, `type: ["git"]` |
 | `kq_waypoint_add` | `target: "atrium.git"`, `waypoint: {…}` using the object above, `to: "module:study"`, `dry_run: true` |
 | `kq_waypoint_add` | The same arguments with `dry_run: false` |
