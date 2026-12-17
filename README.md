@@ -217,6 +217,22 @@ indexed DDS resource with its `.dds` extension. A compact DDS with opaque
 trailing bytes can be rewritten as compact DDS or viewed as TGA. Other
 conversions reject that suffix to avoid dropping its bytes.
 
+## Edit TXI metadata
+
+Use `check-txi` to validate a sidecar or indexed TXI. Use `txi-set` to
+edit a scalar directive or replace a coordinate block. The shared codec
+preserves the other directives, comments and line endings. The output is
+an explicit `.txi` path.
+
+```sh
+kq check-txi floor.txi
+kq txi-set floor.txi mipmap 0 -o edited-floor.txi --dry-run
+kq txi-set font.txi upperleftcoords '[[0,0,0],[0.5,0,0]]' -o edited-font.txi
+```
+
+For an indexed TXI, pass the resource name and `--install`. Use `--from`
+to select a specific archive. The MCP equivalent is `kq_txi_set`.
+
 ## Create a starter game root
 
 Generate Sky Study, an original room with a walkable platform, a player model, an entry camera and a scripted threshold. Enter the rectangle at X 3–5 and Y −3–3 to set the `STUDY_GATE` global and log a first crossing. Leave and re-enter to log a repeat crossing. The module includes the editable `study_cross.nss` source and its compiled script. Choose an existing parent and a new directory name.
