@@ -383,8 +383,6 @@ impl Geometry {
 /// consumes it. A structural match alone cannot verify every binary field.
 pub(super) fn export(mdl: &[u8], mdx: &[u8], path: &std::path::Path) -> Result<String> {
     use kq_format::mdl::{self, NodeKind};
-    use std::fmt::Write;
-
     ensure!(mdl::sniff_binary(mdl), "expected a PC binary MDL");
     let model = mdl::read_with_mdx(mdl, mdx, path)?;
     let game = kq_index::Game::parse(&model.game).context("unknown model edition")?;
@@ -403,12 +401,56 @@ pub(super) fn export(mdl: &[u8], mdx: &[u8], path: &std::path::Path) -> Result<S
         mesh.verts.len() == mesh.tverts.len(),
         "static export requires one UV per vertex"
     );
-    let lightmapped = !mesh.tverts1.is_empty();
     ensure!(
-        !lightmapped || mesh.tverts1.len() == mesh.verts.len(),
+        mesh.tverts1.is_empty() || mesh.tverts1.len() == mesh.verts.len(),
         "static export requires one lightmap UV per vertex"
     );
-    let name = &model.name;
+
+    let positions: Vec<_> = mesh.verts.iter().map(|v| v.position).collect();
+    let indices: Vec<_> = (0..positions.len()).collect();
+    let text = project(&model.name, mesh, &positions, &indices)?;
+    let compiled = super::encode_model(game, &parse(&text)?)?;
+    if compiled.mdl == mdl && compiled.mdx == mdx {
+        return Ok(text);
+    }
+
+    // Binary UV seams duplicate positions. Weld only equal stored positions
+    // and normals so both sides contribute to the same smoothing group.
+    let mut welded = Vec::new();
+    let mut shared = HashMap::new();
+    let bits = |v: mdl::Vec3| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()];
+    let indices: Vec<_> = mesh
+        .verts
+        .iter()
+        .map(|v| {
+            *shared
+                .entry((bits(v.position), v.normal.map(bits)))
+                .or_insert_with(|| {
+                    let index = welded.len();
+                    welded.push(v.position);
+                    index
+                })
+        })
+        .collect();
+    if welded.len() < positions.len() {
+        let text = project(&model.name, mesh, &welded, &indices)?;
+        let compiled = super::encode_model(game, &parse(&text)?)?;
+        if compiled.mdl == mdl && compiled.mdx == mdx {
+            return Ok(text);
+        }
+    }
+    bail!("this MDL/MDX pair cannot round-trip through the static ASCII compiler")
+}
+
+fn project(
+    name: &str,
+    mesh: &kq_format::mdl::Mesh,
+    positions: &[kq_format::mdl::Vec3],
+    indices: &[usize],
+) -> Result<String> {
+    use std::fmt::Write;
+
+    let lightmapped = !mesh.tverts1.is_empty();
     let mut text = format!(
         "newmodel {name}\nsetsupermodel {name} NULL\nclassification Tile\nbeginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\nnode trimesh mesh\n  parent {name}\n  bitmap {}\n",
         mesh.bitmap
@@ -417,9 +459,8 @@ pub(super) fn export(mdl: &[u8], mdx: &[u8], path: &std::path::Path) -> Result<S
         writeln!(text, "  bitmap2 {}", mesh.lightmap)?;
         writeln!(text, "  lightmapped 1")?;
     }
-    writeln!(text, "  verts {}", mesh.verts.len())?;
-    for vertex in &mesh.verts {
-        let p = vertex.position;
+    writeln!(text, "  verts {}", positions.len())?;
+    for p in positions {
         writeln!(text, "    {} {} {}", p.x, p.y, p.z)?;
     }
     writeln!(text, "  tverts {}", mesh.tverts.len())?;
@@ -437,20 +478,26 @@ pub(super) fn export(mdl: &[u8], mdx: &[u8], path: &std::path::Path) -> Result<S
         }
     }
     writeln!(text, "  faces {}", mesh.faces.len())?;
+    let vertex = |i: i32| {
+        indices
+            .get(i as usize)
+            .context("face references a missing vertex")
+    };
     for face in &mesh.faces {
         writeln!(
             text,
             "    {} {} {} 1 {} {} {} {}",
-            face.v1, face.v2, face.v3, face.t1, face.t2, face.t3, face.material
+            vertex(face.v1)?,
+            vertex(face.v2)?,
+            vertex(face.v3)?,
+            face.t1,
+            face.t2,
+            face.t3,
+            face.material
         )?;
     }
     writeln!(text, "endnode\nendmodelgeom {name}\ndonemodel {name}")?;
 
-    let compiled = super::encode_model(game, &parse(&text)?)?;
-    ensure!(
-        compiled.mdl == mdl && compiled.mdx == mdx,
-        "this MDL/MDX pair cannot round-trip through the static ASCII compiler"
-    );
     Ok(text)
 }
 
