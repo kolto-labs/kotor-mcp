@@ -507,6 +507,14 @@ fn all_tool_definitions() -> Vec<Value> {
 
     vec![
         tool(
+            "kq_module_check",
+            "Check a module entry area",
+            ToolKind::Read,
+            "Check the module IFO and the entry area's ARE and GIT resources. Pass module for an indexed installation, or install pointing to a standalone module capsule.",
+            json!({"module": {"type": "string", "description": "Module root in an indexed installation, for example study."}}),
+            &[],
+        ),
+        tool(
             "kq_layout_check",
             "Check room references",
             ToolKind::Read,
@@ -672,6 +680,22 @@ same ResRef across installs (`other`).",
             "Validate an indexed TXI resource or sidecar, including coordinate blocks and supported rendering settings.",
             json!({"target": {"type":"string", "description":"TXI resource name or file path."}}),
             &["target"],
+        ),
+        tool(
+            "kq_gui_resize",
+            "Resize an Odyssey GUI",
+            ToolKind::Write,
+            "Resize a GUI layout and its nested controls into an explicit output file; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "GUI file or indexed resource." },
+                "width": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+                "height": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+                "from": { "type": "string", "description": "Source container label or archive path." },
+                "output": { "type": "string", "description": "Destination .gui file." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" }
+            }),
+            &["target", "width", "height", "output"],
         ),
         tool(
             "kq_txi_set",
@@ -1099,6 +1123,10 @@ pub fn build_argv(
     let mut positionals: Vec<String> = Vec::new();
 
     match name {
+        "kq_module_check" => {
+            argv.push("module-check".into());
+            positionals.extend(a.str("module")?.map(str::to_owned));
+        }
         "kq_layout_check" => {
             argv.push("layout-check".into());
             opt(&mut argv, "area", a.str("area")?);
@@ -1199,6 +1227,19 @@ pub fn build_argv(
         }
         "kq_check_txi" => {
             argv.push("check-txi".into());
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_gui_resize" => {
+            argv.push("gui-resize".into());
+            opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "output", a.str("output")?);
+            for key in ["width", "height"] {
+                if let Some(value) = a.uint(key)? {
+                    argv.push(format!("--{key}={value}"));
+                }
+            }
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
             positionals.extend(a.str("target")?.map(str::to_string));
         }
         "kq_txi_set" => {
@@ -1709,6 +1750,7 @@ mod tests {
     #[test]
     fn read_and_write_tool_annotations_and_schemas_are_closed() {
         let write_names = [
+            "kq_gui_resize",
             "kq_txi_set",
             "kq_dialogue_twine_apply",
             "kq_compile",
