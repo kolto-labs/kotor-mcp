@@ -727,7 +727,7 @@ fn archive_from_json(obj: &Map<String, Value>) -> Result<Doc> {
                 let Doc::Archive(erf) = &mut doc else {
                     unreachable!()
                 };
-                erf.upsert_resource(ErfResource {
+                erf.upsert_exact_resource(ErfResource {
                     resref: resref.to_string(),
                     res_type,
                     reserved_erf: r_obj

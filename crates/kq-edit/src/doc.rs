@@ -175,9 +175,9 @@ impl Doc {
             Some("tlk") => Ok(Self::Tlk(TlkFile::parse(bytes, path_label)?)),
             Some("ssf") => Ok(Self::Ssf(SsfFile::parse(bytes, path_label)?)),
             Some("lip") => Ok(Self::Lip(LipFile::parse(bytes, path_label)?)),
-            Some("erf" | "mod" | "sav" | "hak" | "rim") => {
-                Ok(Self::Archive(ErfFile::parse(bytes, path_label)?))
-            }
+            Some("erf" | "mod" | "sav" | "hak" | "rim") => Ok(Self::Archive(
+                ErfFile::parse_preserving_names(bytes, path_label)?,
+            )),
             _ => Err(EditError::Unsupported {
                 ext: if ext_label.is_empty() {
                     "unknown".into()
@@ -266,6 +266,19 @@ impl Doc {
                 message: "member name must be `<resref>.<ext>` without directories".into(),
             })?;
 
+        let (name, ext) = split_resref_ext(file_name)?;
+        let resource_type = odyssey_formats::erf::extension_to_res_type(&format!(".{ext}"));
+        if replace {
+            if erf.replace_resource_data(name, resource_type, bytes) {
+                return Ok(());
+            }
+        } else if erf.resource_data(name, resource_type).is_ok() {
+            return Err(EditError::InvalidPath {
+                path: file_name.to_string(),
+                message: "archive member already exists".into(),
+            });
+        }
+
         let tmp = tempfile::tempdir()?;
         let staged = tmp.path().join(file_name);
         std::fs::write(&staged, bytes)?;
@@ -275,7 +288,7 @@ impl Doc {
         // the temporary file can be dropped safely and `resources()` stays current.
         let label = erf.path().to_string();
         let rebuilt = erf.to_bytes()?;
-        *erf = ErfFile::parse(&rebuilt, &label)?;
+        *erf = ErfFile::parse_preserving_names(&rebuilt, &label)?;
         Ok(())
     }
 
