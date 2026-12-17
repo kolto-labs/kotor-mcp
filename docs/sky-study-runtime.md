@@ -35,6 +35,14 @@ structures. The JSON report separates `starter_files`, `generated_files`,
 and `unsupported_files`. It leaves unsupported executable and codec
 paths absent. Paths shared with Sky Study use the starter's casing.
 
+Use `bif_members` to populate a generated BIF listed in `files`.
+For example, `"bif_members": {"data/templates.bif": ["example.uti"]}`
+writes an original item record and adds its resource key to
+`chitin.key`. Group names from `kq ls --source chitin --no-cache` by
+BIF path when building this inventory. kq rejects duplicate resource
+keys across BIFs. The report lists supported and unsupported members
+for each archive.
+
 To populate a generated RIM or ERF-family archive, add a
 `capsule_members` object keyed by a path also present in `files`.
 For example, `"capsule_members": {"modules/example.rim": ["room.are", "room.git"]}`
