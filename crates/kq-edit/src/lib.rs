@@ -5,6 +5,7 @@ pub mod csv;
 pub mod doc;
 pub mod error;
 mod fresh_root;
+pub mod gui;
 pub mod install;
 pub mod key_pack;
 pub mod layout_build;
