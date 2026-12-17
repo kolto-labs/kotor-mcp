@@ -35,7 +35,9 @@ mod cmd {
     pub mod info;
     pub mod init_game;
     pub mod key_pack;
+    pub mod kit_build;
     pub mod kit_export;
+    mod kit_output;
     pub mod layout_build;
     pub mod layout_check;
     pub mod ls;
@@ -177,8 +179,10 @@ enum Command {
     WaypointAdd(cmd::waypoint_add::Args),
     /// Build a new chitin.key and data/*.bif from resource directories.
     KeyPack(cmd::key_pack::Args),
-    /// Export an Odyssey area's room assets as a Holocron indoor kit.
+    /// Export Odyssey room assets as a Holocron kit or a native connected kit.
     KitExport(cmd::kit_export::Args),
+    /// Build native scene resources from a connected room kit.
+    KitBuild(cmd::kit_build::Args),
     /// Build native layout and directed visibility resources from JSON.
     LayoutBuild(cmd::layout_build::Args),
     /// Edit KotOR LTR name-generation probabilities from JSON.
@@ -291,6 +295,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::KeyPack(a) => cmd::key_pack::run(&ctx, a),
         Command::KitExport(a) => cmd::kit_export::run(&ctx, a),
+        Command::KitBuild(a) => cmd::kit_build::run(&ctx, a),
         Command::LayoutBuild(a) => cmd::layout_build::run(&ctx, a),
         Command::LtrEdit(a) => cmd::ltr_edit::run(&ctx, a),
         Command::ModuleEntry(a) => cmd::module_entry::run(&ctx, a),
