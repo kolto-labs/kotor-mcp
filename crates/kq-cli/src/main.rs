@@ -40,6 +40,7 @@ mod cmd {
     pub mod ltr_edit;
     pub mod merge;
     pub mod mod_install;
+    pub mod module_check;
     pub mod new;
     pub mod pack;
     pub mod patch;
@@ -180,6 +181,8 @@ enum Command {
     WalkmeshBuild(cmd::walkmesh_build::Args),
     /// Check visibility and door-hook references against room placements.
     LayoutCheck(cmd::layout_check::Args),
+    /// Verify a module's entry IFO and its corresponding ARE and GIT resources.
+    ModuleCheck(cmd::module_check::Args),
     /// Convert a standalone Odyssey texture between TGA and TPC
     TextureConvert(cmd::texture_convert::Args),
     /// Resize an Odyssey GUI layout and its nested controls.
@@ -282,6 +285,7 @@ fn main() -> ExitCode {
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::WalkmeshBuild(a) => cmd::walkmesh_build::run(&ctx, a),
         Command::LayoutCheck(a) => cmd::layout_check::run(&ctx, a),
+        Command::ModuleCheck(a) => cmd::module_check::run(&ctx, a),
         Command::TextureConvert(a) => cmd::texture_convert::run(&ctx, a),
         Command::GuiResize(a) => cmd::gui_resize::run(&ctx, a),
         Command::Info(a) => cmd::info::run(&ctx, a),
