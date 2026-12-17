@@ -103,6 +103,68 @@ fn unpack_filter_previews_and_extracts_only_matching_members() {
 }
 
 #[test]
+fn unpack_key_resolves_named_members_across_bifs() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("source");
+    let root = dir.path().join("game");
+    let output = dir.path().join("output");
+    std::fs::create_dir_all(input.join("scripts")).unwrap();
+    std::fs::create_dir_all(input.join("notes")).unwrap();
+    std::fs::write(input.join("scripts/example.nss"), b"void main() {}").unwrap();
+    std::fs::write(input.join("notes/example.txt"), b"notes").unwrap();
+    let key = root.join("chitin.key");
+    let replies = session(
+        dir.path(),
+        &[
+            call(1, "kq_key_pack", json!({"input": input, "output": root})),
+            call(
+                2,
+                "kq_unpack",
+                json!({"archive": key, "output": output, "filter": "exampl?", "dry_run": true}),
+            ),
+        ],
+    );
+    for reply in &replies {
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+    }
+    assert!(!output.exists());
+    assert_eq!(replies[1]["result"]["structuredContent"]["count"], 2);
+
+    let replies = session(
+        dir.path(),
+        &[call(
+            3,
+            "kq_unpack",
+            json!({"archive": key, "output": output, "filter": "exampl?"}),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(
+        std::fs::read(output.join("example.nss")).unwrap(),
+        b"void main() {}"
+    );
+    assert_eq!(std::fs::read(output.join("example.txt")).unwrap(), b"notes");
+
+    // A filtered read only needs the BIFs that contain matching resources.
+    std::fs::remove_file(root.join("data/notes.bif")).unwrap();
+    let scripts = dir.path().join("scripts");
+    let replies = session(
+        dir.path(),
+        &[call(
+            4,
+            "kq_unpack",
+            json!({"archive": key, "output": scripts, "filter": "*.nss"}),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(
+        std::fs::read(scripts.join("example.nss")).unwrap(),
+        b"void main() {}"
+    );
+    assert!(!scripts.join("example.txt").exists());
+}
+
+#[test]
 fn mcp_init_game_previews_and_creates_original_menu_assets() {
     let dir = tempfile::tempdir().unwrap();
     for (game, layout) in [
