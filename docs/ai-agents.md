@@ -46,6 +46,7 @@ The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revi
 | `kq_init_game` | `kq init-game` | Write | Create a Sky Study project in a fresh `output` directory for `game` (`k1` or `k2`), with an optional original title screen (`menu`) |
 | `kq_trigger_add` | `kq trigger-add` | Write | Place a relative polygon trigger referencing an existing UTT blueprint in an area GIT |
 | `kq_waypoint_add` | `kq waypoint-add` | Write | Place a named waypoint in an area GIT with a position, bearing and optional map note |
+| `kq_module_entry` | `kq module-entry` | Write | Change an IFO's entry `area`, `position`, or `facing_degrees` using an `entry` object. Select the source with `from` for indexed IFOs |
 | `kq_walkmesh_build` | `kq walkmesh-build` | Write | Build a [native area walkmesh](../README.md#kq-walkmesh-build-file--o-roomwok) from a JSON `file` on the server into a `.wok` `output` path |
 | `kq_texture_convert` | `kq texture-convert` | Write | Convert standalone TGA and uncompressed TPC textures with an output path and dry run |
 | `kq_gui_resize` | `kq gui-resize` | Write | Resize a loose or indexed GUI layout to explicit width and height with a dry run |
