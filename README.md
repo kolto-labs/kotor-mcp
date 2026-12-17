@@ -586,8 +586,10 @@ discover indexed Override resources and root talk tables in both installations.
 Use `--module study.mod` to compare GFF changes inside that archive in both
 installations. Pass explicit resources or scan the archive. Other copies of
 those resources do not affect the comparison. The generated GFF sections
-target that archive through `!Destination`. The command reports unsupported
-changes, including removals, before writing.
+target that archive through `!Destination`. Repeat `--module` to include more
+archives in the same package. Scan mode discovers changes in each archive,
+while explicit resource names must exist in every selected archive. The
+command reports unsupported changes, including removals, before writing.
 
 ```bash
 kq generate-patch ./clean ./modified --resource camerastyle.2da \
@@ -595,12 +597,14 @@ kq generate-patch ./clean ./modified --resource camerastyle.2da \
 kq generate-patch ./clean ./modified --scan --output ./my-patch --dry-run
 kq generate-patch ./clean ./modified --module study.mod --resource module.ifo \
   --output ./module-patch --dry-run
+kq generate-patch ./clean ./modified --module study.mod --module second.mod \
+  --scan --output ./multi-module-patch --dry-run
 ```
 
 Remove `--dry-run` to write the package into a new directory. The equivalent
 MCP tool is `kq_generate_patch` and requires write access. Pass `scan: true`
-in place of `resources` to discover the changes. Pass `module` to select the
-archive.
+in place of `resources` to discover the changes. Pass `module` for one archive
+or `modules` for an array of archive names.
 
 ### `kq cache`
 

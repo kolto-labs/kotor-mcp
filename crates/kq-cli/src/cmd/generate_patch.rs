@@ -30,9 +30,9 @@ pub struct Args {
     /// Resource to compare. Include its extension. Repeat for more resources.
     #[arg(long, required_unless_present = "scan", conflicts_with = "scan")]
     resource: Vec<String>,
-    /// Compare resources inside this .mod archive in both installations.
+    /// Compare resources inside this .mod archive in both installations. Repeat for more archives.
     #[arg(long)]
-    module: Option<String>,
+    module: Vec<String>,
     /// Discover resources in both installations within the selected scope.
     #[arg(long)]
     scan: bool,
@@ -52,34 +52,57 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         "the installations must use the same game"
     );
 
-    let module = args
-        .module
-        .as_deref()
-        .map(|name| module_resources(&base, &modified, name))
-        .transpose()?;
-    let selected = if args.scan {
-        match &module {
-            Some((_, before, after)) => before
-                .keys()
-                .chain(after.keys())
-                .cloned()
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect(),
-            None => discover_loose_resources(&base, &modified)?,
-        }
+    let mut seen_modules = BTreeSet::new();
+    let mut modules = Vec::new();
+    for name in &args.module {
+        ensure!(
+            seen_modules.insert(name.to_ascii_lowercase()),
+            "{name} was selected twice"
+        );
+        modules.push(module_resources(&base, &modified, name)?);
+    }
+    let mut selected = Vec::new();
+    if modules.is_empty() {
+        let resources = if args.scan {
+            discover_loose_resources(&base, &modified)?
+        } else {
+            args.resource.clone()
+        };
+        selected.extend(resources.into_iter().map(|file| (None, file)));
     } else {
-        args.resource
-    };
+        for (index, (_, before, after)) in modules.iter().enumerate() {
+            let resources = if args.scan {
+                before
+                    .keys()
+                    .chain(after.keys())
+                    .cloned()
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect()
+            } else {
+                args.resource.clone()
+            };
+            selected.extend(resources.into_iter().map(|file| (Some(index), file)));
+        }
+    }
     let mut compared = BTreeSet::new();
     let mut changed = BTreeSet::new();
     let mut copies = Vec::new();
     let mut changes = ChangesIni::new();
     let mut append = TlkFile::new_file();
-    for spec in &selected {
-        if let Some((destination, before, after)) = &module {
+    for (module, spec) in &selected {
+        if let Some(scope) = *module {
+            let (destination, before, after) = &modules[scope];
             let file = spec.to_ascii_lowercase();
-            ensure!(compared.insert(file.clone()), "{file} was selected twice");
+            let (label, section_name) = if modules.len() == 1 {
+                (file.clone(), file.clone())
+            } else {
+                (
+                    format!("{destination}\\{file}"),
+                    format!("mod-{scope}-{file}"),
+                )
+            };
+            ensure!(compared.insert(label.clone()), "{label} was selected twice");
             let (earlier, later) = match (before.get(&file), after.get(&file)) {
                 (Some(earlier), Some(later)) => (*earlier, *later),
                 (None, Some(_)) => {
@@ -111,17 +134,23 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 before.file_type == after.file_type && before.file_version == after.file_version,
                 "{file}: a TSLPatcher edit cannot change the GFF header"
             );
-            validate_module_edit(&before.root, &after.root, &file)?;
-            changes.add_gff(&file, &before, &after);
+            validate_module_edit(&before.root, &after.root, &label)?;
+            changes.add_gff(&section_name, &before, &after);
             if let Some(section) = changes
                 .sections_mut()
                 .iter_mut()
-                .find(|section| section.name == file)
+                .find(|section| section.name == section_name)
             {
                 section
                     .entries
                     .insert(0, ("!Destination".into(), destination.clone()));
-                changed.insert(file);
+                if modules.len() > 1 {
+                    section
+                        .entries
+                        .insert(1, ("!SourceFile".into(), file.clone()));
+                    section.entries.insert(2, ("!SaveAs".into(), file));
+                }
+                changed.insert(label);
             }
             continue;
         }
