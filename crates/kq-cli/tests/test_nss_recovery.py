@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "cmd"))
 from recover_nss import (
+    swoop_vectors,
     repair_treasure,
     scope_case_vectors,
     replace,
@@ -22,6 +23,20 @@ from recover_nss import (
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_swoop_stack_order(self):
+        source = (
+            "// Byte code does not match\nint StartingConditional() {\n"
+            'int nGlobal = GetGlobalNumber("MIN_RACE_GEAR");\n'
+            "float float15 = SWMG_GetPlayerSpeed();\n"
+            "// SWMG_SetPlayerTunnelPos([1.0,2.0,3.0]);\n"
+            "SWMG_SetPlayerTunnelPos([50.0,3.0,20.0]);\nreturn 0;\n}"
+        )
+        result = swoop_vectors(source)
+        self.assertIn("SWMG_SetPlayerTunnelPos([20.0, 3.0, 50.0])", result)
+        self.assertIn("// SWMG_SetPlayerTunnelPos([1.0,2.0,3.0])", result)
+        self.assertIn("float fSpeed =", result)
+        self.assertIsNone(swoop_vectors(result))
+
     def test_treasure_assignment_precedes_comparison(self):
         source = (
             '// Byte code does not match\n\nif ((i = FindSubString(s, "[") >= 0)) {}'

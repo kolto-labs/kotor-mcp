@@ -171,7 +171,12 @@ class Library:
             }
         self.index = defaultdict(list)
         for inc, fs in self.defs.items():
-            if inc in ("k_inc_tat_old", "k_inc_util_old", "k_inc_plot_old"):
+            if inc in (
+                "k_inc_tat_old",
+                "k_inc_man_old",
+                "k_inc_util_old",
+                "k_inc_plot_old",
+            ):
                 continue
             for f, sig, body, _ in fs:
                 self.index[signature(sig, body, self.names)].append((inc, f))
@@ -769,6 +774,124 @@ def historical_sources(s, folder, reference, profile):
         yield implicit
 
 
+def switch_variants(s):
+    """Try local scopes and switch exits lost in DeNCS output."""
+    if not s.startswith("// Byte code does not match\n") or "switch (" not in s:
+        return
+    s = s.split("\n", 1)[1].lstrip("\n")
+    code = mask(s)
+    cases = re.finditer(
+        r"(?m)^(\t+)case \d+:\n((?:\1\t(?!break;)[^{}\n]*\n)+?)\1\tbreak;\n", code
+    )
+    for case in cases:
+        if not re.search(
+            r"\b(?:object|effect|int|vector|location|float|string) \w+", case[2]
+        ):
+            continue
+        begin, end = case.start(2), case.end()
+        block = "".join("\t" + line for line in s[begin:end].splitlines(True))
+        scoped = s[: begin - 1] + " {\n" + block + case[1] + "}\n" + s[end:]
+        if '"MAL_TURNINTO_REMOTE"' in s and "SwitchPlayerCharacter((-1))" in code:
+            scoped = replace(
+                scoped,
+                {
+                    "sub1": "SwitchToPlayer",
+                    "sub2": "ReturnToRemote",
+                    "oPortcullis2": "oPortcullis",
+                },
+            )
+        yield scoped
+
+    # The BIF influence scripts supply the names. The module variant skips
+    # the final assignment on every branch, so adding a default changes NCS.
+    if "ModifyInfluence(nParam1," in code and "break;\n\t\t\tnParam2 = int3;" in code:
+        yield replace(
+            s.replace("nParam2 = int3;", "int8 = int2;"),
+            {
+                "int1": "nInfluenceLow",
+                "int2": "nInfluenceMedium",
+                "int3": "nInfluenceHigh",
+                "nParam1": "nNPC",
+                "nParam2": "nImpact",
+                "int8": "nInfluenceChange",
+            },
+        )
+
+    # Case zero and the default share a target. The assigned actions run
+    # after the switch regardless of which character repaired the speeder.
+    if '"airtaxi"' in s and "case 0:" in code and "oPC = GetFirstPC();" in code:
+        start = code.find("\t\t\tAssignCommand(oPC, ClearAllActions());")
+        end = code.find("\t\tdefault:\n\t}", start)
+        if 0 < start < end:
+            prefix = s[:start].replace("\t\tcase 0:", "\t\tdefault:\n\t\tcase 0:")
+            actions = re.sub(r"(?m)^\t\t", "", s[start:end])
+            out = prefix + "\t}\n" + actions + s[end + len("\t\tdefault:\n\t}\n") :]
+            yield replace(out, {"int3": "nAnimation", "oPC": "oMechanic"})
+
+
+def module_variants(s, folder):
+    """Use only helper definitions and historical headers present in the library."""
+    if '#include "k_inc_man"' in s and (folder / "k_inc_man_old.nss").is_file():
+        yield s.replace('#include "k_inc_man"', '#include "k_inc_man_old"')
+    if "void SetShaarGlobal(" not in s:
+        return
+    include = folder / "k_inc_kor33.nss"
+    if not include.is_file():
+        return
+    helper = include.read_text("latin1").split("\n", 1)[-1].strip()
+    if not helper.startswith("void SetShaarGlobal(") or helper not in s:
+        return
+    out = s.replace(helper, '#include "k_inc_kor33"', 1)
+    out = re.sub(r"^// Likely used a Korriban include[^\n]*\n\n", "", out)
+    out = out.replace('\n\n#include "k_inc_kor33"', '\n#include "k_inc_kor33"')
+    yield out
+    walk = out.replace("ActionMoveToObject(oWP, TRUE)", "ActionMoveToObject(oWP)")
+    if walk != out:
+        yield walk
+
+
+def swoop_vectors(s):
+    """DeNCS emitted the tunnel bounds in stack order on both games."""
+    if not s.startswith("// Byte code does not match\n"):
+        return
+    code = mask(s)
+    if "SWMG_GetPlayerSpeed()" not in code or '"MIN_RACE_GEAR"' not in s:
+        return
+    number = r"(\d+\.\d+)"
+    pattern = r"\bSWMG_SetPlayerTunnelPos\(\[" + ",".join([number] * 3) + r"\]\)"
+    matches = list(re.finditer(pattern, code))
+    if not matches:
+        return
+    for m in reversed(matches):
+        s = s[: m.start(1)] + f"{m[3]}, {m[2]}, {m[1]}" + s[m.end(3) :]
+    names = {
+        "nGlobal": "nGear",
+        "oEngine05": "oSound",
+        "struct1": "vTunnelNeg",
+        "struct2": "vPosition",
+        "struct3": "vWideTunnelNeg",
+        "float20": "fPositionY",
+    }
+    scaled = "TAR_SWOOP_ACCEL" in s
+    for gear in range(1, 6):
+        names[f"float{gear}"] = f"fSpeed{gear}"
+        names[f"float{gear + 5 + scaled}"] = f"fAccel{gear}"
+    if scaled:
+        names["float6"] = "fAccelScale"
+    if "SWMG_GetSwoopUpgrade(" in code:
+        names.update(
+            int1="nSpeedUpgrade",
+            int2="nAccelUpgrade",
+            float11="fSpeedScale",
+            float13="fAccelScale",
+        )
+    for old, value in re.findall(
+        r"\b(?:int|float) (\w+) = (nGlobal|SWMG_GetPlayerSpeed\(\));", code
+    ):
+        names[old] = "nOldGear" if value == "nGlobal" else "fSpeed"
+    return replace(s.split("\n", 1)[1].lstrip("\n"), names)
+
+
 def proposals(path, folder, reference, profile="stock"):
     s = path.read_text("latin1")
     if "\x00" in s:
@@ -781,6 +904,13 @@ def proposals(path, folder, reference, profile="stock"):
         yield ('#include "k_inc_utility"\r\n\r\n' + s.replace("\n", "\r\n")).encode(
             "latin1"
         )
+    for variant in switch_variants(s):
+        yield encode_source(variant)
+    for variant in module_variants(s, folder):
+        yield encode_source(variant)
+    swoop = swoop_vectors(s)
+    if swoop:
+        yield encode_source(swoop)
     scene = scene_helpers(s, folder)
     if scene and scene.strip() != s.strip():
         yield encode_source(scene)

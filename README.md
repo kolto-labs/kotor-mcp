@@ -1052,8 +1052,9 @@ The command only emits a changed source candidate. It exits 3 on a clean
 second pass with no proposal.
 
 For the historical K1 layouts, copy `k_inc_plot_old.nss`, `k_inc_util_old.nss`
-and `k_inc_tat_old.nss` from the scripts checkout into the working include
-directory with the stock K1 files. For TSL's secret tomb, use the three
+`k_inc_tat_old.nss` and `k_inc_man_old.nss` from the scripts checkout into the working include
+directory with the stock K1 files. For the six Dreshdae scripts, add
+`k_inc_kor33.nss` from M33AA. For TSL's secret tomb, use the three
 `k_inc_kor_*.nss` helpers from 711KOR. One version records two quest journal
 updates that the other omits. The shared party recovery helper is
 `k_inc_revive.nss` in TSL's vanilla Scripts directory.
