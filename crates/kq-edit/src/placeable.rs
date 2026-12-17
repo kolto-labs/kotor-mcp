@@ -65,3 +65,69 @@ pub fn add_placeable(area: &mut GffFile, placement: &Placeable) -> Result<usize>
     entries.push(item);
     Ok(index)
 }
+
+/// A reusable, common K1/K2 placeable blueprint.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Blueprint {
+    pub resref: String,
+    pub tag: String,
+    pub name: String,
+    pub appearance: u32,
+    pub static_object: bool,
+    pub usable: bool,
+    #[serde(default)]
+    pub on_used: Option<String>,
+}
+
+/// Build a native UTP blueprint for a decoration or scripted switch.
+pub fn build_blueprint(spec: &Blueprint) -> Result<GffFile> {
+    let valid_ref = |s: &str| {
+        !s.is_empty() && s.len() <= 16 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    };
+    if !valid_ref(&spec.resref) || spec.on_used.as_deref().is_some_and(|s| !valid_ref(s)) {
+        return Err(EditError::InvalidValue {
+            path: "resref".into(),
+            expected_type: "nonempty ResRef of up to 16 ASCII letters, digits, or underscores"
+                .into(),
+        });
+    }
+    if (spec.static_object && spec.usable) || (spec.on_used.is_some() && !spec.usable) {
+        return Err(EditError::InvalidValue {
+            path: "usable".into(),
+            expected_type: "usable non-static object when OnUsed is supplied".into(),
+        });
+    }
+    if spec.tag.is_empty()
+        || [&spec.tag, &spec.name]
+            .iter()
+            .any(|s| s.chars().any(|c| c == '\0' || u32::from(c) > 255))
+    {
+        return Err(EditError::InvalidValue {
+            path: "name/tag".into(),
+            expected_type: "Latin-1 text without NUL and nonempty tag".into(),
+        });
+    }
+    let mut file = GffFile::new_file("UTP ", "placeable.utp");
+    let mut name = odyssey_formats::gff::ExoLocString::new(u32::MAX);
+    name.add_string(0, &spec.name)?;
+    for (key, value) in [
+        ("Tag", F::ExoString(spec.tag.clone())),
+        ("LocName", F::ExoLocString(name)),
+        (
+            "TemplateResRef",
+            F::ResRef(spec.resref.to_ascii_lowercase()),
+        ),
+        ("Appearance", F::Dword(spec.appearance)),
+        ("Static", F::Byte(u8::from(spec.static_object))),
+        ("Useable", F::Byte(u8::from(spec.usable))),
+        (
+            "OnUsed",
+            F::ResRef(spec.on_used.clone().unwrap_or_default()),
+        ),
+        ("ItemList", F::List(vec![])),
+    ] {
+        file.root.add_field(GffField::new(key, value));
+    }
+    Ok(file)
+}
