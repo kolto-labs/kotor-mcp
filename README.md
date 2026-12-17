@@ -197,6 +197,19 @@ kq texture-convert floor.tga --to tpc -o floor.tpc
 kq texture-convert floor.tpc --to tga --level 0 -o floor.tga --dry-run
 ```
 
+## Resize a GUI layout
+
+`gui-resize` sets the panel dimensions and scales control extents to match.
+It includes nested controls, scrollbars and prototype items and retains the
+other GUI settings. Use a loose `.gui` or pass an indexed resource with
+`--install`. Use `--from` to select its archive when several copies exist.
+
+```sh
+kq gui-resize menu.gui --width 1280 --height 720 -o menu-wide.gui --dry-run
+```
+
+The MCP equivalent is `kq_gui_resize`.
+
 ## Edit TXI metadata
 
 Use `check-txi` to validate a sidecar or indexed TXI. Use `txi-set` to
