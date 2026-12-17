@@ -210,6 +210,17 @@ kq gui-resize menu.gui --width 1280 --height 720 -o menu-wide.gui --dry-run
 
 The MCP equivalent is `kq_gui_resize`.
 
+To convert several layouts at several resolutions in one operation, use
+`gui-resize-batch`. The command publishes a fresh directory with one subdirectory
+per resolution after all layouts validate. Filenames must be distinct, ignoring
+case. The MCP tool `kq_gui_resize_batch` accepts the same lists as `inputs` and
+`resolutions`.
+
+```sh
+kq gui-resize-batch --input menu.gui --input journal.gui \
+  --resolution 1280x720 --resolution 1920x1080 -o resized --dry-run
+```
+
 ## Edit TXI metadata
 
 Use `check-txi` to validate a sidecar or indexed TXI. Use `txi-set` to
