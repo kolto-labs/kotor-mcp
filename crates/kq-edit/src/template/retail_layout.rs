@@ -13,7 +13,7 @@ use odyssey_formats::{
 use serde::{Deserialize, Serialize};
 
 use super::{encounter, gui, menu, scene, Game};
-use crate::{new_doc, EditError, Result};
+use crate::{dialogue::DialogueShape, new_doc, EditError, Result};
 
 /// Names only. The generator never opens a retail installation.
 #[derive(Debug, Deserialize)]
@@ -27,6 +27,10 @@ pub struct RetailLayout {
     pub capsule_area_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     #[serde(default)]
     pub capsule_git_instances: BTreeMap<String, BTreeMap<String, GitInstances>>,
+    #[serde(default)]
+    pub capsule_dialogues: BTreeMap<String, BTreeMap<String, DialogueShape>>,
+    #[serde(default)]
+    pub bif_dialogues: BTreeMap<String, DialogueShape>,
     #[serde(default)]
     pub bif_members: BTreeMap<String, Vec<String>>,
     #[serde(default)]
@@ -173,6 +177,14 @@ pub struct RetailLayoutReport {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub shaped_capsule_gits: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub shaped_capsule_dialogues: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shaped_bif_dialogues: Vec<String>,
+    #[serde(skip)]
+    capsule_dialogues: BTreeMap<String, BTreeMap<String, Vec<u8>>>,
+    #[serde(skip)]
+    bif_dialogues: BTreeMap<String, Vec<u8>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub unsupported_members: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shaped_bif_tables: Vec<String>,
@@ -297,6 +309,10 @@ pub(super) fn plan(
         capsule_area_rooms: BTreeMap::new(),
         capsule_git_instances: BTreeMap::new(),
         shaped_capsule_gits: BTreeMap::new(),
+        shaped_capsule_dialogues: BTreeMap::new(),
+        shaped_bif_dialogues: Vec::new(),
+        capsule_dialogues: BTreeMap::new(),
+        bif_dialogues: BTreeMap::new(),
         unsupported_members: BTreeMap::new(),
         shaped_bif_tables: Vec::new(),
         bif_room_layouts: BTreeMap::new(),
@@ -508,6 +524,35 @@ pub(super) fn plan(
             .shaped_capsule_gits
             .insert(path.clone(), areas.keys().cloned().collect());
     }
+    for (path, shapes) in capsule_plans(
+        &layout.capsule_dialogues,
+        &generated,
+        &report.generated_members,
+        "dlg",
+    )? {
+        let dialogues = shapes
+            .iter()
+            .map(|(name, shape)| Ok((name.clone(), fixture_dialogue(game, name, shape)?)))
+            .collect::<Result<BTreeMap<_, _>>>()?;
+        report
+            .shaped_capsule_dialogues
+            .insert(path.clone(), dialogues.keys().cloned().collect());
+        report.capsule_dialogues.insert(path, dialogues);
+    }
+    for (name, shape) in &layout.bif_dialogues {
+        let normalized = name.to_ascii_lowercase();
+        if extension(&normalized) != "dlg" || !generated_bif_names.contains(&normalized) {
+            return Err(invalid(name, "expected a generated BIF DLG resource"));
+        }
+        if report
+            .bif_dialogues
+            .insert(normalized, fixture_dialogue(game, name, shape)?)
+            .is_some()
+        {
+            return Err(invalid(name, "duplicate BIF dialogue shape"));
+        }
+    }
+    report.shaped_bif_dialogues = report.bif_dialogues.keys().cloned().collect();
     for (area, rooms) in &report.bif_room_layouts {
         if ["lyt", "vis"]
             .iter()
@@ -553,6 +598,13 @@ pub(super) fn plan(
     }
     report.shaped_bif_tables = report.table_shapes.keys().cloned().collect();
     Ok(report)
+}
+
+fn fixture_dialogue(game: Game, name: &str, shape: &DialogueShape) -> Result<Vec<u8>> {
+    let (resref, _) = crate::doc::split_resref_ext(name)?;
+    shape
+        .fixture(resref, game)
+        .map_err(|error| invalid(name, &error.to_string()))
 }
 
 fn resource(path: &str) -> Result<Option<Vec<u8>>> {
@@ -614,31 +666,39 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                 let (resref, ext) = crate::doc::split_resref_ext(member)?;
                 let kind = ResType::from_extension(ext)
                     .ok_or_else(|| invalid(member, "planned resource type is unknown"))?;
-                let data = match ext {
-                    "are" => {
-                        let rooms = report
-                            .capsule_area_rooms
-                            .get(path)
-                            .and_then(|areas| areas.get(member))
-                            .map_or(&[][..], Vec::as_slice);
-                        scene::are(game, member, "Fixture area", rooms)?
+                let data = if let Some(dialogue) = report
+                    .capsule_dialogues
+                    .get(path)
+                    .and_then(|dialogues| dialogues.get(member))
+                {
+                    dialogue.clone()
+                } else {
+                    match ext {
+                        "are" => {
+                            let rooms = report
+                                .capsule_area_rooms
+                                .get(path)
+                                .and_then(|areas| areas.get(member))
+                                .map_or(&[][..], Vec::as_slice);
+                            scene::are(game, member, "Fixture area", rooms)?
+                        }
+                        "git" => {
+                            let instances = report
+                                .capsule_git_instances
+                                .get(path)
+                                .and_then(|areas| areas.get(member));
+                            scene::fixture_git(game, member, instances)?
+                        }
+                        "ifo" if resref == "module" => {
+                            let areas: Vec<_> = members
+                                .iter()
+                                .filter_map(|name| name.strip_suffix(".are"))
+                                .collect();
+                            scene::fixture_ifo(member, &areas)?
+                        }
+                        _ => resource(member)?
+                            .ok_or_else(|| invalid(member, "planned resource has no writer"))?,
                     }
-                    "git" => {
-                        let instances = report
-                            .capsule_git_instances
-                            .get(path)
-                            .and_then(|areas| areas.get(member));
-                        scene::fixture_git(game, member, instances)?
-                    }
-                    "ifo" if resref == "module" => {
-                        let areas: Vec<_> = members
-                            .iter()
-                            .filter_map(|name| name.strip_suffix(".are"))
-                            .collect();
-                        scene::fixture_ifo(member, &areas)?
-                    }
-                    _ => resource(member)?
-                        .ok_or_else(|| invalid(member, "planned resource has no writer"))?,
                 };
                 archive.upsert_resource(Resource {
                     resref: resref.into(),
@@ -675,6 +735,9 @@ pub(super) fn bif_member<'a>(
     let (resref, ext) = crate::doc::split_resref_ext(name)?;
     let kind = ResType::from_extension(ext)
         .ok_or_else(|| invalid(name, "planned resource type is unknown"))?;
+    if let Some(bytes) = layout.bif_dialogues.get(name) {
+        return Ok((resref, kind.0, bytes.clone()));
+    }
     let data = match (ext, layout.table_shapes.get(name)) {
         ("2da", Some(shape)) => shape.encode(name)?,
         ("mdl", _) => scene::fixture_model(game, resref)?.mdl,
@@ -735,6 +798,7 @@ mod tests {
                     "sample.git".into(),
                     "sample.ncs".into(),
                     "sample.nss".into(),
+                    "conversation.dlg".into(),
                 ],
             )]),
             capsule_area_rooms: BTreeMap::from([(
@@ -751,6 +815,21 @@ mod tests {
                     },
                 )]),
             )]),
+            capsule_dialogues: BTreeMap::from([(
+                "Modules/Sample.MOD".into(),
+                BTreeMap::from([(
+                    "Conversation.DLG".into(),
+                    DialogueShape {
+                        starts: vec![0],
+                        entries: vec![vec![crate::dialogue::DialogueEdge {
+                            index: 0,
+                            is_child: true,
+                        }]],
+                        replies: vec![vec![]],
+                    },
+                )]),
+            )]),
+            bif_dialogues: BTreeMap::new(),
             bif_members: BTreeMap::from([
                 (
                     "data/templates.bif".into(),
@@ -841,7 +920,38 @@ mod tests {
         let module = fs::read(root.join("modules/sample.mod")).unwrap();
         let module = crate::Doc::parse(&module, "mod", "sample.mod").unwrap();
         let members = module.archive_members().unwrap();
-        assert_eq!(members.len(), 5);
+        assert_eq!(members.len(), 6);
+        let dialogue = members
+            .iter()
+            .find(|member| member.resref == "conversation")
+            .unwrap();
+        let crate::Doc::Gff(dialogue) =
+            crate::Doc::parse(&dialogue.data, "dlg", "conversation.dlg").unwrap()
+        else {
+            panic!("dialogue did not decode as GFF");
+        };
+        let Some(FieldValue::List(entries)) =
+            dialogue.root.field("EntryList").map(|field| &field.value)
+        else {
+            panic!("missing entry list");
+        };
+        let Some(FieldValue::List(links)) =
+            entries[0].field("RepliesList").map(|field| &field.value)
+        else {
+            panic!("missing reply links");
+        };
+        assert!(matches!(
+            links[0].field("Index").map(|field| &field.value),
+            Some(FieldValue::Dword(0))
+        ));
+        assert!(matches!(
+            links[0].field("IsChild").map(|field| &field.value),
+            Some(FieldValue::Byte(1))
+        ));
+        let members: Vec<_> = members
+            .iter()
+            .filter(|member| member.resref != "conversation")
+            .collect();
         assert_eq!(members[0].resref, "module");
         let crate::Doc::Gff(header) =
             crate::Doc::parse(&members[0].data, "ifo", "module.ifo").unwrap()
@@ -933,6 +1043,7 @@ mod tests {
         assert_eq!(
             report.generated_members["modules/sample.mod"],
             [
+                "conversation.dlg",
                 "module.ifo",
                 "sample.are",
                 "sample.git",
@@ -986,6 +1097,8 @@ mod tests {
                 capsule_members: BTreeMap::new(),
                 capsule_area_rooms: BTreeMap::new(),
                 capsule_git_instances: BTreeMap::new(),
+                capsule_dialogues: BTreeMap::new(),
+                bif_dialogues: BTreeMap::new(),
                 bif_members: BTreeMap::new(),
                 bif_table_shapes: BTreeMap::new(),
                 bif_room_layouts: BTreeMap::new(),
