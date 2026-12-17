@@ -66,9 +66,10 @@ the emitted member names by their root-relative archive paths. The
 would omit many physical archive members, including most `module.ifo`
 records. Keep archive members scoped to their individual archives.
 
-Use `--menu` with `--layout` to include the original title screen. If the
-layout includes the K2 save/load panel in Override, kq writes the controls
-that reone binds while starting up. The Sky Study replay covers entering
+Use `--menu` with `--layout` to include the original title screen. When
+the layout includes save/load or loading panels in a BIF or in Override,
+kq writes the controls that reone binds while starting up and opening
+a module. The Sky Study replay covers entering
 the scene and crossing its scripted threshold. Saving, loading, and
 stock campaign behavior need separate verification.
 

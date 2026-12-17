@@ -115,6 +115,13 @@ pub(super) const SAVE_LOAD: &[(&str, i32)] = &[
     ("LB_GAMES", 11),
 ];
 
+pub(super) const LOADING_SCREEN: &[(&str, i32)] = &[
+    ("LBL_HINT", 4),
+    ("LBL_LOADING", 4),
+    ("LBL_LOGO", 4),
+    ("PB_PROGRESS", 10),
+];
+
 // Named public control contracts read by reone's HUD. The layout and widget
 // records above were authored numerically for this scene.
 pub(super) const HUD: &[(&str, i32)] = &[

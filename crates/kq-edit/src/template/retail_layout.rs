@@ -211,8 +211,16 @@ pub(super) fn plan(
 }
 
 fn resource(path: &str) -> Result<Option<Vec<u8>>> {
-    if path.eq_ignore_ascii_case("override/saveload_p.gui") {
+    let filename = path.rsplit('/').next().unwrap_or(path);
+    if filename.eq_ignore_ascii_case("saveload.gui")
+        || filename.eq_ignore_ascii_case("saveload_p.gui")
+    {
         return Ok(Some(gui::panel(gui::SAVE_LOAD)?));
+    }
+    if filename.eq_ignore_ascii_case("loadscreen.gui")
+        || filename.eq_ignore_ascii_case("loadscreen_p.gui")
+    {
+        return Ok(Some(gui::panel(gui::LOADING_SCREEN)?));
     }
     let ext = extension(path);
     let image = || {
@@ -338,7 +346,11 @@ mod tests {
             )]),
             bif_members: BTreeMap::from([(
                 "data/templates.bif".into(),
-                vec!["fixture.2da".into()],
+                vec![
+                    "fixture.2da".into(),
+                    "saveload.gui".into(),
+                    "loadscreen.gui".into(),
+                ],
             )]),
         };
         let report =
@@ -357,6 +369,10 @@ mod tests {
         assert_eq!(&bif[..8], b"BIFFV1  ");
         assert!(key.windows(b"fixture".len()).any(|w| w == b"fixture"));
         assert!(bif.windows(b"2DA V2.b".len()).any(|w| w == b"2DA V2.b"));
+        assert!(bif.windows(b"LB_GAMES".len()).any(|w| w == b"LB_GAMES"));
+        assert!(bif
+            .windows(b"PB_PROGRESS".len())
+            .any(|w| w == b"PB_PROGRESS"));
         let module = fs::read(root.join("modules/sample.mod")).unwrap();
         let module = crate::Doc::parse(&module, "mod", "sample.mod").unwrap();
         let members = module.archive_members().unwrap();
