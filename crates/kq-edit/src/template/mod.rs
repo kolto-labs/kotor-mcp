@@ -236,7 +236,7 @@ pub fn init_game_with_layout(
         menu::write(&root, game)?;
     }
     if let Some(layout) = &report.retail_layout {
-        retail_layout::write(&root, layout)?;
+        retail_layout::write(&root, layout, game)?;
     }
     crate::install::publish_new_directory(&root, &report.output)?;
     Ok(report)
