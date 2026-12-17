@@ -41,8 +41,20 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let area = resref(&args.area)?;
     let module = resref(&args.module)?;
     let index = ctx.index()?;
-    let lyt = container::find_in_module(&index, &area, Some(resource_type("lyt")), &module)?
-        .with_context(|| format!("no {area}.lyt in module {module}"))?;
+    let lyt_type = resource_type("lyt");
+    let lyt = if args.connected {
+        ensure!(
+            index
+                .module_roots()
+                .iter()
+                .any(|root| root.eq_ignore_ascii_case(&module)),
+            "module {module} is not indexed"
+        );
+        container::find_room_asset(&index, Some(&module), &area, &[lyt_type])
+    } else {
+        container::find_in_module(&index, &area, Some(lyt_type), &module)?
+    }
+    .with_context(|| format!("no {area}.lyt for module {module}"))?;
     let layout = LytFile::parse(&read::read(&index, lyt)?)
         .with_context(|| format!("reading {}", index.virt_path(lyt)))?;
     ensure!(!layout.rooms.is_empty(), "{area}.lyt has no rooms");
@@ -51,12 +63,6 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         "{area}.lyt contains door hooks; kit export supports rooms without door connections"
     );
 
-    if args.connected {
-        ensure!(
-            layout.tracks.is_empty() && layout.obstacles.is_empty(),
-            "{area}.lyt includes tracks or obstacles outside the connected room group"
-        );
-    }
     let folder = if args.connected {
         Path::new("")
     } else {
@@ -72,6 +78,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let mut world_walkmeshes = Vec::new();
     let mut components = Vec::new();
     let mut rooms = BTreeMap::new();
+    let mut models = Vec::new();
     let mut textures = BTreeSet::new();
     let mut lightmaps = BTreeSet::new();
     for room in &layout.rooms {
@@ -88,21 +95,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             continue;
         }
 
-        let filename = format!("{name}.mdl");
-        let model = asset(&index, &module, &name, &[resource_type("mdl")])?;
-        let mdx = asset(&index, &module, &name, &[resource_type("mdx")])?;
         let wok = asset(&index, &module, &name, &[resource_type("wok")])?;
-        let mdl = read::read(&index, model)?;
-        ensure!(
-            mdl::sniff_binary(&mdl),
-            "expected binary Odyssey model {filename}"
-        );
-        let references = mdl::model_references(&mdl);
-        ensure!(
-            references.supermodels.is_empty(),
-            "{filename} depends on an animation parent; kit export supports standalone room models"
-        );
-
         let wok_name = format!("{name}.wok");
         let baked = read::read(&index, wok)?;
         let wok_bytes = translate_area(&baked, room.position.map(|x| -x))
@@ -128,15 +121,47 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             world_walkmeshes.push(Some(walkmesh));
         }
 
-        write_asset(folder.join(&filename), &mdl)?;
+        write_asset(folder.join(wok_name), &wok_bytes)?;
+        components.push(json!({"id": name, "name": name, "native": 1, "doorhooks": []}));
+        models.push(name);
+    }
+
+    if args.connected {
+        for placement in layout.tracks.iter().chain(&layout.obstacles) {
+            models.push(resref(&placement.model)?);
+        }
+    }
+    let mut included = BTreeSet::new();
+    while let Some(name) = models.pop() {
+        if !included.insert(name.clone()) {
+            continue;
+        }
+        let filename = format!("{name}.mdl");
+        let model = asset(&index, &module, &name, &[resource_type("mdl")])?;
+        let mdx = asset(&index, &module, &name, &[resource_type("mdx")])?;
+        let mdl = read::read(&index, model)?;
+        ensure!(
+            mdl::sniff_binary(&mdl),
+            "expected binary Odyssey model {filename}"
+        );
+        let references = mdl::model_references(&mdl);
+        if args.connected {
+            for parent in references.supermodels {
+                models.push(resref(&parent)?);
+            }
+        } else {
+            ensure!(
+                references.supermodels.is_empty(),
+                "{filename} depends on an animation parent; kit export supports standalone room models"
+            );
+        }
+        write_asset(folder.join(filename), &mdl)?;
         write_asset(
             folder.join(format!("{name}.mdx")),
             &read::read(&index, mdx)?,
         )?;
-        write_asset(folder.join(wok_name), &wok_bytes)?;
         textures.extend(references.textures);
         lightmaps.extend(references.lightmaps);
-        components.push(json!({"id": name, "name": name, "native": 1, "doorhooks": []}));
     }
 
     for (folder, names) in [("textures", textures), ("lightmaps", lightmaps)] {
