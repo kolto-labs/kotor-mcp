@@ -786,7 +786,10 @@ fn mcp_generate_patch_scans_one_module_and_ignores_override() {
                 "path": "Mod_Version", "value": "22", "to": "module:second", "no_backup": true}),
         )],
     );
-    assert_eq!(second_edit[0]["result"]["isError"], false, "{second_edit:?}");
+    assert_eq!(
+        second_edit[0]["result"]["isError"], false,
+        "{second_edit:?}"
+    );
     let multi = dir.path().join("multi");
     let runs = session(
         dir.path(),
@@ -803,7 +806,10 @@ fn mcp_generate_patch_scans_one_module_and_ignores_override() {
     assert_eq!(result["isError"], false, "{result}");
     assert_eq!(
         result["structuredContent"]["changed"],
-        json!([r"Modules\second.mod\module.ifo", r"Modules\study.mod\module.ifo"])
+        json!([
+            r"Modules\second.mod\module.ifo",
+            r"Modules\study.mod\module.ifo"
+        ])
     );
     let ini = std::fs::read_to_string(multi.join("tslpatchdata/changes.ini")).unwrap();
     for (slot, archive, version) in [(0, "study.mod", 9), (1, "second.mod", 22)] {
