@@ -50,6 +50,7 @@ mod cmd {
     pub mod set;
     pub mod sound_convert;
     pub mod texture_convert;
+    pub mod trigger_add;
     pub mod txi;
     pub mod unpack;
     pub mod unset;
@@ -168,6 +169,8 @@ struct Cli {
 enum Command {
     /// Create an original Sky Study game root in a new directory.
     InitGame(cmd::init_game::Args),
+    /// Place a polygon trigger referencing an existing UTT in an area GIT.
+    TriggerAdd(cmd::trigger_add::Args),
     /// Place a named waypoint in an area GIT.
     WaypointAdd(cmd::waypoint_add::Args),
     /// Build a new chitin.key and data/*.bif from resource directories.
@@ -285,6 +288,7 @@ fn main() -> ExitCode {
         Command::LtrEdit(a) => cmd::ltr_edit::run(&ctx, a),
         Command::PathBuild(a) => cmd::path_build::run(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
+        Command::TriggerAdd(a) => cmd::trigger_add::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::WalkmeshBuild(a) => cmd::walkmesh_build::run(&ctx, a),
         Command::LayoutCheck(a) => cmd::layout_check::run(&ctx, a),
