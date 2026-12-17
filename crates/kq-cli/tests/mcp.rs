@@ -109,6 +109,7 @@ fn full_session_against_a_loose_folder() {
         "kq_cat",
         "kq_grep",
         "kq_layout_check",
+        "kq_module_check",
         "kq_graph",
         "kq_delta",
         "kq_get",
