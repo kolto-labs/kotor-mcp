@@ -10,6 +10,9 @@ use crate::{container, exit, read, Ctx};
 pub struct Args {
     /// Module root in the installation. Omit for a standalone capsule.
     module: Option<String>,
+    /// Check every declared area, including the entry area's membership in the IFO list.
+    #[arg(long)]
+    all_areas: bool,
 }
 
 #[derive(Serialize)]
@@ -86,8 +89,32 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     if ifo.is_some() && entry_area.is_none() {
         module_check.problem = Some("Mod_Entry_Area must be a nonempty ResRef".into());
     }
+    let mut areas = entry_area.into_iter().collect::<Vec<_>>();
+    if args.all_areas {
+        if let Some(ifo) = ifo.as_ref() {
+            match ifo::declared_areas(ifo) {
+                Ok(declared) => {
+                    let entry = entry_area.unwrap_or_default();
+                    if entry_area.is_some()
+                        && !declared.iter().any(|area| area.eq_ignore_ascii_case(entry))
+                    {
+                        module_check.problem =
+                            Some(format!("entry area `{entry}` is absent from Mod_Area_list"));
+                    }
+                    areas.extend(
+                        declared
+                            .into_iter()
+                            .filter(|area| !area.eq_ignore_ascii_case(entry)),
+                    );
+                }
+                Err(problem) => {
+                    module_check.problem.get_or_insert(problem);
+                }
+            }
+        }
+    }
     let mut resources = vec![module_check];
-    if let Some(area) = entry_area {
+    for area in areas {
         let area = area.to_ascii_lowercase();
         resources.push(inspect(&area, "are", "ARE")?.0);
         resources.push(inspect(&area, "git", "GIT")?.0);
