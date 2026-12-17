@@ -222,7 +222,7 @@ enum Command {
     ModuleEntry(cmd::module_entry::Args),
     /// Build an Odyssey navigation path graph (.pth) from typed JSON.
     PathBuild(cmd::path_build::Args),
-    /// Build an Odyssey area walkmesh (.wok) from typed JSON.
+    /// Build an Odyssey area or object walkmesh from typed JSON.
     WalkmeshBuild(cmd::walkmesh_build::Args),
     /// Check visibility and door-hook references against room placements.
     LayoutCheck(cmd::layout_check::Args),

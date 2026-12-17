@@ -2,8 +2,11 @@ use std::fs::File;
 use std::io::{stdin, BufReader};
 use std::path::PathBuf;
 
-use anyhow::{ensure, Context, Result};
-use kq_edit::{walkmesh::WalkmeshSource, write_to_file};
+use anyhow::{bail, Context, Result};
+use kq_edit::{
+    walkmesh::{ObjectWalkmeshSource, WalkmeshSource},
+    write_to_file,
+};
 
 use crate::{edit_target::print_write_report, exit, Ctx};
 
@@ -13,8 +16,8 @@ pub struct Args {
     #[arg(value_name = "FILE")]
     file: String,
 
-    /// Output area walkmesh path (.wok).
-    #[arg(short = 'o', long, value_name = "WOK")]
+    /// Output area, door, or placeable walkmesh path (.wok, .dwk, or .pwk).
+    #[arg(short = 'o', long, value_name = "MESH")]
     output: PathBuf,
 
     /// Validate and report the encoded size without writing.
@@ -26,24 +29,42 @@ pub struct Args {
     no_backup: bool,
 }
 
-pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
-    ensure!(
-        args.output
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("wok")),
-        "walkmesh output must have a .wok extension"
-    );
-    let source: WalkmeshSource = if args.file == "-" {
-        serde_json::from_reader(stdin().lock()).context("parsing walkmesh JSON from stdin")?
+fn read_source<T: serde::de::DeserializeOwned>(file: &str) -> Result<T> {
+    if file == "-" {
+        serde_json::from_reader(stdin().lock()).context("parsing walkmesh JSON from stdin")
     } else {
-        let file = File::open(&args.file).with_context(|| format!("cannot read {}", args.file))?;
-        serde_json::from_reader(BufReader::new(file))
-            .with_context(|| format!("parsing walkmesh JSON from {}", args.file))?
+        let input = File::open(file).with_context(|| format!("cannot read {file}"))?;
+        serde_json::from_reader(BufReader::new(input))
+            .with_context(|| format!("parsing walkmesh JSON from {file}"))
+    }
+}
+
+pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
+    let extension = args
+        .output
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default();
+    let (bytes, vertices, triangles) = match extension.to_ascii_lowercase().as_str() {
+        "wok" => {
+            let source: WalkmeshSource = read_source(&args.file)?;
+            (
+                source.encode()?,
+                source.vertices.len(),
+                source.triangles.len(),
+            )
+        }
+        "dwk" | "pwk" => {
+            let source: ObjectWalkmeshSource = read_source(&args.file)?;
+            (
+                source.encode()?,
+                source.vertices.len(),
+                source.triangles.len(),
+            )
+        }
+        _ => bail!("walkmesh output must have a .wok, .dwk, or .pwk extension"),
     };
-    let bytes = source.encode()?;
     if args.dry_run {
-        let vertices = source.vertices.len();
-        let triangles = source.triangles.len();
         if ctx.out.text {
             println!(
                 "dry-run: would write {vertices} vertices and {triangles} triangles to {} ({} bytes)",

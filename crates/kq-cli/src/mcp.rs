@@ -1214,12 +1214,12 @@ same ResRef across installs (`other`).",
         ),
         tool(
             "kq_walkmesh_build",
-            "Build an Odyssey area walkmesh",
+            "Build an Odyssey walkmesh",
             ToolKind::Write,
-            "Build a native .wok from a typed JSON file with an automatic backup on overwrite; pass dry_run first to preview.",
+            "Build a native .wok, .dwk, or .pwk from typed JSON; pass dry_run first to preview.",
             json!({
-                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position. Each triangle provides vertices, material, and optional walkable and transitions fields." },
-                "output": { "type": "string", "description": "Output area walkmesh path (.wok)." },
+                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position. Each triangle provides vertices and material. WOK accepts walkable and transitions; DWK and PWK accept relative_hooks and absolute_hooks on the mesh." },
+                "output": { "type": "string", "description": "Output area (.wok), door (.dwk), or placeable (.pwk) walkmesh path." },
                 "dry_run": { "type": "boolean", "description": "Validate and report the encoded size without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up an existing walkmesh." }
             }),

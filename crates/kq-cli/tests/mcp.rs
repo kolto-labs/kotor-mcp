@@ -75,6 +75,51 @@ fn mcp_init_game_previews_and_creates_original_menu_assets() {
 }
 
 #[test]
+fn walkmesh_build_supports_object_outputs_and_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("hooks.json");
+    let dwk = dir.path().join("hinge0.dwk");
+    let pwk = dir.path().join("stand.pwk");
+    std::fs::write(
+        &source,
+        r#"{"vertices":[],"triangles":[],"relative_hooks":[[-1,0,0],[1,0,0]]}"#,
+    )
+    .unwrap();
+    let replies = session(
+        dir.path(),
+        &[
+            call(
+                1,
+                "kq_walkmesh_build",
+                json!({"file": source, "output": pwk, "dry_run": true}),
+            ),
+            call(
+                2,
+                "kq_walkmesh_build",
+                json!({"file": source, "output": dwk}),
+            ),
+        ],
+    );
+    for reply in &replies {
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+    }
+    assert!(!pwk.exists());
+    let bytes = std::fs::read(dwk).unwrap();
+    assert_eq!(&bytes[..12], b"BWM V1.0\0\0\0\0");
+    assert_eq!(bytes.len(), 136);
+    let result = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .current_dir(dir.path())
+        .args(["walkmesh-build"])
+        .arg(source)
+        .arg("-o")
+        .arg(&pwk)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(std::fs::read(pwk).unwrap(), bytes);
+}
+
+#[test]
 fn door_blueprint_matches_cli_and_respects_preview() {
     let dir = tempfile::tempdir().unwrap();
     let preview = dir.path().join("preview.utd");
