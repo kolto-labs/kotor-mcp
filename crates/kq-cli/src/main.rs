@@ -30,10 +30,12 @@ mod cmd {
     pub mod graph;
     pub mod grep;
     pub mod gui_resize;
+    pub mod gui_resize_batch;
     pub mod import;
     pub mod info;
     pub mod init_game;
     pub mod key_pack;
+    pub mod kit_export;
     pub mod layout_build;
     pub mod layout_check;
     pub mod ls;
@@ -176,6 +178,8 @@ enum Command {
     WaypointAdd(cmd::waypoint_add::Args),
     /// Build a new chitin.key and data/*.bif from resource directories.
     KeyPack(cmd::key_pack::Args),
+    /// Export an Odyssey area's room assets as a Holocron indoor kit.
+    KitExport(cmd::kit_export::Args),
     /// Build native layout and directed visibility resources from JSON.
     LayoutBuild(cmd::layout_build::Args),
     /// Edit KotOR LTR name-generation probabilities from JSON.
@@ -196,6 +200,8 @@ enum Command {
     TextureConvert(cmd::texture_convert::Args),
     /// Resize an Odyssey GUI layout and its nested controls.
     GuiResize(cmd::gui_resize::Args),
+    /// Resize multiple Odyssey GUI layouts to one or more resolutions.
+    GuiResizeBatch(cmd::gui_resize_batch::Args),
     /// Summarize the installation.
     Info(cmd::info::Args),
     /// List resources.
@@ -287,6 +293,7 @@ fn main() -> ExitCode {
 
     let result = match cli.command {
         Command::KeyPack(a) => cmd::key_pack::run(&ctx, a),
+        Command::KitExport(a) => cmd::kit_export::run(&ctx, a),
         Command::LayoutBuild(a) => cmd::layout_build::run(&ctx, a),
         Command::LtrEdit(a) => cmd::ltr_edit::run(&ctx, a),
         Command::ModuleEntry(a) => cmd::module_entry::run(&ctx, a),
@@ -300,6 +307,7 @@ fn main() -> ExitCode {
         Command::ModuleCheck(a) => cmd::module_check::run(&ctx, a),
         Command::TextureConvert(a) => cmd::texture_convert::run(&ctx, a),
         Command::GuiResize(a) => cmd::gui_resize::run(&ctx, a),
+        Command::GuiResizeBatch(a) => cmd::gui_resize_batch::run(&ctx, a),
         Command::Info(a) => cmd::info::run(&ctx, a),
         Command::Ls(a) => cmd::ls::run(&ctx, a),
         Command::Which(a) => cmd::which::run(&ctx, a),

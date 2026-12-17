@@ -210,6 +210,17 @@ kq gui-resize menu.gui --width 1280 --height 720 -o menu-wide.gui --dry-run
 
 The MCP equivalent is `kq_gui_resize`.
 
+To convert several layouts at several resolutions in one operation, use
+`gui-resize-batch`. The command publishes a fresh directory with one subdirectory
+per resolution after all layouts validate. Filenames must be distinct, ignoring
+case. The MCP tool `kq_gui_resize_batch` accepts the same lists as `inputs` and
+`resolutions`.
+
+```sh
+kq gui-resize-batch --input menu.gui --input journal.gui \
+  --resolution 1280x720 --resolution 1920x1080 -o resized --dry-run
+```
+
 ## Edit TXI metadata
 
 Use `check-txi` to validate a sidecar or indexed TXI. Use `txi-set` to
@@ -730,6 +741,24 @@ located instruction tree (`….instructions[123].name = "GetObjectByTag"`).
 
 ---
 
+## Export a room kit
+
+Use `kit-export` or `kq_kit_export` to take standalone room components from
+an area into Holocron's Indoor Builder. Select the module and area explicitly.
+
+```sh
+kq -i ./game kit-export --module study --area atrium --output ./study-kit --dry-run
+kq -i ./game kit-export --module study --area atrium --output ./study-kit
+```
+
+Open the output directory as a kit folder. It contains a manifest and the
+room MDL, MDX, WOK, textures, lightmaps, and any TXI sidecars. The kit stores collision in room-local
+coordinates so Indoor Builder can place the component at a new origin.
+Holocron can generate the preview from each WOK. Kit export supports standalone rooms
+without door hooks, room transitions, or animation parent models. Texture
+inputs can be TGA or uncompressed TPC. The destination must be new, and
+the source installation is read without changing its assets.
+
 ## Moving from PyKotor CLI
 
 | PyKotor task | kq workflow |
@@ -738,7 +767,7 @@ located instruction tree (`….instructions[123].name = "GetObjectByTag"`).
 | List or extract an archive | `kq --install ARCHIVE ls` or `kq unpack ARCHIVE -o DIRECTORY`. |
 | Find the copy a game loads | `kq --install ROOT which NAME.EXT`, followed by `cat` or `get`. |
 | Inspect an area's room references | `kq --install ROOT layout-check --area AREA --module MODULE`. Existing LYT/VIS paths also work. |
-| Verify a module's entry area | `kq --install ROOT module-check MODULE` or `kq --install MODULE.mod module-check`. Checks the IFO and the entry area's ARE and GIT within the selected module or capsule. Exit 5 reports missing resources, invalid GFF, or the wrong resource type. |
+| Verify a module's entry area | `kq --install ROOT module-check MODULE` or `kq --install MODULE.mod module-check`. Checks the IFO and the entry area's ARE and GIT within the selected module or capsule. Add `--all-areas` to check the IFO area list and the ARE/GIT pair for every declared area. Exit 5 reports invalid relationships or resources. |
 | Convert a texture | `kq texture-convert INPUT --to tga -o OUTPUT.tga`. Choose the destination explicitly. |
 | Generate a module patch | See [`kq generate-patch`](#kq-generate-patch). |
 
