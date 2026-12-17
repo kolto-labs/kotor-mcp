@@ -89,6 +89,9 @@ pub fn to_typed_json(doc: &Doc) -> Value {
                 "entries": entries,
             })
         }
+        Doc::Ncs(bytes) => {
+            json!({"schema": SCHEMA_VERSION, "format": "NCS", "data_base64": BASE64.encode(bytes)})
+        }
         Doc::Lip(lip) => {
             let mut track = kq_format::text::lip_to_json(lip);
             track["schema"] = json!(SCHEMA_VERSION);
@@ -155,6 +158,16 @@ pub fn from_typed_json(val: &Value) -> Result<Doc> {
         "TLK" => tlk_from_json(obj),
         "SSF" => ssf_from_json(obj),
         "LIP" => lip_from_json(val),
+        "NCS" => {
+            let encoded = obj
+                .get("data_base64")
+                .and_then(Value::as_str)
+                .ok_or_else(|| EditError::Schema("NCS missing data_base64".into()))?;
+            let bytes = BASE64
+                .decode(encoded)
+                .map_err(|e| EditError::Schema(format!("invalid NCS base64: {e}")))?;
+            Doc::parse(&bytes, "ncs", "from-typed.ncs")
+        }
         "ARCHIVE" | "ERF" | "MOD" | "RIM" | "SAV" => archive_from_json(obj),
         other => Err(EditError::Schema(format!("unsupported format `{other}`"))),
     }
