@@ -2,14 +2,14 @@
 
 mod twine;
 
-use std::{fs, path::PathBuf};
+use std::{fs, io, path::PathBuf};
 
 use anyhow::{bail, Context, Result};
-use kq_edit::{path::GffPath, to_typed_json, Doc};
+use kq_edit::{dialogue, path::GffPath, to_typed_json, Doc};
 use odyssey_formats::dlg::{redirect_link, DialogueGraph, Link, LinkSite, Node};
 use serde_json::{json, Value};
 
-use crate::edit_target::{commit_doc_write, load_doc, WriteFlags};
+use crate::edit_target::{commit_doc_write, load_doc, write_blueprint, WriteFlags};
 use crate::{exit, Ctx};
 
 #[derive(clap::Args)]
@@ -20,14 +20,27 @@ pub struct Args {
 
 #[derive(clap::Subcommand)]
 enum Action {
+    /// Build a native dialogue from an ordered entry/reply blueprint.
+    Build(Build),
     /// List dialogue links and flag missing targets.
     Graph(Input),
     /// Export the dialogue graph as PyKotor-compatible Twine JSON.
     TwineExport(Input),
+    /// Build a new native dialogue from a Twine JSON graph.
+    TwineImport(TwineImport),
     /// Apply passage text and retarget existing links from an edited Twine export.
     TwineApply(TwineApply),
     /// Point an existing link to another node.
     Redirect(Redirect),
+}
+
+#[derive(clap::Args)]
+struct Build {
+    /// Blueprint JSON, or '-' to read from stdin.
+    #[arg(value_name = "JSON", allow_hyphen_values = true)]
+    blueprint: String,
+    #[command(flatten)]
+    write: WriteFlags,
 }
 
 #[derive(clap::Args)]
@@ -37,6 +50,16 @@ struct Input {
     /// Read an indexed resource from this container.
     #[arg(long)]
     from: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct TwineImport {
+    /// Twine JSON file, or '-' to read from stdin.
+    story: PathBuf,
+    /// ResRef for the new DLG, without the extension.
+    resref: String,
+    #[command(flatten)]
+    write: WriteFlags,
 }
 
 #[derive(clap::Args)]
@@ -63,6 +86,18 @@ struct Redirect {
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     match args.action {
+        Action::Build(args) => {
+            let json = if args.blueprint == "-" {
+                io::read_to_string(io::stdin().lock())?
+            } else {
+                args.blueprint
+            };
+            let spec: dialogue::Blueprint =
+                serde_json::from_str(&json).context("parsing dialogue blueprint JSON")?;
+            let filename = format!("{}.dlg", spec.resref.to_ascii_lowercase());
+            let doc = Doc::Gff(dialogue::build_blueprint(&spec)?);
+            return write_blueprint(ctx, &args.write, &filename, doc);
+        }
         Action::Graph(input) => {
             let loaded = load_doc(ctx, &input.target, input.from.as_deref())?;
             let Doc::Gff(file) = &loaded.doc else {
@@ -89,6 +124,18 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             };
             ctx.out
                 .json_value(&twine::export(file, &loaded.filename)?)?;
+        }
+        Action::TwineImport(args) => {
+            let json = if args.story.as_os_str() == "-" {
+                io::read_to_string(io::stdin().lock())?
+            } else {
+                fs::read_to_string(&args.story)
+                    .with_context(|| format!("cannot read {}", args.story.display()))?
+            };
+            let spec = twine::import(&json, args.resref)?;
+            let filename = format!("{}.dlg", spec.resref.to_ascii_lowercase());
+            let doc = Doc::Gff(dialogue::build_blueprint(&spec)?);
+            return write_blueprint(ctx, &args.write, &filename, doc);
         }
         Action::TwineApply(args) => {
             edit(ctx, args.input, &args.write, |file| {

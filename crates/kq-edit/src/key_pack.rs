@@ -36,6 +36,10 @@ fn reject_symlink_components(path: &Path) -> Result<()> {
     let mut prefix = PathBuf::new();
     for component in path.components() {
         prefix.push(component.as_os_str());
+        // A Windows volume prefix is not itself a filesystem path.
+        if matches!(component, std::path::Component::Prefix(_)) {
+            continue;
+        }
         if fs::symlink_metadata(&prefix)?.file_type().is_symlink() {
             return Err(invalid(&prefix, "symlink components are unsupported"));
         }

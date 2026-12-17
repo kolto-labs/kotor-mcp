@@ -10,7 +10,7 @@ pub struct Args {
     /// Area GIT to edit, specified by a file path or ResRef.
     target: String,
 
-    /// Trigger JSON with tag, UTT template, XYZ position and relative geometry, or '-' for stdin.
+    /// Trigger JSON with tag, UTT template, XYZ position, relative geometry and optional transition, or '-' for stdin.
     #[arg(value_name = "JSON", allow_hyphen_values = true)]
     trigger: String,
 

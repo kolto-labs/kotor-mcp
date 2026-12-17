@@ -127,6 +127,7 @@ pub enum Doc {
     Tlk(TlkFile),
     Ssf(SsfFile),
     Lip(LipFile),
+    Ncs(Vec<u8>),
     Archive(ErfFile),
 }
 
@@ -136,6 +137,16 @@ impl Doc {
     /// Uses `kq-format`'s resource-type table (and header sniffing fallback)
     /// rather than duplicating format lists.
     pub fn parse(bytes: &[u8], restype_or_ext: &str, path_label: &str) -> Result<Self> {
+        if kq_format::ncs::sniff(bytes) || restype_or_ext.eq_ignore_ascii_case("ncs") {
+            if bytes.len() < 13 || u32::from_be_bytes(bytes[9..13].try_into().unwrap()) < 13 {
+                return Err(EditError::Format(
+                    "NCS declared size is smaller than its header".into(),
+                ));
+            }
+            kq_format::ncs::read(bytes, Path::new(path_label))
+                .map_err(|e| EditError::Format(e.to_string()))?;
+            return Ok(Self::Ncs(bytes.to_vec()));
+        }
         if lip::sniff(bytes) {
             return Ok(Self::Lip(LipFile::parse(bytes, path_label)?));
         }
@@ -185,6 +196,7 @@ impl Doc {
             Self::Tlk(tlk) => Ok(tlk.to_bytes()?),
             Self::Ssf(ssf) => Ok(ssf.to_bytes()?),
             Self::Lip(lip) => Ok(lip.to_bytes()?),
+            Self::Ncs(bytes) => Ok(bytes.clone()),
             Self::Archive(erf) => Ok(erf.to_bytes()?),
         }
     }
@@ -197,6 +209,7 @@ impl Doc {
             Self::Tlk(_) => "TLK",
             Self::Ssf(_) => "SSF",
             Self::Lip(_) => "LIP",
+            Self::Ncs(_) => "NCS",
             Self::Archive(_) => "ARCHIVE",
         }
     }
@@ -216,6 +229,7 @@ impl Doc {
             Self::Tlk(_) => "tlk".into(),
             Self::Ssf(_) => "ssf".into(),
             Self::Lip(_) => "lip".into(),
+            Self::Ncs(_) => "ncs".into(),
             Self::Archive(a) => match a.kind {
                 ArchiveKind::Erf => "erf",
                 ArchiveKind::Mod => "mod",
