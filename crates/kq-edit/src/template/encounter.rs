@@ -1,6 +1,31 @@
 //! Encode the original study_cross.nss program using Odyssey's shared ISA.
 //! Relative jump operands are measured from the opcode, including for JSR.
 use kotor_ncs_isa::lookup_mnemonic;
+use std::fmt::Write as _;
+
+const PRINT_STRING: u16 = 1;
+const GET_GLOBAL_BOOLEAN: u16 = 578;
+const SET_GLOBAL_BOOLEAN: u16 = 579;
+
+/// Odyssey assigns action IDs by declaration order. Keep the slots that
+/// Sky Study does not use reserved, so its three actions retain their IDs.
+pub(super) fn script_interface() -> Vec<u8> {
+    let mut source = String::from(
+        "// Original Sky Study interface for K1 and K2.\n\
+         // KqFixtureReserved declarations occupy unused action indices.\n",
+    );
+    for slot in 0..=SET_GLOBAL_BOOLEAN {
+        match slot {
+            PRINT_STRING => source.push_str("void PrintString(string message);\n"),
+            GET_GLOBAL_BOOLEAN => source.push_str("int GetGlobalBoolean(string name);\n"),
+            SET_GLOBAL_BOOLEAN => {
+                source.push_str("void SetGlobalBoolean(string name, int value);\n")
+            }
+            _ => writeln!(source, "void KqFixtureReserved{slot}();").expect("write to String"),
+        }
+    }
+    source.into_bytes()
+}
 
 fn emit(code: &mut Vec<u8>, mnemonic: &str, operands: &[u8]) -> usize {
     let instruction = lookup_mnemonic(mnemonic).expect("known Odyssey instruction");
@@ -33,9 +58,6 @@ pub(super) fn return_only_bytecode() -> Vec<u8> {
 
 pub(super) fn bytecode() -> Vec<u8> {
     const GATE: &str = "STUDY_GATE";
-    const GET_GLOBAL_BOOLEAN: u16 = 578;
-    const SET_GLOBAL_BOOLEAN: u16 = 579;
-    const PRINT_STRING: u16 = 1;
     let mut code = b"NCS V1.0B\0\0\0\0".to_vec();
     let call_main = emit(&mut code, "JSR", &[0; 4]);
     emit(&mut code, "RETN", &[]);
