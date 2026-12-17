@@ -918,7 +918,7 @@ TLK entries, NCS as decompiled NSS (or disassembly with `disasm`). Reads the loa
                 "format": {
                     "type": "string",
                     "enum": ["json", "gron", "outline", "mdl-ascii", "walkmesh-source", "walkmesh-ascii"],
-                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported static MDL/MDX pair. walkmesh-source: editable JSON for walkmesh-build. walkmesh-ascii: MDLOps text for an area WOK or placeable PWK."
+                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported PC tile MDL/MDX pair. walkmesh-source: editable JSON for walkmesh-build. walkmesh-ascii: MDLOps text for an area WOK or placeable PWK."
                 },
                 "from": { "type": "string", "description": "Container label from kq_which, or a resource/archive file path." },
                 "module": { "type": "string", "description": "Read the highest-precedence copy from this module root." },
@@ -1344,9 +1344,9 @@ same ResRef across installs (`other`).",
         ),
         tool(
             "kq_model_build",
-            "Build a static Odyssey model",
+            "Build an Odyssey tile model",
             ToolKind::Write,
-            "Encode a textured mesh from JSON or static ASCII MDL to paired MDL/MDX files in a fresh directory; pass dry_run first to preview.",
+            "Encode a textured mesh from JSON or flat ASCII MDL to paired files in a fresh directory. ASCII supports root and mesh animation clips. To check output sizes, pass dry_run first to preview.",
             json!({
                 "game": { "type": "string", "enum": ["k1", "k2"] },
                 "input": { "type": "string", "description": "Mesh JSON or flat ASCII MDL path." },
