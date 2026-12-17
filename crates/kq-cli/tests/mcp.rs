@@ -75,6 +75,36 @@ fn mcp_init_game_previews_and_creates_original_menu_assets() {
 }
 
 #[test]
+fn mcp_init_game_reports_retail_layout_gaps() {
+    let dir = tempfile::tempdir().unwrap();
+    let layout = dir.path().join("layout.json");
+    std::fs::write(
+        &layout,
+        r#"{"game":"k2","files":["streamvoice/example.wav","swkotor2.exe"]}"#,
+    )
+    .unwrap();
+    let root = dir.path().join("game");
+    let replies = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game": "k2", "output": root, "layout": layout}),
+        )],
+    );
+    let result = &replies[0]["result"];
+    assert_eq!(result["isError"], false, "{result}");
+    let report = &result["structuredContent"]["retail_layout"];
+    assert_eq!(
+        report["generated_files"],
+        json!(["streamvoice/example.wav"])
+    );
+    assert_eq!(report["unsupported_files"], json!(["swkotor2.exe"]));
+    assert!(root.join("streamvoice/example.wav").is_file());
+    assert!(!root.join("swkotor2.exe").exists());
+}
+
+#[test]
 fn walkmesh_build_supports_object_outputs_and_preview() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("hooks.json");

@@ -9,6 +9,32 @@ kq init-game --game k1 --output "$PWD/sky-study-k1"
 kq init-game --game k2 --output "$PWD/sky-study-k2"
 ```
 
+## Mirror the names in a retail layout
+
+For installation testing, pass `kq init-game` a names-only JSON file
+with the game edition and root-relative paths from a clean installation.
+The layout contains no source file contents or hashes.
+
+```json
+{
+  "game": "k2",
+  "files": ["chitin.key", "data/templates.bif", "modules/example.rim", "streamvoice/example.wav"]
+}
+```
+
+```sh
+kq init-game --game k2 --layout k2-paths.json --output "$PWD/k2-fixture" --dry-run
+kq init-game --game k2 --layout k2-paths.json --output "$PWD/k2-fixture"
+```
+
+The generator keeps the original Sky Study assets and adds format-valid
+stand-ins at supported paths. Extra BIFs are listed in the generated KEY.
+An empty module archive can exercise archive handling. Patches that
+expect stock module members or table rows need fixtures with those
+structures. The JSON report separates `starter_files`, `generated_files`,
+and `unsupported_files`. It leaves unsupported executable and codec
+paths absent. Paths shared with Sky Study use the starter's casing.
+
 ## Build the runtime
 
 Both editions were playtested on Linux using public reone commit `020b32fd9eee169c51fb9540a66ad2c1c96e44b7` and the supplied [edition detection patch](reone-original-root.patch). The patch lets reone recognize a generated root from its KEY and one edition-specific INI. Apply it in a disposable reone checkout. It is available under reone's GPL-3.0-or-later terms.

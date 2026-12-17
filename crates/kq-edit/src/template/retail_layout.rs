@@ -1,0 +1,244 @@
+//! Materialize original resources from an edition-specific list of stock paths.
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use super::{menu, scene, Game};
+use crate::{new_doc, EditError, Result};
+
+/// Names only. The generator never opens a retail installation.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RetailLayout {
+    pub game: Game,
+    pub files: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RetailLayoutReport {
+    pub starter_files: Vec<String>,
+    pub generated_files: Vec<String>,
+    pub unsupported_files: Vec<String>,
+}
+
+fn invalid(path: &str, message: &str) -> EditError {
+    EditError::InvalidPath {
+        path: path.into(),
+        message: message.into(),
+    }
+}
+
+fn portable_segment(segment: &str) -> bool {
+    let base = segment.split('.').next().unwrap_or("").to_ascii_uppercase();
+    let reserved_device = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (base.len() == 4
+            && (base.starts_with("COM") || base.starts_with("LPT"))
+            && matches!(base.as_bytes()[3], b'1'..=b'9'));
+    !segment.is_empty()
+        && !segment.ends_with([' ', '.'])
+        && !reserved_device
+        && segment
+            .bytes()
+            .all(|b| (32..127).contains(&b) && !b"<>:\"\\|?*".contains(&b))
+}
+
+fn extension(path: &str) -> String {
+    Path::new(path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+/// Check the complete path tree before producing any output.
+pub(super) fn plan(
+    layout: &RetailLayout,
+    game: Game,
+    directories: &[&str],
+    files: &[&str],
+) -> Result<RetailLayoutReport> {
+    if layout.game != game {
+        return Err(EditError::Schema(
+            "retail layout edition differs from the requested edition".into(),
+        ));
+    }
+    let mut tree = BTreeMap::<String, (String, bool)>::new();
+    for (path, is_file) in directories
+        .iter()
+        .map(|p| (*p, false))
+        .chain(files.iter().map(|p| (*p, true)))
+    {
+        tree.insert(path.to_ascii_lowercase(), (path.into(), is_file));
+    }
+    let mut requested = BTreeMap::new();
+    for path in &layout.files {
+        if path.len() > 240 || !path.split('/').all(portable_segment) {
+            return Err(invalid(path, "expected a portable root-relative file path"));
+        }
+        if requested.insert(path.to_ascii_lowercase(), path).is_some() {
+            return Err(invalid(path, "duplicate file path in the retail layout"));
+        }
+    }
+
+    let mut report = RetailLayoutReport {
+        starter_files: Vec::new(),
+        generated_files: Vec::new(),
+        unsupported_files: Vec::new(),
+    };
+    for (key, path) in requested {
+        if let Some((actual, true)) = tree.get(&key) {
+            report.starter_files.push(actual.clone());
+            continue;
+        }
+        let mut actual = String::new();
+        let mut prefix = String::new();
+        let mut parts = path.split('/').peekable();
+        while let Some(part) = parts.next() {
+            if !prefix.is_empty() {
+                prefix.push('/');
+                actual.push('/');
+            }
+            prefix.push_str(&part.to_ascii_lowercase());
+            let is_file = parts.peek().is_none();
+            if let Some((existing, existing_file)) = tree.get(&prefix) {
+                if *existing_file != is_file {
+                    return Err(invalid(path, "a file and directory occupy the same path"));
+                }
+                actual.clone_from(existing);
+            } else {
+                actual.push_str(part);
+                tree.insert(prefix.clone(), (actual.clone(), is_file));
+            }
+        }
+        if extension(&actual) == "bif" || resource(&actual)?.is_some() {
+            report.generated_files.push(actual);
+        } else {
+            report.unsupported_files.push(actual);
+        }
+    }
+    Ok(report)
+}
+
+fn resource(path: &str) -> Result<Option<Vec<u8>>> {
+    let ext = extension(path);
+    let image = || {
+        scene::texture(8, |x, y| {
+            if (x + y) % 2 == 0 {
+                [52, 76, 100]
+            } else {
+                [96, 120, 144]
+            }
+        })
+    };
+    let bytes = match ext.as_str() {
+        "wav" => menu::tone(0, 50),
+        "tga" => image(),
+        "tpc" => crate::texture_convert::from_tga(&image())
+            .and_then(|texture| texture.to_bytes())
+            .map_err(|error| EditError::Format(error.to_string()))?,
+        "ini" => b"; Original fixture configuration\r\n".to_vec(),
+        "txt" => b"Original Odyssey installation fixture\r\n".to_vec(),
+        "txi" => b"# Original fixture texture metadata\r\n".to_vec(),
+        ext => match new_doc(ext, "fixture", None, &[]) {
+            Ok(mut doc) => doc.encode()?,
+            Err(EditError::Unsupported { .. }) => return Ok(None),
+            Err(error) => return Err(error),
+        },
+    };
+    Ok(Some(bytes))
+}
+
+pub(super) fn write(root: &Path, report: &RetailLayoutReport) -> Result<()> {
+    for path in &report.generated_files {
+        // BIF files are published with their KEY directory by the template.
+        if extension(path) == "bif" {
+            continue;
+        }
+        let bytes =
+            resource(path)?.ok_or_else(|| invalid(path, "planned resource has no writer"))?;
+        let dest = root.join(path);
+        fs::create_dir_all(dest.parent().unwrap())?;
+        fs::write(dest, bytes)?;
+    }
+    Ok(())
+}
+
+pub(super) fn bif_paths(report: &RetailLayoutReport) -> impl Iterator<Item = &str> {
+    report
+        .generated_files
+        .iter()
+        .filter(|path| extension(path) == "bif")
+        .map(String::as_str)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::template::{init_game_with_layout, GameRootOptions};
+
+    #[test]
+    fn generates_native_files_and_reports_missing_proprietary_inputs() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("fixture");
+        let layout = RetailLayout {
+            game: Game::K2,
+            files: [
+                "data/templates.bif",
+                "modules/sample.mod",
+                "streamvoice/sample.wav",
+                "swkotor2.exe",
+                "dialog.tlk",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        };
+        let report =
+            init_game_with_layout(Game::K2, &root, &GameRootOptions::default(), Some(&layout))
+                .unwrap()
+                .retail_layout
+                .unwrap();
+        assert_eq!(report.starter_files, ["dialog.tlk"]);
+        assert_eq!(report.unsupported_files, ["swkotor2.exe"]);
+        assert!(!root.join("swkotor2.exe").exists());
+        let key = fs::read(root.join("chitin.key")).unwrap();
+        assert!(key
+            .windows(b"templates.bif".len())
+            .any(|w| w == b"templates.bif"));
+        let bif = fs::read(root.join("data/templates.bif")).unwrap();
+        assert_eq!(&bif[..8], b"BIFFV1  ");
+        let module = fs::read(root.join("modules/sample.mod")).unwrap();
+        assert!(crate::Doc::parse(&module, "mod", "sample.mod").is_ok());
+        let sound = fs::read(root.join("streamvoice/sample.wav")).unwrap();
+        assert_eq!(&sound[..4], b"RIFF");
+        assert!(sound[44..].iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn rejects_unsafe_and_colliding_layouts_before_writing() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("fixture");
+        for paths in [
+            vec!["../escaped.wav"],
+            vec!["data/CON.bif"],
+            vec!["A.wav", "a.wav"],
+            vec!["file.wav", "file.wav/nested.wav"],
+            vec!["dialog.tlk/nested.wav"],
+        ] {
+            let layout = RetailLayout {
+                game: Game::K1,
+                files: paths.into_iter().map(str::to_owned).collect(),
+            };
+            assert!(init_game_with_layout(
+                Game::K1,
+                &root,
+                &GameRootOptions::default(),
+                Some(&layout)
+            )
+            .is_err());
+            assert!(!root.exists());
+        }
+    }
+}
