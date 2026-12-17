@@ -1,8 +1,10 @@
 //! Build and publish a matching PC Odyssey MDL/MDX pair from original geometry.
+mod ascii;
+
 use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
-    encode_static_mesh, encode_static_mesh_with_lightmap, Edition, Lightmap, Vertex,
+    encode_static_mesh, encode_static_mesh_with_lightmap, Edition, Lightmap, ModelBytes, Vertex,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -58,6 +60,37 @@ pub fn model_build(
     dry_run: bool,
 ) -> Result<ModelReport> {
     let output = fresh_root::destination(output)?;
+    let pair = encode_model(game, mesh)?;
+    let report = ModelReport {
+        game,
+        output,
+        mdl: format!("{}.mdl", mesh.name),
+        mdx: format!("{}.mdx", mesh.name),
+        mdl_bytes: pair.mdl.len(),
+        mdx_bytes: pair.mdx.len(),
+        vertices: mesh.vertices.len(),
+        triangles: mesh.triangles.len(),
+        dry_run,
+    };
+    if !dry_run {
+        let staging = tempfile::Builder::new()
+            .prefix(".kq-model-")
+            .tempdir_in(report.output.parent().unwrap())?;
+        let root = staging.path().join("root");
+        fs::create_dir(&root)?;
+        fs::write(root.join(&report.mdl), pair.mdl)?;
+        fs::write(root.join(&report.mdx), pair.mdx)?;
+        crate::install::publish_new_directory(&root, &report.output)?;
+    }
+    Ok(report)
+}
+
+/// Parse a flat ASCII model that the static tile encoder can represent.
+pub fn static_mesh_from_ascii(text: &str) -> Result<StaticMesh> {
+    ascii::parse(text).map_err(|err| crate::EditError::Format(format!("{err:#}")))
+}
+
+fn encode_model(game: Game, mesh: &StaticMesh) -> Result<ModelBytes> {
     let edition = match game {
         Game::K1 => Edition::K1,
         Game::K2 => Edition::K2,
@@ -71,7 +104,7 @@ pub fn model_build(
             uv: v.uv,
         })
         .collect();
-    let pair = match &mesh.lightmap {
+    match &mesh.lightmap {
         Some(map) => encode_static_mesh_with_lightmap(
             edition,
             &mesh.name,
@@ -91,27 +124,10 @@ pub fn model_build(
             &mesh.triangles,
         ),
     }
-    .map_err(|e| crate::EditError::Format(e.to_string()))?;
-    let report = ModelReport {
-        game,
-        output,
-        mdl: format!("{}.mdl", mesh.name),
-        mdx: format!("{}.mdx", mesh.name),
-        mdl_bytes: pair.mdl.len(),
-        mdx_bytes: pair.mdx.len(),
-        vertices: vertices.len(),
-        triangles: mesh.triangles.len(),
-        dry_run,
-    };
-    if !dry_run {
-        let staging = tempfile::Builder::new()
-            .prefix(".kq-model-")
-            .tempdir_in(report.output.parent().unwrap())?;
-        let root = staging.path().join("root");
-        fs::create_dir(&root)?;
-        fs::write(root.join(&report.mdl), pair.mdl)?;
-        fs::write(root.join(&report.mdx), pair.mdx)?;
-        crate::install::publish_new_directory(&root, &report.output)?;
-    }
-    Ok(report)
+    .map_err(|e| crate::EditError::Format(e.to_string()))
+}
+
+/// Export a static tile only when the ASCII compiler can reproduce both input files.
+pub fn static_ascii_from_pair(mdl: &[u8], mdx: &[u8], path: &Path) -> Result<String> {
+    ascii::export(mdl, mdx, path).map_err(|err| crate::EditError::Format(format!("{err:#}")))
 }

@@ -917,8 +917,8 @@ TLK entries, NCS as decompiled NSS (or disassembly with `disasm`). Reads the loa
                 "type": { "type": "string", "description": "Resource type when the name is ambiguous." },
                 "format": {
                     "type": "string",
-                    "enum": ["json", "gron", "outline"],
-                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree."
+                    "enum": ["json", "gron", "outline", "mdl-ascii"],
+                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported static MDL/MDX pair."
                 },
                 "from": { "type": "string", "description": "Container label from kq_which, or a resource/archive file path." },
                 "module": { "type": "string", "description": "Read the highest-precedence copy from this module root." },
@@ -1346,10 +1346,11 @@ same ResRef across installs (`other`).",
             "kq_model_build",
             "Build a static Odyssey model",
             ToolKind::Write,
-            "Encode a textured mesh from JSON to paired MDL/MDX files in a fresh directory; pass dry_run first to preview.",
+            "Encode a textured mesh from JSON or static ASCII MDL to paired MDL/MDX files in a fresh directory; pass dry_run first to preview.",
             json!({
                 "game": { "type": "string", "enum": ["k1", "k2"] },
-                "input": { "type": "string", "description": "Mesh JSON with name, texture, vertices, triangles and optional lightmap." },
+                "input": { "type": "string", "description": "Mesh JSON or flat ASCII MDL path." },
+                "input_format": { "type": "string", "enum": ["json", "ascii"], "default": "json" },
                 "output": { "type": "string", "description": "Fresh directory under an existing parent." },
                 "dry_run": { "type": "boolean", "description": "Validate and report encoded sizes without writing." },
                 "no_backup": { "type": "boolean", "description": "Compatibility flag for fresh output." }
@@ -1629,8 +1630,10 @@ pub fn build_argv(
             opt(&mut argv, "tag", a.str("tag")?);
             flag(&mut argv, "disasm", a.bool("disasm")?);
             if let Some(f) = a.str("format")? {
-                if !matches!(f, "json" | "gron" | "outline") {
-                    return Err(format!("`format` must be json, gron, or outline (got {f})"));
+                if !matches!(f, "json" | "gron" | "outline" | "mdl-ascii") {
+                    return Err(format!(
+                        "`format` must be json, gron, outline, or mdl-ascii (got {f})"
+                    ));
                 }
             }
             if a.str("resref")?.is_none() && a.str("tag")?.is_none() {
@@ -2061,6 +2064,7 @@ pub fn build_argv(
             }
             opt(&mut argv, "game", game);
             opt(&mut argv, "input", a.str("input")?);
+            opt(&mut argv, "input-format", a.str("input_format")?);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
@@ -2244,6 +2248,17 @@ fn call_tool(
         Ok(run) => run,
         Err(e) => return Ok(tool_result(format!("could not run kq: {e:#}"), true)),
     };
+    if run.code == exit::OK
+        && name == "kq_cat"
+        && args.get("format").and_then(Value::as_str) == Some("mdl-ascii")
+    {
+        let preview = truncate(run.stdout.clone());
+        return Ok(tool_result_with_structured(
+            preview,
+            false,
+            Some(json!({"ascii": run.stdout})),
+        ));
+    }
     Ok(interpret(run))
 }
 

@@ -1,0 +1,432 @@
+//! Strict input for the static tile encoder. The inspection reader accepts a
+//! wider dialect, including properties that the static encoder cannot write.
+
+use std::collections::{HashMap, HashSet};
+
+use anyhow::{bail, ensure, Context, Result};
+
+use super::{MeshVertex, StaticMesh};
+
+type Position = [f32; 3];
+
+struct Face {
+    points: [usize; 3],
+    uv: [usize; 3],
+    group: u32,
+}
+
+#[derive(Default)]
+struct Geometry {
+    positions: Vec<Position>,
+    texcoords: Vec<[f32; 2]>,
+    faces: Vec<Face>,
+    texture: Option<String>,
+}
+
+fn numbers<const N: usize>(fields: &[&str]) -> Result<[f32; N]> {
+    ensure!(fields.len() == N, "expected {N} numbers");
+    let mut result = [0.0_f32; N];
+    for (value, field) in result.iter_mut().zip(fields) {
+        *value = field.parse()?;
+        ensure!(value.is_finite(), "expected a finite number");
+    }
+    Ok(result)
+}
+
+fn rows<'a, T>(
+    lines: &mut impl Iterator<Item = (usize, Vec<&'a str>)>,
+    count: &str,
+    mut row: impl FnMut(&[&str]) -> Result<T>,
+) -> Result<Vec<T>> {
+    let count: u16 = count.parse().context("invalid table row count")?;
+    (0..count)
+        .map(|_| {
+            let (line, fields) = lines.next().context("truncated table")?;
+            row(&fields).with_context(|| format!("invalid table row on line {line}"))
+        })
+        .collect()
+}
+
+fn read_face(fields: &[&str]) -> Result<Face> {
+    let [a, b, c, group, u, v, w, "1"] = fields else {
+        bail!("expected three vertex indices, smoothing group, three UV indices and material 1");
+    };
+    let group: u32 = group.parse()?;
+    ensure!(
+        group == 0 || group.is_power_of_two(),
+        "overlapping smoothing groups are unsupported"
+    );
+    Ok(Face {
+        points: [a.parse()?, b.parse()?, c.parse()?],
+        uv: [u.parse()?, v.parse()?, w.parse()?],
+        group,
+    })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Section {
+    Header,
+    Geometry,
+    Root,
+    Mesh,
+    EndGeometry,
+    Done,
+}
+
+pub(super) fn parse(text: &str) -> Result<StaticMesh> {
+    let mut lines = text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .enumerate()
+        .filter_map(|(i, line)| {
+            let fields: Vec<_> = line.split('#').next()?.split_whitespace().collect();
+            (!fields.is_empty()).then_some((i + 1, fields))
+        });
+
+    let mut name = None;
+    let mut root_seen = false;
+    let mut mesh_seen = false;
+    let mut section = Section::Header;
+    let mut seen = HashSet::new();
+    let mut geometry = Geometry::default();
+    while let Some((line, fields)) = lines.next() {
+        let key = fields[0].to_ascii_lowercase();
+        let args = &fields[1..];
+        let mut parse_line = || -> Result<()> {
+            if matches!(section, Section::Root | Section::Mesh) {
+                ensure!(seen.insert(key.clone()), "duplicate directive {key}");
+            }
+            match (section, key.as_str(), args) {
+                (Section::Header, "newmodel", [value]) if name.is_none() => name = Some(*value),
+                (Section::Header, "filedependancy" | "filedependency", [_, "NULL.mlk"]) => {}
+                (Section::Header, "setsupermodel", [model, supermodel])
+                    if name == Some(*model) && supermodel.eq_ignore_ascii_case("null") => {}
+                (Section::Header, "classification", [kind])
+                    if kind.eq_ignore_ascii_case("tile") => {}
+                (
+                    Section::Header,
+                    "classification_unk1" | "ignorefog" | "compress_quaternions",
+                    ["0"],
+                )
+                | (Section::Header, "setanimationscale", ["1"]) => {}
+                (Section::Header, "beginmodelgeom", [model]) if name == Some(*model) => {
+                    section = Section::Geometry;
+                }
+                (Section::Geometry, "node", [kind, node])
+                    if kind.eq_ignore_ascii_case("dummy") && !root_seen && name == Some(*node) =>
+                {
+                    root_seen = true;
+                    seen.clear();
+                    section = Section::Root;
+                }
+                (Section::Geometry, "node", [kind, _])
+                    if kind.eq_ignore_ascii_case("trimesh") && root_seen && !mesh_seen =>
+                {
+                    mesh_seen = true;
+                    seen.clear();
+                    section = Section::Mesh;
+                }
+                (Section::Root, "parent", [parent]) if parent.eq_ignore_ascii_case("null") => {}
+                (Section::Mesh, "parent", [parent]) if name == Some(*parent) => {}
+                (Section::Root | Section::Mesh, "position", values)
+                    if numbers::<3>(values)? == [0.; 3] => {}
+                (Section::Root | Section::Mesh, "orientation", values)
+                    if numbers::<4>(values)?[3] == 0. => {}
+                (Section::Root | Section::Mesh, "endnode", []) => {
+                    ensure!(seen.contains("parent"), "node needs a parent directive");
+                    section = Section::Geometry;
+                }
+                (Section::Geometry | Section::Mesh, "bmin" | "bmax" | "average", values) => {
+                    numbers::<3>(values)?;
+                }
+                (Section::Geometry | Section::Mesh, "radius" | "area", values) => {
+                    numbers::<1>(values)?;
+                }
+                (Section::Mesh, "ambient" | "diffuse" | "wirecolor", values)
+                    if numbers::<3>(values)? == [1.; 3] => {}
+                (Section::Mesh, "specular", values) if numbers::<3>(values)? == [0.; 3] => {}
+                (Section::Mesh, "render", ["1"]) | (Section::Mesh, "inv_count", ["98"]) => {}
+                (
+                    Section::Mesh,
+                    "shadow"
+                    | "beaming"
+                    | "transparencyhint"
+                    | "lightmapped"
+                    | "rotatetexture"
+                    | "backgroundgeometry"
+                    | "m_bisbackgroundgeometry"
+                    | "animateuv"
+                    | "tangentspace"
+                    | "dirt_enabled"
+                    | "dirt_texture"
+                    | "dirt_worldspace"
+                    | "hologram_donotdraw"
+                    | "shininess"
+                    | "uvdirectionx"
+                    | "uvdirectiony"
+                    | "uvjitter"
+                    | "uvjitterspeed",
+                    values,
+                ) if numbers::<1>(values)? == [0.] => {}
+                (Section::Mesh, "bitmap", [value]) if !value.eq_ignore_ascii_case("null") => {
+                    geometry.texture = Some((*value).into());
+                }
+                (Section::Mesh, "verts", [count]) => {
+                    geometry.positions = rows(&mut lines, count, numbers::<3>)?
+                }
+                (Section::Mesh, "tverts", [count]) => {
+                    geometry.texcoords = rows(&mut lines, count, |values| match values {
+                        [_, _] => numbers(values),
+                        [_, _, depth] if numbers::<1>(&[*depth])? == [0.] => numbers(&values[..2]),
+                        _ => bail!("expected U and V with optional zero depth"),
+                    })?;
+                }
+                (Section::Mesh, "faces", [count]) => {
+                    geometry.faces = rows(&mut lines, count, read_face)?
+                }
+                (Section::Geometry, "endmodelgeom", [model])
+                    if mesh_seen && name == Some(*model) =>
+                {
+                    section = Section::EndGeometry;
+                }
+                (Section::EndGeometry, "donemodel", [model]) if name == Some(*model) => {
+                    section = Section::Done
+                }
+                _ => bail!(
+                    "unsupported static model directive or value: {}",
+                    fields.join(" ")
+                ),
+            }
+            Ok(())
+        };
+        parse_line().with_context(|| format!("ASCII MDL line {line}"))?;
+    }
+    ensure!(section == Section::Done, "incomplete static model geometry");
+    geometry.into_mesh(name.context("missing model name")?)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Smoothing {
+    Face(usize),
+    Group(u32),
+}
+
+impl Geometry {
+    fn into_mesh(self, name: &str) -> Result<StaticMesh> {
+        let texture = self.texture.context("missing diffuse texture")?;
+        ensure!(!self.faces.is_empty(), "missing triangle faces");
+        let mut normals = HashMap::<_, [f64; 3]>::new();
+        let corner_key = |index, face: &Face, corner| {
+            let smooth = if face.group == 0 {
+                Smoothing::Face(index)
+            } else {
+                Smoothing::Group(face.group)
+            };
+            (face.points[corner], smooth)
+        };
+        for (index, face) in self.faces.iter().enumerate() {
+            ensure!(
+                face.points.iter().all(|&i| i < self.positions.len()),
+                "face {index} references a missing vertex"
+            );
+            ensure!(
+                face.uv.iter().all(|&i| i < self.texcoords.len()),
+                "face {index} references a missing UV"
+            );
+            let [a, b, c] = face.points.map(|i| self.positions[i].map(f64::from));
+            let [x, y, z] = std::array::from_fn(|i| b[i] - a[i]);
+            let [u, v, w] = std::array::from_fn(|i| c[i] - a[i]);
+            let cross = [y * w - z * v, z * u - x * w, x * v - y * u];
+            ensure!(cross != [0.; 3], "face {index} has zero area");
+            for corner in 0..3 {
+                let sum = normals.entry(corner_key(index, face, corner)).or_default();
+                for (value, delta) in sum.iter_mut().zip(cross) {
+                    *value += delta;
+                }
+            }
+        }
+        let mut vertices = Vec::new();
+        let mut triangles = Vec::new();
+        let mut positions = Vec::new();
+        let mut indices = HashMap::new();
+        for (index, face) in self.faces.iter().enumerate() {
+            let mut triangle = [0; 3];
+            for (corner, dst) in triangle.iter_mut().enumerate() {
+                let key = corner_key(index, face, corner);
+                let uv = face.uv[corner];
+                let entry = indices.entry((key, uv));
+                let vertex = match entry {
+                    std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        let vertex = u16::try_from(vertices.len())
+                            .context("too many vertices after splitting UV seams and hard edges")?;
+                        let [x, y, z] = normals[&key];
+                        let length = x.hypot(y).hypot(z);
+                        ensure!(
+                            length != 0.,
+                            "smoothing group normals cancel at vertex {}",
+                            key.0
+                        );
+                        positions.push(key.0);
+                        vertices.push(MeshVertex {
+                            position: self.positions[key.0],
+                            normal: [x, y, z].map(|axis| (axis / length) as f32),
+                            uv: self.texcoords[uv],
+                        });
+                        *entry.insert(vertex)
+                    }
+                };
+                *dst = vertex;
+            }
+            triangles.push(triangle);
+        }
+        // Keep the source index order when every original vertex survives
+        // with one UV/normal. Seam-split meshes retain encounter order.
+        if vertices.len() == self.positions.len()
+            && positions.iter().copied().collect::<HashSet<_>>().len() == positions.len()
+        {
+            for triangle in &mut triangles {
+                *triangle = triangle.map(|index| positions[usize::from(index)] as u16);
+            }
+            let mut indexed: Vec<_> = positions.into_iter().zip(vertices).collect();
+            indexed.sort_unstable_by_key(|(position, _)| *position);
+            vertices = indexed.into_iter().map(|(_, vertex)| vertex).collect();
+        }
+        Ok(StaticMesh {
+            name: name.into(),
+            texture,
+            vertices,
+            triangles,
+            lightmap: None,
+        })
+    }
+}
+
+/// Build a flat tile projection and check it with the same compiler that
+/// consumes it. A structural match alone cannot verify every binary field.
+pub(super) fn export(mdl: &[u8], mdx: &[u8], path: &std::path::Path) -> Result<String> {
+    use kq_format::mdl::{self, NodeKind};
+    use std::fmt::Write;
+
+    ensure!(mdl::sniff_binary(mdl), "expected a PC binary MDL");
+    let model = mdl::read_with_mdx(mdl, mdx, path)?;
+    let game = kq_index::Game::parse(&model.game).context("unknown model edition")?;
+    let root = model.root.as_deref().context("model has no root node")?;
+    let [node] = root.children.as_slice() else {
+        bail!("static ASCII export requires exactly one mesh");
+    };
+    ensure!(
+        root.kind == NodeKind::Dummy
+            && node.kind == NodeKind::Trimesh
+            && model.animations.is_empty(),
+        "static ASCII export requires an unanimated dummy root and trimesh"
+    );
+    let mesh = node.mesh.as_ref().context("model has no mesh geometry")?;
+    ensure!(
+        mesh.verts.len() == mesh.tverts.len(),
+        "static export requires one UV per vertex"
+    );
+    let name = &model.name;
+    let mut text = format!(
+        "newmodel {name}\nsetsupermodel {name} NULL\nclassification Tile\nbeginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\nnode trimesh mesh\n  parent {name}\n  bitmap {}\n  verts {}\n",
+        mesh.bitmap,
+        mesh.verts.len()
+    );
+    for vertex in &mesh.verts {
+        let p = vertex.position;
+        writeln!(text, "    {} {} {}", p.x, p.y, p.z)?;
+    }
+    writeln!(text, "  tverts {}", mesh.tverts.len())?;
+    for uv in &mesh.tverts {
+        writeln!(text, "    {} {}", uv.x, uv.y)?;
+    }
+    writeln!(text, "  faces {}", mesh.faces.len())?;
+    for face in &mesh.faces {
+        writeln!(
+            text,
+            "    {} {} {} 1 {} {} {} {}",
+            face.v1, face.v2, face.v3, face.t1, face.t2, face.t3, face.material
+        )?;
+    }
+    writeln!(text, "endnode\nendmodelgeom {name}\ndonemodel {name}")?;
+
+    let compiled = super::encode_model(game, &parse(&text)?)?;
+    ensure!(
+        compiled.mdl == mdl && compiled.mdx == mdx,
+        "this MDL/MDX pair cannot round-trip through the static ASCII compiler"
+    );
+    Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const INPUT: &str = "
+newmodel sample
+beginmodelgeom sample
+node dummy sample
+parent NULL
+endnode
+node trimesh mesh
+parent sample
+bitmap stone
+verts 4
+0 0 0
+1 0 0
+0 1 0
+0 0 1
+tverts 5
+0 0
+1 0
+0 1
+0.5 0.5
+1 1
+faces 2
+0 1 2 1 0 1 2 1
+0 3 1 1 3 4 1 1
+endnode
+endmodelgeom sample
+donemodel sample
+";
+
+    #[test]
+    fn splits_uv_seams_without_splitting_smoothed_normals() {
+        let mesh = parse(INPUT).unwrap();
+        assert_eq!(mesh.vertices.len(), 5);
+        assert_eq!(mesh.triangles, [[0, 1, 2], [3, 4, 1]]);
+        assert_ne!(mesh.vertices[0].uv, mesh.vertices[3].uv);
+        assert_eq!(mesh.vertices[0].normal, mesh.vertices[3].normal);
+        assert!((mesh.vertices[0].normal[1] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+        assert_eq!(
+            parse(&INPUT.replace("0 3 1 1", "0 3 1 0"))
+                .unwrap()
+                .vertices
+                .len(),
+            6
+        );
+    }
+
+    #[test]
+    fn refuses_to_export_a_pair_with_non_recompilable_normals() {
+        let mut mesh = parse(INPUT).unwrap();
+        mesh.vertices[0].normal = [1., 0., 0.];
+        let pair = super::super::encode_model(kq_index::Game::K2, &mesh).unwrap();
+        let error = export(&pair.mdl, &pair.mdx, std::path::Path::new("sample.mdl")).unwrap_err();
+        assert!(error.to_string().contains("cannot round-trip"));
+    }
+
+    #[test]
+    fn rejects_missing_uvs_and_unsupported_directives() {
+        assert!(format!(
+            "{:#}",
+            parse(&INPUT.replace("3 4 1 1", "3 9 1 1")).unwrap_err()
+        )
+        .contains("missing UV"));
+        assert!(format!(
+            "{:#}",
+            parse(&INPUT.replace("bitmap stone", "bitmap stone\nshadow 1")).unwrap_err()
+        )
+        .contains("shadow 1"));
+    }
+}

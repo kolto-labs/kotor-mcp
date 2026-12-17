@@ -1,7 +1,7 @@
 //! mdlops-compatible ASCII MDL reader and writer.
 //!
-//! The dialect is the Neverwinter Nights / Odyssey text model: `newmodel`,
-//! `beginmodelgeom`, `node <kind> <name> { … }`, `newanim`, `donemodel`.
+//! Reads flat Odyssey text models and the brace-delimited kq interchange
+//! format. Writes the brace-delimited format.
 //!
 //! This is an original implementation of that public text format. It is not a
 //! port of mdlops (GPL-3.0). See the [mdlops README](https://github.com/ndixUR/mdlops)
@@ -14,23 +14,22 @@ use super::model::*;
 use crate::error::{FormatError, Result};
 
 pub fn sniff(data: &[u8]) -> bool {
-    let text = strip_bom(data);
-    let start = text
-        .iter()
-        .position(|&b| !b.is_ascii_whitespace() && b != b'#')
-        .unwrap_or(0);
-    let head = &text[start..];
-    starts_ignore_ascii(head, b"newmodel")
-        || starts_ignore_ascii(head, b"filedependancy")
-        || starts_ignore_ascii(head, b"filedependency")
+    let header = strip_bom(data)
+        .split(|&byte| byte == b'\n')
+        .filter_map(|line| {
+            line.split(|byte| byte.is_ascii_whitespace())
+                .find(|word| !word.is_empty())
+        })
+        .find(|word| !word.starts_with(b"#"));
+    header.is_some_and(|word| {
+        [b"newmodel".as_slice(), b"filedependancy", b"filedependency"]
+            .iter()
+            .any(|key| word.eq_ignore_ascii_case(key))
+    })
 }
 
 fn strip_bom(data: &[u8]) -> &[u8] {
     data.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(data)
-}
-
-fn starts_ignore_ascii(data: &[u8], prefix: &[u8]) -> bool {
-    data.len() >= prefix.len() && data[..prefix.len()].eq_ignore_ascii_case(prefix)
 }
 
 pub fn read(data: &[u8], path: &Path) -> Result<Model> {
@@ -469,6 +468,7 @@ struct Parser {
 
 struct PendingNode {
     node: Node,
+    braced: bool,
     parent: Option<String>,
     anim: Option<usize>,
 }
@@ -484,6 +484,7 @@ enum Table {
     Controller {
         name: String,
         bezier: bool,
+        remain: Option<usize>,
     },
 }
 
@@ -556,11 +557,16 @@ impl Parser {
         }
         let key = tokens[0].to_ascii_lowercase();
 
-        if matches!(&self.table, Table::None) && key == "endlist" {
+        if key == "endnode" || key == "}" {
+            self.close_node();
+            return;
+        }
+        if key == "endlist" {
+            self.table = Table::None;
             return;
         }
 
-        match &self.table {
+        match &mut self.table {
             Table::Counted { kind, remain } if *remain > 0 => {
                 let kind = *kind;
                 self.ingest_table_row(kind, &tokens);
@@ -572,25 +578,23 @@ impl Parser {
                 }
                 return;
             }
-            Table::Controller { name, bezier } => {
-                if key == "endlist" || key == "}" {
-                    self.table = Table::None;
-                    if key == "}" {
-                        self.close_node();
-                    }
-                    return;
-                }
+            Table::Controller {
+                name,
+                bezier,
+                remain,
+            } => {
                 let name = name.clone();
                 let bezier = *bezier;
+                if let Some(count) = remain {
+                    *count -= 1;
+                    if *count == 0 {
+                        self.table = Table::None;
+                    }
+                }
                 self.ingest_controller_row(&name, bezier, &tokens);
                 return;
             }
             _ => {}
-        }
-
-        if key == "}" {
-            self.close_node();
-            return;
         }
 
         match key.as_str() {
@@ -669,7 +673,11 @@ impl Parser {
             "bmax" if self.current.is_none() => self.model.bmax = vec3_tok(&tokens, 1),
             "radius" if self.current.is_none() => self.model.radius = float_tok(&tokens, 1),
             "node" => self.open_node(&tokens),
-            "{" => {}
+            "{" => {
+                if let Some(node) = self.node_mut() {
+                    node.braced = true;
+                }
+            }
             _ if self.current.is_some() => self.node_property(&key, &tokens),
             _ => {}
         }
@@ -705,6 +713,7 @@ impl Parser {
         }
         self.nodes.push(PendingNode {
             node,
+            braced: tokens.last().is_some_and(|token| token == "{"),
             parent: None,
             anim: if self.in_anim {
                 Some(self.anim_idx)
@@ -739,10 +748,23 @@ impl Parser {
                 .trim_end_matches("bezierkey")
                 .trim_end_matches("key")
                 .to_string();
-            if tokens.len() > 1 {
+            let remain = match tokens {
+                [_, count] if !self.node_mut().is_some_and(|node| node.braced) => {
+                    count.parse::<usize>().ok()
+                }
+                _ => None,
+            };
+            if remain == Some(0) {
+                return;
+            }
+            if remain.is_none() && tokens.len() > 1 {
                 self.ingest_controller_row(&name, bezier, &tokens[1..]);
             }
-            self.table = Table::Controller { name, bezier };
+            self.table = Table::Controller {
+                name,
+                bezier,
+                remain,
+            };
             return;
         }
 
@@ -765,7 +787,12 @@ impl Parser {
             }
             "orientation" => {
                 if let Some(n) = self.node_mut() {
-                    n.node.orientation = quat_tok(tokens, 1);
+                    let rotation = quat_tok(tokens, 1);
+                    n.node.orientation = if n.braced {
+                        rotation
+                    } else {
+                        axis_angle(rotation)
+                    };
                 }
             }
             "verts" => self.begin_table(TableKind::Verts, int_tok(tokens, 1) as usize),
@@ -974,10 +1001,12 @@ impl Parser {
     }
 
     fn ingest_table_row(&mut self, kind: TableKind, tokens: &[String]) {
+        let braced = self.node_mut().is_some_and(|node| node.braced);
         match kind {
             TableKind::Verts => {
                 if let Some(m) = self.ensure_mesh() {
-                    let start = if tokens.first().is_some_and(|t| t.parse::<i32>().is_ok())
+                    let start = if braced
+                        && tokens.first().is_some_and(|t| t.parse::<i32>().is_ok())
                         && tokens.len() > 3
                     {
                         1
@@ -1019,16 +1048,15 @@ impl Parser {
                     }
                 }
             }
-            TableKind::Tverts => {
+            TableKind::Tverts | TableKind::Tverts1 => {
                 if let Some(m) = self.ensure_mesh() {
-                    let start = if tokens.len() >= 3 { 1 } else { 0 };
-                    m.tverts.push(vec2_tok(tokens, start));
-                }
-            }
-            TableKind::Tverts1 => {
-                if let Some(m) = self.ensure_mesh() {
-                    let start = if tokens.len() >= 3 { 1 } else { 0 };
-                    m.tverts1.push(vec2_tok(tokens, start));
+                    let start = usize::from(braced && tokens.len() >= 3);
+                    let uvs = if matches!(kind, TableKind::Tverts) {
+                        &mut m.tverts
+                    } else {
+                        &mut m.tverts1
+                    };
+                    uvs.push(vec2_tok(tokens, start));
                 }
             }
             TableKind::Bones => {
@@ -1116,7 +1144,7 @@ impl Parser {
         let Some(n) = self.node_mut() else {
             return;
         };
-        let row = if tokens.len() == 1 {
+        let mut row = if tokens.len() == 1 {
             ControllerRow {
                 time: 0.0,
                 data: vec![float_tok(tokens, 0)],
@@ -1127,6 +1155,17 @@ impl Parser {
                 data: tokens[1..].iter().filter_map(|t| t.parse().ok()).collect(),
             }
         };
+        if !n.braced && name == "orientation" {
+            if let [x, y, z, w] = row.data.as_mut_slice() {
+                let q = axis_angle(Quat {
+                    x: *x,
+                    y: *y,
+                    z: *z,
+                    w: *w,
+                });
+                (*x, *y, *z, *w) = (q.x, q.y, q.z, q.w);
+            }
+        }
         if let Some(c) = n.node.controllers.iter_mut().find(|c| c.name == name) {
             c.rows.push(row);
         } else {
@@ -1250,6 +1289,21 @@ fn quat_tok(tokens: &[String], i: usize) -> Quat {
         y: float_tok(tokens, i + 1),
         z: float_tok(tokens, i + 2),
         w: float_tok(tokens, i + 3),
+    }
+}
+
+// A flat Odyssey orientation is an axis followed by an angle in radians.
+fn axis_angle(rotation: Quat) -> Quat {
+    let length = rotation.x.hypot(rotation.y).hypot(rotation.z);
+    if length == 0.0 {
+        return Quat::default();
+    }
+    let (sin, cos) = (rotation.w * 0.5).sin_cos();
+    Quat {
+        x: rotation.x / length * sin,
+        y: rotation.y / length * sin,
+        z: rotation.z / length * sin,
+        w: cos,
     }
 }
 

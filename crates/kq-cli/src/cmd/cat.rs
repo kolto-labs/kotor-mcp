@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use kq_format::{gff, ResType};
 use kq_index::{Index, Resource};
 
@@ -161,6 +161,12 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         return Ok(exit::OK);
     }
 
+    if format == Format::MdlAscii {
+        let ascii = static_model_ascii(&index, resource, &bytes)?;
+        w.write_all(ascii.as_bytes())?;
+        return Ok(exit::OK);
+    }
+
     let disasm = if args.disasm || format == Format::Json {
         DisasmMode::On
     } else {
@@ -176,6 +182,46 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
 
     w.write_all(render::render(&decoded, format, &resource.filename())?.as_bytes())?;
     Ok(exit::OK)
+}
+
+fn static_model_ascii(index: &Index, mdl: &Resource, bytes: &[u8]) -> Result<String> {
+    use kq_index::SourceKind;
+    if mdl.restype.extension() != Some("mdl") {
+        bail!("mdl-ascii requires a binary MDL");
+    }
+    // Pair the selected model with its own companion, even if a different
+    // container provides the highest-precedence MDX for this ResRef.
+    let loose = matches!(
+        index.source(mdl).kind,
+        SourceKind::Loose | SourceKind::Override
+    ) && mdl.offset == 0;
+    let mdx = if index.kind == kq_index::RootKind::File {
+        let sibling = index.file(mdl).with_extension("mdx");
+        std::fs::read(&sibling)
+            .with_context(|| format!("reading companion {}", sibling.display()))?
+    } else {
+        let companion = index
+            .lookup(&mdl.resref)
+            .iter()
+            .map(|&i| &index.resources[i as usize])
+            .find(|r| {
+                r.restype.extension() == Some("mdx")
+                    && if loose {
+                        r.source == mdl.source
+                            && r.offset == 0
+                            && index.file(r).parent() == index.file(mdl).parent()
+                    } else {
+                        r.file == mdl.file
+                    }
+            })
+            .context("the selected model has no matching MDX in its source")?;
+        read::read(index, companion)?
+    };
+    Ok(kq_edit::model_build::static_ascii_from_pair(
+        bytes,
+        &mdx,
+        Path::new(&mdl.filename()),
+    )?)
 }
 
 /// Pick the output format. `--raw` wins, then an explicit `-f`, so
