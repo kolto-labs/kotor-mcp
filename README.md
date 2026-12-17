@@ -306,7 +306,7 @@ and `no_backup`. Output is published as a complete directory.
 
 ## Commands
 
-### `kq walkmesh-build FILE -o ROOM.wok`
+### `kq walkmesh-build FILE -o OUTPUT`
 
 Build a KotOR or KotOR II area walkmesh (BWM V1.0, type 1) from typed JSON.
 `FILE` can be `-` for stdin. The command takes an explicit output path and
@@ -345,6 +345,16 @@ kq walkmesh-build platform.json -o platform.wok
 Dry-run validates the mesh and reports vertex count, triangle count, and
 encoded size. Writes replace the output atomically and back up an existing
 file under the local kq data directory unless you pass `--no-backup`.
+
+For door or placeable collision, use a `.dwk` or `.pwk` output. Each triangle
+defines indexed `vertices` and a `material`. The object JSON accepts optional
+`relative_hooks` and `absolute_hooks`, each with two XYZ points. An empty
+`vertices` and `triangles` pair makes a hook-only object mesh. The same
+`kq_walkmesh_build` MCP tool selects the format from the output extension.
+
+```sh
+kq walkmesh-build door-collision.json -o study_gate0.dwk --dry-run
+```
 
 ### `kq info`
 
