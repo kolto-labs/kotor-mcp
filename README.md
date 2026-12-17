@@ -881,6 +881,15 @@ kq door-build '{"resref":"study_gate","tag":"study_gate","name":"Study gate","ge
 
 Use the row index for your installation in `generic_type`. Remove `--dry-run` to write the UTD. Set `lock_dc` to make the door start locked, and supply `on_open` if you have a compiled script for that event. A door in an area GIT must reference the UTD through `TemplateResRef`. For MCP, pass the same `blueprint` object to `kq_door_build` with the usual write options.
 
+Place the door and optionally link it to a destination door or waypoint:
+
+```sh
+kq -i ROOT door-add atrium.git --from study.mod --to module:study \
+  '{"template":"study_gate","tag":"study_exit","position":[2,-1,0],"bearing":0,"transition":{"module":"annex","kind":"waypoint","tag":"annex_arrival"}}' --dry-run
+```
+
+Bearing is in radians. Omit `transition` for an ordinary door or use `kind: "door"` for a destination door tag. Pass the same `door` object to `kq_door_add` in MCP. After saving, `module-check --links` checks the destination.
+
 Build an item using a row from the target game's `baseitems.2da`, then add
 its ResRef to a placeable's `inventory`. The UTI must be in the module or
 Override when the game loads the placeable.

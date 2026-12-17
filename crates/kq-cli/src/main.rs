@@ -24,6 +24,7 @@ mod cmd {
     pub mod compile;
     pub mod delta;
     pub mod dialogue;
+    pub mod door_add;
     pub mod door_build;
     pub mod export;
     pub mod generate_patch;
@@ -182,6 +183,8 @@ enum Command {
     InitGame(cmd::init_game::Args),
     /// Place a polygon trigger referencing an existing UTT in an area GIT.
     TriggerAdd(cmd::trigger_add::Args),
+    /// Place a UTD door in an area GIT.
+    DoorAdd(cmd::door_add::Args),
     /// Place a named waypoint in an area GIT.
     WaypointAdd(cmd::waypoint_add::Args),
     PlaceableAdd(cmd::placeable_add::Args),
@@ -323,6 +326,7 @@ fn main() -> ExitCode {
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::TriggerAdd(a) => cmd::trigger_add::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
+        Command::DoorAdd(a) => cmd::door_add::run(&ctx, a),
         Command::PlaceableAdd(a) => cmd::placeable_add::run(&ctx, a),
         Command::DoorBuild(a) => cmd::door_build::run(&ctx, a),
         Command::PlaceableBuild(a) => cmd::placeable_build::run(&ctx, a),
