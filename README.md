@@ -811,3 +811,11 @@ Broken pipes (`kq ls | head`) are silent success, not an error.
 ---
 
 Place a UTP instance with `kq placeable-add atrium.git '{"template":"plc_example","position":[1,2,0],"bearing":0}' --dry-run`. Bearing is in radians. The MCP equivalent is `kq_placeable_add`.
+
+Build a reusable Odyssey placeable blueprint for an existing `placeables.2da` row:
+
+```sh
+kq placeable-build '{"resref":"study_switch","tag":"study_switch","name":"Study switch","appearance":123,"static_object":false,"usable":true,"on_used":"study_used"}' -o study_switch.utp --dry-run
+```
+
+Remove `--dry-run` to write the UTP. `on_used` is optional and requires a usable, non-static object. The corresponding write-enabled MCP tool is `kq_placeable_build` with a `blueprint` object and the usual write options. Use `placeable-add` to place the resulting blueprint in an area GIT; provide the referenced compiled NCS separately.

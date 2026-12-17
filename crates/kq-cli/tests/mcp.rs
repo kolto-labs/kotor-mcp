@@ -123,6 +123,7 @@ fn full_session_against_a_loose_folder() {
         "kq_init_game",
         "kq_waypoint_add",
         "kq_placeable_add",
+        "kq_placeable_build",
         "kq_module_entry",
         "kq_key_pack",
         "kq_path_build",
