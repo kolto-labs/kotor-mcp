@@ -451,6 +451,8 @@ fn all_tool_definitions() -> Vec<Value> {
     let mut placeable_p = write_props(true);
     placeable_p.insert("target".into(), json!({"type":"string"}));
     placeable_p.insert("placeable".into(), json!({"type":"object", "properties":{"template":{"type":"string"}, "position":{"type":"array", "items":{"type":"number"}, "minItems":3, "maxItems":3}, "bearing":{"type":"number", "description":"Bearing in radians."}}, "required":["template","position","bearing"], "additionalProperties":false}));
+    let mut placeable_build_p = write_props(false);
+    placeable_build_p.insert("blueprint".into(), json!({"type":"object", "properties":{"resref":{"type":"string"},"tag":{"type":"string"},"name":{"type":"string"},"appearance":{"type":"integer", "minimum":0},"static_object":{"type":"boolean"},"usable":{"type":"boolean"},"on_used":{"type":"string"}}, "required":["resref","tag","name","appearance","static_object","usable"], "additionalProperties":false}));
     let mut module_entry_p = write_props(true);
     module_entry_p.insert(
         "target".into(),
@@ -909,6 +911,7 @@ same ResRef across installs (`other`).",
             Value::Object(waypoint_p),
             &["target", "waypoint"],
         ),
+        tool("kq_placeable_build", "Build a placeable blueprint", ToolKind::Write, "Build a native UTP blueprint; pass dry_run first to preview.", Value::Object(placeable_build_p), &["blueprint"]),
         tool("kq_placeable_add", "Place a placeable", ToolKind::Write, "Append a native placeable to an area GIT; pass dry_run first to preview.", Value::Object(placeable_p), &["target", "placeable"]),
         tool(
             "kq_module_entry",
@@ -1465,6 +1468,15 @@ pub fn build_argv(
             positionals.extend(a.str("target")?.map(str::to_string));
             positionals.push(waypoint.to_string());
         }
+        "kq_placeable_build" => {
+            argv.push("placeable-build".into());
+            write_flags(&mut argv, &a)?;
+            let blueprint = args
+                .get("blueprint")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`blueprint` must be an object".to_string())?;
+            positionals.push(blueprint.to_string());
+        }
         "kq_placeable_add" => {
             argv.push("placeable-add".into());
             opt(&mut argv, "from", a.str("from")?);
@@ -1902,6 +1914,7 @@ mod tests {
             "kq_init_game",
             "kq_waypoint_add",
             "kq_placeable_add",
+            "kq_placeable_build",
             "kq_module_entry",
             "kq_key_pack",
             "kq_trigger_add",
