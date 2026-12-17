@@ -176,8 +176,8 @@ The documented reone revision puts vector return values on the stack in Z, Y,
 X order, but its vector reader and the compiler use X, Y, Z order. A script
 reading `GetPosition(object).x` can pick up Z. The patch changes the return
 order. In both original editions, a script looked up two placeables with the
-same tag and checked all three components after a mod moved the second
-instance. Both checks passed in the patched runtime. This patch is available
+same tag and checked their X and Y positions after a mod moved the
+second instance. Both checks passed in the patched runtime. This patch is available
 under reone's GPL-3.0-or-later terms.
 
 ## Inspect and edit the study module
