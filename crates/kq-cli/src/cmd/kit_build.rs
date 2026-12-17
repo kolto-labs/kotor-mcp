@@ -70,8 +70,8 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let vis = load(&vis_name)?;
     let visibility = VisFile::parse(&vis)?;
     ensure!(
-        !layout.rooms.is_empty() && layout.tracks.is_empty() && layout.obstacles.is_empty(),
-        "connected kit layout must contain rooms without tracks or obstacles"
+        !layout.rooms.is_empty(),
+        "connected kit layout has no rooms"
     );
     ensure!(
         check(&layout, &visibility).missing == 0,
@@ -94,49 +94,61 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
 
     let mut rooms = BTreeSet::new();
     let mut meshes = Vec::with_capacity(layout.rooms.len());
+    let mut models = Vec::new();
     for placement in &mut layout.rooms {
         let room = resref(&placement.model)?;
         ensure!(
             rooms.insert(room.clone()),
             "repeated connected kit room {room}"
         );
-        for (axis, shift) in args.offset.into_iter().enumerate() {
-            placement.position[axis] += shift;
+        shift(&mut placement.position, args.offset);
+
+        let name = format!("{room}.wok");
+        ensure!(assets.remove(&name), "kit manifest omits {name}");
+        let data = translate_area(&load(&name)?, placement.position)
+            .with_context(|| format!("placing {name}"))?;
+        let mesh = bwm::read_for_layout_audit(&data, &args.kit.join(&name))?;
+        ensure!(
+            !mesh.faces.is_empty(),
+            "{name} must contain an area walkmesh"
+        );
+        meshes.push(Some(mesh));
+        output.add(name.into(), &data)?;
+        models.push(room);
+    }
+    for placement in layout.tracks.iter_mut().chain(&mut layout.obstacles) {
+        shift(&mut placement.position, args.offset);
+        models.push(resref(&placement.model)?);
+    }
+    let mut included = BTreeSet::new();
+    while let Some(model) = models.pop() {
+        if !included.insert(model.clone()) {
+            continue;
         }
-        for extension in ["mdl", "mdx", "wok"] {
-            let name = format!("{room}.{extension}");
-            ensure!(assets.remove(&name), "kit manifest omits {name}");
-            let mut data = load(&name)?;
-            if extension == "mdl" {
-                ensure!(
-                    mdl::sniff_binary(&data),
-                    "expected binary Odyssey model {name}"
-                );
-                let references = mdl::model_references(&data);
-                ensure!(
-                    references.supermodels.is_empty(),
-                    "{name} has an animation parent outside the room group"
-                );
-                for texture in references.textures.into_iter().chain(references.lightmaps) {
-                    let texture = resref(&texture)?;
-                    ensure!(
-                        assets.contains(&format!("{texture}.tga")),
-                        "kit omits texture {texture} required by {name}"
-                    );
-                }
-            }
-            if extension == "wok" {
-                data = translate_area(&data, placement.position)
-                    .with_context(|| format!("placing {name}"))?;
-                let mesh = bwm::read_for_layout_audit(&data, &args.kit.join(&name))?;
-                ensure!(
-                    !mesh.faces.is_empty(),
-                    "{name} must contain an area walkmesh"
-                );
-                meshes.push(Some(mesh));
-            }
-            output.add(name.into(), &data)?;
+        let filename = format!("{model}.mdl");
+        let extension = format!("{model}.mdx");
+        for name in [&filename, &extension] {
+            ensure!(assets.remove(name), "kit manifest omits {name}");
         }
+        let data = load(&filename)?;
+        ensure!(
+            mdl::sniff_binary(&data),
+            "expected binary Odyssey model {filename}"
+        );
+        let references = mdl::model_references(&data);
+        for parent in references.supermodels {
+            models.push(resref(&parent)?);
+        }
+        for texture in references.textures.into_iter().chain(references.lightmaps) {
+            let texture = resref(&texture)?;
+            ensure!(
+                assets.contains(&format!("{texture}.tga")),
+                "kit omits texture {texture} required by {filename}"
+            );
+        }
+        output.add(filename.into(), &data)?;
+        let mdx = load(&extension)?;
+        output.add(extension.into(), &mdx)?;
     }
     let graph = check_walkmeshes(&layout, &meshes);
     ensure!(
@@ -144,9 +156,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         "connected kit has invalid room transitions"
     );
     for hook in &mut layout.door_hooks {
-        for (axis, shift) in args.offset.into_iter().enumerate() {
-            hook.position[axis] += shift;
-        }
+        shift(&mut hook.position, args.offset);
     }
     ensure!(
         manifest.door_placements || args.base_git.is_none(),
@@ -209,4 +219,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         }))?;
     }
     Ok(exit::OK)
+}
+
+fn shift(position: &mut [f32; 3], offset: [f32; 3]) {
+    for (coordinate, delta) in position.iter_mut().zip(offset) {
+        *coordinate += delta;
+    }
 }
