@@ -673,6 +673,22 @@ same ResRef across installs (`other`).",
             &["target"],
         ),
         tool(
+            "kq_txi_set",
+            "Edit TXI metadata",
+            ToolKind::Write,
+            "Edit a scalar directive or coordinate block in a loose or indexed TXI and write a sidecar with an automatic backup on overwrite; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "TXI resource name or file path." },
+                "directive": { "type": "string", "description": "Directive name, upperleftcoords, or lowerrightcoords." },
+                "value": { "type": "string", "description": "Scalar value or a JSON array of coordinate triples." },
+                "from": { "type": "string", "description": "Read from this container label or archive path." },
+                "output": { "type": "string", "description": "Output TXI path." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" }
+            }),
+            &["target", "directive", "value", "output"],
+        ),
+        tool(
             "kq_dialogue_graph",
             "Inspect dialogue links",
             ToolKind::Read,
@@ -1161,6 +1177,16 @@ pub fn build_argv(
             argv.push("check-txi".into());
             positionals.extend(a.str("target")?.map(str::to_string));
         }
+        "kq_txi_set" => {
+            argv.push("txi-set".into());
+            opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            for key in ["target", "directive", "value"] {
+                positionals.extend(a.str(key)?.map(str::to_string));
+            }
+        }
         "kq_dialogue_graph" => {
             argv.extend(["dialogue".into(), "graph".into()]);
             opt(&mut argv, "from", a.str("from")?);
@@ -1647,6 +1673,7 @@ mod tests {
     #[test]
     fn read_and_write_tool_annotations_and_schemas_are_closed() {
         let write_names = [
+            "kq_txi_set",
             "kq_dialogue_twine_apply",
             "kq_compile",
             "kq_dialogue_redirect",
