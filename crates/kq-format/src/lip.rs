@@ -1,51 +1,15 @@
-//! LIP — lip-sync keyframes: a mouth shape at each timestamp, played against
-//! the matching WAV.
-//!
-//! Layout (V1.0): `"LIP "`, `"V1.0"`, f32 total length (seconds), u32
-//! keyframe count, then that many (f32 time, u8 shape) pairs.
+//! Query adapter for the shared Odyssey LIP codec.
 
 use std::path::Path;
 
+pub use odyssey_formats::lip::{sniff, Keyframe, LipFile as Lip, Shape};
+
 use crate::error::Result;
-use crate::reader::Reader;
-
-/// The mouth-shape id PyKotor's `LIPShape` enum uses. Kept as a raw byte
-/// rather than a closed enum — retail data only uses a handful of values but
-/// nothing guarantees a mod author's LIP file does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Shape(pub u8);
-
-#[derive(Clone, Debug)]
-pub struct Keyframe {
-    pub time: f32,
-    pub shape: Shape,
-}
-
-#[derive(Clone, Debug)]
-pub struct Lip {
-    /// Total duration in seconds, matching the paired WAV.
-    pub length: f32,
-    pub keyframes: Vec<Keyframe>,
-}
-
-pub fn sniff(data: &[u8]) -> bool {
-    data.starts_with(b"LIP ")
-}
+use crate::shared::format_error;
 
 pub fn read(data: &[u8], path: &Path) -> Result<Lip> {
-    let mut r = Reader::new(data, path);
-    r.expect_signature("LIP V1.0")?;
-    r.seek(8)?;
-    let length = r.f32()?;
-    let count = r.u32()? as usize;
-
-    let mut keyframes = Vec::with_capacity(count);
-    for _ in 0..count {
-        let time = r.f32()?;
-        let shape = Shape(r.u8()?);
-        keyframes.push(Keyframe { time, shape });
-    }
-    Ok(Lip { length, keyframes })
+    // KQ adds a path to the shared error, so pass a short label to the codec.
+    Lip::parse(data, "resource").map_err(|err| format_error(err, path))
 }
 
 #[cfg(test)]

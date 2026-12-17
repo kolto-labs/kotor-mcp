@@ -105,3 +105,14 @@ The operation creates neither models nor walkmeshes.
 The MCP write tool `kq_layout_build` accepts `source` as this JSON object,
 `output` as the destination directory, and optional `dry_run` and `no_backup`.
 It works without a game installation; `no_backup` never permits replacement.
+
+## Check room references
+
+Run `kq layout-check new-layout/atrium.lyt new-layout/atrium.vis` after building the pair, or pass two existing files. The
+read-only MCP tool `kq_layout_check` accepts the same paths as `lyt` and
+`vis`. Both check each visibility observer, visibility target and door-hook
+room against the LYT room placements, ignoring ASCII case. The JSON report
+counts every missing reference and includes the first 100 diagnostics, with
+identifiers limited to 128 characters for display.
+Exit 0 means all references resolve. Exit 5 indicates missing references.
+Exit 1 indicates an unreadable or malformed input.

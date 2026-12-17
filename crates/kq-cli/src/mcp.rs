@@ -193,12 +193,15 @@ fn initialize(params: &Value) -> Value {
     })
 }
 
-const INSTRUCTIONS: &str = "Query and edit a Knights of the Old Republic (KotOR / TSL) \
-install in place without extracting archives. Typical read flow: kq_which to see which copy \
-of a ResRef the game loads, kq_cat/kq_get to read it, kq_grep to search decoded contents. \
-Typical edit flow: preview edits with dry_run=true (returns a kq-delta-1 diff), then apply; \
-install writes go to Override by default with automatic backups and report whether the result \
-is effective or shadowed. Narrow broad queries with `type`, `module`, and `limit` before widening.";
+const INSTRUCTIONS: &str = "Build and edit Knights of the Old Republic (KotOR / TSL) modules. \
+Use kq_info with an explicit install to confirm the game and find module roots. Keep that install \
+on subsequent calls when working across projects. Inspect a module with kq_ls and kq_layout_check. \
+The GIT is the area's placed-object list. Use kq_cat or kq_get to inspect it, and kq_which to find \
+which copy the game loads. Use kq_waypoint_add for a native waypoint and kq_import for resources. \
+Preview writes with dry_run=true, review the diff, then apply to the intended destination. \
+Install writes default to Override with automatic backups and report whether the result is \
+effective or shadowed. Use kq_which or kq_get to verify the persisted result. Playtest the saved \
+module with the game or a compatible external engine.";
 
 fn success(id: Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
@@ -286,7 +289,13 @@ fn tool(
     let mut properties = props.as_object().cloned().unwrap_or_default();
     if !matches!(
         name,
-        "kq_init_game" | "kq_generate_patch" | "kq_key_pack" | "kq_layout_build"
+        "kq_init_game"
+            | "kq_generate_patch"
+            | "kq_key_pack"
+            | "kq_layout_build"
+            | "kq_path_build"
+            | "kq_walkmesh_build"
+            | "kq_texture_convert"
     ) {
         properties.insert("install".into(), install_prop());
     }
@@ -473,11 +482,25 @@ fn all_tool_definitions() -> Vec<Value> {
     new_p.insert("columns".into(), json!({ "type": "string", "description": "Comma-separated column labels when creating a 2da." }));
 
     let mut import_p = write_props(false);
-    import_p.insert("file".into(), json!({ "type": "string", "description": "Input file path (`kq-typed-1` JSON, `.csv`, or native binary)." }));
+    import_p.insert("validate_timeline".into(), json!({ "type": "boolean", "description": "Validate LIP duration and ordered keyframe times before writing (default: false, preserving stock timing)." }));
+    import_p.insert("file".into(), json!({ "type": "string", "description": "Input file path (`kq-typed-1` JSON including LIP tracks, `.csv`, or native binary)." }));
     import_p.insert("as".into(), json!({ "type": "string", "description": "Target `<resref>.<ext>` name when importing into install." }));
     import_p.insert("format".into(), json!({ "type": "string", "enum": ["auto", "typed", "csv", "native"], "description": "Input format (default: auto)." }));
 
     vec![
+        tool(
+            "kq_layout_check",
+            "Check room references",
+            ToolKind::Read,
+            "Check room references from an indexed area or two local files. Pass area (and optionally module), or pass both lyt and vis. Returns counts and up to 100 missing references.",
+            json!({
+                "area": {"type": "string", "description": "Indexed area ResRef, for example atrium"},
+                "module": {"type": "string", "description": "Limit indexed lookup to this module"},
+                "lyt": {"type": "string", "description": "Local LYT file path"},
+                "vis": {"type": "string", "description": "Local VIS file path"}
+            }),
+            &[],
+        ),
         tool(
             "kq_info",
             "Summarize install",
@@ -616,7 +639,7 @@ same ResRef across installs (`other`).",
             "kq_export",
             "Export resource text",
             ToolKind::Read,
-            "Export a resource as lossless `kq-typed-1` JSON (`typed`), decoded JSON (`json`), or 2DA CSV (`csv`).",
+            "Export a resource as `kq-typed-1` JSON (`typed`), including LIP tracks, decoded JSON (`json`), or 2DA CSV (`csv`).",
             json!({
                 "target": { "type": "string", "description": "ResRef or resource file to export." },
                 "format": { "type": "string", "enum": ["typed", "json", "csv"], "description": "Output format (default: typed)." },
@@ -631,6 +654,22 @@ same ResRef across installs (`other`).",
             "Validate an indexed TXI resource or sidecar, including coordinate blocks and supported rendering settings.",
             json!({"target": {"type":"string", "description":"TXI resource name or file path."}}),
             &["target"],
+        ),
+        tool(
+            "kq_txi_set",
+            "Edit TXI metadata",
+            ToolKind::Write,
+            "Edit a scalar directive or coordinate block in a loose or indexed TXI and write a sidecar with an automatic backup on overwrite; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "TXI resource name or file path." },
+                "directive": { "type": "string", "description": "Directive name, upperleftcoords, or lowerrightcoords." },
+                "value": { "type": "string", "description": "Scalar value or a JSON array of coordinate triples." },
+                "from": { "type": "string", "description": "Read from this container label or archive path." },
+                "output": { "type": "string", "description": "Output TXI path." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" }
+            }),
+            &["target", "directive", "value", "output"],
         ),
         tool(
             "kq_dialogue_graph",
@@ -716,16 +755,18 @@ same ResRef across installs (`other`).",
             "kq_generate_patch",
             "Generate a TSLPatcher package",
             ToolKind::Write,
-            "Compare explicitly selected resources from two installations of the same game. Writes a new package directory; pass dry_run first to preview.",
+            "Compare selected resources or scan for changes in two installations of the same game. Set module to compare within one .mod archive. Writes a new package directory; pass dry_run first to preview.",
             json!({
                 "base": { "type": "string", "description": "Original installation root." },
                 "modified": { "type": "string", "description": "Modified installation root." },
                 "output": { "type": "string", "description": "New package directory." },
-                "resources": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Resource names with extensions." },
+                "resources": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Resource names with extensions. Omit when scan is true." },
+                "module": { "type": "string", "description": "Compare GFF changes inside this .mod archive, such as study.mod." },
+                "scan": { "type": "boolean", "description": "Discover resources in the selected archive or in Override and the root talk table. Omit resources when enabled." },
                 "dry_run": { "type": "boolean" },
                 "no_backup": { "type": "boolean", "description": "Accepted for write-tool compatibility. Package output is always a fresh directory." },
             }),
-            &["base", "modified", "output", "resources"],
+            &["base", "modified", "output"],
         ),
         tool(
             "kq_set",
@@ -798,6 +839,47 @@ same ResRef across installs (`other`).",
                 "no_backup": { "type": "boolean", "description": "Accepted for write-tool compatibility. This operation only creates a fresh root." }
             }),
             &["game","output"],
+        ),
+        tool(
+            "kq_path_build",
+            "Build a native Odyssey path graph",
+            ToolKind::Write,
+            "Encode path points and directed destinations from a JSON file; pass dry_run first to preview.",
+            json!({
+                "file": { "type": "string", "description": "Path graph JSON file." },
+                "output": { "type": "string", "description": "Output .pth path." },
+                "dry_run": { "type": "boolean", "description": "Validate without writing." },
+                "no_backup": { "type": "boolean", "description": "Skip backing up an existing output." }
+            }),
+            &["file", "output"],
+        ),
+        tool(
+            "kq_walkmesh_build",
+            "Build an Odyssey area walkmesh",
+            ToolKind::Write,
+            "Build a native .wok from a typed JSON file with an automatic backup on overwrite; pass dry_run first to preview.",
+            json!({
+                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position. Each triangle provides vertices, material, and optional walkable and transitions fields." },
+                "output": { "type": "string", "description": "Output area walkmesh path (.wok)." },
+                "dry_run": { "type": "boolean", "description": "Validate and report the encoded size without writing." },
+                "no_backup": { "type": "boolean", "description": "Skip backing up an existing walkmesh." }
+            }),
+            &["file", "output"],
+        ),
+        tool(
+            "kq_texture_convert",
+            "Convert a 2D texture",
+            ToolKind::Write,
+            "Convert a TGA to TPC or export an uncompressed TPC mip level to TGA; pass dry_run first to preview.",
+            json!({
+                "input": { "type": "string", "description": "Source file." },
+                "to": { "type": "string", "enum": ["tga", "tpc"], "description": "Output format." },
+                "output": { "type": "string", "description": "Output file." },
+                "level": { "type": "integer", "minimum": 0, "description": "TPC mip level to export, default 0." },
+                "dry_run": { "type": "boolean", "description": "Preview without writing." },
+                "no_backup": { "type": "boolean", "description": "Skip backing up existing output." }
+            }),
+            &["input", "to", "output"],
         ),
         tool(
             "kq_new",
@@ -968,6 +1050,14 @@ pub fn build_argv(
     let mut positionals: Vec<String> = Vec::new();
 
     match name {
+        "kq_layout_check" => {
+            argv.push("layout-check".into());
+            opt(&mut argv, "area", a.str("area")?);
+            opt(&mut argv, "module", a.str("module")?);
+            for key in ["lyt", "vis"] {
+                positionals.extend(a.str(key)?.map(str::to_owned));
+            }
+        }
         "kq_info" => {
             argv.push("info".into());
             flag(&mut argv, "by-type", a.bool("by_type")?);
@@ -1062,6 +1152,16 @@ pub fn build_argv(
             argv.push("check-txi".into());
             positionals.extend(a.str("target")?.map(str::to_string));
         }
+        "kq_txi_set" => {
+            argv.push("txi-set".into());
+            opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            for key in ["target", "directive", "value"] {
+                positionals.extend(a.str(key)?.map(str::to_string));
+            }
+        }
         "kq_dialogue_graph" => {
             argv.extend(["dialogue".into(), "graph".into()]);
             opt(&mut argv, "from", a.str("from")?);
@@ -1115,6 +1215,8 @@ pub fn build_argv(
         }
         "kq_generate_patch" => {
             argv.push("generate-patch".into());
+            opt(&mut argv, "module", a.str("module")?);
+            flag(&mut argv, "scan", a.bool("scan")?);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
@@ -1187,6 +1289,39 @@ pub fn build_argv(
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
+        "kq_path_build" => {
+            argv.push("path-build".into());
+            let file = a.str("file")?;
+            if file == Some("-") {
+                return Err("`file` must be a JSON file path".into());
+            }
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(file.map(str::to_string));
+        }
+        "kq_walkmesh_build" => {
+            argv.push("walkmesh-build".into());
+            let file = a.str("file")?;
+            if file == Some("-") {
+                return Err("`file` must be a JSON file path".into());
+            }
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(file.map(str::to_string));
+        }
+        "kq_texture_convert" => {
+            argv.push("texture-convert".into());
+            opt(&mut argv, "to", a.str("to")?);
+            opt(&mut argv, "output", a.str("output")?);
+            if let Some(level) = a.uint("level")? {
+                argv.push(format!("--level={level}"));
+            }
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("input")?.map(str::to_string));
+        }
         "kq_new" => {
             argv.push("new".into());
             opt(&mut argv, "from", a.str("from")?);
@@ -1201,6 +1336,7 @@ pub fn build_argv(
         }
         "kq_import" => {
             argv.push("import".into());
+            flag(&mut argv, "validate-timeline", a.bool("validate_timeline")?);
             opt(&mut argv, "as", a.str("as")?);
             if let Some(f) = a.str("format")? {
                 if !matches!(f, "auto" | "typed" | "csv" | "native") {
@@ -1501,6 +1637,7 @@ mod tests {
     #[test]
     fn read_and_write_tool_annotations_and_schemas_are_closed() {
         let write_names = [
+            "kq_txi_set",
             "kq_dialogue_twine_apply",
             "kq_compile",
             "kq_dialogue_redirect",
@@ -1513,6 +1650,9 @@ mod tests {
             "kq_waypoint_add",
             "kq_key_pack",
             "kq_layout_build",
+            "kq_path_build",
+            "kq_walkmesh_build",
+            "kq_texture_convert",
             "kq_import",
             "kq_pack",
             "kq_unpack",
@@ -1553,7 +1693,13 @@ mod tests {
                 t["inputSchema"]["properties"]["install"].is_object(),
                 !matches!(
                     name,
-                    "kq_init_game" | "kq_generate_patch" | "kq_key_pack" | "kq_layout_build"
+                    "kq_init_game"
+                        | "kq_generate_patch"
+                        | "kq_key_pack"
+                        | "kq_layout_build"
+                        | "kq_path_build"
+                        | "kq_walkmesh_build"
+                        | "kq_texture_convert"
                 )
             );
         }
@@ -1562,8 +1708,9 @@ mod tests {
     #[test]
     fn read_only_mode_hides_and_blocks_write_tools() {
         let ro_tools = tool_definitions_for(false);
-        assert_eq!(ro_tools.len(), 12);
+        assert!(ro_tools.iter().any(|t| t["name"] == "kq_layout_check"));
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_set"));
+        assert!(!ro_tools.iter().any(|t| t["name"] == "kq_walkmesh_build"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_get"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_export"));
         assert!(ro_tools
@@ -1580,7 +1727,7 @@ mod tests {
             &no_exec,
         )
         .unwrap();
-        assert_eq!(list_reply["result"]["tools"].as_array().unwrap().len(), 12);
+        assert_eq!(list_reply["result"]["tools"], json!(ro_tools));
 
         let call_reply = handle_line(
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kq_set","arguments":{"target":"hero.utc","path":"Tag","value":"x"}}}"#,

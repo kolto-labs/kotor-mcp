@@ -3,18 +3,84 @@ name: release-please
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Existing release tag whose installer assets should be repaired
+        required: true
+        type: string
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
+  installer-preflight:
+    uses: ./.github/workflows/verify-installers.yml
+    with:
+      source-only: true
+    permissions:
+      contents: read
+
   release-please:
+    needs: installer-preflight
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      publish: ${{ github.event_name == 'workflow_dispatch' || steps.release.outputs['crates/kq-cli--release_created'] == 'true' }}
+      tag_name: ${{ inputs.release || steps.release.outputs['crates/kq-cli--tag_name'] }}
     steps:
       # Keeps a release PR open with the pending changelog and version bump.
       # Merging that PR is what tags the release.
       - uses: googleapis/release-please-action@v4
+        id: release
+        if: github.event_name == 'push'
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+      # Run in this workflow: tags created with GITHUB_TOKEN do not trigger
+      # another release/tag workflow.
+      - name: Require a versioned release tag
+        if: github.event_name == 'workflow_dispatch' || steps.release.outputs['crates/kq-cli--release_created'] == 'true'
+        env:
+          RELEASE_TAG: ${{ inputs.release || steps.release.outputs['crates/kq-cli--tag_name'] }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
+            echo 'An existing versioned kq tag such as v0.4.0 is required.' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        if: github.event_name == 'workflow_dispatch' || steps.release.outputs['crates/kq-cli--release_created'] == 'true'
+        with:
+          ref: refs/tags/${{ inputs.release || steps.release.outputs['crates/kq-cli--tag_name'] }}
+          persist-credentials: false
+      - name: Upload and verify standalone installers
+        if: github.event_name == 'workflow_dispatch' || steps.release.outputs['crates/kq-cli--release_created'] == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release || steps.release.outputs['crates/kq-cli--tag_name'] }}
+        run: |
+          set -euo pipefail
+          test -s scripts/install.sh
+          test -s scripts/install.ps1
+          sh -n scripts/install.sh
+          gh release upload "$RELEASE_TAG" scripts/install.sh scripts/install.ps1 --clobber
+          # Verify the bytes through the same public route used by release consumers.
+          for installer in install.sh install.ps1; do
+            curl --fail --location --silent --show-error --retry 5 --retry-all-errors \
+              "https://github.com/$GH_REPO/releases/download/$RELEASE_TAG/$installer" \
+              --output "$RUNNER_TEMP/$installer"
+            cmp "scripts/$installer" "$RUNNER_TEMP/$installer"
+          done
+
+  verify-installers:
+    needs: release-please
+    if: needs.release-please.outputs.publish == 'true'
+    uses: ./.github/workflows/verify-installers.yml
+    with:
+      release: ${{ needs.release-please.outputs.tag_name }}
+    permissions:
+      contents: read

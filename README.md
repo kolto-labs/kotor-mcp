@@ -77,11 +77,12 @@ formats it understands into text:
 - **read, edit, create, export, import, and pack** GFF, 2DA, TLK, SSF, and
   ERF/MOD/RIM/SAV resources (`kq get`, `kq set`, `kq unset`, `kq add`, `kq new`,
   `kq export`, `kq import`, `kq pack`, `kq unpack`, `kq rm`)
+- **build** an Odyssey area walkmesh from indexed triangles (`kq walkmesh-build`)
 
-Write commands keep edits safe: install writes go to `Override` by default with
-automatic backups under your local data directory, `--dry-run` previews a
-`kq-delta-1` diff before writing, and every install write reports whether it is
-`effective` or shadowed by another container.
+Install writes go to `Override` by default with automatic backups under your
+local data directory and report whether the result is `effective` or shadowed
+by another container. Resource edits preview a `kq-delta-1` diff with
+`--dry-run`.
 
 ---
 
@@ -92,31 +93,30 @@ automatic backups under your local data directory, `--dry-run` previews a
 macOS and Linux:
 
 ```bash
-curl -LsSf https://github.com/kolto-labs/kq/releases/latest/download/install.sh | sh
+curl -LsSf https://raw.githubusercontent.com/kolto-labs/kotor-mcp/main/scripts/install.sh | sh
 ```
 
 If you do not have `curl`:
 
 ```bash
-wget -qO- https://github.com/kolto-labs/kq/releases/latest/download/install.sh | sh
+wget -qO- https://raw.githubusercontent.com/kolto-labs/kotor-mcp/main/scripts/install.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://github.com/kolto-labs/kq/releases/latest/download/install.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/kolto-labs/kotor-mcp/main/scripts/install.ps1 | iex"
 ```
 
-Pin a release with `KQ_VERSION=v0.3.1` (or put the tag in the download URL).
-Inspect the script first with `| less` / `| more` if you want.
-
-Linux x86_64 gets a prebuilt binary in `~/.local/bin`. Other platforms build
-from source when `cargo` is on `PATH` ([Rust 1.82+](https://rustup.rs/)).
+Set `KQ_VERSION=v0.4.0` to install from a specific release. The installer uses
+a prebuilt binary when one is available for your platform and builds from
+source otherwise ([Rust 1.82+](https://rustup.rs/)). Set `KQ_INSTALL_DIR` to
+choose the destination directory.
 
 ### Cargo
 
 ```bash
-cargo install --git https://github.com/kolto-labs/kq --locked
+cargo install --git https://github.com/kolto-labs/kotor-mcp --locked kq-cli
 ```
 
 From a checkout: `cargo build --release` → `target/release/kq`.
@@ -141,7 +141,7 @@ Interactive setup generator and prompt cookbook: **[kolto-labs.github.io/kotor-m
 
 ## Point it at a game
 
-Every command needs a target. In order:
+Query commands resolve a target in this order:
 
 1. `-i` / `--install <path>`
 2. the `KQ_INSTALL` environment variable
@@ -184,6 +184,34 @@ then the game's archives. Without either, kq still decodes the script and keeps
 numeric ACTION routine IDs, but it cannot add names or signatures from the game.
 
 ---
+
+## Convert an Odyssey texture
+
+`texture-convert` converts an uncompressed grayscale, RGB, or RGBA TGA to
+a single-level TPC. It can also export one level of an uncompressed TPC to
+TGA. Use the JSON receipt to see the source mip count and TXI byte count.
+The TGA output contains only the selected pixels.
+
+```bash
+kq texture-convert floor.tga --to tpc -o floor.tpc
+kq texture-convert floor.tpc --to tga --level 0 -o floor.tga --dry-run
+```
+
+## Edit TXI metadata
+
+Use `check-txi` to validate a sidecar or indexed TXI. Use `txi-set` to
+edit a scalar directive or replace a coordinate block. The shared codec
+preserves the other directives, comments and line endings. The output is
+an explicit `.txi` path.
+
+```sh
+kq check-txi floor.txi
+kq txi-set floor.txi mipmap 0 -o edited-floor.txi --dry-run
+kq txi-set font.txi upperleftcoords '[[0,0,0],[0.5,0,0]]' -o edited-font.txi
+```
+
+For an indexed TXI, pass the resource name and `--install`. Use `--from`
+to select a specific archive. The MCP equivalent is `kq_txi_set`.
 
 ## Create a starter game root
 
@@ -232,6 +260,46 @@ and `no_backup`. Output is published as a complete directory.
 
 
 ## Commands
+
+### `kq walkmesh-build FILE -o ROOM.wok`
+
+Build a KotOR or KotOR II area walkmesh (BWM V1.0, type 1) from typed JSON.
+`FILE` can be `-` for stdin. The command takes an explicit output path and
+works without a game install. Sky Study builds its platform walkmesh with
+the same encoder.
+
+```json
+{
+  "vertices": [[-12, -12, 0], [12, -12, 0], [12, 12, 0], [-12, 12, 0]],
+  "triangles": [
+    {"vertices": [0, 1, 2], "material": 1, "transitions": [null, 1, null]},
+    {"vertices": [0, 2, 3], "material": 1}
+  ],
+  "position": [0, 0, 0]
+}
+```
+
+- `vertices` are room-local XYZ coordinates. Use zero-based indices, shared
+  vertex indices at shared edges, and consistent winding.
+- Each triangle's `material` is a zero-based `surfacemat.2da` row index.
+  The encoder uses the stock KotOR material classification by default.
+  Set `"walkable": true` or `false` to match a custom table, consistently
+  for all triangles using that row.
+- Optional `transitions` lists a zero-based adjacent room index from the
+  area's LYT or `null` for each directed edge (vertex 0 to 1, 1 to 2,
+  then 2 to 0). Integers are valid on the walkable boundary. Omitting the
+  list leaves all three edges without a room transition.
+- Optional `position` stores the room position in the WOK header and
+  defaults to `[0, 0, 0]`.
+
+```bash
+kq walkmesh-build platform.json -o platform.wok --dry-run
+kq walkmesh-build platform.json -o platform.wok
+```
+
+Dry-run validates the mesh and reports vertex count, triangle count, and
+encoded size. Writes replace the output atomically and back up an existing
+file under the local kq data directory unless you pass `--no-backup`.
 
 ### `kq info`
 
@@ -399,6 +467,40 @@ A global `-i` sets the default install; each tool call may override it. See
 kq mcp -i ~/kotor
 ```
 
+### Author a module path graph
+
+Both game editions use directed, zero-based path connections. Each point has a
+two-dimensional `position` and an optional list of outgoing `destinations`.
+
+```bash
+printf '%s\n' '{"points":[{"position":[0,0],"destinations":[1]},{"position":[4,0]}]}' | \
+  kq path-build - --output atrium.pth
+```
+
+Use `--dry-run` to check indices and preview the output. The same format is
+accepted by `kq_path_build` through MCP.
+
+### Project and scene workflow
+
+If you use Unity, Unreal, Godot, or Roblox Studio, think of a KotOR
+installation or Sky Study root as your project. A module is the playable
+scene target. Its GIT resource holds placed instances, and LYT and VIS
+describe room layout and visibility.
+
+| Task | CLI | MCP |
+| --- | --- | --- |
+| Create or select a project | `init-game`, then `--install ROOT info` | `kq_init_game`, then `kq_info` with `install` |
+| Inspect a scene | `ls --module study`, `cat --module study atrium.git`, `layout-check --area atrium --module study` | `kq_ls`, `kq_cat`, `kq_layout_check` |
+| Build a room path graph | `path-build` | `kq_path_build` |
+| Place an object | `waypoint-add` | `kq_waypoint_add` |
+| Import an asset | `import` | `kq_import` |
+| Save and verify a resource | Preview with `--dry-run`, then apply and check with `which` or `get` | Preview with `dry_run: true`, then apply and check with `kq_which` or `kq_get` |
+| Play the saved scene | [Launch the game or reone](docs/sky-study-runtime.md) | Launch the runtime separately and use the same project root |
+
+Pass the same `install` on MCP calls when working across projects. See
+[the waypoint example](#place-an-area-waypoint) for a previewable edit
+that writes into the `study` module.
+
 ### Editing, importing, exporting, and packing
 
 ```bash
@@ -478,16 +580,27 @@ Output uses the normal backup and atomic write behavior. The equivalent
 
 Generate a package for selected differences between two installations of the
 same game. Select loose GFF, 2DA or SSF resources already present in both
-Override directories, new Override files, or appended entries in the root
-`dialog.tlk`. The command reports unsupported edits before writing.
+Override directories, new Override files (including ones that shadow stock
+resources), or appended entries in the root `dialog.tlk`. Use `--scan` to
+discover indexed Override resources and root talk tables in both installations.
+Use `--module study.mod` to compare GFF changes inside that archive in both
+installations. Pass explicit resources or scan the archive. Other copies of
+those resources do not affect the comparison. The generated GFF sections
+target that archive through `!Destination`. The command reports unsupported
+changes, including removals, before writing.
 
 ```bash
 kq generate-patch ./clean ./modified --resource camerastyle.2da \
   --resource dialog.tlk --output ./my-patch --dry-run
+kq generate-patch ./clean ./modified --scan --output ./my-patch --dry-run
+kq generate-patch ./clean ./modified --module study.mod --resource module.ifo \
+  --output ./module-patch --dry-run
 ```
 
 Remove `--dry-run` to write the package into a new directory. The equivalent
-MCP tool is `kq_generate_patch` and requires write access.
+MCP tool is `kq_generate_patch` and requires write access. Pass `scan: true`
+in place of `resources` to discover the changes. Pass `module` to select the
+archive.
 
 ### `kq cache`
 
@@ -550,6 +663,21 @@ NCS defaults to decompiled NSS. Use `kq cat --disasm` or `-f json` for the
 located instruction tree (`….instructions[123].name = "GetObjectByTag"`).
 
 ---
+
+## Moving from PyKotor CLI
+
+| PyKotor task | kq workflow |
+| --- | --- |
+| Read an archive member | `kq cat NAME.EXT --from ARCHIVE`. Use `--raw` for the original bytes. |
+| List or extract an archive | `kq --install ARCHIVE ls` or `kq unpack ARCHIVE -o DIRECTORY`. |
+| Find the copy a game loads | `kq --install ROOT which NAME.EXT`, followed by `cat` or `get`. |
+| Inspect an area's room references | `kq --install ROOT layout-check --area AREA --module MODULE`. Existing LYT/VIS paths also work. |
+| Convert a texture | `kq texture-convert INPUT --to tga -o OUTPUT.tga`. Choose the destination explicitly. |
+| Generate a module patch | See [`kq generate-patch`](#kq-generate-patch). |
+
+Use these examples to translate existing workflows. kq uses its own command
+arguments and JSON output. PyKotor package projects defined in
+`pykotorcli.cfg` still use PyKotor for their existing build sequence.
 
 ## Scripting
 

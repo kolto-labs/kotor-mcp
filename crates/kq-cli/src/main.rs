@@ -21,7 +21,6 @@ mod cmd {
     pub mod add;
     pub mod cache;
     pub mod cat;
-    pub mod check_txi;
     pub mod compile;
     pub mod delta;
     pub mod dialogue;
@@ -35,17 +34,22 @@ mod cmd {
     pub mod init_game;
     pub mod key_pack;
     pub mod layout_build;
+    pub mod layout_check;
     pub mod ls;
     pub mod merge;
     pub mod mod_install;
     pub mod new;
     pub mod pack;
     pub mod patch;
+    pub mod path_build;
     pub mod rm;
     pub mod set;
     pub mod sound_convert;
+    pub mod texture_convert;
+    pub mod txi;
     pub mod unpack;
     pub mod unset;
+    pub mod walkmesh_build;
     pub mod waypoint_add;
     pub mod which;
 }
@@ -166,6 +170,14 @@ enum Command {
     KeyPack(cmd::key_pack::Args),
     /// Build native layout and directed visibility resources from JSON.
     LayoutBuild(cmd::layout_build::Args),
+    /// Build an Odyssey navigation path graph (.pth) from typed JSON.
+    PathBuild(cmd::path_build::Args),
+    /// Build an Odyssey area walkmesh (.wok) from typed JSON.
+    WalkmeshBuild(cmd::walkmesh_build::Args),
+    /// Check visibility and door-hook references against room placements.
+    LayoutCheck(cmd::layout_check::Args),
+    /// Convert a standalone Odyssey texture between TGA and TPC
+    TextureConvert(cmd::texture_convert::Args),
     /// Summarize the installation.
     Info(cmd::info::Args),
     /// List resources.
@@ -176,7 +188,9 @@ enum Command {
     /// Print a resource.
     Cat(cmd::cat::Args),
     /// Check a texture metadata sidecar or indexed TXI resource.
-    CheckTxi(cmd::check_txi::Args),
+    CheckTxi(cmd::txi::CheckArgs),
+    /// Edit a scalar or coordinate block in TXI metadata.
+    TxiSet(cmd::txi::SetArgs),
     /// Inspect or retarget links in a KotOR dialogue.
     Dialogue(cmd::dialogue::Args),
     /// Compile an NWScript resource with an installed odynsscomp.
@@ -256,13 +270,18 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::KeyPack(a) => cmd::key_pack::run(&ctx, a),
         Command::LayoutBuild(a) => cmd::layout_build::run(&ctx, a),
+        Command::PathBuild(a) => cmd::path_build::run(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
+        Command::WalkmeshBuild(a) => cmd::walkmesh_build::run(&ctx, a),
+        Command::LayoutCheck(a) => cmd::layout_check::run(&ctx, a),
+        Command::TextureConvert(a) => cmd::texture_convert::run(&ctx, a),
         Command::Info(a) => cmd::info::run(&ctx, a),
         Command::Ls(a) => cmd::ls::run(&ctx, a),
         Command::Which(a) => cmd::which::run(&ctx, a),
         Command::Cat(a) => cmd::cat::run(&ctx, a),
-        Command::CheckTxi(a) => cmd::check_txi::run(&ctx, a),
+        Command::CheckTxi(a) => cmd::txi::check(&ctx, a),
+        Command::TxiSet(a) => cmd::txi::set(&ctx, a),
         Command::Dialogue(a) => cmd::dialogue::run(&ctx, a),
         Command::Compile(a) => cmd::compile::run(&ctx, a),
         Command::Delta(a) => cmd::delta::run(&ctx, a),

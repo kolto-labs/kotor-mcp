@@ -4,13 +4,16 @@
 
 kq reaches agents in three layers. Use as many as your tool supports:
 
-1. **MCP server**: `kq mcp` exposes the query and edit commands as 19 tools. It works with any MCP client.
+1. **MCP server**. `kq mcp` exposes tools for querying, editing, and building resources.
 2. **Plugin**: [`plugin/`](../plugin/) bundles the server config with skills and an explorer agent,
    for Claude Code and Cursor.
 3. **Repo instructions**: [`AGENTS.md`](../AGENTS.md) is the contract for agents working inside
    this repository. `CLAUDE.md` and `GEMINI.md` import it.
 
 ## The MCP server
+
+See the [project and scene workflow](../README.md#project-and-scene-workflow)
+for selecting a project, inspecting a module, editing assets and playtesting.
 
 ```bash
 kq mcp                            # stdio server (reads + writes, KQ_INSTALL or cwd)
@@ -20,13 +23,14 @@ kq mcp --http -i /path/to/game    # local Streamable HTTP (read-only unless --al
 kq mcp --tunnel -i /path/to/game  # 1-command HTTPS Cloudflare Quick Tunnel (read-only unless --allow-writes)
 ```
 
-The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revisions 2024-11-05 through 2025-11-25). Write tools are enabled on local stdio by default (`--read-only` disables them), and disabled over `--http` / `--tunnel` unless `--allow-writes` is passed. Every tool accepts an optional `install` argument that overrides the default for that call.
+The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revisions 2024-11-05 through 2025-11-25). Write tools are enabled on local stdio by default (`--read-only` disables them), and disabled over `--http` / `--tunnel` unless `--allow-writes` is passed. Tools that work with an installation accept an optional `install` argument that overrides the server default.
 
 | Tool | CLI equivalent | Mode | Use it to |
 |------|----------------|------|-----------|
 | `kq_info` | `kq info` | Read | Confirm the target and see what it contains |
 | `kq_ls` | `kq ls` | Read | Find resources by name, type, module, or source |
 | `kq_which` | `kq which` | Read | See every copy of a ResRef and which one loads |
+| `kq_layout_check` | `kq layout-check` | Read | Check an indexed `area` (optionally scoped to a `module`) or an explicit LYT/VIS pair |
 | `kq_cat` | `kq cat` | Read | Read one decoded resource (JSON, gron, or outline) |
 | `kq_get` | `kq get` | Read | Read a field, 2DA cell, TLK entry, or SSF slot |
 | `kq_export` | `kq export` | Read | Export `kq-typed-1` JSON, decoded JSON, or 2DA CSV |
@@ -40,6 +44,10 @@ The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revi
 | `kq_layout_build` | `kq layout-build` | Write | Build native LYT and VIS files from a room layout and directed visibility map |
 | `kq_init_game` | `kq init-game` | Write | Create a Sky Study project in a fresh `output` directory for `game` (`k1` or `k2`), with an optional original title screen (`menu`) |
 | `kq_waypoint_add` | `kq waypoint-add` | Write | Place a named waypoint in an area GIT with a position, bearing and optional map note |
+| `kq_walkmesh_build` | `kq walkmesh-build` | Write | Build a [native area walkmesh](../README.md#kq-walkmesh-build-file--o-roomwok) from a JSON `file` on the server into a `.wok` `output` path |
+| `kq_texture_convert` | `kq texture-convert` | Write | Convert standalone TGA and uncompressed TPC textures with an output path and dry run |
+| `kq_txi_set` | `kq txi-set` | Write | Set a scalar or coordinate block in loose or indexed TXI metadata with an explicit output and dry run |
+| `kq_path_build` | `kq path-build` | Write | Build a native PTH from ordered navigation points and directed edges |
 | `kq_new` | `kq new` | Write | Create a blank or cloned GFF, 2DA, TLK, SSF, or archive |
 | `kq_import` | `kq import` | Write | Import `kq-typed-1` JSON, 2DA CSV, or native bytes into native format |
 | `kq_pack` | `kq pack` | Write | Pack a directory into an archive. An optional `kind` overrides the output extension |
