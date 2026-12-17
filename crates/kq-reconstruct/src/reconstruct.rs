@@ -7,8 +7,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::fingerprint::{fingerprint_ncs, ProgramFingerprint};
 use anyhow::Result;
+use kotor_ncs::{fingerprint_ncs, ProgramFingerprint};
 use kotor_ncs::{ActionTable, Arg, Game, Ncs};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,9 @@ use std::sync::LazyLock;
 use crate::compiler::{
     ensure_ncs_valid, first_diff_offset, sha256_hex, summarize_error, CompilerBackend,
 };
-use crate::db::{IncludeDb, SerGlobalSlot};
+use crate::db::{IncludeDb, PreparedDb, SerGlobalSlot};
+use crate::prefix::PrefixResult;
+use crate::sequences::canonical_sequence;
 
 /// Options controlling the reconstruction passes.
 #[derive(Clone, Debug)]
@@ -82,6 +84,8 @@ pub struct ReconstructReport {
     pub includes_recovered: Vec<String>,
     pub globals_matched: usize,
     pub globals_total: usize,
+    #[serde(skip)]
+    pub layout: Vec<SerGlobalSlot>,
     pub subs_matched: Vec<MatchedSub>,
     pub subs_total: usize,
     pub identifiers_renamed: usize,
@@ -103,6 +107,25 @@ pub fn reconstruct_nss(
     opts: &ReconstructOptions,
     authoritative_ncs: Option<&[u8]>,
 ) -> ReconstructReport {
+    reconstruct_prepared(
+        name,
+        source,
+        &PreparedDb::new(db),
+        compiler,
+        opts,
+        authoritative_ncs,
+    )
+}
+
+pub(crate) fn reconstruct_prepared(
+    name: &str,
+    source: &str,
+    prepared: &PreparedDb<'_>,
+    compiler: &dyn CompilerBackend,
+    opts: &ReconstructOptions,
+    authoritative_ncs: Option<&[u8]>,
+) -> ReconstructReport {
+    let db = prepared.db;
     let original_lines = source.lines().count();
 
     let mut report = ReconstructReport {
@@ -117,6 +140,7 @@ pub fn reconstruct_nss(
         includes_recovered: Vec::new(),
         globals_matched: 0,
         globals_total: 0,
+        layout: Vec::new(),
         subs_matched: Vec::new(),
         subs_total: 0,
         identifiers_renamed: 0,
@@ -227,7 +251,8 @@ pub fn reconstruct_nss(
                     if index.is_none() && (fp.globals.is_empty() || helpers.is_empty()) {
                         break;
                     }
-                    let Some(p1) = pass_recover_includes(&current, fp, db, index, &mut diagnostics)
+                    let Some(p1) =
+                        pass_recover_includes(&current, fp, prepared, index, &mut diagnostics)
                     else {
                         continue;
                     };
@@ -323,6 +348,9 @@ pub fn reconstruct_nss(
     }
 
     report.globals_total = globals_total;
+    if let Some(fp) = prog_fp {
+        report.layout = crate::sequences::canonical_sequence(&fp.globals);
+    }
     report.subs_total = subs_total;
     report.passes_rolled_back = passes_rolled_back;
     report.diagnostics = diagnostics;
@@ -436,10 +464,11 @@ struct Pass1Result {
 fn pass_recover_includes(
     src: &str,
     fp: &ProgramFingerprint,
-    db: &IncludeDb,
+    prepared: &PreparedDb<'_>,
     helpers: Option<&HelperIndex>,
     diagnostics: &mut Vec<String>,
 ) -> Option<Pass1Result> {
+    let db = prepared.db;
     let code = code_view(src);
     let mut existing = Vec::new();
     let directive = Regex::new(r"#\s*include\b").unwrap();
@@ -454,8 +483,22 @@ fn pass_recover_includes(
     let glob_match = if already_imports {
         None
     } else {
-        let target: Vec<_> = fp.globals.iter().map(SerGlobalSlot::from).collect();
-        db.solve_globals_prefix(&target)
+        match prepared.solve(&canonical_sequence(&fp.globals)) {
+            PrefixResult::Unique(found) => Some(found),
+            PrefixResult::NoMatch => None,
+            failure => {
+                let reason = if failure == PrefixResult::Ambiguous {
+                    "multiple optimal include lists"
+                } else {
+                    "include search budget exceeded"
+                };
+                let message = format!("kept global declarations: {reason}");
+                if !diagnostics.contains(&message) {
+                    diagnostics.push(message);
+                }
+                None
+            }
+        }
     };
 
     let mut includes: Vec<String> = glob_match
@@ -1495,7 +1538,8 @@ mod tests {
         );
         let src =
             "#include \"root\"\nvoid sub4();\nvoid sub4() {}\nvoid main() { Named(); sub4(); }\n";
-        let pass = pass_recover_includes(src, &fp, &db, Some(&helpers), &mut vec![]).unwrap();
+        let prepared = PreparedDb::new(&db);
+        let pass = pass_recover_includes(src, &fp, &prepared, Some(&helpers), &mut vec![]).unwrap();
         assert!(pass.includes.is_empty());
         assert!(pass.source.starts_with("#include \"root\""));
         assert!(pass.source.contains("Named(); DoThing();"));
@@ -1503,7 +1547,7 @@ mod tests {
             assert!(pass_recover_includes(
                 &src.replace("root", excluded),
                 &fp,
-                &db,
+                &prepared,
                 Some(&helpers),
                 &mut vec![]
             )

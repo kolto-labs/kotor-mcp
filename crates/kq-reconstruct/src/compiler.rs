@@ -1,4 +1,12 @@
 //! Subprocess boundary between reconstruction and the installed NWScript compiler.
+//!
+//! Optional acceleration is off by default. Set `KQ_COMPILER_SESSION=1` to
+//! reuse one odynsscomp v1 session per worker. `KQ_RECONSTRUCT_CACHE` names
+//! a trusted, private directory of successful local compilations. Unset it
+//! to require fresh observations, including during independent verification.
+
+mod reuse;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -172,8 +180,28 @@ impl CompilerBackend for OdynsscompBackend {
     }
 
     fn compile_source(&self, source: &str, name_hint: &str) -> Result<CompiledNcs> {
-        ensure!(matches!(self.config.game, 1 | 2), "expected game 1 or 2");
-        let dir = tempfile::tempdir().context("create temp dir for odynsscomp")?;
+        let cache = std::env::var_os("KQ_RECONSTRUCT_CACHE")
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from);
+        let session = match std::env::var("KQ_COMPILER_SESSION").as_deref() {
+            Ok("1" | "true") => true,
+            Ok("0" | "false" | "") | Err(std::env::VarError::NotPresent) => false,
+            _ => bail!("expected KQ_COMPILER_SESSION=1 or 0"),
+        };
+        self.compile(source, name_hint, session, cache.as_deref())
+    }
+}
+
+impl OdynsscompBackend {
+    fn compile(
+        &self,
+        source: &str,
+        name_hint: &str,
+        session: bool,
+        cache: Option<&Path>,
+    ) -> Result<CompiledNcs> {
+        let config = &self.config;
+        ensure!(matches!(config.game, 1 | 2), "expected game 1 or 2");
         let name = Path::new(name_hint)
             .file_stem()
             .and_then(|s| s.to_str())
@@ -184,63 +212,118 @@ impl CompilerBackend for OdynsscompBackend {
             })
             .unwrap_or("script");
         let input = format!("{name}.nss");
-        std::fs::write(dir.path().join(&input), encode_nss_lossless(source)?)?;
-        let table = read_table(&self.config.nwscript)?;
-        // Stage the very bytes just checked, outside of the include search path.
-        let mut table_file = tempfile::NamedTempFile::new()?;
-        std::io::Write::write_all(&mut table_file, &table)?;
-        let mut cmd = Command::new(self.config.executable()?);
-        cmd.current_dir(dir.path())
-            .arg("--restrict-includes")
-            .arg("--game")
-            .arg(self.config.game.to_string())
-            .arg("--nwscript")
-            .arg(table_file.path().canonicalize()?);
-        for inc in &self.config.include_dirs {
-            let path = if inc.as_os_str().is_empty() {
-                Path::new(".")
-            } else {
-                inc
-            };
-            cmd.arg("--include").arg(path.canonicalize()?);
+        let source = encode_nss_lossless(source)?;
+        let exe = config.executable()?;
+        let table = read_table(&config.nwscript)?;
+        let roots = config
+            .include_dirs
+            .iter()
+            .map(|path| {
+                if path.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    path
+                }
+                .canonicalize()
+            })
+            .collect::<std::io::Result<Vec<_>>>()?;
+        let mut identity = Sha256::new();
+        if session || cache.is_some() {
+            identity.update(b"kq-reconstruct-v1:restricted");
+            identity.update([config.game, u8::from(session)]);
+            identity.update(Sha256::digest(std::fs::read(&exe)?));
+            identity.update(Sha256::digest(&table));
         }
-        let diagnostics = tempfile::tempfile()?;
-        let mut child = cmd
-            .args(["-c", &input, "-o", "output.ncs"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(diagnostics.try_clone()?)
-            .spawn()
-            .context("launch odynsscomp")?;
-        let start = Instant::now();
-        let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
+        let key = || reuse::cache_key(identity.clone(), &roots, &input, &source);
+        let entry = cache
+            .map(|dir| reuse::Entry::new(dir, key()?))
+            .transpose()?;
+        if let Some(entry) = &entry {
+            if let Some(bytes) = entry.load()? {
+                return validated(bytes);
             }
-            if start.elapsed() >= Duration::from_secs(120) {
-                let _ = child.kill();
-                let _ = child.wait();
-                bail!("compiler timed out after 120 seconds");
+        }
+        let dir = tempfile::tempdir().context("create temp dir for odynsscomp")?;
+        let path = dir.path().join(&input);
+        std::fs::write(&path, &source)?;
+        // Keep the staged table alive until the child confirms it has loaded it.
+        let command = |paths: &[PathBuf]| -> Result<_> {
+            let mut table_file = tempfile::NamedTempFile::new()?;
+            std::io::Write::write_all(&mut table_file, &table)?;
+            let mut cmd = Command::new(&exe);
+            cmd.arg("--restrict-includes")
+                .arg("--game")
+                .arg(config.game.to_string())
+                .arg("--nwscript")
+                .arg(table_file.path().canonicalize()?);
+            for inc in paths {
+                cmd.arg("--include").arg(inc);
             }
-            std::thread::sleep(Duration::from_millis(2));
+            Ok((cmd, table_file))
         };
-        if !status.success() {
-            use std::io::{Read, Seek};
-            let mut diagnostics = diagnostics;
-            diagnostics.rewind()?;
-            let mut buf = Vec::new();
-            diagnostics.take(8192).read_to_end(&mut buf)?;
-            let msg = String::from_utf8_lossy(&buf)
-                .replace(table_file.path().to_string_lossy().as_ref(), "nwscript.nss")
-                .replace(dir.path().to_string_lossy().as_ref(), "<job>");
-            bail!("odynsscomp {status}: {}", msg.trim());
+        let bytes = if session {
+            reuse::compile(identity.clone(), &exe, &roots, &path, command)?
+        } else {
+            let (mut cmd, table_file) = command(&roots)?;
+            cmd.current_dir(dir.path());
+            compile_once(cmd, &input, &dir, &table_file)?
+        };
+        let built = validated(bytes)?;
+        if let Some(entry) = entry {
+            ensure!(
+                entry.key == key()?,
+                "include inputs changed while compiling {input}"
+            );
+            entry.store(&built.bytes)?;
         }
-        let bytes =
-            std::fs::read(dir.path().join("output.ncs")).context("compiler did not produce NCS")?;
-        ensure_ncs_valid(&bytes)?;
-        let sha256 = sha256_hex(&bytes);
-        Ok(CompiledNcs { bytes, sha256 })
+        Ok(built)
     }
+}
+
+fn validated(bytes: Vec<u8>) -> Result<CompiledNcs> {
+    ensure_ncs_valid(&bytes)?;
+    let sha256 = sha256_hex(&bytes);
+    Ok(CompiledNcs { bytes, sha256 })
+}
+
+fn compile_once(
+    mut cmd: Command,
+    input: &str,
+    dir: &tempfile::TempDir,
+    table_file: &tempfile::NamedTempFile,
+) -> Result<Vec<u8>> {
+    let diagnostics = tempfile::tempfile()?;
+    let mut child = cmd
+        .args(["-c", input, "-o", "output.ncs"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(diagnostics.try_clone()?)
+        .spawn()
+        .context("launch odynsscomp")?;
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if start.elapsed() >= Duration::from_secs(120) {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("compiler timed out after 120 seconds");
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    if !status.success() {
+        use std::io::{Read, Seek};
+        let mut diagnostics = diagnostics;
+        diagnostics.rewind()?;
+        let mut buf = Vec::new();
+        diagnostics.take(8192).read_to_end(&mut buf)?;
+        let msg = String::from_utf8_lossy(&buf)
+            .replace(table_file.path().to_string_lossy().as_ref(), "nwscript.nss")
+            .replace(dir.path().to_string_lossy().as_ref(), "<job>");
+        bail!("odynsscomp {status}: {}", msg.trim());
+    }
+    std::fs::read(dir.path().join("output.ncs")).context("compiler did not produce NCS")
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {

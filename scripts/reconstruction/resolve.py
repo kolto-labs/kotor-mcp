@@ -10,7 +10,12 @@ from pathlib import Path
 from apply_recovery import manifest
 from artifacts import sha
 from batch import encode
+import alias_evidence
 import compiled
+import description_length
+import graph_variants
+import old_storage
+from functools import partial
 import context_alias
 from discover import check, library
 import helpers
@@ -22,6 +27,7 @@ import overlap
 import variants
 import usage
 from verify import GLOBALS
+from structure import placeholder
 
 
 def trace(words, fn, engine):
@@ -76,8 +82,12 @@ class Index:
                 found[f.name] = (*choices[0], method)
             elif choices:
                 choice = context_alias.choose(path, choices, self.headers) if method == "tokens" else None
+                reason = "module_comment"
+                if not choice and method == "tokens" and hasattr(self, "aliases"):
+                    choice = self.aliases.choose(path, choices, self.headers)
+                    reason = "module_lexical"
                 if choice:
-                    found[f.name] = (*choice, "module_comment")
+                    found[f.name] = (*choice, reason)
                 else:
                     reasons[f.name] = "ambiguous"
             else:
@@ -106,7 +116,7 @@ def direct(sources, eligible, index, verify, reasons):
         data = sources[p]
         reachable, found, why = index.identify(p, data, names)
         reasons[p].update(why)
-        hints[p] = {n: v[:2] for n, v in found.items()}
+        hints[p] = {n: v[:2] for n, v in found.items() if v[2] != "module_lexical"}
         groups = shared.branches(data, found, found) if found else {}
         w, funcs, imports = helpers._header(data)
         graph = shared.fingerprint(w, funcs) if groups else {}
@@ -166,6 +176,24 @@ def census(sources, rows, headers, game):
     return dict(result)
 
 
+def with_callees(sources, eligible):
+    """Carry required small local callees even when below the census size floor."""
+    result = {}
+    for p, roots in eligible.items():
+        words, functions, _ = helpers._header(sources[p])
+        defs = {f.name: f for f in functions if placeholder(f.name) == "function"}
+        names = set(roots)
+        queue = sorted(names)
+        for name in queue:
+            if name in defs:
+                for child in shared.links(words, defs[name], defs):
+                    if child not in names:
+                        names.add(child)
+                        queue.append(child)
+        result[p] = names
+    return result
+
+
 def run(game, spec, args, rows, meta, records, generated):
     paths = sorted(p for p, r in rows.items() if r["scope"] == game)
     original = {p: (args.corpus/p).read_bytes() for p in paths}
@@ -182,6 +210,8 @@ def run(game, spec, args, rows, meta, records, generated):
     sources = {p: (args.previous/"accepted"/p).read_bytes() if p in records else original[p]
                for p in paths if p not in deps}
     index = Index(headers)
+    if args.expand:
+        index.aliases = alias_evidence.AliasEvidence(sources)
     # Generated files participate in lookup, never in the named evidence index.
     headers.update({Path(p).stem: data for p, data in context.items()
                     if p in generated and str(Path(p).parent) == GLOBALS[game]})
@@ -270,11 +300,25 @@ def run(game, spec, args, rows, meta, records, generated):
         edits, notes, hints = direct(sources, eligible, index, verify, reasons)
         additions = {}
         checks = verify(edits)
+        if args.expand and not any(r["status"] == "exact" for r in checks.values()):
+            edits, notes = old_storage.reuse(sources, eligible, rows, game, records, headers)
+            checks = verify(edits)
         if not any(r["status"] == "exact" for r in checks.values()):
             edits, additions, notes = variants.propose(sources, eligible, rows, game, taken, hints, reindent=bool(args.kq))
+            checks = verify(edits, additions)
+            if args.expand and not any(r["status"] == "exact" for r in checks.values()):
+                eligible = with_callees(sources, eligible)
+                for p, group in alias_evidence.variant_hints(sources, eligible, index, headers).items():
+                    for n, v in group.items():
+                        hints.setdefault(p, {}).setdefault(n, v)
+                for propose in (partial(old_storage.propose, records=records, index=index),
+                                graph_variants.propose, description_length.propose):
+                    edits, additions, notes = propose(sources, eligible, rows, game, taken, hints)
+                    checks = verify(edits, additions)
+                    if any(r["status"] == "exact" for r in checks.values()):
+                        break
             if any(Path(k).stem.lower() in taken for k in additions):
                 raise ValueError("Variant would shadow an existing resource")
-            checks = verify(edits, additions)
             # Keep support sets intact. Avoid emitting a second copy for failed users next pass.
             failed = {n["header"] for p, r in checks.items() if r["status"] != "exact" for n in notes[p]}
             # Remove whole consumers until every used header retains independent witnesses.
@@ -304,7 +348,8 @@ def run(game, spec, args, rows, meta, records, generated):
             before, after = sources[p], edits[p]
             removed = {n for rule in notes[p] for n in rule["symbols"]}
             remaining = {f.name for f in helpers._header(after)[1]}
-            if (not removed or not removed <= eligible[p] or removed & remaining
+            storage_only = all(rule.get("strategy") == "variant_storage" for rule in notes[p])
+            if ((not removed and not storage_only) or not removed <= eligible.get(p, set()) or removed & remaining
                     or not all(c in after for c in comments(before))):
                 raise ValueError(f"Unsafe extraction in {p}")
             for note in notes[p]:
@@ -330,7 +375,7 @@ def run(game, spec, args, rows, meta, records, generated):
     findings = []
     for (p, n), key in sorted(ledger.items()):
         status = reasons[p][n]
-        if n not in active.get(p, {}) and status not in ("header_graph", "shared_variant"):
+        if n not in active.get(p, {}) and status not in ("header_graph", "shared_variant", "shared_storage"):
             status = "no_longer_repeated"
         if (p, n) in fingerprint_hits:
             status = "compiled_fingerprint"
@@ -389,6 +434,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("corpus", "report", "previous", "out"):
         parser.add_argument(arg, type=Path)
+    parser.add_argument("--expand", action="store_true", help="Resolve shared call graphs and cost-saving isolated helpers")
     parser.add_argument("--kq", type=Path, help="Also resolve anonymous code using compiled fingerprints")
     parser.add_argument("--compiler", type=Path, default=Path("../odynsscomp/target/release/odynsscomp"))
     parser.add_argument("--overlap", action="store_true", help="Resolve supported partial global blocks")

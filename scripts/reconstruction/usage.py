@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 
 from artifacts import sha
+import catalog
 import helpers
 import includes
 import shared
@@ -122,6 +123,7 @@ def run(args):
     with (args.recovery/"families.json").open() as f:
         diagnostics = json.load(f)
     usage, mapped, pending = [], [], []
+    documents, provenance, dependencies = {}, {}, {}
     for game, spec in sorted(json.loads(args.config.read_bytes()).items()):
         files = {p: (args.corpus/p).read_bytes() for p in sorted(rows) if rows[p]["scope"] == game}
         origins = {p:"checkout" for p in files}
@@ -150,10 +152,15 @@ def run(args):
         paths = {p.lower():p for p in files}
         if len(paths) != len(files):
             raise ValueError("Case-dependent include lookup")
+        if args.database:
+            documents.update(files)
+            provenance.update(origins)
         imports = {p.lower(): includes._direct(data) for p, data in files.items()}
         direct_counts, nested_counts, original_counts = Counter(), Counter(), Counter()
         for p in consumers:
             direct, nested = reach(p, imports, GLOBALS[game])
+            if args.database:
+                dependencies[p] = [(paths[k], 1) for k in direct] + [(paths[k], 0) for k in nested]
             direct_counts.update(set(direct))
             nested_counts.update(nested)
             before = rows[p]["include_analysis"]["direct"]
@@ -178,6 +185,9 @@ def run(args):
           "game fingerprint resrefs source_hashes possible_header possible_function declared_types "
           "unique_literals prior_fingerprint prior_header prior_function prior_status prior_hits "
           "example function consumers", pending)
+    if args.database:
+        dirty = catalog.refresh(args.database, documents, provenance, dependencies, edits, meta["contexts"])
+        print(len(dirty), "entry points invalidated by source, binding or configuration changes")
     print(len(usage), "headers,", len(mapped), "consumers,", len(pending), "inline families")
 
 
@@ -186,4 +196,5 @@ if __name__ == "__main__":
     for key in ("corpus", "report", "recovery", "out"):
         parser.add_argument(key, type=Path)
     parser.add_argument("--config", type=Path, default=Path("docs/reconstruction/diagnostic.json"))
+    parser.add_argument("--database", type=Path, help="Refresh a local SQLite source and dependency index")
     run(parser.parse_args())

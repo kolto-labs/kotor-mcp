@@ -10,9 +10,9 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::compiler::{encode_nss_lossless, read_nss_lossless, CompilerBackend};
-use crate::db::IncludeDb;
+use crate::db::{IncludeDb, PreparedDb};
 use crate::reconstruct::{
-    reconstruct_nss, ReconstructOptions, ReconstructReport, ReconstructStatus,
+    reconstruct_prepared, ReconstructOptions, ReconstructReport, ReconstructStatus,
 };
 
 /// Aggregate metrics across a batch corpus reconstruction run.
@@ -218,12 +218,13 @@ pub fn run_corpus(
         .into_iter()
         .take(limit_files.unwrap_or(discovered_files))
         .collect();
+    let prepared = PreparedDb::new(db);
     let reconstruct = |name: &str, path: &Path, source: &str| {
         let local = path.parent().and_then(|dir| compiler.with_source_dir(dir));
-        reconstruct_nss(
+        reconstruct_prepared(
             name,
             source,
-            db,
+            &prepared,
             local.as_deref().unwrap_or(compiler),
             opts,
             None,

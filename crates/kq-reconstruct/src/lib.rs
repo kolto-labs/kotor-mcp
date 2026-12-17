@@ -8,8 +8,9 @@
 pub mod compiler;
 pub mod corpus;
 pub mod db;
-pub mod fingerprint;
+pub mod prefix;
 pub mod reconstruct;
+pub mod sequences;
 
 pub use compiler::{
     first_diff_offset, read_nss_lossless, sha256_hex, CompileConfig, CompiledNcs, CompilerBackend,

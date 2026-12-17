@@ -133,7 +133,7 @@ fn database(args: &Args, backend: &OdynsscompBackend) -> Result<IncludeDb> {
     let Some(path) = &args.db_cache else {
         return build();
     };
-    let key = format!("2:{}", cfg.fingerprint()?);
+    let key = format!("3:{}", cfg.fingerprint()?);
     if path.exists() {
         let cache: Cache = serde_json::from_slice(&std::fs::read(path)?)?;
         ensure!(
@@ -251,6 +251,13 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         if let Some(report_path) = &args.report_out {
             let mut full = serde_json::to_value(&report)?;
             full["include_index"] = index.clone();
+            full["global_sequences"] = kq_reconstruct::sequences::layout_evidence(
+                report
+                    .scripts
+                    .iter()
+                    .filter(|s| s.exact_bytecode_match)
+                    .map(|s| (s.name.as_str(), s.layout.as_slice())),
+            );
             save_json(report_path, &full)?;
         }
         let s = &report.summary;

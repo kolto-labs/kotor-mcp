@@ -3,15 +3,17 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
-use crate::fingerprint::{fingerprint_ncs, GlobalInit, GlobalSlotSig, SubFingerprint};
 use anyhow::{Context, Result};
 use kotor_ncs::Arg;
+use kotor_ncs::{fingerprint_ncs, GlobalInit, GlobalSlotSig, SubFingerprint};
 use serde::{Deserialize, Serialize};
 
 use crate::compiler::{ensure_ncs_valid, read_nss_lossless, CompilerBackend};
+use crate::prefix::{PrefixMatcher, PrefixResult};
 
-/// Serializable mirror of `crate::fingerprint::GlobalInit`.
+/// Serializable mirror of `kotor_ncs::GlobalInit`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SerGlobalInit {
     None,
@@ -35,7 +37,7 @@ impl From<&GlobalInit> for SerGlobalInit {
     }
 }
 
-/// Serializable mirror of `crate::fingerprint::GlobalSlotSig`.
+/// Serializable mirror of `kotor_ncs::GlobalSlotSig`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SerGlobalSlot {
     pub rsadd_op: String,
@@ -99,6 +101,32 @@ pub struct IncludeDb {
     pub by_exact_hash: BTreeMap<String, Vec<IncludeFnRecord>>,
     /// `relocated_hash` (hex u128) -> matching functions.
     pub by_relocated_hash: BTreeMap<String, Vec<IncludeFnRecord>>,
+}
+
+/// Borrowing the index prevents mutation while a corpus batch is in progress.
+/// Build the slot automaton lazily, and share it across Rayon workers and both
+/// verification runs. Nothing derived is written to the persistent DB cache.
+pub(crate) struct PreparedDb<'a> {
+    pub db: &'a IncludeDb,
+    prefixes: OnceLock<PrefixMatcher<'a>>,
+}
+
+impl<'a> PreparedDb<'a> {
+    pub fn new(db: &'a IncludeDb) -> Self {
+        Self {
+            db,
+            prefixes: OnceLock::new(),
+        }
+    }
+
+    pub fn solve(&self, target: &[SerGlobalSlot]) -> PrefixResult {
+        if target.is_empty() {
+            return PrefixResult::NoMatch;
+        }
+        self.prefixes
+            .get_or_init(|| PrefixMatcher::new(self.db))
+            .solve(target)
+    }
 }
 
 /// Result of solving `#include` order from a script's `#globals` slot sequence.
@@ -187,7 +215,7 @@ impl IncludeDb {
                     continue;
                 }
             };
-            let expanded: Vec<_> = fp.globals.iter().map(SerGlobalSlot::from).collect();
+            let expanded = crate::sequences::canonical_sequence(&fp.globals);
             let mut dep_slots = vec![];
             let mut seen = HashSet::new();
             for dep in &pi.direct_includes {
@@ -287,59 +315,9 @@ impl IncludeDb {
     /// Prefer longer global prefixes and fewer directives. If equally good
     /// explanations exist, abstain. The state budget also fails closed.
     pub fn solve_globals_prefix(&self, target: &[SerGlobalSlot]) -> Option<GlobalIncludeMatch> {
-        if target.is_empty() {
-            return None;
-        }
-        let candidates: Vec<_> = self
-            .includes
-            .iter()
-            .filter_map(|(n, e)| (!e.own_globals.is_empty()).then_some(n))
-            .collect();
-        let mut stack = vec![(Vec::<String>::new(), 0)];
-        let mut best: Option<GlobalIncludeMatch> = None;
-        let mut tied = false;
-        let mut steps = 0;
-        while let Some((seq, matched)) = stack.pop() {
-            for name in &candidates {
-                steps += 1;
-                if steps > 16384 {
-                    return None;
-                }
-                if seq.contains(name) {
-                    continue;
-                }
-                let mut next = seq.clone();
-                next.push((*name).clone());
-                let (slots, names) = self.expand_includes(&next);
-                if slots.len() <= matched
-                    || slots.len() != names.len()
-                    || !target.starts_with(&slots)
-                {
-                    continue;
-                }
-                let score = (slots.len(), std::cmp::Reverse(next.len()));
-                let current = best
-                    .as_ref()
-                    .map(|m| (m.matched_slots, std::cmp::Reverse(m.includes.len())));
-                if Some(score) > current {
-                    best = Some(GlobalIncludeMatch {
-                        includes: next.clone(),
-                        matched_slots: slots.len(),
-                        global_names: names,
-                    });
-                    tied = false;
-                } else if Some(score) == current {
-                    tied = true;
-                }
-                if slots.len() < target.len() {
-                    stack.push((next, slots.len()));
-                }
-            }
-        }
-        if tied {
-            None
-        } else {
-            best
+        match PreparedDb::new(self).solve(target) {
+            PrefixResult::Unique(found) => Some(found),
+            _ => None,
         }
     }
 
@@ -839,6 +817,15 @@ mod tests {
                 },
             );
         }
+        let prepared = PreparedDb::new(&db);
+        assert_eq!(prepared.solve(&[]), PrefixResult::NoMatch);
+        assert!(prepared.prefixes.get().is_none());
+        let solve = || prepared.solve(std::slice::from_ref(&slot));
+        assert_eq!(
+            rayon::join(solve, solve),
+            (PrefixResult::Ambiguous, PrefixResult::Ambiguous)
+        );
+        assert!(prepared.prefixes.get().is_some());
         assert_eq!(db.solve_globals_prefix(&[slot]), None);
         assert_eq!(db.match_sub(1, 2, &HashSet::new(), Some(0)), None);
         assert_eq!(db.sub_candidates(1, 2, &HashSet::new(), Some(0)).len(), 2);

@@ -44,7 +44,7 @@ The replay separates TSL into 2,690 changed, 2,043 unchanged and 332 failed vani
 | What about identifiers? | Same-name equal-build donors, context counts and frozen training | Hungarian naming, symbolic booleans and syntax cleanup | Prefer peer evidence in the corpus. Optional CLI passes protect strings and comments and check collisions. No blanket replacement of integer sentinels. The combined residual pass disables all three cosmetic passes. |
 | How is a candidate accepted? | Independent raw paired build and working-tree replay | SHA comparison per pass, external reference could bypass final build | Compare complete bytes on each accepted pass and recompile final text. Require the original inventory hash and a second raw pair comparison in the combined pipeline. |
 | How do we repeat it? | New snapshot and preflight ledger | Batch exports, database cache, sampled rerun | Sorted relative paths and stable indexes, versioned cache tied to compiler, table, game and ordered roots. Reject conflicts. Verify every changed residual script again and rerun the entire resolution stage. |
-| How does it ship? | Python batch tooling and Rust compiler examples | IR, routine metadata, fingerprints, CLI and MCP | Keep odynsscomp as a subprocess. Reuse the CLI in read-only MCP. The generated fingerprint mirror bridges the existing dependency pin until the library extension is published. |
+| How does it ship? | Python batch tooling and Rust compiler examples | IR, routine metadata, fingerprints, CLI and MCP | Keep odynsscomp as a subprocess. Reuse the CLI in read-only MCP. The workspace pins the shared kotor-ncs implementation directly. |
 
 ### One omission with a reason
 
@@ -82,7 +82,6 @@ target/release/kq reconstruct --game k2 --nwscript /tmp/recovered/TSL/nwscript.n
   --include-dir /tmp/recovered/TSL/includes --diff \
   --candidate "$src/TSL/Vanilla/Modules/262TEL_Telos_Secret_Academy/tr_dojo_out.nss" \
   "$original/TSL/Vanilla/Modules/262TEL_Telos_Secret_Academy/tr_dojo_out.nss"
-python3 scripts/reconstruction/sync_fingerprint.py --check
 ```
 
 For a caller-provided binary add `--authoritative-ncs file.ncs` to one NSS input or pass NCS directly. The caller must establish the binary's provenance. With a directory, `--out-dir` publishes only changed sources, `--report-out` saves details and `--check-idempotency N` tests the first N changed files in sorted order. Any failed repeat prevents publication. Exit 1 includes baseline failures. Exit 5 signals a verification or repeat mismatch. Keep reports and caches in separate new JSON files. CLI-only compiler and output paths are unavailable to the read-only MCP tool `kq_reconstruct`, which accepts `target`, `game`, `nwscript`, `include_dir`, `candidate`, `authoritative_ncs`, `diff` and pass switches.
