@@ -850,6 +850,60 @@ def module_variants(s, folder):
         yield walk
 
 
+def swoop_damage(s):
+    """Separate the gear switch from the damage code that follows it."""
+    if not s.startswith("// Could not recompile\n") or "int intGLOB_48 = 84;" not in s:
+        return
+    code = mask(s)
+    start = code.find("int StartingConditional()")
+    body = code.find("\t\t\t\tSWMG_SetPlayerSpeed(float18);", start)
+    end = code.rfind("\t\t\t\tbreak;\n")
+    if not 0 < start < body < end or "SWMG_SetFollowerHitPoints(" not in code[body:end]:
+        return
+    # The stock support include emits the same 48 globals in this order.
+    prefix = s[start:body].replace("\t\t\tcase 1:", "\t\t\tdefault:\n\t\t\tcase 1:")
+    actions = re.sub(r"(?m)^\t\t", "", s[body:end])
+    out = prefix + "\t\t}\n" + actions + "\t}\n"
+    names = {
+        "intGLOB_12": "SW_NUMBER_HEALERAI_THRESHOLD",
+        "object1": "oPlayer",
+        "object5": "oSwoop",
+        "oDamage": "oSound",
+        "location1": "lImpact",
+        "struct2": "vPosition",
+        "nGlobal": "nGear",
+        "float14": "fSpeedScale",
+        "float16": "fAccelScale",
+        "float18": "fSpeed",
+        "float19": "fMinSpeed",
+        "float20": "fMaxSpeed",
+        "float21": "fAcceleration",
+    }
+    for gear in range(1, 6):
+        names[f"float{gear + 3}"] = f"fSpeed{gear}"
+        names[f"float{gear + 8}"] = f"fAccel{gear}"
+    hit = "SWMG_AdjustFollowerHitPoints(" in code[end:]
+    if hit:
+        # The damage local is popped before the return value is assigned.
+        pos = out.find("\tint int1 = 100;")
+        if pos < 0:
+            return
+        adjustment = s[end:].splitlines()[1].strip()
+        if not adjustment.startswith("SWMG_AdjustFollowerHitPoints("):
+            return
+        scoped = out[pos:] + "\t" + adjustment + "\n"
+        out = out[:pos] + "\t{\n" + re.sub(r"(?m)^(?=\t)", "\t", scoped) + "\t}\n"
+        names["int1"] = "nDamage"
+    else:
+        names.update(int4="nDamage", int5="nOldGear")
+    for index, name in zip(
+        (5, 6, 7, 10, 12) if hit else (7, 8, 9, 12, 14),
+        ("nNewGear", "nSpeedUpgrade", "nAccelUpgrade", "nHitPoints", "nRemainingHP"),
+    ):
+        names[f"int{index}"] = name
+    return '#include "k_inc_gensupport"\n\n' + replace(out, names) + "\treturn 0;\n}\n"
+
+
 def swoop_vectors(s):
     """DeNCS emitted the tunnel bounds in stack order on both games."""
     if not s.startswith("// Byte code does not match\n"):
@@ -908,7 +962,7 @@ def proposals(path, folder, reference, profile="stock"):
         yield encode_source(variant)
     for variant in module_variants(s, folder):
         yield encode_source(variant)
-    swoop = swoop_vectors(s)
+    swoop = swoop_damage(s) or swoop_vectors(s)
     if swoop:
         yield encode_source(swoop)
     scene = scene_helpers(s, folder)
