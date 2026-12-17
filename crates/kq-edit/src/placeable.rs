@@ -1,5 +1,8 @@
 //! Native Odyssey GIT placeable placement.
-use crate::{item::valid_resref, EditError, Result};
+use crate::{
+    item::{inventory_entry, valid_resref},
+    EditError, Result,
+};
 use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
 use serde::Deserialize;
 /// Common K1/K2 instance fields; per-instance K2 tweak colors are not authored.
@@ -118,25 +121,7 @@ pub fn build_blueprint(spec: &Blueprint) -> Result<GffFile> {
         .inventory
         .iter()
         .enumerate()
-        .map(|(index, resref)| {
-            let slot = u16::try_from(index)
-                .ok()
-                .filter(|_| valid_resref(resref))
-                .ok_or_else(|| EditError::InvalidValue {
-                    path: format!("inventory[{index}]"),
-                    expected_type: "a valid UTI ResRef and an inventory index in the WORD range"
-                        .into(),
-                })?;
-            let mut entry = GffStruct::new();
-            entry.type_id = u32::from(slot);
-            entry.add_field(GffField::new(
-                "InventoryRes",
-                F::ResRef(resref.to_ascii_lowercase()),
-            ));
-            entry.add_field(GffField::new("Repos_PosX", F::Word(slot)));
-            entry.add_field(GffField::new("Repos_PosY", F::Word(0)));
-            Ok(entry)
-        })
+        .map(|(index, resref)| inventory_entry(index, resref))
         .collect::<Result<Vec<_>>>()?;
     let mut file = GffFile::new_file("UTP ", "placeable.utp");
     let mut name = odyssey_formats::gff::ExoLocString::new(u32::MAX);

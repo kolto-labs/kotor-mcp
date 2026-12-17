@@ -490,6 +490,39 @@ fn all_tool_definitions() -> Vec<Value> {
             "additionalProperties":false
         }),
     );
+    let mut store_build_p = write_props(false);
+    store_build_p.insert(
+        "blueprint".into(),
+        json!({
+            "type":"object",
+            "properties":{
+                "resref":{"type":"string"}, "tag":{"type":"string"}, "name":{"type":"string"},
+                "mark_up":{"type":"integer","minimum":i32::MIN,"maximum":i32::MAX},
+                "mark_down":{"type":"integer","minimum":i32::MIN,"maximum":i32::MAX},
+                "can_buy":{"type":"boolean"}, "can_sell":{"type":"boolean"},
+                "on_open":{"type":"string"},
+                "inventory":{"type":"array","items":{"type":"object","properties":{
+                    "item":{"type":"string"},"infinite":{"type":"boolean"}
+                },"required":["item"],"additionalProperties":false}}
+            },
+            "required":["resref","tag","name","mark_up","mark_down","can_buy","can_sell"],
+            "additionalProperties":false
+        }),
+    );
+    let mut store_p = write_props(true);
+    store_p.insert("target".into(), json!({"type":"string"}));
+    store_p.insert(
+        "store".into(),
+        json!({
+            "type":"object",
+            "properties":{
+                "template":{"type":"string"},
+                "position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
+                "bearing":{"type":"number","description":"Bearing in radians."}
+            },
+            "required":["template","position","bearing"], "additionalProperties":false
+        }),
+    );
     let mut item_build_p = write_props(false);
     item_build_p.insert("blueprint".into(), json!({
         "type": "object",
@@ -1016,6 +1049,8 @@ same ResRef across installs (`other`).",
         ),
         tool("kq_trigger_build", "Build a trigger blueprint", ToolKind::Write, "Build a generic scripted or transition UTT blueprint; pass dry_run first to preview.", Value::Object(trigger_build_p), &["blueprint"]),
         tool("kq_door_build", "Build a door blueprint", ToolKind::Write, "Build a native UTD using a genericdoors.2da row; pass dry_run first to preview.", Value::Object(door_build_p), &["blueprint"]),
+        tool("kq_store_build", "Build a store blueprint", ToolKind::Write, "Build a native UTM with stock and pricing; pass dry_run first to preview.", Value::Object(store_build_p), &["blueprint"]),
+        tool("kq_store_add", "Place a native store", ToolKind::Write, "Append a store to an area GIT; pass dry_run first to preview.", Value::Object(store_p), &["target", "store"]),
         tool("kq_item_build", "Build an item blueprint", ToolKind::Write, "Build a native UTI blueprint; pass dry_run first to preview.", Value::Object(item_build_p), &["blueprint"]),
         tool("kq_placeable_build", "Build a placeable blueprint", ToolKind::Write, "Build a native UTP blueprint; pass dry_run first to preview.", Value::Object(placeable_build_p), &["blueprint"]),
         tool("kq_door_add", "Place a door", ToolKind::Write, "Append a native door to an area GIT; pass dry_run first to preview.", Value::Object(door_p), &["target", "door"]),
@@ -1598,7 +1633,7 @@ pub fn build_argv(
                 .ok_or_else(|| "`blueprint` must be an object".to_string())?;
             positionals.push(blueprint.to_string());
         }
-        "kq_placeable_build" | "kq_door_build" | "kq_item_build" => {
+        "kq_placeable_build" | "kq_door_build" | "kq_item_build" | "kq_store_build" => {
             argv.push(name.trim_start_matches("kq_").replace('_', "-"));
             write_flags(&mut argv, &a)?;
             let blueprint = args
@@ -1617,6 +1652,17 @@ pub fn build_argv(
                 .ok_or_else(|| "`door` must be an object".to_string())?;
             positionals.extend(a.str("target")?.map(str::to_string));
             positionals.push(door.to_string());
+        }
+        "kq_store_add" => {
+            argv.push("store-add".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let placement = args
+                .get("store")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`store` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_owned));
+            positionals.push(placement.to_string());
         }
         "kq_placeable_add" => {
             argv.push("placeable-add".into());
@@ -2060,6 +2106,8 @@ mod tests {
             "kq_placeable_build",
             "kq_door_build",
             "kq_item_build",
+            "kq_store_build",
+            "kq_store_add",
             "kq_module_entry",
             "kq_key_pack",
             "kq_trigger_add",

@@ -60,6 +60,8 @@ mod cmd {
     pub mod rm;
     pub mod set;
     pub mod sound_convert;
+    pub mod store_add;
+    pub mod store_build;
     pub mod texture_convert;
     pub mod trigger_add;
     pub mod trigger_build;
@@ -194,6 +196,10 @@ enum Command {
     PlaceableBuild(cmd::placeable_build::Args),
     /// Build a native UTI item blueprint.
     ItemBuild(cmd::item_build::Args),
+    /// Build a native UTM merchant blueprint.
+    StoreBuild(cmd::store_build::Args),
+    /// Place a native store in an area GIT.
+    StoreAdd(cmd::store_add::Args),
     /// Build a reusable generic trigger blueprint.
     TriggerBuild(cmd::trigger_build::Args),
     /// Build a new chitin.key and data/*.bif from resource directories.
@@ -331,6 +337,8 @@ fn main() -> ExitCode {
         Command::DoorBuild(a) => cmd::door_build::run(&ctx, a),
         Command::PlaceableBuild(a) => cmd::placeable_build::run(&ctx, a),
         Command::ItemBuild(a) => cmd::item_build::run(&ctx, a),
+        Command::StoreBuild(a) => cmd::store_build::run(&ctx, a),
+        Command::StoreAdd(a) => cmd::store_add::run(&ctx, a),
         Command::TriggerBuild(a) => cmd::trigger_build::run(&ctx, a),
         Command::WalkmeshBuild(a) => cmd::walkmesh_build::run(&ctx, a),
         Command::LayoutCheck(a) => cmd::layout_check::run(&ctx, a),

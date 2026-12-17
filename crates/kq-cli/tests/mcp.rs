@@ -258,6 +258,110 @@ fn item_blueprint_and_placeable_inventory_use_native_fields() {
 }
 
 #[test]
+fn store_blueprint_and_placement_use_native_fields() {
+    use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let source = root.join("area.git");
+    let preview = root.join("preview.git");
+    let result = root.join("placed.git");
+    let utm_path = root.join("shop.utm");
+
+    let mut git = GffFile::new_file("GIT ", "area.git");
+    let mut existing = GffStruct::new();
+    existing.type_id = 11;
+    existing.add_field(GffField::new("ResRef", F::ResRef("old_shop".into())));
+    git.root
+        .add_field(GffField::new("StoreList", F::List(vec![existing])));
+    git.root.add_field(GffField::new("Preserve", F::Dword(72)));
+    let bytes = git.to_bytes().unwrap();
+    std::fs::write(&source, &bytes).unwrap();
+
+    let blueprint = json!({
+        "resref":"SHOP", "tag":"shop", "name":"Supply shop",
+        "mark_up":25, "mark_down":10, "can_buy":false, "can_sell":true,
+        "on_open":"market_open", "inventory":[{"item":"TOKEN","infinite":true}]
+    });
+    let store = json!({"template":"SHOP", "position":[1.0,2.0,3.0], "bearing":0.0});
+    let replies = session(
+        root,
+        &[
+            call(
+                1,
+                "kq_store_build",
+                json!({"blueprint":blueprint,"output":utm_path}),
+            ),
+            call(
+                2,
+                "kq_store_add",
+                json!({"store":store,"target":source,"output":preview,"dry_run":true}),
+            ),
+            call(
+                3,
+                "kq_store_add",
+                json!({"store":store,"target":source,"output":result}),
+            ),
+        ],
+    );
+    assert!(
+        replies
+            .iter()
+            .all(|reply| reply["result"]["isError"] == false),
+        "{replies:?}"
+    );
+    assert!(!preview.exists());
+    assert_eq!(std::fs::read(source).unwrap(), bytes);
+    let utm = GffFile::parse(&std::fs::read(utm_path).unwrap(), "shop.utm").unwrap();
+    assert_eq!(utm.type_name().trim(), "UTM");
+    assert!(matches!(
+        utm.root.field("MarkUp").unwrap().value,
+        F::Int(25)
+    ));
+    assert!(matches!(
+        utm.root.field("MarkDown").unwrap().value,
+        F::Int(10)
+    ));
+    assert!(matches!(
+        utm.root.field("BuySellFlag").unwrap().value,
+        F::Byte(2)
+    ));
+    let F::List(stock) = &utm.root.field("ItemList").unwrap().value else {
+        panic!("expected merchant stock");
+    };
+    assert!(matches!(
+        stock[0].field("Infinite").unwrap().value,
+        F::Byte(1)
+    ));
+    assert!(
+        matches!(&stock[0].field("InventoryRes").unwrap().value, F::ResRef(name) if name == "token")
+    );
+
+    let placed = GffFile::parse(&std::fs::read(result).unwrap(), "placed.git").unwrap();
+    assert!(matches!(
+        placed.root.field("Preserve").unwrap().value,
+        F::Dword(72)
+    ));
+    let F::List(stores) = &placed.root.field("StoreList").unwrap().value else {
+        panic!("expected placed stores");
+    };
+    assert_eq!(stores.len(), 2);
+    assert!(
+        matches!(&stores[0].field("ResRef").unwrap().value, F::ResRef(name) if name == "old_shop")
+    );
+    assert_eq!(stores[1].type_id, 11);
+    assert!(matches!(&stores[1].field("ResRef").unwrap().value, F::ResRef(name) if name == "shop"));
+    assert!(matches!(
+        stores[1].field("YPosition").unwrap().value,
+        F::Float(2.0)
+    ));
+    assert!(matches!(
+        stores[1].field("YOrientation").unwrap().value,
+        F::Float(1.0)
+    ));
+}
+
+#[test]
 fn full_session_against_a_loose_folder() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("hello.nss"), "void main() { int x = 1; }\n").unwrap();
