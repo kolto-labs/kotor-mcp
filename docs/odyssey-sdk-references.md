@@ -20,10 +20,16 @@ and the threshold script reference. The same reader decoded the K2 save/load
 panel's list control and item template from the
 [expanded fixture](https://github.com/kolto-labs/kotor-mcp/pull/91).
 
-Public exact-name web and GitHub repository searches did not establish
-which projects **BioDecompWarehouse** and **kotor-sourceport** refer to.
-Their canonical locations, provenance, build instructions, and applicability
-to an original-data runtime remain open.
+[K12](https://github.com/shinyquagsire23/K12) reconstructs the Android
+ports of KotOR I and II and also documents desktop builds that use the
+original installed game data. Use its
+[build guide](https://github.com/shinyquagsire23/K12/blob/main/BUILDING.md)
+to choose a game, platform, and asset source. The
+[kotor-sourceport fork](https://github.com/kotor-vendor/kotor-sourceport)
+shares that lineage. It is useful when a format difference needs a second
+runtime check alongside reone. The Sky Study verification above used
+xoreos-tools for resource inspection. A K12 playthrough of Sky Study still
+needs its own recorded run.
 
 ## Workflows that carry over from other editors
 
