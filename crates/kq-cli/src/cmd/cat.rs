@@ -167,6 +167,22 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         return Ok(exit::OK);
     }
 
+    if format == Format::WalkmeshAscii {
+        let ascii =
+            kq_edit::walkmesh::area_ascii_from_binary(&bytes, Path::new(&resource.filename()))?;
+        w.write_all(ascii.as_bytes())?;
+        return Ok(exit::OK);
+    }
+
+    if format == Format::WalkmeshSource {
+        let source = kq_edit::walkmesh::WalkmeshBuildSource::from_binary(
+            &bytes,
+            Path::new(&resource.filename()),
+        )?;
+        ctx.out.json_value(&source)?;
+        return Ok(exit::OK);
+    }
+
     let disasm = if args.disasm || format == Format::Json {
         DisasmMode::On
     } else {
@@ -196,9 +212,7 @@ fn static_model_ascii(index: &Index, mdl: &Resource, bytes: &[u8]) -> Result<Str
         SourceKind::Loose | SourceKind::Override
     ) && mdl.offset == 0;
     let mdx = if index.kind == kq_index::RootKind::File {
-        let sibling = index.file(mdl).with_extension("mdx");
-        std::fs::read(&sibling)
-            .with_context(|| format!("reading companion {}", sibling.display()))?
+        read::loose_mdx(index.file(mdl))?.context("the selected model has no matching MDX")?
     } else {
         let companion = index
             .lookup(&mdl.resref)
