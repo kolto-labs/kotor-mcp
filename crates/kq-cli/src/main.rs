@@ -19,12 +19,20 @@ mod mcp_http;
 
 mod cmd {
     pub mod add;
+    pub mod area_map_set;
     pub mod cache;
     pub mod cat;
     pub mod compile;
+    pub mod creature_add;
+    pub mod creature_build;
     pub mod delta;
     pub mod dialogue;
+    pub mod door_add;
+    pub mod door_build;
+    pub mod encounter_add;
+    pub mod encounter_build;
     pub mod export;
+    pub mod faction;
     pub mod generate_patch;
     pub mod get;
     pub mod graph;
@@ -34,8 +42,12 @@ mod cmd {
     pub mod import;
     pub mod info;
     pub mod init_game;
+    pub mod install_diff;
+    pub mod item_build;
     pub mod key_pack;
+    pub mod kit_build;
     pub mod kit_export;
+    mod kit_output;
     pub mod layout_build;
     pub mod layout_check;
     pub mod ls;
@@ -44,21 +56,30 @@ mod cmd {
     pub mod mod_install;
     pub mod model_build;
     pub mod module_check;
+    pub mod module_diff;
     pub mod module_entry;
     pub mod new;
     pub mod pack;
     pub mod patch;
     pub mod path_build;
+    pub mod placeable_add;
+    pub mod placeable_build;
     pub mod rm;
     pub mod set;
+    pub mod sound_add;
+    pub mod sound_build;
     pub mod sound_convert;
+    pub mod store_add;
+    pub mod store_build;
     pub mod texture_convert;
     pub mod trigger_add;
+    pub mod trigger_build;
     pub mod txi;
     pub mod unpack;
     pub mod unset;
     pub mod walkmesh_build;
     pub mod waypoint_add;
+    pub mod waypoint_build;
     pub mod which;
 }
 
@@ -174,12 +195,47 @@ enum Command {
     InitGame(cmd::init_game::Args),
     /// Place a polygon trigger referencing an existing UTT in an area GIT.
     TriggerAdd(cmd::trigger_add::Args),
+    /// Place a UTD door in an area GIT.
+    DoorAdd(cmd::door_add::Args),
     /// Place a named waypoint in an area GIT.
     WaypointAdd(cmd::waypoint_add::Args),
+    /// Build a reusable native waypoint template.
+    WaypointBuild(cmd::waypoint_build::Args),
+    /// Calibrate the native automap for an area.
+    AreaMapSet(cmd::area_map_set::Args),
+    /// Inspect or edit directed faction reputations in a KotOR save.
+    Faction(cmd::faction::Args),
+    PlaceableAdd(cmd::placeable_add::Args),
+    /// Build a native UTS sound emitter blueprint from JSON.
+    SoundBuild(cmd::sound_build::Args),
+    /// Place a UTS sound emitter in an area GIT.
+    SoundAdd(cmd::sound_add::Args),
+    /// Build a native UTD door blueprint from JSON.
+    DoorBuild(cmd::door_build::Args),
+    /// Build a reusable native placeable blueprint.
+    PlaceableBuild(cmd::placeable_build::Args),
+    /// Build a native UTI item blueprint.
+    ItemBuild(cmd::item_build::Args),
+    /// Build a native UTM merchant blueprint.
+    StoreBuild(cmd::store_build::Args),
+    /// Place a native store in an area GIT.
+    StoreAdd(cmd::store_add::Args),
+    /// Build a native NPC creature blueprint.
+    CreatureBuild(cmd::creature_build::Args),
+    /// Place a creature blueprint in an area's GIT.
+    CreatureAdd(cmd::creature_add::Args),
+    /// Build a native encounter blueprint.
+    EncounterBuild(cmd::encounter_build::Args),
+    /// Place an encounter in an area's GIT.
+    EncounterAdd(cmd::encounter_add::Args),
+    /// Build a reusable generic trigger blueprint.
+    TriggerBuild(cmd::trigger_build::Args),
     /// Build a new chitin.key and data/*.bif from resource directories.
     KeyPack(cmd::key_pack::Args),
-    /// Export an Odyssey area's room assets as a Holocron indoor kit.
+    /// Export Odyssey room assets as a Holocron kit or a native connected kit.
     KitExport(cmd::kit_export::Args),
+    /// Build native scene resources from a connected room kit.
+    KitBuild(cmd::kit_build::Args),
     /// Build native layout and directed visibility resources from JSON.
     LayoutBuild(cmd::layout_build::Args),
     /// Edit KotOR LTR name-generation probabilities from JSON.
@@ -190,7 +246,7 @@ enum Command {
     PathBuild(cmd::path_build::Args),
     /// Build a static PC Odyssey MDL and MDX pair from typed JSON.
     ModelBuild(cmd::model_build::Args),
-    /// Build an Odyssey area walkmesh (.wok) from typed JSON.
+    /// Build an Odyssey area or object walkmesh from typed JSON.
     WalkmeshBuild(cmd::walkmesh_build::Args),
     /// Check visibility and door-hook references against room placements.
     LayoutCheck(cmd::layout_check::Args),
@@ -222,6 +278,10 @@ enum Command {
     /// Compare two decoded resources.
     #[command(visible_alias = "compare")]
     Delta(cmd::delta::Args),
+    /// Compare resource payloads inside two module archives.
+    ModuleDiff(cmd::module_diff::Args),
+    /// Compare indexed resource copies across two KotOR installations.
+    InstallDiff(cmd::install_diff::Args),
     /// Apply a `kq delta` document to a resource.
     Patch(cmd::patch::Args),
     /// Three-way merge of decoded resources.
@@ -294,6 +354,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::KeyPack(a) => cmd::key_pack::run(&ctx, a),
         Command::KitExport(a) => cmd::kit_export::run(&ctx, a),
+        Command::KitBuild(a) => cmd::kit_build::run(&ctx, a),
         Command::LayoutBuild(a) => cmd::layout_build::run(&ctx, a),
         Command::LtrEdit(a) => cmd::ltr_edit::run(&ctx, a),
         Command::ModuleEntry(a) => cmd::module_entry::run(&ctx, a),
@@ -302,6 +363,23 @@ fn main() -> ExitCode {
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::TriggerAdd(a) => cmd::trigger_add::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
+        Command::WaypointBuild(a) => cmd::waypoint_build::run(&ctx, a),
+        Command::AreaMapSet(a) => cmd::area_map_set::run(&ctx, a),
+        Command::Faction(a) => cmd::faction::run(&ctx, a),
+        Command::DoorAdd(a) => cmd::door_add::run(&ctx, a),
+        Command::PlaceableAdd(a) => cmd::placeable_add::run(&ctx, a),
+        Command::SoundBuild(a) => cmd::sound_build::run(&ctx, a),
+        Command::SoundAdd(a) => cmd::sound_add::run(&ctx, a),
+        Command::DoorBuild(a) => cmd::door_build::run(&ctx, a),
+        Command::PlaceableBuild(a) => cmd::placeable_build::run(&ctx, a),
+        Command::ItemBuild(a) => cmd::item_build::run(&ctx, a),
+        Command::StoreBuild(a) => cmd::store_build::run(&ctx, a),
+        Command::StoreAdd(a) => cmd::store_add::run(&ctx, a),
+        Command::CreatureBuild(a) => cmd::creature_build::run(&ctx, a),
+        Command::CreatureAdd(a) => cmd::creature_add::run(&ctx, a),
+        Command::EncounterBuild(a) => cmd::encounter_build::run(&ctx, a),
+        Command::EncounterAdd(a) => cmd::encounter_add::run(&ctx, a),
+        Command::TriggerBuild(a) => cmd::trigger_build::run(&ctx, a),
         Command::WalkmeshBuild(a) => cmd::walkmesh_build::run(&ctx, a),
         Command::LayoutCheck(a) => cmd::layout_check::run(&ctx, a),
         Command::ModuleCheck(a) => cmd::module_check::run(&ctx, a),
@@ -317,6 +395,8 @@ fn main() -> ExitCode {
         Command::Dialogue(a) => cmd::dialogue::run(&ctx, a),
         Command::Compile(a) => cmd::compile::run(&ctx, a),
         Command::Delta(a) => cmd::delta::run(&ctx, a),
+        Command::ModuleDiff(a) => cmd::module_diff::run(&ctx, a),
+        Command::InstallDiff(a) => cmd::install_diff::run(&ctx, a),
         Command::Patch(a) => cmd::patch::run(&ctx, a),
         Command::Merge(a) => cmd::merge::run(&ctx, a),
         Command::Get(a) => cmd::get::run(&ctx, a),

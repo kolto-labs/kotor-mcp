@@ -81,6 +81,27 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         bail!("importing from stdin requires --as <RESREF.EXT> or -o <FILE>");
     };
 
+    let is_ncs = matches!(doc, Doc::Ncs(_));
+    let is_ncs_name = |name: &str| {
+        name.rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("ncs"))
+    };
+    if is_ncs != is_ncs_name(&filename) {
+        bail!("NCS content and .ncs destination must match");
+    }
+    if args.write.in_place && args.file != "-" && is_ncs != is_ncs_name(&args.file) {
+        bail!("NCS content and the in-place file's .ncs extension must match");
+    }
+    if let Some(output) = &args.write.output {
+        let output_is_ncs = output
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("ncs"));
+        if is_ncs != output_is_ncs {
+            bail!("NCS content and .ncs output must match");
+        }
+    }
+
     let origin = if args.file == "-" {
         let install_root = match resolve::resolve_target(ctx.install.as_ref()) {
             Ok(resolve::Target::Install(root)) => Some(root),

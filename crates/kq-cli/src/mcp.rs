@@ -290,6 +290,7 @@ fn tool(
     if !matches!(
         name,
         "kq_init_game"
+            | "kq_kit_build"
             | "kq_generate_patch"
             | "kq_key_pack"
             | "kq_layout_build"
@@ -401,6 +402,28 @@ fn all_tool_definitions() -> Vec<Value> {
         "Remove a resource from `override` or from a writable container archive.{WRITE_SUFFIX}"
     );
 
+    let dialogue_links = json!({"type":"array","items":{"type":"object","properties":{
+        "target":{"type":"string"},"condition":{"type":"string"},"condition2":{"type":"string"},
+        "is_child":{"type":"boolean"}
+    },"required":["target"],"additionalProperties":false}});
+    let dialogue_nodes = json!({"type":"array","items":{"type":"object","properties":{
+        "id":{"type":"string"},
+        "text":{"oneOf":[{"type":"string"},{"type":"object","properties":{
+            "strref":{"type":"integer","minimum":0,"maximum":u32::MAX},
+            "english":{"type":"string"}
+        },"required":["strref"],"additionalProperties":false}]},
+        "links": dialogue_links, "speaker":{"type":"string"},"listener":{"type":"string"},
+        "script":{"type":"string"},"script2":{"type":"string"},"sound":{"type":"string"},
+        "voice":{"type":"string"},"delay":{"type":"integer","minimum":0,"maximum":u32::MAX}
+    },"required":["id","text"],"additionalProperties":false}});
+    let mut dialogue_build = write_props(false);
+    dialogue_build.insert(
+        "blueprint".into(),
+        json!({"type":"object","properties":{
+        "resref":{"type":"string"},"starts":dialogue_links,"entries":dialogue_nodes,
+        "replies":dialogue_nodes,"end_script":{"type":"string"},"abort_script":{"type":"string"}
+    },"required":["resref","starts","entries"],"additionalProperties":false}),
+    );
     let mut dialogue_write = write_props(true);
     dialogue_write.insert(
         "target".into(),
@@ -410,6 +433,15 @@ fn all_tool_definitions() -> Vec<Value> {
     dialogue_apply.insert(
         "story".into(),
         json!({ "type": "string", "description": "Path to edited JSON from kq_dialogue_twine_export." }),
+    );
+    let mut dialogue_import = write_props(false);
+    dialogue_import.insert(
+        "story".into(),
+        json!({ "type": "string", "description": "Path to the Twine JSON story." }),
+    );
+    dialogue_import.insert(
+        "resref".into(),
+        json!({ "type": "string", "description": "ResRef for the new DLG, without the extension." }),
     );
     let mut dialogue_redirect = dialogue_write;
     dialogue_redirect.insert(
@@ -430,11 +462,67 @@ fn all_tool_definitions() -> Vec<Value> {
     );
     set_p.insert("type".into(), json!({ "type": "string", "description": "Explicit GFF field type when creating a missing field (Byte, Short, Int, Float, ExoString, ResRef, ...)." }));
 
+    let mut faction_write = write_props(false);
+    faction_write.remove("to");
+    faction_write.insert(
+        "target".into(),
+        json!({"type":"string","description":"Save folder, SAVEGAME.sav, or loose FAC."}),
+    );
+    faction_write.insert(
+        "observer".into(),
+        json!({"type":"string","description":"The observing faction ID or name."}),
+    );
+    faction_write.insert(
+        "subject".into(),
+        json!({"type":"string","description":"The observed faction ID or name."}),
+    );
+    faction_write.insert(
+        "value".into(),
+        json!({"type":"integer","minimum":0,"maximum":100}),
+    );
+    let mut area_map_p = write_props(true);
+    area_map_p.insert(
+        "target".into(),
+        json!({"type":"string","description":"Area ARE path or ResRef."}),
+    );
+    let point_pair = |kind: &str| {
+        json!({"type":"array","minItems":2,"maxItems":2,
+        "items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":kind}}})
+    };
+    area_map_p.insert("calibration".into(), json!({
+        "type":"object","properties":{
+            "north_axis":{"enum":["positive_y","negative_y","positive_x","negative_x"]},
+            "resolution_x":{"type":"integer","minimum":0,"maximum":i32::MAX},
+            "zoom":{"type":"integer","minimum":1,"maximum":i32::MAX},
+            "world_points":point_pair("number"),
+            "map_points":{"oneOf":[
+                {"type":"object","properties":{"units":{"const":"normalized"},"game":{"enum":["k1","k2"]},"points":point_pair("number")},"required":["units","game","points"],"additionalProperties":false},
+                {"type":"object","properties":{"units":{"const":"pixels"},"points":point_pair("integer")},"required":["units","points"],"additionalProperties":false}
+            ]}
+        },
+        "required":["north_axis","resolution_x","zoom","world_points","map_points"],
+        "additionalProperties":false
+    }));
+    let mut waypoint_build_p = write_props(false);
+    let localized = json!({"anyOf":[{"type":"string"},{"type":"object","properties":{"strref":{"type":"integer","minimum":0,"maximum":u32::MAX}},"required":["strref"],"additionalProperties":false}]});
+    waypoint_build_p.insert(
+        "blueprint".into(),
+        json!({
+            "type":"object",
+            "properties":{
+                "resref":{"type":"string"},"tag":{"type":"string"},
+                "name":localized,"map_note":localized,"map_note_enabled":{"type":"boolean"}
+            },
+            "required":["resref","tag"],
+            "additionalProperties":false
+        }),
+    );
     let mut waypoint_p = write_props(true);
     waypoint_p.insert(
         "target".into(),
         json!({ "type": "string", "description": "Area GIT path or ResRef." }),
     );
+    waypoint_p.insert("blueprint".into(), json!({"type":"string","description":"Copy name and map-note fields from this UTW path or indexed resource."}));
     waypoint_p.insert("waypoint".into(), json!({
         "type": "object",
         "properties": {
@@ -448,6 +536,234 @@ fn all_tool_definitions() -> Vec<Value> {
         "required": ["tag", "position"],
         "additionalProperties": false
     }));
+    let mut door_p = write_props(true);
+    door_p.insert("target".into(), json!({"type":"string"}));
+    door_p.insert(
+        "door".into(),
+        json!({
+            "type":"object",
+            "properties":{
+                "template":{"type":"string"}, "tag":{"type":"string"},
+                "position":{"type":"array", "items":{"type":"number"}, "minItems":3, "maxItems":3},
+                "bearing":{"type":"number", "description":"Bearing in radians."},
+                "transition":{
+                    "type":"object",
+                    "properties":{
+                        "module":{"type":"string"}, "tag":{"type":"string"},
+                        "kind":{"enum":["door","waypoint"]}
+                    },
+                    "required":["module","tag","kind"], "additionalProperties":false
+                }
+            },
+            "required":["template","tag","position","bearing"], "additionalProperties":false
+        }),
+    );
+    let mut placeable_p = write_props(true);
+    placeable_p.insert("target".into(), json!({"type":"string"}));
+    placeable_p.insert("placeable".into(), json!({"type":"object", "properties":{"template":{"type":"string"}, "position":{"type":"array", "items":{"type":"number"}, "minItems":3, "maxItems":3}, "bearing":{"type":"number", "description":"Bearing in radians."}}, "required":["template","position","bearing"], "additionalProperties":false}));
+    let mut trigger_build_p = write_props(false);
+    trigger_build_p.insert("blueprint".into(), json!({"type":"object", "properties":{"resref":{"type":"string"},"tag":{"type":"string"},"on_enter":{"type":"string"},"on_exit":{"type":"string"},"transition":{"type":"boolean"}}, "required":["resref","tag"], "anyOf":[{"required":["on_enter"]},{"required":["on_exit"]},{"properties":{"transition":{"const":true}},"required":["transition"]}], "additionalProperties":false}));
+    let mut sound_build_p = write_props(false);
+    sound_build_p.insert("blueprint".into(), json!({
+        "type":"object",
+        "properties":{
+            "resref":{"type":"string"}, "tag":{"type":"string"},
+            "sounds":{"type":"array","minItems":1,"items":{"type":"string"}},
+            "volume":{"type":"integer","minimum":0,"maximum":127},
+            "priority":{"type":"integer","minimum":0,"maximum":255},
+            "active":{"type":"boolean"}, "looping":{"type":"boolean"},
+            "continuous":{"type":"boolean"}, "random":{"type":"boolean"},
+            "interval_ms":{"type":"integer","minimum":0,"maximum":4294967295u64},
+            "distance":{"type":"object","properties":{"min":{"type":"number"},"max":{"type":"number"}},
+                        "required":["min","max"],"additionalProperties":false}
+        },
+        "required":["resref","tag","sounds","volume","priority"],"additionalProperties":false
+    }));
+    let mut sound_add_p = write_props(true);
+    sound_add_p.insert("target".into(), json!({"type":"string"}));
+    sound_add_p.insert(
+        "sound".into(),
+        json!({
+            "type":"object","properties":{
+                "template":{"type":"string"},
+                "position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}
+            },
+            "required":["template","position"],"additionalProperties":false
+        }),
+    );
+    let mut door_build_p = write_props(false);
+    door_build_p.insert(
+        "blueprint".into(),
+        json!({
+            "type":"object",
+            "properties":{
+                "resref":{"type":"string"}, "tag":{"type":"string"}, "name":{"type":"string"},
+                "generic_type":{"type":"integer", "minimum":0, "maximum":255},
+                "lock_dc":{"type":"integer", "minimum":0, "maximum":255},
+                "on_open":{"type":"string"}
+            },
+            "required":["resref","tag","name","generic_type"],
+            "additionalProperties":false
+        }),
+    );
+    let mut encounter_build_p = write_props(false);
+    encounter_build_p.insert(
+        "blueprint".into(),
+        json!({
+            "type":"object",
+            "properties":{
+                "resref":{"type":"string"},"tag":{"type":"string"},
+                "faction":{"type":"integer","minimum":0,"maximum":u32::MAX},
+                "difficulty_index":{"type":"integer","minimum":i32::MIN,"maximum":i32::MAX},
+                "recommended_creatures":{"type":"integer","minimum":1,"maximum":i32::MAX},
+                "max_creatures":{"type":"integer","minimum":1,"maximum":i32::MAX},
+                "active":{"type":"boolean"},"player_only":{"type":"boolean"},
+                "creatures":{"type":"array","minItems":1,"items":{
+                    "type":"object",
+                    "properties":{
+                        "template":{"type":"string"},
+                        "appearance":{"type":"integer","minimum":i32::MIN,"maximum":i32::MAX},
+                        "challenge_rating":{"type":"number","minimum":0},
+                        "single_spawn":{"type":"boolean"},
+                        "guaranteed_count":{"type":"integer","minimum":0,"maximum":i32::MAX,"description":"KotOR II only."}
+                    },
+                    "required":["template","appearance","challenge_rating"],
+                    "additionalProperties":false
+                }},
+                "respawn":{"type":"object","properties":{
+                    "delay_seconds":{"type":"integer","minimum":0,"maximum":i32::MAX / 1000},
+                    "count":{"type":"integer","anyOf":[{"const":-1},{"minimum":1,"maximum":i32::MAX}]}
+                },"required":["delay_seconds","count"],"additionalProperties":false},
+                "on_entered":{"type":"string"},"on_exit":{"type":"string"},
+                "on_exhausted":{"type":"string"},"on_heartbeat":{"type":"string"},
+                "on_user_defined":{"type":"string"}
+            },
+            "required":["resref","tag","faction","difficulty_index","recommended_creatures","max_creatures","creatures"],
+            "additionalProperties":false
+        }),
+    );
+    let xyz = json!({"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3});
+    let mut encounter_p = write_props(true);
+    encounter_p.insert("target".into(), json!({"type":"string"}));
+    encounter_p.insert(
+        "encounter".into(),
+        json!({
+            "type":"object",
+            "properties":{
+                "template":{"type":"string"},"position":xyz,
+                "geometry":{"type":"array","minItems":3,"items":xyz,"description":"Relative XYZ activation vertices."},
+                "spawn_points":{"type":"array","items":{
+                    "type":"object","properties":{"position":xyz,"orientation":{"type":"number"}},
+                    "required":["position","orientation"],"additionalProperties":false
+                },"description":"Absolute area coordinates with orientation in radians."}
+            },
+            "required":["template","position","geometry"],"additionalProperties":false
+        }),
+    );
+    let mut creature_build_p = write_props(false);
+    creature_build_p.insert(
+        "blueprint".into(),
+        json!({
+            "type": "object",
+            "properties": {
+                "resref": {"type":"string"}, "tag": {"type":"string"}, "name": {"type":"string"},
+                "appearance": {"type":"integer", "minimum":0,"maximum":u16::MAX},
+                "faction": {"type":"integer", "minimum":0,"maximum":u16::MAX},
+                "race": {"type":"integer", "minimum":0,"maximum":u8::MAX},
+                "gender": {"type":"integer", "minimum":0,"maximum":u8::MAX},
+                "class": {"type":"integer", "minimum":0,"maximum":u8::MAX},
+                "level": {"type":"integer", "minimum":1,"maximum":i16::MAX},
+                "hit_points": {"type":"integer", "minimum":1,"maximum":i16::MAX},
+                "conversation": {"type":"string"}
+            },
+            "required": ["resref","tag","name","appearance","faction","race","gender","class","level","hit_points"],
+            "additionalProperties": false
+        }),
+    );
+    let mut creature_p = write_props(true);
+    creature_p.insert("target".into(), json!({"type":"string"}));
+    creature_p.insert(
+        "creature".into(),
+        json!({
+            "type":"object",
+            "properties":{
+                "template":{"type":"string"},
+                "position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
+                "bearing":{"type":"number","description":"Bearing in radians."}
+            },
+            "required":["template","position","bearing"], "additionalProperties":false
+        }),
+    );
+    let mut store_build_p = write_props(false);
+    store_build_p.insert(
+        "blueprint".into(),
+        json!({
+            "type":"object",
+            "properties":{
+                "resref":{"type":"string"}, "tag":{"type":"string"}, "name":{"type":"string"},
+                "mark_up":{"type":"integer","minimum":i32::MIN,"maximum":i32::MAX},
+                "mark_down":{"type":"integer","minimum":i32::MIN,"maximum":i32::MAX},
+                "can_buy":{"type":"boolean"}, "can_sell":{"type":"boolean"},
+                "on_open":{"type":"string"},
+                "inventory":{"type":"array","items":{"type":"object","properties":{
+                    "item":{"type":"string"},"infinite":{"type":"boolean"}
+                },"required":["item"],"additionalProperties":false}}
+            },
+            "required":["resref","tag","name","mark_up","mark_down","can_buy","can_sell"],
+            "additionalProperties":false
+        }),
+    );
+    let mut store_p = write_props(true);
+    store_p.insert("target".into(), json!({"type":"string"}));
+    store_p.insert(
+        "store".into(),
+        json!({
+            "type":"object",
+            "properties":{
+                "template":{"type":"string"},
+                "position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
+                "bearing":{"type":"number","description":"Bearing in radians."}
+            },
+            "required":["template","position","bearing"], "additionalProperties":false
+        }),
+    );
+    let mut item_build_p = write_props(false);
+    item_build_p.insert("blueprint".into(), json!({
+        "type": "object",
+        "properties": {
+            "resref": {"type":"string"}, "tag": {"type":"string"}, "name": {"type":"string"},
+            "base_item": {"type":"integer","minimum":0,"maximum":i32::MAX},
+            "description": {"type":"string"},
+            "stack_size": {"type":"integer","minimum":1,"maximum":u16::MAX},
+            "model_variation": {"type":"integer","minimum":0,"maximum":u8::MAX},
+            "texture_variation": {"type":"integer","minimum":0,"maximum":u8::MAX},
+            "charges": {"type":"integer","minimum":0,"maximum":u8::MAX},
+            "additional_cost": {"type":"integer","minimum":0,"maximum":u32::MAX},
+            "plot": {"type":"boolean"},
+            "properties": {"type":"array","items":{
+                "type":"object",
+                "properties": {
+                    "property_name":{"type":"integer","minimum":0,"maximum":u16::MAX},
+                    "subtype":{"type":"integer","minimum":0,"maximum":u16::MAX},
+                    "cost_table":{"type":"integer","minimum":0,"maximum":u8::MAX},
+                    "cost_value":{"type":"integer","minimum":0,"maximum":u16::MAX},
+                    "param1":{"type":"integer","minimum":0,"maximum":u8::MAX},
+                    "param1_value":{"type":"integer","minimum":0,"maximum":u8::MAX},
+                    "chance_appear":{"type":"integer","minimum":0,"maximum":100},
+                    "usable":{"type":"boolean"},
+                    "uses_per_day":{"type":"integer","minimum":0,"maximum":u8::MAX},
+                    "upgrade_type":{"type":"integer","minimum":0,"maximum":u8::MAX},
+                    "prop_upgrade":{"type":"integer","minimum":0,"maximum":u16::MAX}
+                },
+                "required":["property_name","subtype","cost_table","cost_value","param1","param1_value"],
+                "additionalProperties":false
+            }}
+        },
+        "required":["resref","tag","name","base_item"],
+        "additionalProperties":false
+    }));
+    let mut placeable_build_p = write_props(false);
+    placeable_build_p.insert("blueprint".into(), json!({"type":"object", "properties":{"resref":{"type":"string"},"tag":{"type":"string"},"name":{"type":"string"},"appearance":{"type":"integer", "minimum":0},"static_object":{"type":"boolean"},"usable":{"type":"boolean"},"on_used":{"type":"string"},"inventory":{"type":"array","items":{"type":"string"}}}, "required":["resref","tag","name","appearance","static_object","usable"], "additionalProperties":false}));
     let mut module_entry_p = write_props(true);
     module_entry_p.insert(
         "target".into(),
@@ -476,6 +792,7 @@ fn all_tool_definitions() -> Vec<Value> {
             "tag": { "type": "string", "minLength": 1 },
             "template": { "type": "string", "minLength": 1, "maxLength": 16, "pattern": "^[A-Za-z0-9_]+$", "description": "Existing UTT ResRef; scripts stay in that blueprint." },
             "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+            "transition": { "type": "object", "properties": {"module":{"type":"string"}, "waypoint":{"type":"string"}}, "required":["module","waypoint"], "additionalProperties":false },
             "geometry": { "type": "array", "minItems": 3, "items": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }, "description": "Polygon XYZ points relative to position, with nonzero XY area." }
         },
         "required": ["tag", "template", "position", "geometry"],
@@ -530,7 +847,8 @@ fn all_tool_definitions() -> Vec<Value> {
             "Check the module IFO and the entry area's ARE and GIT resources. Optionally check every declared area. Pass module for an indexed installation, or install pointing to a standalone module capsule.",
             json!({
                 "module": {"type": "string", "description": "Module root in an indexed installation, for example study."},
-                "all_areas": {"type": "boolean", "description": "Check the IFO area list and the ARE/GIT pair for each declared area."}
+                "all_areas": {"type": "boolean", "description": "Check the IFO area list and the ARE/GIT pair for each declared area."},
+                "links": {"type":"boolean", "description":"Audit linked destination modules and entry-area tags."}
             }),
             &[],
         ),
@@ -542,6 +860,7 @@ fn all_tool_definitions() -> Vec<Value> {
             json!({
                 "area": {"type": "string", "description": "Indexed area ResRef, for example atrium"},
                 "module": {"type": "string", "description": "Limit indexed lookup to this module"},
+                "walkmeshes": {"type": "boolean", "description": "Check indexed walkmesh transitions and report unmatched reverse edges."},
                 "lyt": {"type": "string", "description": "Local LYT file path"},
                 "vis": {"type": "string", "description": "Local VIS file path"}
             }),
@@ -670,6 +989,32 @@ same ResRef across installs (`other`).",
             &["left"],
         ),
         tool(
+            "kq_install_diff",
+            "Compare two KotOR installations",
+            ToolKind::Read,
+            "List changed indexed resource copies across two installations, including copies inside archives.",
+            json!({
+                "other": { "type": "string", "description": "Path to the second installation." },
+                "pattern": { "type": "string", "description": "Optional ResRef pattern." },
+                "type": types_prop(),
+                "module": modules_prop(),
+                "source": source_prop(),
+            }),
+            &["other"],
+        ),
+        tool(
+            "kq_module_diff",
+            "Compare two module archives",
+            ToolKind::Read,
+            "List added, removed, and modified resource payloads in two named module archives.",
+            json!({
+                "left": { "type": "string", "description": "Left archive filename." },
+                "right": { "type": "string", "description": "Right archive filename. Defaults to left with other." },
+                "other": { "type": "string", "description": "Look up the right archive in this installation." },
+            }),
+            &["left"],
+        ),
+        tool(
             "kq_get",
             "Read a field or resource",
             ToolKind::Read,
@@ -702,14 +1047,31 @@ same ResRef across installs (`other`).",
             &["target"],
         ),
         tool(
+            "kq_kit_build",
+            "Build an Odyssey room group",
+            ToolKind::Write,
+            "Build native LYT, VIS and baked WOK assets from a connected kit; pass dry_run first to preview.",
+            json!({
+                "kit": { "type": "string", "description": "Connected room kit directory." },
+                "offset": { "type": "string", "description": "Optional translation X,Y,Z from source placement." },
+                "output": { "type": "string", "description": "New resource directory." },
+                "base_git": { "type": "string", "description": "Append door placements to a copy of this area GIT." },
+                "dry_run": { "type": "boolean" }
+            }),
+            &["kit", "output"],
+        ),
+        tool(
             "kq_kit_export",
             "Export an Odyssey indoor kit",
             ToolKind::Write,
-            "Export standalone rooms and material dependencies from a selected module area; pass dry_run first to preview.",
+            "Export rooms and material dependencies from a selected module area; pass dry_run first to preview.",
             json!({
                 "module": { "type": "string", "description": "Module root." },
                 "area": { "type": "string", "description": "Area ResRef." },
                 "output": { "type": "string", "description": "New kit directory." },
+                "connected": { "type": "boolean", "description": "Export an ordered native room group instead of a standalone Holocron kit." },
+                "preserve_tpc": { "type": "boolean", "description": "Keep native TPC bytes and any loose TXI sidecar in a connected kit." },
+                "prune_vis": { "type": "boolean", "description": "Drop VIS observers and targets for rooms absent from the LYT in a connected kit." },
                 "dry_run": { "type": "boolean" }
             }),
             &["module", "area", "output"],
@@ -760,6 +1122,14 @@ same ResRef across installs (`other`).",
             &["target", "directive", "value", "output"],
         ),
         tool(
+            "kq_dialogue_build",
+            "Build a native dialogue",
+            ToolKind::Write,
+            "Build a DLG from ordered starting links, NPC entries, and player replies; pass dry_run first to preview.",
+            Value::Object(dialogue_build),
+            &["blueprint"],
+        ),
+        tool(
             "kq_dialogue_graph",
             "Inspect dialogue links",
             ToolKind::Read,
@@ -780,6 +1150,14 @@ same ResRef across installs (`other`).",
                 "from": { "type": "string", "description": "Container to read the resource from." },
             }),
             &["target"],
+        ),
+        tool(
+            "kq_dialogue_twine_import",
+            "Build dialogue from Twine",
+            ToolKind::Write,
+            &format!("Build a new KotOR dialogue from a tagged Twine JSON graph.{WRITE_SUFFIX}"),
+            Value::Object(dialogue_import),
+            &["story", "resref"],
         ),
         tool(
             "kq_dialogue_twine_apply",
@@ -881,6 +1259,10 @@ same ResRef across installs (`other`).",
             Value::Object(add_p),
             &["target", "path", "json"],
         ),
+        tool("kq_faction_show", "Read saved faction reputations", ToolKind::Read, "Read faction slots and directional reputation records from a save folder, SAVEGAME.sav or loose FAC.", json!({"target":{"type":"string"}}), &["target"]),
+        tool("kq_faction_set_reputation", "Edit a saved faction reputation", ToolKind::Write, "Update how one faction perceives another in a save capsule or loose FAC; pass dry_run first to preview.", Value::Object(faction_write), &["target","observer","subject","value"]),
+        tool("kq_area_map_set", "Calibrate an area automap", ToolKind::Write, "Write native ARE map and world anchors, north axis, resolution and zoom; pass dry_run first to preview.", Value::Object(area_map_p), &["target","calibration"]),
+        tool("kq_waypoint_build", "Build a waypoint blueprint", ToolKind::Write, "Build a reusable native UTW with a name and map note; pass dry_run first to preview.", Value::Object(waypoint_build_p), &["blueprint"]),
         tool(
             "kq_waypoint_add",
             "Place a named waypoint",
@@ -889,6 +1271,20 @@ same ResRef across installs (`other`).",
             Value::Object(waypoint_p),
             &["target", "waypoint"],
         ),
+        tool("kq_trigger_build", "Build a trigger blueprint", ToolKind::Write, "Build a generic scripted or transition UTT blueprint; pass dry_run first to preview.", Value::Object(trigger_build_p), &["blueprint"]),
+        tool("kq_sound_build", "Build a sound emitter blueprint", ToolKind::Write, "Build a native UTS; pass dry_run first to preview.", Value::Object(sound_build_p), &["blueprint"]),
+        tool("kq_sound_add", "Place a sound emitter", ToolKind::Write, "Append a native sound emitter to an area GIT; pass dry_run first to preview.", Value::Object(sound_add_p), &["target","sound"]),
+        tool("kq_door_build", "Build a door blueprint", ToolKind::Write, "Build a native UTD using a genericdoors.2da row; pass dry_run first to preview.", Value::Object(door_build_p), &["blueprint"]),
+        tool("kq_encounter_build", "Build an encounter blueprint", ToolKind::Write, "Build a native UTE with UTC spawn entries and optional respawn settings; pass dry_run first to preview.", Value::Object(encounter_build_p), &["blueprint"]),
+        tool("kq_encounter_add", "Place a native encounter", ToolKind::Write, "Append an encounter with activation geometry and spawn points to an area GIT; pass dry_run first to preview.", Value::Object(encounter_p), &["target", "encounter"]),
+        tool("kq_creature_build", "Build a creature blueprint", ToolKind::Write, "Build a single-class NPC UTC; pass dry_run first to preview.", Value::Object(creature_build_p), &["blueprint"]),
+        tool("kq_creature_add", "Place a native creature", ToolKind::Write, "Append a creature to an area GIT; pass dry_run first to preview.", Value::Object(creature_p), &["target", "creature"]),
+        tool("kq_store_build", "Build a store blueprint", ToolKind::Write, "Build a native UTM with stock and pricing; pass dry_run first to preview.", Value::Object(store_build_p), &["blueprint"]),
+        tool("kq_store_add", "Place a native store", ToolKind::Write, "Append a store to an area GIT; pass dry_run first to preview.", Value::Object(store_p), &["target", "store"]),
+        tool("kq_item_build", "Build an item blueprint", ToolKind::Write, "Build a native UTI blueprint; pass dry_run first to preview.", Value::Object(item_build_p), &["blueprint"]),
+        tool("kq_placeable_build", "Build a placeable blueprint", ToolKind::Write, "Build a native UTP blueprint; pass dry_run first to preview.", Value::Object(placeable_build_p), &["blueprint"]),
+        tool("kq_door_add", "Place a door", ToolKind::Write, "Append a native door to an area GIT; pass dry_run first to preview.", Value::Object(door_p), &["target", "door"]),
+        tool("kq_placeable_add", "Place a placeable", ToolKind::Write, "Append a native placeable to an area GIT; pass dry_run first to preview.", Value::Object(placeable_p), &["target", "placeable"]),
         tool(
             "kq_module_entry",
             "Edit a module entry point",
@@ -997,12 +1393,12 @@ same ResRef across installs (`other`).",
         ),
         tool(
             "kq_walkmesh_build",
-            "Build an Odyssey area walkmesh",
+            "Build an Odyssey walkmesh",
             ToolKind::Write,
-            "Build a native .wok from a typed JSON file with an automatic backup on overwrite; pass dry_run first to preview.",
+            "Build a native .wok, .dwk, or .pwk from typed JSON; pass dry_run first to preview.",
             json!({
-                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position. Each triangle provides vertices, material, and optional walkable and transitions fields." },
-                "output": { "type": "string", "description": "Output area walkmesh path (.wok)." },
+                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position. Each triangle provides vertices and material. WOK accepts walkable and transitions; DWK and PWK accept relative_hooks and absolute_hooks on the mesh." },
+                "output": { "type": "string", "description": "Output area (.wok), door (.dwk), or placeable (.pwk) walkmesh path." },
                 "dry_run": { "type": "boolean", "description": "Validate and report the encoded size without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up an existing walkmesh." }
             }),
@@ -1195,10 +1591,12 @@ pub fn build_argv(
         "kq_module_check" => {
             argv.push("module-check".into());
             flag(&mut argv, "all-areas", a.bool("all_areas")?);
+            flag(&mut argv, "links", a.bool("links")?);
             positionals.extend(a.str("module")?.map(str::to_owned));
         }
         "kq_layout_check" => {
             argv.push("layout-check".into());
+            flag(&mut argv, "walkmeshes", a.bool("walkmeshes")?);
             opt(&mut argv, "area", a.str("area")?);
             opt(&mut argv, "module", a.str("module")?);
             for key in ["lyt", "vis"] {
@@ -1278,6 +1676,18 @@ pub fn build_argv(
             positionals.extend(a.str("left")?.map(str::to_string));
             positionals.extend(a.str("right")?.map(str::to_string));
         }
+        "kq_install_diff" => {
+            argv.push("install-diff".into());
+            filters(&mut argv, &a)?;
+            positionals.extend(a.str("other")?.map(str::to_owned));
+            positionals.extend(a.str("pattern")?.map(str::to_owned));
+        }
+        "kq_module_diff" => {
+            argv.push("module-diff".into());
+            opt(&mut argv, "other", a.str("other")?);
+            positionals.extend(a.str("left")?.map(str::to_owned));
+            positionals.extend(a.str("right")?.map(str::to_owned));
+        }
         "kq_get" => {
             argv.push("get".into());
             opt(&mut argv, "from", a.str("from")?);
@@ -1299,11 +1709,22 @@ pub fn build_argv(
             argv.push("check-txi".into());
             positionals.extend(a.str("target")?.map(str::to_string));
         }
+        "kq_kit_build" => {
+            argv.push("kit-build".into());
+            opt(&mut argv, "offset", a.str("offset")?);
+            opt(&mut argv, "output", a.str("output")?);
+            opt(&mut argv, "base-git", a.str("base_git")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            positionals.extend(a.str("kit")?.map(str::to_owned));
+        }
         "kq_kit_export" => {
             argv.push("kit-export".into());
             for key in ["module", "area", "output"] {
                 opt(&mut argv, key, a.str(key)?);
             }
+            flag(&mut argv, "connected", a.bool("connected")?);
+            flag(&mut argv, "preserve-tpc", a.bool("preserve_tpc")?);
+            flag(&mut argv, "prune-vis", a.bool("prune_vis")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
         }
         "kq_gui_resize_batch" => {
@@ -1340,6 +1761,15 @@ pub fn build_argv(
                 positionals.extend(a.str(key)?.map(str::to_string));
             }
         }
+        "kq_dialogue_build" => {
+            argv.extend(["dialogue".into(), "build".into()]);
+            write_flags(&mut argv, &a)?;
+            let blueprint = args
+                .get("blueprint")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`blueprint` must be an object".to_string())?;
+            positionals.push(blueprint.to_string());
+        }
         "kq_dialogue_graph" => {
             argv.extend(["dialogue".into(), "graph".into()]);
             opt(&mut argv, "from", a.str("from")?);
@@ -1349,6 +1779,16 @@ pub fn build_argv(
             argv.extend(["dialogue".into(), "twine-export".into()]);
             opt(&mut argv, "from", a.str("from")?);
             positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_dialogue_twine_import" => {
+            argv.extend(["dialogue".into(), "twine-import".into()]);
+            write_flags(&mut argv, &a)?;
+            let story = a.str("story")?.ok_or("`story` is required")?;
+            if story == "-" {
+                return Err("`story` must be a file path for MCP".into());
+            }
+            positionals.push(story.to_string());
+            positionals.extend(a.str("resref")?.map(str::to_string));
         }
         "kq_dialogue_twine_apply" => {
             argv.extend(["dialogue".into(), "twine-apply".into()]);
@@ -1436,9 +1876,38 @@ pub fn build_argv(
             positionals.extend(a.str("path")?.map(str::to_string));
             positionals.extend(a.str("json")?.map(str::to_string));
         }
+        "kq_faction_show" => {
+            argv.extend(["faction".into(), "show".into()]);
+            positionals.extend(a.str("target")?.map(str::to_owned));
+        }
+        "kq_faction_set_reputation" => {
+            argv.extend(["faction".into(), "set-reputation".into()]);
+            write_flags(&mut argv, &a)?;
+            for key in ["target", "observer", "subject"] {
+                positionals.extend(a.str(key)?.map(str::to_owned));
+            }
+            let value = args
+                .get("value")
+                .and_then(Value::as_u64)
+                .filter(|value| *value <= 100)
+                .ok_or_else(|| "`value` must be an integer between 0 and 100".to_string())?;
+            positionals.push(value.to_string());
+        }
+        "kq_area_map_set" => {
+            argv.push("area-map-set".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let calibration = args
+                .get("calibration")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`calibration` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.push(calibration.to_string());
+        }
         "kq_waypoint_add" => {
             argv.push("waypoint-add".into());
             opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "blueprint", a.str("blueprint")?);
             write_flags(&mut argv, &a)?;
             let waypoint = args
                 .get("waypoint")
@@ -1446,6 +1915,91 @@ pub fn build_argv(
                 .ok_or_else(|| "`waypoint` must be an object".to_string())?;
             positionals.extend(a.str("target")?.map(str::to_string));
             positionals.push(waypoint.to_string());
+        }
+        "kq_trigger_build" => {
+            argv.push("trigger-build".into());
+            write_flags(&mut argv, &a)?;
+            let blueprint = args
+                .get("blueprint")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`blueprint` must be an object".to_string())?;
+            positionals.push(blueprint.to_string());
+        }
+        "kq_placeable_build" | "kq_door_build" | "kq_item_build" | "kq_store_build"
+        | "kq_creature_build" | "kq_encounter_build" | "kq_sound_build" | "kq_waypoint_build" => {
+            argv.push(name.trim_start_matches("kq_").replace('_', "-"));
+            write_flags(&mut argv, &a)?;
+            let blueprint = args
+                .get("blueprint")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`blueprint` must be an object".to_string())?;
+            positionals.push(blueprint.to_string());
+        }
+        "kq_sound_add" => {
+            argv.push("sound-add".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let sound = args
+                .get("sound")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`sound` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.push(sound.to_string());
+        }
+        "kq_door_add" => {
+            argv.push("door-add".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let door = args
+                .get("door")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`door` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.push(door.to_string());
+        }
+        "kq_encounter_add" => {
+            argv.push("encounter-add".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let placement = args
+                .get("encounter")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`encounter` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_owned));
+            positionals.push(placement.to_string());
+        }
+        "kq_creature_add" => {
+            argv.push("creature-add".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let placement = args
+                .get("creature")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`creature` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_owned));
+            positionals.push(placement.to_string());
+        }
+        "kq_store_add" => {
+            argv.push("store-add".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let placement = args
+                .get("store")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`store` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_owned));
+            positionals.push(placement.to_string());
+        }
+        "kq_placeable_add" => {
+            argv.push("placeable-add".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let placeable = args
+                .get("placeable")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`placeable` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.push(placeable.to_string());
         }
         "kq_module_entry" => {
             argv.push("module-entry".into());
@@ -1869,11 +2423,14 @@ mod tests {
     #[test]
     fn read_and_write_tool_annotations_and_schemas_are_closed() {
         let write_names = [
+            "kq_kit_build",
             "kq_kit_export",
             "kq_gui_resize_batch",
             "kq_gui_resize",
             "kq_txi_set",
+            "kq_dialogue_build",
             "kq_dialogue_twine_apply",
+            "kq_dialogue_twine_import",
             "kq_compile",
             "kq_dialogue_redirect",
             "kq_mod_install",
@@ -1882,7 +2439,24 @@ mod tests {
             "kq_add",
             "kq_new",
             "kq_init_game",
+            "kq_faction_set_reputation",
+            "kq_area_map_set",
+            "kq_waypoint_build",
             "kq_waypoint_add",
+            "kq_placeable_add",
+            "kq_door_add",
+            "kq_sound_add",
+            "kq_sound_build",
+            "kq_trigger_build",
+            "kq_placeable_build",
+            "kq_door_build",
+            "kq_item_build",
+            "kq_encounter_build",
+            "kq_encounter_add",
+            "kq_creature_build",
+            "kq_creature_add",
+            "kq_store_build",
+            "kq_store_add",
             "kq_module_entry",
             "kq_key_pack",
             "kq_trigger_add",
@@ -1929,6 +2503,7 @@ mod tests {
                 !matches!(
                     name,
                     "kq_init_game"
+                        | "kq_kit_build"
                         | "kq_generate_patch"
                         | "kq_key_pack"
                         | "kq_layout_build"

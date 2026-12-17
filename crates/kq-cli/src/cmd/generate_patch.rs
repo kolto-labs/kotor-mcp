@@ -88,6 +88,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let mut compared = BTreeSet::new();
     let mut changed = BTreeSet::new();
     let mut copies = Vec::new();
+    let mut module_copies: BTreeMap<usize, Vec<(String, Vec<u8>)>> = BTreeMap::new();
     let mut changes = ChangesIni::new();
     let mut append = TlkFile::new_file();
     for (module, spec) in &selected {
@@ -105,8 +106,16 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             ensure!(compared.insert(label.clone()), "{label} was selected twice");
             let (earlier, later) = match (before.get(&file), after.get(&file)) {
                 (Some(earlier), Some(later)) => (*earlier, *later),
-                (None, Some(_)) => {
-                    bail!("{file}: adding a resource to {destination} is not supported")
+                (None, Some(later)) => {
+                    later.restype.extension().with_context(|| {
+                        format!("{file}: unknown resource type in {destination}")
+                    })?;
+                    module_copies
+                        .entry(scope)
+                        .or_default()
+                        .push((file, read::read(&modified, later)?));
+                    changed.insert(label);
+                    continue;
                 }
                 (Some(_), None) => {
                     bail!("{file}: removing a resource from {destination} is not supported")
@@ -255,6 +264,19 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         .map(|(file, _)| InstallFile::keep(file))
         .collect();
     changes.add_install("override", &files);
+    for (scope, copies) in &module_copies {
+        let source_folder = format!("module-{scope}");
+        let files: Vec<_> = copies
+            .iter()
+            .map(|(file, _)| InstallFile::keep(file))
+            .collect();
+        let section_index = changes.sections_mut().len();
+        changes.add_install(&modules[*scope].0, &files);
+        // Each module gets its own sources, even when another module adds the same ResRef.
+        changes.sections_mut()[section_index]
+            .entries
+            .insert(0, ("!SourceFolder".into(), source_folder));
+    }
     ensure!(
         !changes.is_empty() || append.count() != 0,
         "the selected resources have no patchable changes"
@@ -276,6 +298,13 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         }
         for (file, bytes) in &copies {
             fs::write(data.join(file), bytes)?;
+        }
+        for (scope, copies) in &module_copies {
+            let source = data.join(format!("module-{scope}"));
+            fs::create_dir(&source)?;
+            for (file, bytes) in copies {
+                fs::write(source.join(file), bytes)?;
+            }
         }
         publish_new_directory(&root, &args.output)
             .with_context(|| format!("publishing package to {}", args.output.display()))?;

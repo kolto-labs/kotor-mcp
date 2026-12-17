@@ -60,6 +60,27 @@ pub struct LoadedDoc {
     pub origin: TargetOrigin,
 }
 
+/// Publish a new native blueprint using the normal write destinations.
+pub fn write_blueprint(ctx: &Ctx, write: &WriteFlags, filename: &str, mut doc: Doc) -> Result<i32> {
+    let install_root = match resolve::resolve_target(ctx.install.as_ref()) {
+        Ok(resolve::Target::Install(root)) => Some(root),
+        _ => None,
+    };
+    if install_root.is_none() && write.output.is_none() && !write.dry_run {
+        bail!("no install resolved for `{filename}`; pass -o <FILE> or --install <ROOT>");
+    }
+    commit_doc_write(
+        ctx,
+        &mut doc,
+        &serde_json::json!({}),
+        filename,
+        &TargetOrigin::Indexed { install_root },
+        write,
+        filename,
+    )?;
+    Ok(crate::exit::OK)
+}
+
 /// Load an editable [`Doc`] from a file path, `kq-typed-1` JSON, or indexed ResRef.
 pub fn load_doc(ctx: &Ctx, target: &str, from: Option<&str>) -> Result<LoadedDoc> {
     let as_path = Path::new(target);

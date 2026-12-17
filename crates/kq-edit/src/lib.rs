@@ -1,12 +1,19 @@
 //! Lossless editing, typed JSON (`kq-typed-1`), and safe install writes for
 //! KotOR resources.
 
+pub mod area_map;
+pub mod creature;
 pub mod csv;
+pub mod dialogue;
 pub mod doc;
+pub mod door;
+pub mod encounter;
 pub mod error;
+pub mod faction;
 mod fresh_root;
 pub mod gui;
 pub mod install;
+pub mod item;
 pub mod key_pack;
 pub mod layout_build;
 pub mod ltr;
@@ -15,6 +22,9 @@ pub mod module_entry;
 pub mod ops;
 pub mod path;
 pub mod path_graph;
+pub mod placeable;
+pub mod sound_emitter;
+pub mod store;
 pub mod template;
 pub mod texture_convert;
 pub mod trigger;

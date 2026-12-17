@@ -18,6 +18,10 @@ pub struct Args {
     #[arg(long)]
     from: Option<String>,
 
+    /// Copy name and map-note fields from this UTW file or indexed resource.
+    #[arg(long)]
+    blueprint: Option<String>,
+
     #[command(flatten)]
     write: WriteFlags,
 }
@@ -34,7 +38,26 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let Doc::Gff(gff) = &mut loaded.doc else {
         bail!("waypoint placement requires an area GIT");
     };
-    waypoint::add_waypoint(gff, &placement)?;
+    if let Some(target) = args.blueprint.as_deref() {
+        let blueprint = load_doc(ctx, target, None)?;
+        let Doc::Gff(template) = &blueprint.doc else {
+            bail!("waypoint blueprint requires a UTW resource");
+        };
+        let Some((resref, extension)) = blueprint.filename.rsplit_once('.') else {
+            bail!("waypoint blueprint requires a .utw filename");
+        };
+        if !extension.eq_ignore_ascii_case("utw") {
+            bail!("waypoint blueprint requires a .utw filename");
+        }
+        waypoint::add_waypoint_from_blueprint(
+            gff,
+            &placement,
+            template,
+            &resref.to_ascii_lowercase(),
+        )?;
+    } else {
+        waypoint::add_waypoint(gff, &placement)?;
+    }
     commit_doc_write(
         ctx,
         &mut loaded.doc,

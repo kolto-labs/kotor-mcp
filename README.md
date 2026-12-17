@@ -252,6 +252,25 @@ Use `--game k2` for The Sith Lords. The root contains native KEY/BIF resources, 
 
 Add `--menu` to include the original Sky Study title screen with Start and Exit. Use a [runtime with project menu support](docs/sky-study-runtime.md#start-from-the-title-screen) to enter `study` from that screen.
 
+## Calibrate an area map
+
+Update the two map anchors and their matching world positions together.
+For an indexed area, select the source MOD and preview the native ARE
+edit before writing:
+
+```sh
+kq --install ./sky-study area-map-set atrium.are '{"north_axis":"positive_y","resolution_x":24,"zoom":1,"world_points":[[-5,-5],[5,5]],"map_points":{"units":"normalized","game":"k1","points":[[0.125,0.25],[0.875,0.75]]}}' --from study.mod --to module:study --dry-run
+```
+
+Use `"game":"k2"` for normalized anchors in The Sith Lords. The games
+convert normalized coordinates to pixels at different resolutions. Use
+`{"units":"pixels","points":[[44,62],[401,198]]}` for integer pixel
+anchors. Use `positive_x`, `negative_x`, `positive_y`, or `negative_y`
+for north. `resolution_x` sets the horizontal exploration grid.
+Set it to zero to disable the native area map. Supply the matching
+`lbl_map<module>` TGA or TPC separately. The MCP equivalent is
+`kq_area_map_set`, with the same `calibration` object.
+
 ## Place an area waypoint
 
 ```bash
@@ -260,9 +279,25 @@ kq --install ./sky-study waypoint-add atrium.git \
   --from study.mod --to module:study --dry-run
 ```
 
-Positions are in area coordinates. For an embedded English name or map note,
-use `name` or `map_note`. Use `template` for an existing UTW ResRef. Remove
-`--dry-run` to apply the change through the normal backup and write path.
+Positions are in area coordinates. Remove `--dry-run` to apply the change.
+Use `template` to record an existing UTW ResRef on a placement.
+
+To reuse a waypoint's name and map note, build a UTW and pass it to the
+placement command. The placement still supplies its own tag and coordinates.
+
+```sh
+kq --install ./sky-study waypoint-build '{"resref":"study_marker","tag":"marker_template","name":"Study marker","map_note":"Exit to the annex"}' --to module:study
+kq --install ./sky-study waypoint-add atrium.git '{"tag":"study_exit","position":[3,1,0]}' --blueprint study_marker.utw --to module:study --dry-run
+```
+
+Use inline English text or a talk-table reference such as `{"strref":42}`
+in a blueprint. Set `map_note_enabled` to `false` to keep the note text
+without enabling it. `--blueprint` takes an indexed resource or a UTW
+file path and copies the localized fields into the GIT. Explicit
+placement `name` or `map_note` replaces the copied field.
+In MCP, use `kq_waypoint_build` and pass the UTW path or resource name as
+`blueprint` to `kq_waypoint_add`.
+
 
 ## Place an area trigger
 
@@ -334,7 +369,7 @@ and `no_backup`. Output is published as a complete directory.
 
 ## Commands
 
-### `kq walkmesh-build FILE -o ROOM.wok`
+### `kq walkmesh-build FILE -o OUTPUT`
 
 Build a KotOR or KotOR II area walkmesh (BWM V1.0, type 1) from typed JSON.
 `FILE` can be `-` for stdin. The command takes an explicit output path and
@@ -373,6 +408,16 @@ kq walkmesh-build platform.json -o platform.wok
 Dry-run validates the mesh and reports vertex count, triangle count, and
 encoded size. Writes replace the output atomically and back up an existing
 file under the local kq data directory unless you pass `--no-backup`.
+
+For door or placeable collision, use a `.dwk` or `.pwk` output. Each triangle
+defines indexed `vertices` and a `material`. The object JSON accepts optional
+`relative_hooks` and `absolute_hooks`, each with two XYZ points. An empty
+`vertices` and `triangles` pair makes a hook-only object mesh. The same
+`kq_walkmesh_build` MCP tool selects the format from the output extension.
+
+```sh
+kq walkmesh-build door-collision.json -o study_gate0.dwk --dry-run
+```
 
 ### `kq info`
 
@@ -456,6 +501,39 @@ kq delta appearance.2da --from Override --against 'data/2da.bif'
 kq delta a.json b.json
 kq delta n_bastila.utc --other /path/to/vanilla -o change.json
 ```
+
+### `kq module-diff LEFT [RIGHT]`
+
+Compare resource payloads in two archives from the installation's `modules`
+folder. The report lists added, removed, and modified resources by ResRef and
+numeric type. Archive ordering and packing can change without making the
+payloads different. Use `--other` to compare with a second installation.
+
+```bash
+kq -i ./game module-diff study.rim study.mod
+kq -i ./game module-diff study.mod --other ./reference
+```
+
+The command exits with `5` when payloads differ and `0` when they match.
+The read-only MCP equivalent is `kq_module_diff`.
+
+### `kq install-diff OTHER [PATTERN]`
+
+Compare indexed resource copies across two installations. kq reports added,
+removed, and modified payloads by install-relative path and numeric type.
+Each archive member and loose copy gets its own row, so a changed MOD
+member appears even if Override contains an identical ResRef. Archive
+repacking alone does not produce changes. Executables and other files
+outside the resource index are outside this comparison.
+
+```bash
+kq -i ./before install-diff ./after
+kq -i ./before install-diff ./after --module study --type git
+```
+
+Exit `0` means the selected resources match, `5` means there are changes,
+and `1` means an error, including an incomplete index. Use
+`kq_install_diff` to get the same JSON report in read-only MCP.
 
 ### `kq patch TARGET DELTA`
 
@@ -595,9 +673,37 @@ Pack infers the archive header from the output extension. Use `--kind erf`
 when a runtime requires an ERF header in a file named `savegame.sav`, as reone
 does for its save reader.
 
+Native NCS import and export preserve the validated compiled bytes, including padding. The `kq-typed-1` representation uses `format: "NCS"` and a `data_base64` string; it does not expose instruction editing.
+
 See the [Editing](docs/user-guide.md#editing) section for path syntax, destination defaults, backups, and `kq-typed-1` JSON.
 
 ### `kq dialogue`
+
+Build a new DLG from a JSON blueprint. For example, save this as
+`study_chat.json`:
+
+```json
+{
+  "resref": "study_chat",
+  "starts": [{"target": "welcome"}],
+  "entries": [
+    {"id": "welcome", "text": "The study is open.", "links": [{"target": "leave"}]}
+  ],
+  "replies": [{"id": "leave", "text": "Goodbye."}]
+}
+```
+
+```bash
+kq dialogue build study_chat.json --output ./study_chat.dlg --dry-run
+kq dialogue build study_chat.json --output ./study_chat.dlg
+```
+
+Use an entry ID for a start or reply link and a reply ID for an entry link.
+Keep links in the order the game should consider them. Use a string for inline
+English text or `{"strref": 42}` to look it up in the game's talk table. Set
+`condition` on a link and `script` on a node to reference compiled NWScript
+resources. KotOR II also supports `condition2` and `script2`.
+The MCP tool is `kq_dialogue_build`.
 
 List DLG links and identify dangling targets. Use a link path from the graph
 or a path such as `StartingList[0]` to retarget one link. Entry and reply
@@ -634,6 +740,40 @@ conditions and other fields. Text changes affect only the inline translation
 shown in the export. Edit talk-table references and unprojected fields through
 the typed GFF or TLK API. The MCP write tool is `kq_dialogue_twine_apply`.
 
+To create a DLG from a Twine JSON story exported by kq or PyKotor, use
+`twine-import`. Give each passage a unique name and ID, tag it `entry` or
+`reply`, and point `startnode` at an entry ID. Links go after the text and
+alternate between entries and replies. Link captions are only used in Twine.
+
+```sh
+kq dialogue twine-import ./story.json conversation --dry-run
+kq dialogue twine-import ./story.json conversation --output ./conversation.dlg
+```
+
+Import carries over the passage text, start and link order, and supported
+`metadata.custom` fields (`strref`, `speaker`, `sound`, and `vo_resref`).
+It reads `kq-startnodes` when present. Use `twine-apply` on the original DLG
+when you need to retain its scripts, conditions, and other translations.
+The MCP write tool is `kq_dialogue_twine_import`.
+
+### `kq faction`
+
+Inspect the faction list and directional standings in a KotOR save.
+The target can be a save folder, `SAVEGAME.sav`, or a loose `REPUTE.FAC`:
+
+```sh
+kq faction show ./save-copy
+kq faction set-reputation ./save-copy Friendly_1 Hostile_1 73 --dry-run
+kq faction set-reputation ./save-copy Friendly_1 Hostile_1 73 -o ./edited.sav
+```
+
+The first faction observes the second. Use a faction ID or name. The game
+ignores rows with faction ID 0 in the subject slot. The command preserves
+those stored rows and refuses to write another one. It keeps the reverse
+standing and other capsule resources intact. Use `--in-place` to replace
+the selected file with an automatic backup. The MCP tools are
+`kq_faction_show` and `kq_faction_set_reputation`.
+
 ### `kq sound-convert`
 
 Export a loose or indexed audio resource to WAV, MP3, or Aurora BMU.
@@ -659,7 +799,9 @@ discover indexed Override resources and root talk tables in both installations.
 Use `--module study.mod` to compare GFF changes inside that archive in both
 installations. Pass explicit resources or scan the archive. Other copies of
 those resources do not affect the comparison. The generated GFF sections
-target that archive through `!Destination`. Repeat `--module` to include more
+target that archive through `!Destination`. New resources go into the target
+archive through `InstallList` and preserve any conflicting copy already
+installed there. Repeat `--module` to include more
 archives in the same package. Scan mode discovers changes in each archive,
 while explicit resource names must exist in every selected archive. The
 command reports unsupported changes, including removals, before writing.
@@ -759,6 +901,49 @@ without door hooks, room transitions, or animation parent models. Texture
 inputs can be TGA or uncompressed TPC. The destination must be new, and
 the source installation is read without changing its assets.
 
+### Move a connected room group
+
+Use a native connected kit to keep room order, visibility, and WOK transitions
+when placing a room group at a new origin.
+
+```sh
+kq -i ./game kit-export --module bridge --area bridge --connected --output ./bridge-kit
+kq kit-build ./bridge-kit --offset 16,-8,2 --output ./bridge-resources --dry-run
+kq kit-build ./bridge-kit --offset 16,-8,2 --output ./bridge-resources
+```
+
+The build emits LYT, VIS, baked WOK, MDL, MDX, and material resources for use
+in a module. The kit preserves room indices, including one-way links. Both
+commands require a new output directory.
+
+The kit also carries LYT door hooks, native GIT door instances, and their
+referenced UTD blueprints. Build applies the same offset to the hooks and
+door positions. A kit with doors emits an area GIT with its door list. Use
+`--base-git FILE` to append those doors to a copy of an existing GIT and
+retain its other placements. A conflicting door tag stops the build.
+Use the source edition and the same door appearance resources when installing
+the output. The build also moves LYT tracks and obstacles and carries their
+model pairs, including empty MDX files. Those placements come from the LYT.
+Keep the target area's minigame settings and scripts when assembling a module.
+Connected kit export also reads 2D BC1 and BC3 TPC textures and writes their
+base mip as TGA with any TXI sidecar. Add `--preserve-tpc` to copy the source
+TPC bytes and any separate TXI sidecar. This keeps mip chains, cubemaps, and
+animated textures available when building the kit. For MCP, set
+`preserve_tpc: true` alongside `connected: true`.
+Connected export checks VIS room references. Use `--prune-vis` or MCP
+`prune_vis: true` to drop observer rows and targets for rooms absent from
+the LYT. The exported VIS keeps all visibility links between listed rooms.
+The MCP tools are `kq_kit_export` with `connected: true` and
+`kq_kit_build`, which accepts `base_git` for the GIT overlay.
+
+Use `layout-check --area AREAREF --module MODULE --walkmeshes` to check
+baked WOK transitions. The report keeps the original LYT room order and
+identifies each directed link by source room, edge and destination room.
+An invalid room reference fails the check. An edge without a geometrically
+matching reverse link is reported separately so one-way links remain visible.
+Rooms without collision are listed and become errors if a transition targets
+them. The MCP equivalent is `kq_layout_check` with `walkmeshes: true`.
+
 ## Moving from PyKotor CLI
 
 | PyKotor task | kq workflow |
@@ -812,3 +997,110 @@ Broken pipes (`kq ls | head`) are silent success, not an error.
   the game.
 
 ---
+
+Place a UTP instance with `kq placeable-add atrium.git '{"template":"plc_example","position":[1,2,0],"bearing":0}' --dry-run`. Bearing is in radians. The MCP equivalent is `kq_placeable_add`.
+
+Build a reusable Odyssey placeable blueprint for an existing `placeables.2da` row:
+
+```sh
+kq placeable-build '{"resref":"study_switch","tag":"study_switch","name":"Study switch","appearance":123,"static_object":false,"usable":true,"on_used":"study_used"}' -o study_switch.utp --dry-run
+```
+
+Remove `--dry-run` to write the UTP. `on_used` is optional and requires a usable, non-static object. The corresponding write-enabled MCP tool is `kq_placeable_build` with a `blueprint` object and the usual write options. Use `placeable-add` to place the resulting blueprint in an area GIT; provide the referenced compiled NCS separately.
+
+Build an indestructible generic door blueprint for an existing `genericdoors.2da` row and its model:
+
+```sh
+kq door-build '{"resref":"study_gate","tag":"study_gate","name":"Study gate","generic_type":7}' -o study_gate.utd --dry-run
+```
+
+Use the row index for your installation in `generic_type`. Remove `--dry-run` to write the UTD. Set `lock_dc` to make the door start locked, and supply `on_open` if you have a compiled script for that event. A door in an area GIT must reference the UTD through `TemplateResRef`. For MCP, pass the same `blueprint` object to `kq_door_build` with the usual write options.
+
+Place the door and optionally link it to a destination door or waypoint:
+
+```sh
+kq -i ROOT door-add atrium.git --from study.mod --to module:study \
+  '{"template":"study_gate","tag":"study_exit","position":[2,-1,0],"bearing":0,"transition":{"module":"annex","kind":"waypoint","tag":"annex_arrival"}}' --dry-run
+```
+
+Bearing is in radians. Omit `transition` for an ordinary door or use `kind: "door"` for a destination door tag. Pass the same `door` object to `kq_door_add` in MCP. After saving, `module-check --links` checks the destination.
+
+Build an item using a row from the target game's `baseitems.2da`, then add
+its ResRef to a placeable's `inventory`. The UTI must be in the module or
+Override when the game loads the placeable.
+
+```sh
+kq item-build '{"resref":"study_token","tag":"study_token","name":"Study token","base_item":0,"stack_size":1}' -o study_token.uti
+kq placeable-build '{"resref":"study_cache","tag":"study_cache","name":"Study cache","appearance":0,"static_object":false,"usable":true,"inventory":["study_token"]}' -o study_cache.utp
+```
+
+`item-build` supports optional item properties using the game's native table
+indices. Supply `property_name`, `subtype`, `cost_table`, `cost_value`,
+`param1`, and `param1_value` for each property. `chance_appear` defaults
+to 100. Use `prop_upgrade` only for KotOR II. The builders support
+`--dry-run` and the corresponding MCP tools, `kq_item_build` and
+`kq_placeable_build`, accept the same blueprint objects.
+
+Build a single-class NPC and place it in an area. Use the target game's
+appearance, faction, race, gender, and class IDs. If you specify
+`conversation`, make that DLG available to the module.
+
+```sh
+kq creature-build '{"resref":"study_keeper","tag":"study_keeper","name":"Study keeper","appearance":0,"faction":2,"race":0,"gender":0,"class":0,"level":1,"hit_points":10,"conversation":"study_chat"}' --to module:study
+kq creature-add atrium.git '{"template":"study_keeper","position":[3,-1.5,0],"bearing":0.75}' --to module:study --dry-run
+```
+
+Remove `--dry-run` to append the creature to the area. Position is XYZ in
+game units and bearing is in radians, with zero facing +Y. The MCP tools
+are `kq_creature_build` and `kq_creature_add`.
+
+Build an encounter from existing UTC templates, then place its activation
+polygon in the area. Use the target game's faction and encounter difficulty
+IDs. The creature's `appearance` records its appearance table row in the UTE.
+
+```sh
+kq encounter-build '{"resref":"study_encounter","tag":"study_encounter","faction":2,"difficulty_index":1,"recommended_creatures":1,"max_creatures":1,"creatures":[{"template":"study_keeper","appearance":0,"challenge_rating":1.5}]}' --to module:study
+kq encounter-add atrium.git '{"template":"study_encounter","position":[2,1,0],"geometry":[[-1,-1,0],[1,-1,0],[1,2,0],[-1,2,0]],"spawn_points":[{"position":[3,-1.5,0],"orientation":0.75}]}' --to module:study --dry-run
+```
+
+Activation vertices are relative to the encounter position. Spawn coordinates
+are absolute within the area, and their orientation is in radians. Without
+`respawn`, the encounter has one wave. Add
+`"respawn":{"delay_seconds":30,"count":2}` to allow two more waves, or set
+`count` to `-1` for unlimited waves. Set `guaranteed_count` only for KotOR II.
+The MCP tools are `kq_encounter_build` and `kq_encounter_add`.
+
+Build a merchant and place it in an area GIT. Supply each item's UTI in
+the module or Override. An `infinite` entry remains stocked after purchase.
+
+```sh
+kq store-build '{"resref":"study_shop","tag":"study_shop","name":"Study shop","mark_up":25,"mark_down":10,"can_buy":true,"can_sell":true,"inventory":[{"item":"study_token","infinite":true}]}' -o study_shop.utm
+kq store-add atrium.git '{"template":"study_shop","position":[3,1,0],"bearing":0}' --to module:study --dry-run
+```
+
+The pricing fields are the native UTM `MarkUp` and `MarkDown` values.
+`on_open` optionally names a compiled script. Merchant placement makes the
+store available to game scripts. Use the engine's `OpenStore` action to open
+the store from a dialogue or script. The MCP tools are `kq_store_build`
+and `kq_store_add`.
+
+Build and place a native sound emitter. Supply its audio ResRefs separately and use a row from the destination game's `prioritygroups.2da` for `priority`:
+
+```sh
+kq -i ROOT sound-build '{"resref":"study_tone","tag":"study_tone","sounds":["tone_a","tone_b"],"volume":100,"priority":5,"active":true,"looping":true,"interval_ms":1500}' --to module:study --dry-run
+kq -i ROOT sound-add atrium.git '{"template":"study_tone","position":[3,1,0]}' --from study.mod --to module:study --dry-run
+```
+
+Set `distance` to a pair of named `min` and `max` distances for positional playback. Omission selects non-positional playback. The emitter starts inactive unless you pass `active: true`. The matching write-enabled MCP tools are `kq_sound_build` and `kq_sound_add`.
+
+Build a generic scripted trigger blueprint, then place it with `trigger-add`:
+
+```sh
+kq trigger-build '{"resref":"study_region","tag":"study_region","on_enter":"study_enter"}' -o study_region.utt --dry-run
+```
+
+Remove `--dry-run` to write the UTT. For a generic region, provide the ResRef of at least one compiled script in `on_enter` or `on_exit`. Import the compiled script separately. In MCP, pass the same `blueprint` object to `kq_trigger_build` with the destination you want.
+
+For a waypoint-linked module transition, build the UTT with `{"resref":"study_exit","tag":"study_exit","transition":true}`. In the `trigger-add` placement JSON, add `"transition":{"module":"destination","waypoint":"arrival_tag"}` alongside the existing position and geometry. The module is a ResRef and the waypoint is its destination tag. Supply both the destination module and its waypoint separately.
+
+Use `kq -i ROOT module-check MODULE --links` to audit door and trigger links in the entry area, or add `--all-areas` to inspect every declared area. The read-only MCP equivalent is `kq_module_check` with `links: true`. Each finding names its source area and destination; missing or malformed destinations make the check fail. Destination lookup is limited to the named module's entry GIT. Door tags use the instance tag or its module-scoped UTD tag; unresolved templates are reported instead of assumed valid.
