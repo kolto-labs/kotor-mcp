@@ -33,6 +33,76 @@ fn call(id: u64, name: &str, arguments: Value) -> Value {
 }
 
 #[test]
+fn unpack_filter_previews_and_extracts_only_matching_members() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input");
+    let archive = dir.path().join("demo.mod");
+    let output = dir.path().join("output");
+    let missing = dir.path().join("missing");
+    std::fs::create_dir(&input).unwrap();
+    std::fs::write(input.join("hello.nss"), b"void main() {}").unwrap();
+    std::fs::write(input.join("notes.txt"), b"archive notes").unwrap();
+
+    let replies = session(
+        dir.path(),
+        &[
+            call(1, "kq_pack", json!({"dir": input, "output": archive})),
+            call(
+                2,
+                "kq_unpack",
+                json!({"archive": archive, "output": output, "filter": "*.NSS", "dry_run": true}),
+            ),
+            call(
+                3,
+                "kq_unpack",
+                json!({"archive": archive, "output": missing, "filter": "*.utc"}),
+            ),
+        ],
+    );
+    for reply in &replies {
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+    }
+    assert_eq!(
+        replies[1]["result"]["structuredContent"]["files"],
+        json!(["hello.nss"])
+    );
+    assert_eq!(replies[2]["result"]["content"][0]["text"], "No matches.");
+    assert!(!missing.exists());
+    assert!(!output.exists());
+
+    let replies = session(
+        dir.path(),
+        &[call(
+            4,
+            "kq_unpack",
+            json!({"archive": archive, "output": output, "filter": "hello.?ss"}),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(
+        std::fs::read(output.join("hello.nss")).unwrap(),
+        b"void main() {}"
+    );
+    assert!(!output.join("notes.txt").exists());
+
+    let all = dir.path().join("all");
+    let replies = session(
+        dir.path(),
+        &[call(
+            5,
+            "kq_unpack",
+            json!({"archive": archive, "output": all}),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(
+        std::fs::read(all.join("notes.txt")).unwrap(),
+        b"archive notes"
+    );
+    assert!(all.join("hello.nss").is_file());
+}
+
+#[test]
 fn mcp_init_game_previews_and_creates_original_menu_assets() {
     let dir = tempfile::tempdir().unwrap();
     for (game, layout) in [

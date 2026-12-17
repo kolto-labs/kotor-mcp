@@ -396,7 +396,7 @@ fn all_tool_definitions() -> Vec<Value> {
         "Pack a directory of resource files into a `.mod`, `.erf`, `.rim`, or `.sav` archive.{WRITE_SUFFIX}"
     );
     let unpack_desc = format!(
-        "Extract all resources from an archive (`.mod`, `.erf`, `.rim`, `.sav`, `.bif`) into a directory.{WRITE_SUFFIX}"
+        "Extract resources from an archive (`.mod`, `.erf`, `.rim`, `.sav`, `.bif`) into a directory.{WRITE_SUFFIX}"
     );
     let rm_desc = format!(
         "Remove a resource from `override` or from a writable container archive.{WRITE_SUFFIX}"
@@ -1459,6 +1459,7 @@ same ResRef across installs (`other`).",
             json!({
                 "archive": { "type": "string", "description": "Archive file path or install container label." },
                 "output": { "type": "string", "description": "Destination directory for extracted files." },
+                "filter": { "type": "string", "description": "Case-insensitive member filename pattern. Use * and ? as wildcards, or plain text for a substring." },
                 "dry_run": { "type": "boolean", "description": "List entries without extracting." },
             }),
             &["archive", "output"],
@@ -2152,6 +2153,7 @@ pub fn build_argv(
         "kq_unpack" => {
             argv.push("unpack".into());
             opt(&mut argv, "output", a.str("output")?);
+            opt(&mut argv, "filter", a.str("filter")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             positionals.extend(a.str("archive")?.map(str::to_string));
         }

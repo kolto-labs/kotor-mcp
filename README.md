@@ -693,6 +693,7 @@ kq import appearance.csv --as appearance.2da
 kq pack ./my_mod_dir -o modules/mymod.mod
 kq pack ./save_members --kind erf -o savegame.sav
 kq unpack modules/mymod.mod -o ./extracted
+kq unpack modules/mymod.mod -o ./scripts --filter '*.nss' --dry-run
 kq rm custom.utc --from override
 ```
 
@@ -976,7 +977,7 @@ them. The MCP equivalent is `kq_layout_check` with `walkmeshes: true`.
 | PyKotor task | kq workflow |
 | --- | --- |
 | Read an archive member | `kq cat NAME.EXT --from ARCHIVE`. Use `--raw` for the original bytes. |
-| List or extract an archive | `kq --install ARCHIVE ls` or `kq unpack ARCHIVE -o DIRECTORY`. |
+| List or extract an archive | `kq --install ARCHIVE ls` lists members. `kq unpack ARCHIVE -o DIRECTORY` extracts them. Add `--filter '*.utc'` to extract only creature templates. |
 | Find the copy a game loads | `kq --install ROOT which NAME.EXT`, followed by `cat` or `get`. |
 | Inspect an area's room references | `kq --install ROOT layout-check --area AREA --module MODULE`. Existing LYT/VIS paths also work. |
 | Verify a module's entry area | `kq --install ROOT module-check MODULE` or `kq --install MODULE.mod module-check`. Checks the IFO and the entry area's ARE and GIT within the selected module or capsule. Add `--all-areas` to check the IFO area list and the ARE/GIT pair for every declared area. Exit 5 reports invalid relationships or resources. |
