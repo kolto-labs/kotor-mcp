@@ -429,6 +429,21 @@ kq delta a.json b.json
 kq delta n_bastila.utc --other /path/to/vanilla -o change.json
 ```
 
+### `kq module-diff LEFT [RIGHT]`
+
+Compare resource payloads in two archives from the installation's `modules`
+folder. The report lists added, removed, and modified resources by ResRef and
+numeric type. Archive ordering and packing can change without making the
+payloads different. Use `--other` to compare with a second installation.
+
+```bash
+kq -i ./game module-diff study.rim study.mod
+kq -i ./game module-diff study.mod --other ./reference
+```
+
+The command exits with `5` when payloads differ and `0` when they match.
+The read-only MCP equivalent is `kq_module_diff`.
+
 ### `kq patch TARGET DELTA`
 
 Apply a delta document to a resource; write the patched JSON.
