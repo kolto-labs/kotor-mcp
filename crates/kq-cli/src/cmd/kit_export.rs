@@ -37,6 +37,9 @@ pub struct Args {
     /// Copy native TPC files with all mips, animation data, and embedded TXI.
     #[arg(long, requires = "connected")]
     preserve_tpc: bool,
+    /// Drop VIS observers and targets for rooms absent from the LYT.
+    #[arg(long, requires = "connected")]
+    prune_vis: bool,
 }
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
@@ -269,12 +272,28 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         );
         let vis = container::find_room_asset(&index, Some(&module), &area, &[resource_type("vis")])
             .with_context(|| format!("no {area}.vis for module {module}"))?;
-        let vis_bytes = read::read(&index, vis)?;
-        let visibility = VisFile::parse(&vis_bytes)?;
+        let original_vis = read::read(&index, vis)?;
+        let mut visibility = VisFile::parse(&original_vis)?;
+        let mut vis_changed = false;
+        if args.prune_vis {
+            let observer_count = visibility.rooms.len();
+            visibility.rooms.retain(|observer, targets| {
+                let target_count = targets.len();
+                targets.retain(|target| rooms.contains_key(target));
+                vis_changed |= targets.len() != target_count;
+                rooms.contains_key(observer)
+            });
+            vis_changed |= visibility.rooms.len() != observer_count;
+        }
         ensure!(
             check(&layout, &visibility).missing == 0,
-            "visibility references a missing room"
+            "layout has missing VIS or door-hook room references; use --prune-vis to remove stale VIS references"
         );
+        let vis_bytes = if vis_changed {
+            visibility.to_bytes()?
+        } else {
+            original_vis
+        };
         output.add(PathBuf::from(format!("{area}.lyt")), &layout.to_bytes()?)?;
         output.add(PathBuf::from(format!("{area}.vis")), &vis_bytes)?;
         let manifest = Manifest {
