@@ -6,6 +6,7 @@ pub mod csv;
 pub mod dialogue;
 pub mod doc;
 pub mod door;
+pub mod encounter;
 pub mod error;
 mod fresh_root;
 pub mod gui;

@@ -511,6 +511,60 @@ fn all_tool_definitions() -> Vec<Value> {
             "additionalProperties":false
         }),
     );
+    let mut encounter_build_p = write_props(false);
+    encounter_build_p.insert(
+        "blueprint".into(),
+        json!({
+            "type":"object",
+            "properties":{
+                "resref":{"type":"string"},"tag":{"type":"string"},
+                "faction":{"type":"integer","minimum":0,"maximum":u32::MAX},
+                "difficulty_index":{"type":"integer","minimum":i32::MIN,"maximum":i32::MAX},
+                "recommended_creatures":{"type":"integer","minimum":1,"maximum":i32::MAX},
+                "max_creatures":{"type":"integer","minimum":1,"maximum":i32::MAX},
+                "active":{"type":"boolean"},"player_only":{"type":"boolean"},
+                "creatures":{"type":"array","minItems":1,"items":{
+                    "type":"object",
+                    "properties":{
+                        "template":{"type":"string"},
+                        "appearance":{"type":"integer","minimum":i32::MIN,"maximum":i32::MAX},
+                        "challenge_rating":{"type":"number","minimum":0},
+                        "single_spawn":{"type":"boolean"},
+                        "guaranteed_count":{"type":"integer","minimum":0,"maximum":i32::MAX,"description":"KotOR II only."}
+                    },
+                    "required":["template","appearance","challenge_rating"],
+                    "additionalProperties":false
+                }},
+                "respawn":{"type":"object","properties":{
+                    "delay_seconds":{"type":"integer","minimum":0,"maximum":i32::MAX / 1000},
+                    "count":{"type":"integer","anyOf":[{"const":-1},{"minimum":1,"maximum":i32::MAX}]}
+                },"required":["delay_seconds","count"],"additionalProperties":false},
+                "on_entered":{"type":"string"},"on_exit":{"type":"string"},
+                "on_exhausted":{"type":"string"},"on_heartbeat":{"type":"string"},
+                "on_user_defined":{"type":"string"}
+            },
+            "required":["resref","tag","faction","difficulty_index","recommended_creatures","max_creatures","creatures"],
+            "additionalProperties":false
+        }),
+    );
+    let xyz = json!({"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3});
+    let mut encounter_p = write_props(true);
+    encounter_p.insert("target".into(), json!({"type":"string"}));
+    encounter_p.insert(
+        "encounter".into(),
+        json!({
+            "type":"object",
+            "properties":{
+                "template":{"type":"string"},"position":xyz,
+                "geometry":{"type":"array","minItems":3,"items":xyz,"description":"Relative XYZ activation vertices."},
+                "spawn_points":{"type":"array","items":{
+                    "type":"object","properties":{"position":xyz,"orientation":{"type":"number"}},
+                    "required":["position","orientation"],"additionalProperties":false
+                },"description":"Absolute area coordinates with orientation in radians."}
+            },
+            "required":["template","position","geometry"],"additionalProperties":false
+        }),
+    );
     let mut creature_build_p = write_props(false);
     creature_build_p.insert(
         "blueprint".into(),
@@ -1112,6 +1166,8 @@ same ResRef across installs (`other`).",
         ),
         tool("kq_trigger_build", "Build a trigger blueprint", ToolKind::Write, "Build a generic scripted or transition UTT blueprint; pass dry_run first to preview.", Value::Object(trigger_build_p), &["blueprint"]),
         tool("kq_door_build", "Build a door blueprint", ToolKind::Write, "Build a native UTD using a genericdoors.2da row; pass dry_run first to preview.", Value::Object(door_build_p), &["blueprint"]),
+        tool("kq_encounter_build", "Build an encounter blueprint", ToolKind::Write, "Build a native UTE with UTC spawn entries and optional respawn settings; pass dry_run first to preview.", Value::Object(encounter_build_p), &["blueprint"]),
+        tool("kq_encounter_add", "Place a native encounter", ToolKind::Write, "Append an encounter with activation geometry and spawn points to an area GIT; pass dry_run first to preview.", Value::Object(encounter_p), &["target", "encounter"]),
         tool("kq_creature_build", "Build a creature blueprint", ToolKind::Write, "Build a single-class NPC UTC; pass dry_run first to preview.", Value::Object(creature_build_p), &["blueprint"]),
         tool("kq_creature_add", "Place a native creature", ToolKind::Write, "Append a creature to an area GIT; pass dry_run first to preview.", Value::Object(creature_p), &["target", "creature"]),
         tool("kq_store_build", "Build a store blueprint", ToolKind::Write, "Build a native UTM with stock and pricing; pass dry_run first to preview.", Value::Object(store_build_p), &["blueprint"]),
@@ -1708,7 +1764,7 @@ pub fn build_argv(
             positionals.push(blueprint.to_string());
         }
         "kq_placeable_build" | "kq_door_build" | "kq_item_build" | "kq_store_build"
-        | "kq_creature_build" => {
+        | "kq_creature_build" | "kq_encounter_build" => {
             argv.push(name.trim_start_matches("kq_").replace('_', "-"));
             write_flags(&mut argv, &a)?;
             let blueprint = args
@@ -1727,6 +1783,17 @@ pub fn build_argv(
                 .ok_or_else(|| "`door` must be an object".to_string())?;
             positionals.extend(a.str("target")?.map(str::to_string));
             positionals.push(door.to_string());
+        }
+        "kq_encounter_add" => {
+            argv.push("encounter-add".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let placement = args
+                .get("encounter")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`encounter` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_owned));
+            positionals.push(placement.to_string());
         }
         "kq_creature_add" => {
             argv.push("creature-add".into());
@@ -2193,6 +2260,8 @@ mod tests {
             "kq_placeable_build",
             "kq_door_build",
             "kq_item_build",
+            "kq_encounter_build",
+            "kq_encounter_add",
             "kq_creature_build",
             "kq_creature_add",
             "kq_store_build",

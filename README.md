@@ -955,6 +955,22 @@ Remove `--dry-run` to append the creature to the area. Position is XYZ in
 game units and bearing is in radians, with zero facing +Y. The MCP tools
 are `kq_creature_build` and `kq_creature_add`.
 
+Build an encounter from existing UTC templates, then place its activation
+polygon in the area. Use the target game's faction and encounter difficulty
+IDs. The creature's `appearance` records its appearance table row in the UTE.
+
+```sh
+kq encounter-build '{"resref":"study_encounter","tag":"study_encounter","faction":2,"difficulty_index":1,"recommended_creatures":1,"max_creatures":1,"creatures":[{"template":"study_keeper","appearance":0,"challenge_rating":1.5}]}' --to module:study
+kq encounter-add atrium.git '{"template":"study_encounter","position":[2,1,0],"geometry":[[-1,-1,0],[1,-1,0],[1,2,0],[-1,2,0]],"spawn_points":[{"position":[3,-1.5,0],"orientation":0.75}]}' --to module:study --dry-run
+```
+
+Activation vertices are relative to the encounter position. Spawn coordinates
+are absolute within the area, and their orientation is in radians. Without
+`respawn`, the encounter has one wave. Add
+`"respawn":{"delay_seconds":30,"count":2}` to allow two more waves, or set
+`count` to `-1` for unlimited waves. Set `guaranteed_count` only for KotOR II.
+The MCP tools are `kq_encounter_build` and `kq_encounter_add`.
+
 Build a merchant and place it in an area GIT. Supply each item's UTI in
 the module or Override. An `infinite` entry remains stocked after purchase.
 
