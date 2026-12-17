@@ -253,6 +253,8 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
     let bytes = match ext.as_str() {
         "wav" => menu::tone(0, 50),
         "gui" => gui::placeholder_panel()?,
+        "wok" => scene::fixture_area_walkmesh()?,
+        "dwk" | "pwk" => scene::fixture_object_walkmesh()?,
         "tga" => image(),
         "tpc" => crate::texture_convert::from_tga(&image())
             .and_then(|texture| texture.to_bytes())

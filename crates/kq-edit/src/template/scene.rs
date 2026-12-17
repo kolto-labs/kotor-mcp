@@ -9,7 +9,9 @@ use odyssey_formats::mdl::{
 use std::fs;
 use std::path::Path;
 
-use crate::walkmesh::{WalkmeshSource, WalkmeshTriangle};
+use crate::walkmesh::{
+    ObjectWalkmeshSource, ObjectWalkmeshTriangle, WalkmeshSource, WalkmeshTriangle,
+};
 use crate::{pack_directory, Result};
 
 fn fields(target: &mut GffStruct, labels: &[&str], value: F) {
@@ -405,6 +407,36 @@ fn platform_walkmesh() -> Result<Vec<u8>> {
     .encode()
 }
 
+const FIXTURE_VERTICES: [[f32; 3]; 3] = [[-0.5, -0.5, 0.], [0.5, -0.5, 0.], [0., 0.5, 0.]];
+
+pub(super) fn fixture_area_walkmesh() -> Result<Vec<u8>> {
+    WalkmeshSource {
+        vertices: FIXTURE_VERTICES.to_vec(),
+        triangles: vec![WalkmeshTriangle {
+            vertices: [0, 1, 2],
+            material: 1,
+            walkable: Some(true),
+            transitions: [None; 3],
+        }],
+        position: [0.; 3],
+    }
+    .encode()
+}
+
+pub(super) fn fixture_object_walkmesh() -> Result<Vec<u8>> {
+    ObjectWalkmeshSource {
+        vertices: FIXTURE_VERTICES.to_vec(),
+        triangles: vec![ObjectWalkmeshTriangle {
+            vertices: [0, 1, 2],
+            material: 7,
+        }],
+        relative_hooks: [[0.; 3]; 2],
+        absolute_hooks: [[0.; 3]; 2],
+        position: [0.; 3],
+    }
+    .encode()
+}
+
 pub(super) fn fixture_model(game: Game, name: &str) -> Result<ModelBytes> {
     let edition = match game {
         Game::K1 => Edition::K1,
@@ -412,17 +444,17 @@ pub(super) fn fixture_model(game: Game, name: &str) -> Result<ModelBytes> {
     };
     let vertices = [
         Vertex {
-            position: [-0.5, -0.5, 0.],
+            position: FIXTURE_VERTICES[0],
             normal: [0., 0., 1.],
             uv: [0., 0.],
         },
         Vertex {
-            position: [0.5, -0.5, 0.],
+            position: FIXTURE_VERTICES[1],
             normal: [0., 0., 1.],
             uv: [1., 0.],
         },
         Vertex {
-            position: [0., 0.5, 0.],
+            position: FIXTURE_VERTICES[2],
             normal: [0., 0., 1.],
             uv: [0.5, 1.],
         },
