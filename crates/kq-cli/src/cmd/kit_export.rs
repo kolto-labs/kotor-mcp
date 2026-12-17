@@ -34,6 +34,9 @@ pub struct Args {
     /// Export a native room group with its original connections and placement order.
     #[arg(long)]
     connected: bool,
+    /// Copy native TPC files with all mips, animation data, and embedded TXI.
+    #[arg(long, requires = "connected")]
+    preserve_tpc: bool,
 }
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
@@ -171,7 +174,13 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             let tpc = resource_type("tpc");
             let image = asset(&index, &module, &name, &[tga, tpc])?;
             let bytes = read::read(&index, image)?;
-            let (pixels, embedded_txi) = if image.restype == tpc {
+            let (extension, pixels, embedded_txi) = if image.restype == tpc && args.preserve_tpc {
+                ensure!(
+                    kq_format::tpc::sniff(&bytes),
+                    "{name}.tpc has a truncated header"
+                );
+                ("tpc", bytes, Vec::new())
+            } else if image.restype == tpc {
                 let texture = texture_convert::Texture::parse(&bytes)
                     .with_context(|| format!("reading {name}.tpc for the kit"))?;
                 let pixels = (|| {
@@ -194,9 +203,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                     }
                 })()
                 .with_context(|| format!("converting {name}.tpc for the kit"))?;
-                (pixels, texture.txi)
+                ("tga", pixels, texture.txi)
             } else {
-                (bytes, Vec::new())
+                ("tga", bytes, Vec::new())
             };
             let txi =
                 container::find_room_asset(&index, Some(&module), &name, &[resource_type("txi")])
@@ -208,7 +217,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             } else {
                 Path::new(&area).join(folder)
             };
-            write_asset(folder_path.join(format!("{name}.tga")), &pixels)?;
+            write_asset(folder_path.join(format!("{name}.{extension}")), &pixels)?;
             if !txi.is_empty() {
                 // The Holocron loader uses uppercase texture TXI stems on case-sensitive hosts.
                 let stem = if !args.connected && folder == "textures" {

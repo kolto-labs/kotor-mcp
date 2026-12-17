@@ -82,8 +82,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     for name in &manifest.assets {
         let (stem, extension) = kq_edit::doc::split_resref_ext(name)?;
         ensure!(
-            matches!(extension, "mdl" | "mdx" | "wok" | "tga" | "txi" | "utd")
-                && format!("{}.{extension}", resref(stem)?) == *name,
+            matches!(
+                extension,
+                "mdl" | "mdx" | "wok" | "tga" | "tpc" | "txi" | "utd"
+            ) && format!("{}.{extension}", resref(stem)?) == *name,
             "invalid connected kit asset name {name:?}"
         );
         ensure!(
@@ -142,7 +144,8 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         for texture in references.textures.into_iter().chain(references.lightmaps) {
             let texture = resref(&texture)?;
             ensure!(
-                assets.contains(&format!("{texture}.tga")),
+                assets.contains(&format!("{texture}.tga"))
+                    || assets.contains(&format!("{texture}.tpc")),
                 "kit omits texture {texture} required by {filename}"
             );
         }
@@ -193,10 +196,16 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     }
     for name in assets {
         ensure!(
-            name.ends_with(".tga") || name.ends_with(".txi"),
+            name.ends_with(".tga") || name.ends_with(".tpc") || name.ends_with(".txi"),
             "kit asset {name} does not belong to a room"
         );
         let data = load(&name)?;
+        if name.ends_with(".tpc") {
+            ensure!(
+                kq_format::tpc::sniff(&data),
+                "{name} has a truncated header"
+            );
+        }
         output.add(name.into(), &data)?;
     }
     output.add(lyt_name.into(), &layout.to_bytes()?)?;
