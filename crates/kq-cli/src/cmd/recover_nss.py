@@ -4,7 +4,6 @@ import re
 from pathlib import Path
 from collections import defaultdict
 
-
 if "LEX" not in globals():
     from nss_tokens import LEX, mask, functions, HEADER, CALL, GLOBAL
 
@@ -47,10 +46,12 @@ class Library:
                 generic_names.extend([None] * 9)  # flattened combat struct
             generic_names.extend(
                 re.findall(
-                    r"^int\s+(\w+)\s*(?:=[^;]+)?;", self.files["k_inc_" + inc], re.M
+                    r"^int\s+(\w+)\s*(?:=[^;]+)?;",
+                    self.files.get("k_inc_" + inc, ""),
+                    re.M,
                 )
             )
-        util_names = [k for k, v in GLOBAL.findall(self.files["k_inc_utility"])]
+        util_names = [k for k, v in GLOBAL.findall(self.files.get("k_inc_utility", ""))]
         # The utility include also contains local declarations in function bodies.
         self.layouts = generic_names, util_names[:27]
         self.events = GLOBAL.findall(self.files.get("k_inc_switch", ""))
@@ -288,6 +289,264 @@ def utility_prefix(reference):
     return any(reference.startswith(code, offset) for offset in (21, 23))
 
 
+def ordered_globals(s, reference):
+    """Try K1 generic layouts, including utility pulled in by another include."""
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(s)):
+        return
+    directives = list(re.finditer(r'(?m)^#include\s+"([^"]+)"[^\n]*\n', s))
+    existing = {m[1] for m in directives}
+    if "k_inc_generic" in existing:
+        return
+    # The shipped generic initializers occupy 2396 bytes. With utility the
+    # combined block occupies 3000. The first initialized int identifies order.
+    for offset in (21, 23):
+        if not reference.startswith(bytes.fromhex("02 03 04 03 00 00 00"), offset):
+            continue
+        first = reference[offset + 7]
+        if first not in (0, 1):
+            continue
+        both = reference.startswith(b"\x2a\x00", offset + 3000)
+        if not both and not (
+            first == 1 and reference.startswith(b"\x2a\x00", offset + 2396)
+        ):
+            continue
+        generic = '#include "k_inc_generic"\n'
+        utility = '#include "k_inc_utility"\n'
+        if directives and both and first == 0:
+            end = directives[-1].end()
+            yield s[:end] + generic + s[end:]
+        elif directives or not both:
+            yield generic + ("" if s.startswith("#include") else "\n") + s
+        if both and "k_inc_utility" not in existing:
+            prefix = generic + utility if first else utility + generic
+            yield prefix + ("" if s.startswith("#include") else "\n") + s
+        return
+
+
+def generic_positions(s):
+    """Initialized globals before an omitted include change the stack layout."""
+    code = mask(s)
+    if not re.search(r"\bGN_SetSpawnInCondition\s*\(", code) or re.search(
+        r'(?m)^\s*#include\s+"k_inc_(?:generic|walkways)"', s
+    ):
+        return
+    entry = HEADER.search(code)
+    if not entry:
+        return
+    for decl in re.finditer(
+        r"(?m)^object\s+\w+\s*=\s*GetObjectByTag\([^;]+\);", code[: entry.start()]
+    ):
+        yield s[: decl.end()] + '\n\n#include "k_inc_generic"' + s[decl.end() :]
+
+
+def mixed_combat(s, library):
+    """Follow calls until a library boundary, retaining local scene helpers."""
+    if not s.startswith("// Could not recompile") or "#include" in s:
+        return
+    code = mask(s)
+    fs = {f: (sig, body, pos) for f, sig, body, pos in functions(code)}
+    if "main" not in fs:
+        return
+    pending = ["main"]
+    local, names, includes = {}, {}, set()
+    while pending:
+        f = pending.pop()
+        if f in local or f in names:
+            continue
+        if f not in fs:
+            return
+        sig, body, pos = fs[f]
+        start = code.index("{", pos)
+        raw = s[pos : start + len(body) + 2].strip()
+        if f != "main":
+            # The decompiler mistypes the recursive AI argument as an int.
+            if (
+                "START DETERMINE COMBAT ROUND" in raw
+                and "GetIsObjectValid(intParam1)" in body
+            ):
+                sig = ("void", ("object",))
+            hits = library.index[signature(sig, body, fs)]
+            if len(hits) > 1:
+                literals = set(re.findall(r'"[^"\n]+"', raw))
+                hits = [
+                    (inc, name)
+                    for inc, name in hits
+                    if literals and all(t in library.raw[inc][name] for t in literals)
+                ]
+            if len(hits) == 1:
+                inc, names[f] = hits[0]
+                includes.add(inc)
+                continue
+        local[f] = (pos, raw)
+        pending.extend(c for c in CALL.findall(body) if re.fullmatch(r"sub\d+", c))
+
+    if includes == {"k_inc_generic", "k_inc_glob_party"}:
+        roots = ["k_inc_generic", "k_inc_utility", "k_inc_glob_party"]
+    elif includes == {"k_inc_fakecombat", "k_inc_utility"}:
+        roots = ["k_inc_utility", "k_inc_fakecombat"]
+        names["intGLOB_1"] = "SW_PLOT_BOOLEAN_01"
+    else:
+        return
+    out = "\n\n".join(raw for _, raw in sorted(local.values()))
+    out = replace(out, names)
+    if "GetNPCTag" in out and 'GetObjectByTag("Handmaiden",' in out:
+        for f, (_, raw) in local.items():
+            if f != "main" and "GN_DetermineCombatRound(" in replace(raw, names):
+                names.update({f: "StartHandmaidenFight", "objectParam1": "oOpponent"})
+        npc = re.search(r"GetNPCTag\((int\d+)\)", mask(out))
+        if npc:
+            names[npc[1]] = "nNPC"
+        fighter = re.search(r'object (object\d+) = GetObjectByTag\("Handmaiden",', out)
+        if fighter:
+            names[fighter[1]] = "oFighter"
+        unused = [
+            v
+            for v in re.findall(r"object (object\d+);", mask(out))
+            if len(re.findall(r"\b" + v + r"\b", mask(out))) == 1
+        ]
+        if len(unused) == 1:
+            names[unused[0]] = "oUnused"
+    if "unknown unknown1 = EventUserDefined(" in mask(out):
+        out = out.replace(
+            "unknown unknown1 = EventUserDefined(", "event eEvent = EventUserDefined("
+        )
+        names["unknown1"] = "eEvent"
+        if "MusicRoom" in out and "SoundObjectStop(" in out:
+            for f, (_, raw) in local.items():
+                if f != "main" and "EventUserDefined(1011)" in raw:
+                    names[f] = "ResumePerformance"
+                if f != "main" and "ActionPlayAnimation(19," in raw:
+                    names[f] = "StopPerformance"
+            names["objectParam1"] = "oPerformer"
+            out = out.replace(
+                "ActionPlayAnimation(19,",
+                "ActionPlayAnimation(ANIMATION_LOOPING_READY,",
+            )
+    out = replace(out, names)
+    if re.search(r"\b\w+GLOB_\d+\b", mask(out)):
+        return
+    return "".join('#include "' + inc + '"\n' for inc in roots) + "\n" + out + "\n"
+
+
+def match_call_graph(source, target, root, symbol):
+    """Unify ordered calls, including back edges, with a one-to-one binding."""
+    pending = [(root, symbol)]
+    forward, reverse = {}, {}
+    while pending:
+        f, g = pending.pop()
+        if f in forward:
+            if forward[f] != g:
+                return
+            continue
+        if g in reverse or f not in source or g not in target:
+            return
+        forward[f], reverse[g] = g, f
+        left = [x for x in CALL.findall(source[f]) if x in source]
+        right = [x for x in CALL.findall(target[g]) if x in target]
+        if len(left) != len(right):
+            return
+        pending.extend(zip(left, right))
+    return forward
+
+
+def combat_variants(s, library):
+    """Match the reachable combat functions and keep unrelated local definitions."""
+    if "#include" in s or "START DETERMINE COMBAT ROUND" not in s:
+        return
+    code = mask(s)
+    raw, bodies = {}, {}
+    for f, sig, body, pos in functions(code):
+        start = code.index("{", pos)
+        raw[f] = s[pos : start + len(body) + 2].strip()
+        bodies[f] = body
+    roots = [f for f in raw if "START DETERMINE COMBAT ROUND" in raw[f]]
+    if len(roots) != 1 or "main" not in raw:
+        return
+    entry = roots[0]
+    generic, utility = library.layouts
+    first = re.search(r"int intGLOB_1 = ([01]);", code)
+    if not first or len(generic) != 128:
+        return
+    util_first = first[1] == "0"
+    layout = utility + generic if util_first else generic + utility
+    common = [
+        "k_inc_generic",
+        "k_inc_gensupport",
+        "k_inc_walkways",
+        "k_inc_drop",
+        "k_inc_debug",
+    ]
+    for inc in ["k_inc_generic", "k_inc_ai_old", "k_inc_ai_alt"]:
+        if inc not in library.defs:
+            continue
+        files = common if inc == "k_inc_generic" else common + ["k_inc_ai_base", inc]
+        target = {
+            f: body
+            for name in files
+            for f, _, body, _ in library.defs.get(name, [])
+            if f not in ("if", "while", "switch", "for", "return")
+        }
+        symbol = (
+            "GN_DetermineCombatRound"
+            if inc == "k_inc_generic"
+            else "GN_OldDetermineCombatRound"
+        )
+        names = match_call_graph(bodies, target, entry, symbol)
+        if not names:
+            continue
+        keep = [f for f in raw if f not in names]
+        names.update({"intGLOB_" + str(i): n for i, n in enumerate(layout, 1) if n})
+        out = "\n\n".join(replace(raw[f], names) for f in keep)
+        if re.search(r"\b\w+GLOB_\d+\b", mask(out)):
+            continue
+        includes = [inc]
+        if "intGLOB_155" in code:
+            includes.insert(0 if util_first else 1, "k_inc_utility")
+        prefix = "".join('#include "' + name + '"\n' for name in includes) + "\n"
+        # Extra helpers can also come from the includes already in scope.
+        aliases = {}
+        covered = set(files + includes)
+        for f, sig, body, _ in functions(mask(out)):
+            if f == "main":
+                continue
+            hits = [
+                (i, h)
+                for i, h in library.index[
+                    signature(sig, body, library.names | set(keep))
+                ]
+                if i in covered
+            ]
+            if (
+                "k_inc_grenade" in library.defs
+                and "GetHasFeat(56," in body
+                and "GetHasFeat(57," in body
+                and sig == ("int", ("object",))
+            ):
+                aliases[f] = "GR_GetGrenadeDC"
+                if '"k_inc_grenade"' not in prefix:
+                    prefix = prefix.rstrip() + '\n#include "k_inc_grenade"\n\n'
+            elif len(hits) == 1 and body.strip():
+                aliases[f] = hits[0][1]
+            elif not body.strip() and f + "(AMBIENT_PRESENCE_" in out:
+                aliases[f] = "GN_SetDayNightPresence"
+            elif (
+                "WALKWAYS_SERIES_NUMBER" in body
+                and "SetLocalNumber" in body
+                and len(CALL.findall(body)) == 1
+            ):
+                aliases[f] = "GN_SetWalkWayPointsSeries"
+            elif "SW_CONSTANT_DARK_HIT_MEDIUM" in body:
+                aliases[f] = "UT_DarkMed"
+            elif "SW_CONSTANT_DARK_HIT_LOW" in body:
+                aliases[f] = "UT_DarkLow"
+        if aliases:
+            restored = "\n\n".join(
+                replace(raw[f], {**names, **aliases}) for f in keep if f not in aliases
+            )
+            yield prefix + rename_locals(restored) + "\n"
+        yield prefix + rename_locals(out) + "\n"
+
+
 def proposals(path, folder, reference):
     s = path.read_text("latin1")
     if "\x00" in s:
@@ -301,7 +560,18 @@ def proposals(path, folder, reference):
             "latin1"
         )
     repaired = scope_case_vectors(s) or repair_treasure(s)
-    out = Library(folder).candidate(repaired or s, path)
+    for ordered in ordered_globals(s, reference):
+        ordered = rename_locals(ordered)
+        yield ordered.replace("\n", "\r\n").encode("latin1")
+    for positioned in generic_positions(s):
+        yield positioned.replace("\n", "\r\n").encode("latin1")
+    library = Library(folder)
+    mixed = mixed_combat(s, library)
+    if mixed:
+        yield encode_source(mixed)
+    for variant in combat_variants(s, library):
+        yield encode_source(variant)
+    out = library.candidate(repaired or s, path)
     if (
         not out
         and not re.search(r"\bsub\d+\b", s)

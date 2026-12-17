@@ -1034,6 +1034,14 @@ file you used when reporting a match.
 The read-only MCP tool `kq_recover_nss` takes `source`, `reference`, `includes`,
 `nwscript`, and `game` ("1" or "2"). The server selects the compiler from PATH.
 
+For older TSL combat scripts, put the reconstructed `k_inc_ai_base.nss`,
+`k_inc_ai_old.nss`, `k_inc_ai_alt.nss` and `k_inc_grenade.nss` alongside the shipped TSL includes
+in a separate working directory. Pass it to `--includes`. The matcher follows
+calls from the combat round routine, including recursive calls back from the
+healer. It tries the shipped routines and the two recovered versions against
+the same reference. The two versions differ in whether a party member with
+pending combat actions returns early. Their filenames are inferred.
+
 ### Finding possible module includes
 
 Run `kq nss-families /path/to/K1/Modules` on one game's decompiled source tree.
