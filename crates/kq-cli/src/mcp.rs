@@ -917,8 +917,8 @@ TLK entries, NCS as decompiled NSS (or disassembly with `disasm`). Reads the loa
                 "type": { "type": "string", "description": "Resource type when the name is ambiguous." },
                 "format": {
                     "type": "string",
-                    "enum": ["json", "gron", "outline"],
-                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree."
+                    "enum": ["json", "gron", "outline", "mdl-ascii"],
+                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported static MDL/MDX pair."
                 },
                 "from": { "type": "string", "description": "Container label from kq_which, or a resource/archive file path." },
                 "module": { "type": "string", "description": "Read the highest-precedence copy from this module root." },
@@ -1629,8 +1629,10 @@ pub fn build_argv(
             opt(&mut argv, "tag", a.str("tag")?);
             flag(&mut argv, "disasm", a.bool("disasm")?);
             if let Some(f) = a.str("format")? {
-                if !matches!(f, "json" | "gron" | "outline") {
-                    return Err(format!("`format` must be json, gron, or outline (got {f})"));
+                if !matches!(f, "json" | "gron" | "outline" | "mdl-ascii") {
+                    return Err(format!(
+                        "`format` must be json, gron, outline, or mdl-ascii (got {f})"
+                    ));
                 }
             }
             if a.str("resref")?.is_none() && a.str("tag")?.is_none() {
@@ -2244,6 +2246,17 @@ fn call_tool(
         Ok(run) => run,
         Err(e) => return Ok(tool_result(format!("could not run kq: {e:#}"), true)),
     };
+    if run.code == exit::OK
+        && name == "kq_cat"
+        && args.get("format").and_then(Value::as_str) == Some("mdl-ascii")
+    {
+        let preview = truncate(run.stdout.clone());
+        return Ok(tool_result_with_structured(
+            preview,
+            false,
+            Some(json!({"ascii": run.stdout})),
+        ));
+    }
     Ok(interpret(run))
 }
 

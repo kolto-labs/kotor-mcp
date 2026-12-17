@@ -2547,4 +2547,30 @@ fn model_build_accepts_static_ascii_over_mcp() {
     let mesh = root.children[0].mesh.as_ref().unwrap();
     assert_eq!(mesh.faces.len(), 1);
     assert_eq!(mesh.tverts.len(), 3);
+
+    let exported = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_cat",
+            json!({"resref":"floor.mdl","from":output.join("floor.mdl"),"format":"mdl-ascii"}),
+        )],
+    );
+    assert_eq!(exported[0]["result"]["isError"], false, "{exported:?}");
+    let ascii = exported[0]["result"]["structuredContent"]["ascii"]
+        .as_str()
+        .unwrap();
+    let rebuilt = dir.path().join("rebuilt");
+    std::fs::write(&input, ascii).unwrap();
+    let result = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_model_build",
+            json!({"game":"k2","input":input,"input_format":"ascii","output":rebuilt}),
+        )],
+    );
+    assert_eq!(result[0]["result"]["isError"], false, "{result:?}");
+    assert_eq!(std::fs::read(rebuilt.join("floor.mdl")).unwrap(), mdl);
+    assert_eq!(std::fs::read(rebuilt.join("floor.mdx")).unwrap(), mdx);
 }

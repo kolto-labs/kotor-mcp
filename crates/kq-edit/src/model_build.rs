@@ -4,7 +4,7 @@ mod ascii;
 use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
-    encode_static_mesh, encode_static_mesh_with_lightmap, Edition, Lightmap, Vertex,
+    encode_static_mesh, encode_static_mesh_with_lightmap, Edition, Lightmap, ModelBytes, Vertex,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -60,40 +60,7 @@ pub fn model_build(
     dry_run: bool,
 ) -> Result<ModelReport> {
     let output = fresh_root::destination(output)?;
-    let edition = match game {
-        Game::K1 => Edition::K1,
-        Game::K2 => Edition::K2,
-    };
-    let vertices: Vec<_> = mesh
-        .vertices
-        .iter()
-        .map(|v| Vertex {
-            position: v.position,
-            normal: v.normal,
-            uv: v.uv,
-        })
-        .collect();
-    let pair = match &mesh.lightmap {
-        Some(map) => encode_static_mesh_with_lightmap(
-            edition,
-            &mesh.name,
-            &mesh.texture,
-            &vertices,
-            &mesh.triangles,
-            Lightmap {
-                texture: &map.texture,
-                coordinates: &map.coordinates,
-            },
-        ),
-        None => encode_static_mesh(
-            edition,
-            &mesh.name,
-            &mesh.texture,
-            &vertices,
-            &mesh.triangles,
-        ),
-    }
-    .map_err(|e| crate::EditError::Format(e.to_string()))?;
+    let pair = encode_model(game, mesh)?;
     let report = ModelReport {
         game,
         output,
@@ -101,7 +68,7 @@ pub fn model_build(
         mdx: format!("{}.mdx", mesh.name),
         mdl_bytes: pair.mdl.len(),
         mdx_bytes: pair.mdx.len(),
-        vertices: vertices.len(),
+        vertices: mesh.vertices.len(),
         triangles: mesh.triangles.len(),
         dry_run,
     };
@@ -121,4 +88,46 @@ pub fn model_build(
 /// Parse a flat ASCII model that the static tile encoder can represent.
 pub fn static_mesh_from_ascii(text: &str) -> Result<StaticMesh> {
     ascii::parse(text).map_err(|err| crate::EditError::Format(format!("{err:#}")))
+}
+
+fn encode_model(game: Game, mesh: &StaticMesh) -> Result<ModelBytes> {
+    let edition = match game {
+        Game::K1 => Edition::K1,
+        Game::K2 => Edition::K2,
+    };
+    let vertices: Vec<_> = mesh
+        .vertices
+        .iter()
+        .map(|v| Vertex {
+            position: v.position,
+            normal: v.normal,
+            uv: v.uv,
+        })
+        .collect();
+    match &mesh.lightmap {
+        Some(map) => encode_static_mesh_with_lightmap(
+            edition,
+            &mesh.name,
+            &mesh.texture,
+            &vertices,
+            &mesh.triangles,
+            Lightmap {
+                texture: &map.texture,
+                coordinates: &map.coordinates,
+            },
+        ),
+        None => encode_static_mesh(
+            edition,
+            &mesh.name,
+            &mesh.texture,
+            &vertices,
+            &mesh.triangles,
+        ),
+    }
+    .map_err(|e| crate::EditError::Format(e.to_string()))
+}
+
+/// Export a static tile only when the ASCII compiler can reproduce both input files.
+pub fn static_ascii_from_pair(mdl: &[u8], mdx: &[u8], path: &Path) -> Result<String> {
+    ascii::export(mdl, mdx, path).map_err(|err| crate::EditError::Format(format!("{err:#}")))
 }
