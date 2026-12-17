@@ -490,6 +490,14 @@ fn all_tool_definitions() -> Vec<Value> {
 
     vec![
         tool(
+            "kq_module_check",
+            "Check a module entry area",
+            ToolKind::Read,
+            "Check the module IFO and the entry area's ARE and GIT resources. Pass module for an indexed installation, or install pointing to a standalone module capsule.",
+            json!({"module": {"type": "string", "description": "Module root in an indexed installation, for example study."}}),
+            &[],
+        ),
+        tool(
             "kq_layout_check",
             "Check room references",
             ToolKind::Read,
@@ -657,6 +665,22 @@ same ResRef across installs (`other`).",
             &["target"],
         ),
         tool(
+            "kq_gui_resize",
+            "Resize an Odyssey GUI",
+            ToolKind::Write,
+            "Resize a GUI layout and its nested controls into an explicit output file; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "GUI file or indexed resource." },
+                "width": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+                "height": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+                "from": { "type": "string", "description": "Source container label or archive path." },
+                "output": { "type": "string", "description": "Destination .gui file." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" }
+            }),
+            &["target", "width", "height", "output"],
+        ),
+        tool(
             "kq_txi_set",
             "Edit TXI metadata",
             ToolKind::Write,
@@ -756,13 +780,14 @@ same ResRef across installs (`other`).",
             "kq_generate_patch",
             "Generate a TSLPatcher package",
             ToolKind::Write,
-            "Compare selected resources or scan for changes in two installations of the same game. Set module to compare within one .mod archive. Writes a new package directory; pass dry_run first to preview.",
+            "Compare selected resources or scan for changes in two installations of the same game. Provide module or modules to scope GFF changes to specific MOD archives. Writes a new package directory; pass dry_run first to preview.",
             json!({
                 "base": { "type": "string", "description": "Original installation root." },
                 "modified": { "type": "string", "description": "Modified installation root." },
                 "output": { "type": "string", "description": "New package directory." },
                 "resources": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Resource names with extensions. Omit when scan is true." },
-                "module": { "type": "string", "description": "Compare GFF changes inside this .mod archive, such as study.mod." },
+                "module": { "type": "string", "description": "Compare GFF changes inside one .mod archive, such as study.mod." },
+                "modules": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Compare GFF changes in multiple MOD archives. Omit module when using modules." },
                 "scan": { "type": "boolean", "description": "Discover resources in the selected archive or in Override and the root talk table. Omit resources when enabled." },
                 "dry_run": { "type": "boolean" },
                 "no_backup": { "type": "boolean", "description": "Accepted for write-tool compatibility. Package output is always a fresh directory." },
@@ -1074,6 +1099,10 @@ pub fn build_argv(
     let mut positionals: Vec<String> = Vec::new();
 
     match name {
+        "kq_module_check" => {
+            argv.push("module-check".into());
+            positionals.extend(a.str("module")?.map(str::to_owned));
+        }
         "kq_layout_check" => {
             argv.push("layout-check".into());
             opt(&mut argv, "area", a.str("area")?);
@@ -1176,6 +1205,19 @@ pub fn build_argv(
             argv.push("check-txi".into());
             positionals.extend(a.str("target")?.map(str::to_string));
         }
+        "kq_gui_resize" => {
+            argv.push("gui-resize".into());
+            opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "output", a.str("output")?);
+            for key in ["width", "height"] {
+                if let Some(value) = a.uint(key)? {
+                    argv.push(format!("--{key}={value}"));
+                }
+            }
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
         "kq_txi_set" => {
             argv.push("txi-set".into());
             opt(&mut argv, "from", a.str("from")?);
@@ -1239,7 +1281,15 @@ pub fn build_argv(
         }
         "kq_generate_patch" => {
             argv.push("generate-patch".into());
-            opt(&mut argv, "module", a.str("module")?);
+            let module = a.str("module")?;
+            let modules = a.strs("modules")?;
+            if module.is_some() && !modules.is_empty() {
+                return Err("pass either module or modules".into());
+            }
+            opt(&mut argv, "module", module);
+            for name in modules {
+                opt(&mut argv, "module", Some(name));
+            }
             flag(&mut argv, "scan", a.bool("scan")?);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
@@ -1673,6 +1723,7 @@ mod tests {
     #[test]
     fn read_and_write_tool_annotations_and_schemas_are_closed() {
         let write_names = [
+            "kq_gui_resize",
             "kq_txi_set",
             "kq_dialogue_twine_apply",
             "kq_compile",

@@ -197,6 +197,19 @@ kq texture-convert floor.tga --to tpc -o floor.tpc
 kq texture-convert floor.tpc --to tga --level 0 -o floor.tga --dry-run
 ```
 
+## Resize a GUI layout
+
+`gui-resize` sets the panel dimensions and scales control extents to match.
+It includes nested controls, scrollbars and prototype items and retains the
+other GUI settings. Use a loose `.gui` or pass an indexed resource with
+`--install`. Use `--from` to select its archive when several copies exist.
+
+```sh
+kq gui-resize menu.gui --width 1280 --height 720 -o menu-wide.gui --dry-run
+```
+
+The MCP equivalent is `kq_gui_resize`.
+
 ## Edit TXI metadata
 
 Use `check-txi` to validate a sidecar or indexed TXI. Use `txi-set` to
@@ -586,8 +599,10 @@ discover indexed Override resources and root talk tables in both installations.
 Use `--module study.mod` to compare GFF changes inside that archive in both
 installations. Pass explicit resources or scan the archive. Other copies of
 those resources do not affect the comparison. The generated GFF sections
-target that archive through `!Destination`. The command reports unsupported
-changes, including removals, before writing.
+target that archive through `!Destination`. Repeat `--module` to include more
+archives in the same package. Scan mode discovers changes in each archive,
+while explicit resource names must exist in every selected archive. The
+command reports unsupported changes, including removals, before writing.
 
 ```bash
 kq generate-patch ./clean ./modified --resource camerastyle.2da \
@@ -595,12 +610,14 @@ kq generate-patch ./clean ./modified --resource camerastyle.2da \
 kq generate-patch ./clean ./modified --scan --output ./my-patch --dry-run
 kq generate-patch ./clean ./modified --module study.mod --resource module.ifo \
   --output ./module-patch --dry-run
+kq generate-patch ./clean ./modified --module study.mod --module second.mod \
+  --scan --output ./multi-module-patch --dry-run
 ```
 
 Remove `--dry-run` to write the package into a new directory. The equivalent
 MCP tool is `kq_generate_patch` and requires write access. Pass `scan: true`
-in place of `resources` to discover the changes. Pass `module` to select the
-archive.
+in place of `resources` to discover the changes. Pass `module` for one archive
+or `modules` for an array of archive names.
 
 ### `kq cache`
 
@@ -672,6 +689,7 @@ located instruction tree (`….instructions[123].name = "GetObjectByTag"`).
 | List or extract an archive | `kq --install ARCHIVE ls` or `kq unpack ARCHIVE -o DIRECTORY`. |
 | Find the copy a game loads | `kq --install ROOT which NAME.EXT`, followed by `cat` or `get`. |
 | Inspect an area's room references | `kq --install ROOT layout-check --area AREA --module MODULE`. Existing LYT/VIS paths also work. |
+| Verify a module's entry area | `kq --install ROOT module-check MODULE` or `kq --install MODULE.mod module-check`. Checks the IFO and the entry area's ARE and GIT within the selected module or capsule. Exit 5 reports missing resources, invalid GFF, or the wrong resource type. |
 | Convert a texture | `kq texture-convert INPUT --to tga -o OUTPUT.tga`. Choose the destination explicitly. |
 | Generate a module patch | See [`kq generate-patch`](#kq-generate-patch). |
 
