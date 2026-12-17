@@ -19,6 +19,7 @@ mod mcp_http;
 
 mod cmd {
     pub mod add;
+    pub mod area_map_set;
     pub mod cache;
     pub mod cat;
     pub mod compile;
@@ -198,6 +199,8 @@ enum Command {
     WaypointAdd(cmd::waypoint_add::Args),
     /// Build a reusable native waypoint template.
     WaypointBuild(cmd::waypoint_build::Args),
+    /// Calibrate the native automap for an area.
+    AreaMapSet(cmd::area_map_set::Args),
     PlaceableAdd(cmd::placeable_add::Args),
     /// Build a native UTS sound emitter blueprint from JSON.
     SoundBuild(cmd::sound_build::Args),
@@ -354,6 +357,7 @@ fn main() -> ExitCode {
         Command::TriggerAdd(a) => cmd::trigger_add::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::WaypointBuild(a) => cmd::waypoint_build::run(&ctx, a),
+        Command::AreaMapSet(a) => cmd::area_map_set::run(&ctx, a),
         Command::DoorAdd(a) => cmd::door_add::run(&ctx, a),
         Command::PlaceableAdd(a) => cmd::placeable_add::run(&ctx, a),
         Command::SoundBuild(a) => cmd::sound_build::run(&ctx, a),

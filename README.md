@@ -252,6 +252,25 @@ Use `--game k2` for The Sith Lords. The root contains native KEY/BIF resources, 
 
 Add `--menu` to include the original Sky Study title screen with Start and Exit. Use a [runtime with project menu support](docs/sky-study-runtime.md#start-from-the-title-screen) to enter `study` from that screen.
 
+## Calibrate an area map
+
+Update the two map anchors and their matching world positions together.
+For an indexed area, select the source MOD and preview the native ARE
+edit before writing:
+
+```sh
+kq --install ./sky-study area-map-set atrium.are '{"north_axis":"positive_y","resolution_x":24,"zoom":1,"world_points":[[-5,-5],[5,5]],"map_points":{"units":"normalized","game":"k1","points":[[0.125,0.25],[0.875,0.75]]}}' --from study.mod --to module:study --dry-run
+```
+
+Use `"game":"k2"` for normalized anchors in The Sith Lords. The games
+convert normalized coordinates to pixels at different resolutions. Use
+`{"units":"pixels","points":[[44,62],[401,198]]}` for integer pixel
+anchors. Use `positive_x`, `negative_x`, `positive_y`, or `negative_y`
+for north. `resolution_x` sets the horizontal exploration grid.
+Set it to zero to disable the native area map. Supply the matching
+`lbl_map<module>` TGA or TPC separately. The MCP equivalent is
+`kq_area_map_set`, with the same `calibration` object.
+
 ## Place an area waypoint
 
 ```bash

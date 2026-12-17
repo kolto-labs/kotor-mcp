@@ -451,6 +451,29 @@ fn all_tool_definitions() -> Vec<Value> {
     );
     set_p.insert("type".into(), json!({ "type": "string", "description": "Explicit GFF field type when creating a missing field (Byte, Short, Int, Float, ExoString, ResRef, ...)." }));
 
+    let mut area_map_p = write_props(true);
+    area_map_p.insert(
+        "target".into(),
+        json!({"type":"string","description":"Area ARE path or ResRef."}),
+    );
+    let point_pair = |kind: &str| {
+        json!({"type":"array","minItems":2,"maxItems":2,
+        "items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":kind}}})
+    };
+    area_map_p.insert("calibration".into(), json!({
+        "type":"object","properties":{
+            "north_axis":{"enum":["positive_y","negative_y","positive_x","negative_x"]},
+            "resolution_x":{"type":"integer","minimum":0,"maximum":i32::MAX},
+            "zoom":{"type":"integer","minimum":1,"maximum":i32::MAX},
+            "world_points":point_pair("number"),
+            "map_points":{"oneOf":[
+                {"type":"object","properties":{"units":{"const":"normalized"},"game":{"enum":["k1","k2"]},"points":point_pair("number")},"required":["units","game","points"],"additionalProperties":false},
+                {"type":"object","properties":{"units":{"const":"pixels"},"points":point_pair("integer")},"required":["units","points"],"additionalProperties":false}
+            ]}
+        },
+        "required":["north_axis","resolution_x","zoom","world_points","map_points"],
+        "additionalProperties":false
+    }));
     let mut waypoint_build_p = write_props(false);
     let localized = json!({"anyOf":[{"type":"string"},{"type":"object","properties":{"strref":{"type":"integer","minimum":0,"maximum":u32::MAX}},"required":["strref"],"additionalProperties":false}]});
     waypoint_build_p.insert(
@@ -1199,6 +1222,7 @@ same ResRef across installs (`other`).",
             Value::Object(add_p),
             &["target", "path", "json"],
         ),
+        tool("kq_area_map_set", "Calibrate an area automap", ToolKind::Write, "Write native ARE map and world anchors, north axis, resolution and zoom; pass dry_run first to preview.", Value::Object(area_map_p), &["target","calibration"]),
         tool("kq_waypoint_build", "Build a waypoint blueprint", ToolKind::Write, "Build a reusable native UTW with a name and map note; pass dry_run first to preview.", Value::Object(waypoint_build_p), &["blueprint"]),
         tool(
             "kq_waypoint_add",
@@ -1789,6 +1813,17 @@ pub fn build_argv(
             positionals.extend(a.str("path")?.map(str::to_string));
             positionals.extend(a.str("json")?.map(str::to_string));
         }
+        "kq_area_map_set" => {
+            argv.push("area-map-set".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let calibration = args
+                .get("calibration")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`calibration` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.push(calibration.to_string());
+        }
         "kq_waypoint_add" => {
             argv.push("waypoint-add".into());
             opt(&mut argv, "from", a.str("from")?);
@@ -2311,6 +2346,7 @@ mod tests {
             "kq_add",
             "kq_new",
             "kq_init_game",
+            "kq_area_map_set",
             "kq_waypoint_build",
             "kq_waypoint_add",
             "kq_placeable_add",

@@ -368,6 +368,77 @@ fn item_blueprint_and_placeable_inventory_use_native_fields() {
 }
 
 #[test]
+fn area_map_set_preserves_native_map_struct_and_rejects_collapsed_anchors() {
+    use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let area = dir.path().join("study.are");
+    let output = dir.path().join("calibrated.are");
+    let mut file = GffFile::new_file("ARE ", "study.are");
+    let mut map = GffStruct::new();
+    map.type_id = 14;
+    map.add_field(GffField::new("Fixture", F::Byte(87)));
+    file.root.add_field(GffField::new("Map", F::Struct(map)));
+    file.root
+        .add_field(GffField::new("Tag", F::ExoString("study".into())));
+    let original = file.to_bytes().unwrap();
+    std::fs::write(&area, &original).unwrap();
+    let mut calibration = json!({
+        "north_axis":"negative_x","resolution_x":24,"zoom":2,
+        "world_points":[[-5,-5],[5,5]],
+        "map_points":{"units":"normalized","game":"k2","points":[[0.125,0.25],[0.875,0.75]]}
+    });
+    let preview = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_area_map_set",
+            json!({"target":area,"calibration":calibration,"output":output,"dry_run":true}),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["structuredContent"]["dry_run"], true);
+    assert!(!output.exists());
+
+    let result = session(
+        dir.path(),
+        &[call(
+            2,
+            "kq_area_map_set",
+            json!({"target":area,"calibration":calibration,"output":output}),
+        )],
+    );
+    assert_eq!(result[0]["result"]["isError"], false);
+    assert_eq!(std::fs::read(&area).unwrap(), original);
+    let encoded = std::fs::read(&output).unwrap();
+    let edited = GffFile::parse(&encoded, "calibrated.are").unwrap();
+    assert!(
+        matches!(&edited.root.field("Tag").unwrap().value, F::ExoString(value) if value == "study")
+    );
+    let F::Struct(map) = &edited.root.field("Map").unwrap().value else {
+        panic!("expected ARE Map");
+    };
+    assert_eq!(map.type_id, 14);
+    assert!(matches!(map.field("Fixture").unwrap().value, F::Byte(87)));
+    assert!(matches!(map.field("NorthAxis").unwrap().value, F::Int(3)));
+    assert!(matches!(
+        map.field("MapPt1X").unwrap().value,
+        F::Float(0.125)
+    ));
+
+    calibration["map_points"]["points"] = json!([[0.5, 0.25], [0.50001, 0.75]]);
+    let refused = session(
+        dir.path(),
+        &[call(
+            3,
+            "kq_area_map_set",
+            json!({"target":area,"calibration":calibration,"output":output}),
+        )],
+    );
+    assert_eq!(refused[0]["result"]["isError"], true);
+    assert_eq!(std::fs::read(output).unwrap(), encoded);
+}
+
+#[test]
 fn waypoint_blueprint_copies_localized_fields_and_disabled_map_note() {
     use odyssey_formats::gff::{FieldValue as F, GffFile};
 
