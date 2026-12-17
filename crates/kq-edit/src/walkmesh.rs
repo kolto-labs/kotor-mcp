@@ -1,5 +1,7 @@
 //! Typed authoring input for Odyssey area and object walkmeshes.
 
+mod ascii;
+
 use kq_format::bwm::{self, Vec3};
 use odyssey_formats::walkmesh::{
     encode_area, encode_object, ObjectPlacement, ObjectTriangle, Surface, Triangle,
@@ -33,6 +35,11 @@ pub struct WalkmeshTriangle {
 }
 
 impl WalkmeshSource {
+    /// Parse a single static ASCII WOK node.
+    pub fn from_ascii(text: &str) -> anyhow::Result<Self> {
+        ascii::parse(text)
+    }
+
     /// Validate and encode a native BWM V1.0 area walkmesh (.wok).
     pub fn encode(&self) -> Result<Vec<u8>> {
         let triangles: Vec<_> = self
@@ -184,4 +191,18 @@ impl WalkmeshBuildSource {
             ))),
         }
     }
+}
+
+/// Export an area walkmesh to the MDLOps WOK dialect if its metadata fits.
+pub fn area_ascii_from_binary(bytes: &[u8], path: &Path) -> anyhow::Result<String> {
+    use anyhow::{bail, Context};
+
+    let WalkmeshBuildSource::Area(mesh) = WalkmeshBuildSource::from_binary(bytes, path)? else {
+        bail!("walkmesh-ascii requires an area WOK");
+    };
+    let name = path
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .context("missing WOK name")?;
+    ascii::write(&mesh, name)
 }
