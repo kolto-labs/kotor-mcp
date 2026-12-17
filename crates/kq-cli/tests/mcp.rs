@@ -105,16 +105,17 @@ fn unpack_filter_previews_and_extracts_only_matching_members() {
 #[test]
 fn unpack_key_resolves_named_members_across_bifs() {
     let dir = tempfile::tempdir().unwrap();
-    let input = dir.path().join("source");
-    let root = dir.path().join("game");
-    let output = dir.path().join("output");
+    let scratch = dir.path().canonicalize().unwrap();
+    let input = scratch.join("source");
+    let root = scratch.join("game");
+    let output = scratch.join("output");
     std::fs::create_dir_all(input.join("scripts")).unwrap();
     std::fs::create_dir_all(input.join("notes")).unwrap();
     std::fs::write(input.join("scripts/example.nss"), b"void main() {}").unwrap();
     std::fs::write(input.join("notes/example.txt"), b"notes").unwrap();
     let key = root.join("chitin.key");
     let replies = session(
-        dir.path(),
+        &scratch,
         &[
             call(1, "kq_key_pack", json!({"input": input, "output": root})),
             call(
@@ -131,7 +132,7 @@ fn unpack_key_resolves_named_members_across_bifs() {
     assert_eq!(replies[1]["result"]["structuredContent"]["count"], 2);
 
     let replies = session(
-        dir.path(),
+        &scratch,
         &[call(
             3,
             "kq_unpack",
@@ -147,9 +148,9 @@ fn unpack_key_resolves_named_members_across_bifs() {
 
     // A filtered read only needs the BIFs that contain matching resources.
     std::fs::remove_file(root.join("data/notes.bif")).unwrap();
-    let scripts = dir.path().join("scripts");
+    let scripts = scratch.join("scripts");
     let replies = session(
-        dir.path(),
+        &scratch,
         &[call(
             4,
             "kq_unpack",
