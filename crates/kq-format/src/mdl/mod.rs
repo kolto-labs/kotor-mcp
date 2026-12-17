@@ -30,53 +30,77 @@ pub fn sniff_binary(data: &[u8]) -> bool {
     binary::sniff(data)
 }
 
-/// Collect texture / supermodel name strings without decoding meshes or reading MDX.
-pub fn texture_refs(bytes: &[u8]) -> Vec<String> {
-    if sniff_ascii(bytes) {
-        texture_refs_ascii(bytes)
-    } else if sniff_binary(bytes) {
-        texture_refs_binary(bytes)
-    } else {
-        Vec::new()
+/// Material assets and the animation parent named by an Odyssey MDL.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ModelReferences {
+    pub textures: Vec<String>,
+    pub lightmaps: Vec<String>,
+    pub supermodels: Vec<String>,
+}
+
+impl ModelReferences {
+    fn normalize(&mut self) {
+        for names in [
+            &mut self.textures,
+            &mut self.lightmaps,
+            &mut self.supermodels,
+        ] {
+            names.sort_unstable();
+            names.dedup();
+        }
     }
 }
 
-fn texture_refs_ascii(bytes: &[u8]) -> Vec<String> {
-    let text = String::from_utf8_lossy(bytes);
-    let mut out = Vec::new();
-    for (key, idx) in [
-        ("bitmap ", 7usize),
-        ("lightmap ", 9),
-        ("setsupermodel ", 14),
-        ("texture0 ", 9),
-        ("texture1 ", 9),
-        ("texture2 ", 9),
-    ] {
-        for line in text.lines() {
-            let line = line.trim();
-            if let Some(rest) = line.strip_prefix(key) {
-                // setsupermodel <model> <supermodel> — take the last token, not the model name.
-                let name = if key == "setsupermodel " {
-                    rest.split_whitespace().last().unwrap_or("")
-                } else {
-                    rest.split_whitespace().next().unwrap_or("")
-                };
-                if !name.is_empty() && !name.eq_ignore_ascii_case("null") {
-                    out.push(name.to_ascii_lowercase());
+fn push_reference(names: &mut Vec<String>, name: &str) {
+    if !name.is_empty() && !name.eq_ignore_ascii_case("null") {
+        names.push(name.to_ascii_lowercase());
+    }
+}
+
+/// Collect named dependencies without decoding geometry or reading MDX.
+pub fn model_references(bytes: &[u8]) -> ModelReferences {
+    let mut references = if sniff_ascii(bytes) {
+        let mut references = ModelReferences::default();
+        let input = String::from_utf8_lossy(bytes);
+        for line in input.lines() {
+            let Some((directive, rest)) = line.trim().split_once(' ') else {
+                continue;
+            };
+            let mut tokens = rest.split_whitespace();
+            let (names, name) = match directive {
+                "setsupermodel" => (&mut references.supermodels, tokens.last()),
+                "bitmap" | "texture0" | "texture1" | "texture2" => {
+                    (&mut references.textures, tokens.next())
                 }
+                "lightmap" => (&mut references.lightmaps, tokens.next()),
+                _ => continue,
+            };
+            if let Some(name) = name {
+                push_reference(names, name);
             }
         }
-        let _ = idx;
-    }
-    out.sort();
-    out.dedup();
-    out
+        references
+    } else if sniff_binary(bytes) {
+        binary::model_references(bytes).unwrap_or_default()
+    } else {
+        ModelReferences::default()
+    };
+    references.normalize();
+    references
 }
 
-fn texture_refs_binary(bytes: &[u8]) -> Vec<String> {
-    // binary::read(mdx=None) still allocates vertex/face arrays (up to MAX_VERTS).
-    // Walk node headers and trimesh bitmap/lightmap fields only.
-    binary::texture_refs(bytes)
+/// Collect all names for the existing resource graph.
+pub fn texture_refs(bytes: &[u8]) -> Vec<String> {
+    let ModelReferences {
+        mut textures,
+        lightmaps,
+        supermodels,
+    } = model_references(bytes);
+    textures.extend(lightmaps);
+    textures.extend(supermodels);
+    textures.sort_unstable();
+    textures.dedup();
+    textures
 }
 
 /// Read ASCII or binary MDL. Binary meshes that store verts in MDX will
@@ -240,17 +264,24 @@ donemodel test
     fn texture_refs_ascii_reads_bitmap_without_mdx() {
         let ascii = br#"
 newmodel test
-setsupermodel test NULL
+setsupermodel test S_Male02
 beginmodelgeom test
   node trimesh mesh
   {
     bitmap cm_baremetal
+    texture0 CM_BAREMETAL
+    texture1 NULL
     lightmap m01aa_lm
   }
 endmodelgeom test
 "#;
-        let refs = texture_refs(ascii);
-        assert!(refs.iter().any(|s| s == "cm_baremetal"));
-        assert!(refs.iter().any(|s| s == "m01aa_lm"));
+        let references = model_references(ascii);
+        assert_eq!(references.textures, ["cm_baremetal"]);
+        assert_eq!(references.lightmaps, ["m01aa_lm"]);
+        assert_eq!(references.supermodels, ["s_male02"]);
+        assert_eq!(
+            texture_refs(ascii),
+            ["cm_baremetal", "m01aa_lm", "s_male02"]
+        );
     }
 }
