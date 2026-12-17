@@ -14,6 +14,16 @@ pub struct Trigger {
     pub template: String,
     pub position: [f32; 3],
     pub geometry: Vec<[f32; 3]>,
+    #[serde(default)]
+    pub transition: Option<Transition>,
+}
+
+/// Destination module and waypoint tag for a module transition.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Transition {
+    pub module: String,
+    pub waypoint: String,
 }
 
 fn invalid(path: &str, expected: &str) -> EditError {
@@ -52,6 +62,31 @@ pub fn add_trigger(area: &mut GffFile, placement: &Trigger) -> Result<usize> {
             "TemplateResRef",
             "UTT ResRef of 1 to 16 ASCII letters, digits, or underscores",
         ));
+    }
+    if let Some(dest) = &placement.transition {
+        if dest.module.is_empty()
+            || dest.module.len() > 16
+            || !dest
+                .module
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return Err(invalid(
+                "LinkedToModule",
+                "module ResRef of 1 to 16 ASCII letters, digits, or underscores",
+            ));
+        }
+        if dest.waypoint.trim().is_empty()
+            || dest
+                .waypoint
+                .chars()
+                .any(|c| c == '\0' || u32::from(c) > 255)
+        {
+            return Err(invalid(
+                "LinkedTo",
+                "nonempty Latin-1 waypoint tag without NUL",
+            ));
+        }
     }
     if !placement.position.iter().all(|v| v.is_finite())
         || !placement.geometry.iter().flatten().all(|v| v.is_finite())
@@ -92,6 +127,17 @@ pub fn add_trigger(area: &mut GffFile, placement: &Trigger) -> Result<usize> {
     ] {
         trigger.add_field(GffField::new(name, value));
     }
+    if let Some(dest) = &placement.transition {
+        trigger.add_field(GffField::new(
+            "LinkedToModule",
+            F::ResRef(dest.module.clone()),
+        ));
+        trigger.add_field(GffField::new(
+            "LinkedTo",
+            F::ExoString(dest.waypoint.clone()),
+        ));
+        trigger.add_field(GffField::new("LinkedToFlags", F::Byte(2)));
+    }
     let points = placement
         .geometry
         .iter()
@@ -121,7 +167,7 @@ pub fn add_trigger(area: &mut GffFile, placement: &Trigger) -> Result<usize> {
     Ok(index)
 }
 
-/// Common K1/K2 generic trigger blueprint with enter and/or exit scripts.
+/// Common K1/K2 generic scripted or module-transition trigger blueprint.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Blueprint {
@@ -131,9 +177,11 @@ pub struct Blueprint {
     pub on_enter: Option<String>,
     #[serde(default)]
     pub on_exit: Option<String>,
+    #[serde(default)]
+    pub transition: bool,
 }
 
-/// Build a non-trap, non-transition native UTT resource.
+/// Build a non-trap native UTT resource.
 pub fn build_blueprint(spec: &Blueprint) -> Result<GffFile> {
     let valid_ref = |s: &str| {
         !s.is_empty() && s.len() <= 16 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
@@ -147,7 +195,7 @@ pub fn build_blueprint(spec: &Blueprint) -> Result<GffFile> {
     if spec.tag.trim().is_empty() || spec.tag.chars().any(|c| c == '\0' || u32::from(c) > 255) {
         return Err(invalid("Tag", "nonempty Latin-1 trigger tag without NUL"));
     }
-    if spec.on_enter.is_none() && spec.on_exit.is_none() {
+    if !spec.transition && spec.on_enter.is_none() && spec.on_exit.is_none() {
         return Err(invalid(
             "ScriptOnEnter/ScriptOnExit",
             "at least one script ResRef",
@@ -171,7 +219,7 @@ pub fn build_blueprint(spec: &Blueprint) -> Result<GffFile> {
             "TemplateResRef",
             F::ResRef(spec.resref.to_ascii_lowercase()),
         ),
-        ("Type", F::Int(0)),
+        ("Type", F::Int(i32::from(spec.transition))),
         (
             "ScriptOnEnter",
             F::ResRef(spec.on_enter.clone().unwrap_or_default()),
