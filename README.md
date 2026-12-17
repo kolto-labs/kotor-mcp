@@ -348,6 +348,20 @@ lightmap resource in the game alongside the diffuse texture.
 
 The second command publishes `floor.mdl` and `floor.mdx` together in the new directory. Use `--game k2` for the PC sequel. This writer supports one static mesh, a diffuse texture and optional lightmap coordinates. Supply both textures and any room collision separately. The MCP tool `kq_model_build` accepts the same game, input file and output directory.
 
+For a flat ASCII MDL, select the ASCII input format explicitly:
+
+```sh
+kq model-build --game k2 --input floor-ascii.mdl --input-format ascii --output floor-assets --dry-run
+```
+
+The ASCII importer accepts a dummy root named after the model and one
+untransformed, textured tile mesh. It splits UV seams and hard edges and
+computes area-weighted normals within each smoothing group. It accepts
+single-bit smoothing groups and material 1. ASCII lightmaps, animations,
+additional nodes and custom material properties produce an error. The
+generated pair uses the standard static mesh node name. Pass
+`"input_format": "ascii"` for the same behavior through MCP.
+
 ## Build KEY/BIF archives
 
 Put each archive's resources directly under its own directory. For example,

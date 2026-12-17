@@ -2513,3 +2513,38 @@ fn install_diff_keeps_archive_and_override_copies_distinct() {
         .unwrap()
         .contains("KEY entries have no matching BIF row"));
 }
+
+#[test]
+fn model_build_accepts_static_ascii_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("floor.mdl");
+    let output = dir.path().join("compiled");
+    std::fs::write(
+        &input,
+        "newmodel floor\nbeginmodelgeom floor\nnode dummy floor\nparent NULL\nendnode\n\
+         node trimesh mesh\nparent floor\nbitmap stone\nverts 3\n0 0 0\n1 0 0\n0 1 0\n\
+         tverts 3\n0 0\n1 0\n0 1\nfaces 1\n0 1 2 1 0 1 2 1\nendnode\n\
+         endmodelgeom floor\ndonemodel floor\n",
+    )
+    .unwrap();
+    let request = |dry_run| {
+        call(
+            1,
+            "kq_model_build",
+            json!({"game":"k2","input":input,"input_format":"ascii","output":output,"dry_run":dry_run}),
+        )
+    };
+    let preview = session(dir.path(), &[request(true)]);
+    assert_eq!(preview[0]["result"]["isError"], false, "{preview:?}");
+    assert!(!output.exists());
+    let result = session(dir.path(), &[request(false)]);
+    assert_eq!(result[0]["result"]["isError"], false, "{result:?}");
+    let mdl = std::fs::read(output.join("floor.mdl")).unwrap();
+    let mdx = std::fs::read(output.join("floor.mdx")).unwrap();
+    let model = kq_format::mdl::read_with_mdx(&mdl, &mdx, &input).unwrap();
+    assert_eq!(model.game, "k2");
+    let root = model.root.unwrap();
+    let mesh = root.children[0].mesh.as_ref().unwrap();
+    assert_eq!(mesh.faces.len(), 1);
+    assert_eq!(mesh.tverts.len(), 3);
+}
