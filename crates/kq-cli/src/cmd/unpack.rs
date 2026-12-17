@@ -1,15 +1,18 @@
-//! `kq unpack` — extract resources from an ERF, MOD, RIM, SAV, or BIF archive to a directory.
+//! `kq unpack` — extract resources from a KEY/BIF index or archive to a directory.
 
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
+use kq_format::{bif, key, ContainerKind, Entry, ResType};
 
-use crate::{exit, glob, Ctx};
+use crate::{exit, glob, read, Ctx};
 
 #[derive(clap::Args)]
 pub struct Args {
-    /// Archive path (`.mod`, `.erf`, `.rim`, `.sav`, `.bif`) or container filename in the install.
+    /// KEY or archive path, or a container filename in the install.
     #[arg(value_name = "ARCHIVE")]
     archive: String,
 
@@ -30,44 +33,61 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let archive_path = resolve_archive_path(ctx, &args.archive)?;
     let bytes = fs::read(&archive_path)
         .with_context(|| format!("cannot read {}", archive_path.display()))?;
-    let entries = kq_format::read_container_entries(&bytes, &archive_path)?;
+    let is_key = kq_format::sniff(&bytes) == Some(ContainerKind::Key);
+    let filter = args.filter.as_deref();
+    let entries = if is_key {
+        key_entries(&bytes, &archive_path, filter)?
+    } else {
+        kq_format::read_container_entries(&bytes, &archive_path)?
+            .into_iter()
+            .filter(|entry| matches(filter, &entry.resref, entry.restype))
+            .collect()
+    };
 
-    if !args.dry_run && args.filter.is_none() {
-        fs::create_dir_all(&args.output)
-            .with_context(|| format!("cannot create {}", args.output.display()))?;
-    }
-
+    let mut names = HashSet::new();
     let mut extracted = Vec::with_capacity(entries.len());
     for entry in &entries {
-        let ext = match entry.restype.extension() {
-            Some(e) => e.to_string(),
-            None => format!("type{}", entry.restype.0),
-        };
-        let file_name = format!("{}.{ext}", entry.resref);
-        if args.filter.as_ref().is_some_and(|pattern| {
-            !glob::matches(pattern, &entry.resref) && !glob::matches(pattern, &file_name)
-        }) {
-            continue;
-        }
-        let start = entry.offset as usize;
-        let end = start + entry.size as usize;
-        if end > bytes.len() {
-            bail!(
-                "corrupt entry `{file_name}` in {}: range {start}..{end} exceeds {} bytes",
-                archive_path.display(),
-                bytes.len()
+        let name = entry.filename();
+        ensure!(
+            !name.contains(['/', '\\', ':', '\0']),
+            "invalid archive member filename: {name}"
+        );
+        if is_key {
+            ensure!(
+                names.insert(name.clone()),
+                "multiple KEY entries would extract to {name}"
             );
+        } else {
+            archive_member(&bytes, entry)?;
         }
-        if !args.dry_run {
-            if args.filter.is_some() && extracted.is_empty() {
-                fs::create_dir_all(&args.output)
-                    .with_context(|| format!("cannot create {}", args.output.display()))?;
+        extracted.push(name);
+    }
+
+    if !args.dry_run && (filter.is_none() || !entries.is_empty()) {
+        fs::create_dir_all(&args.output)
+            .with_context(|| format!("cannot create {}", args.output.display()))?;
+        let mut bif = None;
+        for (entry, name) in entries.iter().zip(&extracted) {
+            let dest = args.output.join(name);
+            if is_key {
+                if bif.as_ref().is_none_or(|(path, _)| *path != &entry.file) {
+                    bif = Some((
+                        &entry.file,
+                        fs::File::open(&entry.file)
+                            .with_context(|| format!("cannot open {}", entry.file.display()))?,
+                    ));
+                }
+                let (path, file) = bif.as_mut().expect("selected BIF is open");
+                file.seek(SeekFrom::Start(entry.offset))?;
+                let mut data = vec![0; usize::try_from(entry.size)?];
+                file.read_exact(&mut data)
+                    .with_context(|| format!("reading {name} from {}", path.display()))?;
+                fs::write(&dest, data)
+            } else {
+                fs::write(&dest, archive_member(&bytes, entry)?)
             }
-            let dest = args.output.join(&file_name);
-            fs::write(&dest, &bytes[start..end])
-                .with_context(|| format!("writing {}", dest.display()))?;
+            .with_context(|| format!("writing {}", dest.display()))?;
         }
-        extracted.push(file_name);
     }
 
     let report = serde_json::json!({
@@ -97,6 +117,58 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     } else {
         exit::OK
     })
+}
+
+fn matches(filter: Option<&str>, resref: &str, restype: ResType) -> bool {
+    filter.is_none_or(|pattern| {
+        glob::matches(pattern, resref) || glob::matches(pattern, &format!("{resref}.{restype}"))
+    })
+}
+
+fn archive_member<'a>(bytes: &'a [u8], entry: &Entry) -> Result<&'a [u8]> {
+    let start = usize::try_from(entry.offset)?;
+    let end = start.checked_add(usize::try_from(entry.size)?);
+    end.and_then(|end| bytes.get(start..end)).with_context(|| {
+        format!(
+            "corrupt entry `{}` in {}: byte range exceeds archive length",
+            entry.filename(),
+            entry.file.display()
+        )
+    })
+}
+
+fn key_entries(data: &[u8], path: &Path, filter: Option<&str>) -> Result<Vec<Entry>> {
+    let root = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut key = key::Key::parse(data, path, root)?;
+    key.keys
+        .retain(|entry| matches(filter, &entry.resref, entry.restype));
+
+    let selected: BTreeSet<_> = key.keys.iter().map(|entry| entry.bif_index).collect();
+    let mut tables = vec![Vec::new(); key.bifs.len()];
+    let mut lengths = HashMap::with_capacity(selected.len());
+    for index in selected {
+        let source = key.bifs.get(index).context("invalid BIF index in KEY")?;
+        let data = read::map_file(&source.path)?;
+        tables[index] = bif::read_table(&data, &source.path)?;
+        lengths.insert(source.path.clone(), data.len() as u64);
+    }
+    let entries = key::resolve_entries(&key, &tables);
+    ensure!(
+        entries.len() == key.keys.len(),
+        "some selected KEY entries have no matching BIF row"
+    );
+    for entry in &entries {
+        ensure!(
+            entry.offset + entry.size <= lengths[&entry.file],
+            "{} exceeds the length of {}",
+            entry.filename(),
+            entry.file.display()
+        );
+    }
+    Ok(entries)
 }
 
 fn resolve_archive_path(ctx: &Ctx, spec: &str) -> Result<PathBuf> {
