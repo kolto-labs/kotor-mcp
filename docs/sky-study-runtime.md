@@ -47,10 +47,9 @@ kq init-game --game k1 --layout k1-layout.json --output sky-study-k1 --menu
 to preview counts and the destination. The layout preserves physical copies
 in different archives. It contains relative paths and resource names, with
 no source bytes or absolute paths. The generator keeps its original starter
-archives when their paths occur in the layout. Resource names the writers
-would change, such as names with embedded spaces in an ERF, are reported as
-unsupported. Add unindexed paths or authored table, room or dialogue shapes
-explicitly.
+archives when their paths occur in the layout. Capsule names with embedded
+spaces stay distinct from their space-free counterparts. Add unindexed
+paths or authored table, room or dialogue shapes explicitly.
 
 Use `bif_members` to populate a generated BIF listed in `files`.
 For example, `"bif_members": {"data/templates.bif": ["example.uti"]}`

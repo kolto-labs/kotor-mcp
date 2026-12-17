@@ -201,9 +201,7 @@ pub(super) fn plan(
             if starter.is_some() {
                 continue;
             }
-            // Preserve names in the projection. The capsule writer would otherwise
-            // normalize a name like "inventory copy" into a different identity.
-            if string_to_resref(resref) != resref {
+            if !is_bif && resref.ends_with([' ', '.']) {
                 unsupported.push(name);
                 continue;
             }
@@ -319,7 +317,7 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                     _ => resource(member)?
                         .ok_or_else(|| invalid(member, "planned resource has no writer"))?,
                 };
-                archive.upsert_resource(Resource {
+                archive.upsert_exact_resource(Resource {
                     resref: resref.into(),
                     res_type: kind.0,
                     reserved_erf: 0,
