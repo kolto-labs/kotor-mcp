@@ -881,6 +881,22 @@ kq door-build '{"resref":"study_gate","tag":"study_gate","name":"Study gate","ge
 
 Use the row index for your installation in `generic_type`. Remove `--dry-run` to write the UTD. Set `lock_dc` to make the door start locked, and supply `on_open` if you have a compiled script for that event. A door in an area GIT must reference the UTD through `TemplateResRef`. For MCP, pass the same `blueprint` object to `kq_door_build` with the usual write options.
 
+Build an item using a row from the target game's `baseitems.2da`, then add
+its ResRef to a placeable's `inventory`. The UTI must be in the module or
+Override when the game loads the placeable.
+
+```sh
+kq item-build '{"resref":"study_token","tag":"study_token","name":"Study token","base_item":0,"stack_size":1}' -o study_token.uti
+kq placeable-build '{"resref":"study_cache","tag":"study_cache","name":"Study cache","appearance":0,"static_object":false,"usable":true,"inventory":["study_token"]}' -o study_cache.utp
+```
+
+`item-build` supports optional item properties using the game's native table
+indices. Supply `property_name`, `subtype`, `cost_table`, `cost_value`,
+`param1`, and `param1_value` for each property. `chance_appear` defaults
+to 100. Use `prop_upgrade` only for KotOR II. The builders support
+`--dry-run` and the corresponding MCP tools, `kq_item_build` and
+`kq_placeable_build`, accept the same blueprint objects.
+
 Build a generic scripted trigger blueprint, then place it with `trigger-add`:
 
 ```sh

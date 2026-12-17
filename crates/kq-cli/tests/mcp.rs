@@ -174,6 +174,90 @@ fn placeable_blueprint_build_preserves_native_use_script() {
 }
 
 #[test]
+fn item_blueprint_and_placeable_inventory_use_native_fields() {
+    use odyssey_formats::gff::{FieldValue as F, GffFile};
+
+    let temp = tempfile::tempdir().unwrap();
+    let item = temp.path().join("token.uti");
+    let preview = temp.path().join("preview.uti");
+    let placeable = temp.path().join("cache.utp");
+    let item_blueprint = json!({
+        "resref":"TOKEN", "tag":"token", "name":"Study token", "base_item":0,
+        "stack_size":3,
+        "properties":[{
+            "property_name":4, "subtype":1, "cost_table":2, "cost_value":300,
+            "param1":255, "param1_value":0
+        }]
+    });
+    let placeable_blueprint = json!({
+        "resref":"cache", "tag":"cache", "name":"Study cache", "appearance":0,
+        "static_object":false, "usable":true, "inventory":["TOKEN","token"]
+    });
+    let replies = session(
+        temp.path(),
+        &[
+            call(
+                1,
+                "kq_item_build",
+                json!({"blueprint":item_blueprint,"output":preview,"dry_run":true}),
+            ),
+            call(
+                2,
+                "kq_item_build",
+                json!({"blueprint":item_blueprint,"output":item}),
+            ),
+            call(
+                3,
+                "kq_placeable_build",
+                json!({"blueprint":placeable_blueprint,"output":placeable}),
+            ),
+        ],
+    );
+    assert!(
+        replies
+            .iter()
+            .all(|reply| reply["result"]["isError"] == false),
+        "{replies:?}"
+    );
+    assert!(!preview.exists());
+    let uti = GffFile::parse(&std::fs::read(item).unwrap(), "token.uti").unwrap();
+    assert_eq!(uti.type_name().trim(), "UTI");
+    assert!(matches!(
+        uti.root.field("BaseItem").unwrap().value,
+        F::Int(0)
+    ));
+    assert!(matches!(
+        uti.root.field("StackSize").unwrap().value,
+        F::Word(3)
+    ));
+    let F::List(properties) = &uti.root.field("PropertiesList").unwrap().value else {
+        panic!("expected item properties");
+    };
+    assert!(matches!(
+        properties[0].field("CostValue").unwrap().value,
+        F::Word(300)
+    ));
+    assert!(matches!(
+        properties[0].field("ChanceAppear").unwrap().value,
+        F::Byte(100)
+    ));
+
+    let utp = GffFile::parse(&std::fs::read(placeable).unwrap(), "cache.utp").unwrap();
+    assert!(matches!(
+        utp.root.field("HasInventory").unwrap().value,
+        F::Byte(1)
+    ));
+    let F::List(items) = &utp.root.field("ItemList").unwrap().value else {
+        panic!("expected native inventory");
+    };
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().all(|item| matches!(
+        &item.field("InventoryRes").unwrap().value,
+        F::ResRef(name) if name == "token"
+    )));
+}
+
+#[test]
 fn full_session_against_a_loose_folder() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("hello.nss"), "void main() { int x = 1; }\n").unwrap();

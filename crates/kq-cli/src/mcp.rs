@@ -468,8 +468,43 @@ fn all_tool_definitions() -> Vec<Value> {
             "additionalProperties":false
         }),
     );
+    let mut item_build_p = write_props(false);
+    item_build_p.insert("blueprint".into(), json!({
+        "type": "object",
+        "properties": {
+            "resref": {"type":"string"}, "tag": {"type":"string"}, "name": {"type":"string"},
+            "base_item": {"type":"integer","minimum":0,"maximum":i32::MAX},
+            "description": {"type":"string"},
+            "stack_size": {"type":"integer","minimum":1,"maximum":u16::MAX},
+            "model_variation": {"type":"integer","minimum":0,"maximum":u8::MAX},
+            "texture_variation": {"type":"integer","minimum":0,"maximum":u8::MAX},
+            "charges": {"type":"integer","minimum":0,"maximum":u8::MAX},
+            "additional_cost": {"type":"integer","minimum":0,"maximum":u32::MAX},
+            "plot": {"type":"boolean"},
+            "properties": {"type":"array","items":{
+                "type":"object",
+                "properties": {
+                    "property_name":{"type":"integer","minimum":0,"maximum":u16::MAX},
+                    "subtype":{"type":"integer","minimum":0,"maximum":u16::MAX},
+                    "cost_table":{"type":"integer","minimum":0,"maximum":u8::MAX},
+                    "cost_value":{"type":"integer","minimum":0,"maximum":u16::MAX},
+                    "param1":{"type":"integer","minimum":0,"maximum":u8::MAX},
+                    "param1_value":{"type":"integer","minimum":0,"maximum":u8::MAX},
+                    "chance_appear":{"type":"integer","minimum":0,"maximum":100},
+                    "usable":{"type":"boolean"},
+                    "uses_per_day":{"type":"integer","minimum":0,"maximum":u8::MAX},
+                    "upgrade_type":{"type":"integer","minimum":0,"maximum":u8::MAX},
+                    "prop_upgrade":{"type":"integer","minimum":0,"maximum":u16::MAX}
+                },
+                "required":["property_name","subtype","cost_table","cost_value","param1","param1_value"],
+                "additionalProperties":false
+            }}
+        },
+        "required":["resref","tag","name","base_item"],
+        "additionalProperties":false
+    }));
     let mut placeable_build_p = write_props(false);
-    placeable_build_p.insert("blueprint".into(), json!({"type":"object", "properties":{"resref":{"type":"string"},"tag":{"type":"string"},"name":{"type":"string"},"appearance":{"type":"integer", "minimum":0},"static_object":{"type":"boolean"},"usable":{"type":"boolean"},"on_used":{"type":"string"}}, "required":["resref","tag","name","appearance","static_object","usable"], "additionalProperties":false}));
+    placeable_build_p.insert("blueprint".into(), json!({"type":"object", "properties":{"resref":{"type":"string"},"tag":{"type":"string"},"name":{"type":"string"},"appearance":{"type":"integer", "minimum":0},"static_object":{"type":"boolean"},"usable":{"type":"boolean"},"on_used":{"type":"string"},"inventory":{"type":"array","items":{"type":"string"}}}, "required":["resref","tag","name","appearance","static_object","usable"], "additionalProperties":false}));
     let mut module_entry_p = write_props(true);
     module_entry_p.insert(
         "target".into(),
@@ -959,6 +994,7 @@ same ResRef across installs (`other`).",
         ),
         tool("kq_trigger_build", "Build a trigger blueprint", ToolKind::Write, "Build a generic scripted or transition UTT blueprint; pass dry_run first to preview.", Value::Object(trigger_build_p), &["blueprint"]),
         tool("kq_door_build", "Build a door blueprint", ToolKind::Write, "Build a native UTD using a genericdoors.2da row; pass dry_run first to preview.", Value::Object(door_build_p), &["blueprint"]),
+        tool("kq_item_build", "Build an item blueprint", ToolKind::Write, "Build a native UTI blueprint; pass dry_run first to preview.", Value::Object(item_build_p), &["blueprint"]),
         tool("kq_placeable_build", "Build a placeable blueprint", ToolKind::Write, "Build a native UTP blueprint; pass dry_run first to preview.", Value::Object(placeable_build_p), &["blueprint"]),
         tool("kq_placeable_add", "Place a placeable", ToolKind::Write, "Append a native placeable to an area GIT; pass dry_run first to preview.", Value::Object(placeable_p), &["target", "placeable"]),
         tool(
@@ -1539,7 +1575,7 @@ pub fn build_argv(
                 .ok_or_else(|| "`blueprint` must be an object".to_string())?;
             positionals.push(blueprint.to_string());
         }
-        "kq_placeable_build" | "kq_door_build" => {
+        "kq_placeable_build" | "kq_door_build" | "kq_item_build" => {
             argv.push(name.trim_start_matches("kq_").replace('_', "-"));
             write_flags(&mut argv, &a)?;
             let blueprint = args
@@ -1988,6 +2024,7 @@ mod tests {
             "kq_trigger_build",
             "kq_placeable_build",
             "kq_door_build",
+            "kq_item_build",
             "kq_module_entry",
             "kq_key_pack",
             "kq_trigger_add",
