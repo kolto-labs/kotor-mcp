@@ -193,12 +193,15 @@ fn initialize(params: &Value) -> Value {
     })
 }
 
-const INSTRUCTIONS: &str = "Query and edit a Knights of the Old Republic (KotOR / TSL) \
-install in place without extracting archives. Typical read flow: kq_which to see which copy \
-of a ResRef the game loads, kq_cat/kq_get to read it, kq_grep to search decoded contents. \
-Typical edit flow: preview edits with dry_run=true (returns a kq-delta-1 diff), then apply; \
-install writes go to Override by default with automatic backups and report whether the result \
-is effective or shadowed. Narrow broad queries with `type`, `module`, and `limit` before widening.";
+const INSTRUCTIONS: &str = "Build and edit Knights of the Old Republic (KotOR / TSL) modules. \
+Use kq_info with an explicit install to confirm the game and find module roots. Keep that install \
+on subsequent calls when working across projects. Inspect a module with kq_ls and kq_layout_check. \
+The GIT is the area's placed-object list. Use kq_cat or kq_get to inspect it, and kq_which to find \
+which copy the game loads. Use kq_waypoint_add for a native waypoint and kq_import for resources. \
+Preview writes with dry_run=true, review the diff, then apply to the intended destination. \
+Install writes default to Override with automatic backups and report whether the result is \
+effective or shadowed. Use kq_which or kq_get to verify the persisted result. Playtest the saved \
+module with the game or a compatible external engine.";
 
 fn success(id: Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
@@ -292,7 +295,6 @@ fn tool(
             | "kq_layout_build"
             | "kq_path_build"
             | "kq_walkmesh_build"
-            | "kq_layout_check"
             | "kq_texture_convert"
     ) {
         properties.insert("install".into(), install_prop());
@@ -506,9 +508,14 @@ fn all_tool_definitions() -> Vec<Value> {
             "kq_layout_check",
             "Check room references",
             ToolKind::Read,
-            "Check room references from explicit local Odyssey LYT and VIS files. Returns counts and up to 100 missing references.",
-            json!({"lyt": {"type": "string", "description": "Local LYT file path"}, "vis": {"type": "string", "description": "Local VIS file path"}}),
-            &["lyt", "vis"],
+            "Check room references from an indexed area or two local files. Pass area (and optionally module), or pass both lyt and vis. Returns counts and up to 100 missing references.",
+            json!({
+                "area": {"type": "string", "description": "Indexed area ResRef, for example atrium"},
+                "module": {"type": "string", "description": "Limit indexed lookup to this module"},
+                "lyt": {"type": "string", "description": "Local LYT file path"},
+                "vis": {"type": "string", "description": "Local VIS file path"}
+            }),
+            &[],
         ),
         tool(
             "kq_info",
@@ -663,6 +670,22 @@ same ResRef across installs (`other`).",
             "Validate an indexed TXI resource or sidecar, including coordinate blocks and supported rendering settings.",
             json!({"target": {"type":"string", "description":"TXI resource name or file path."}}),
             &["target"],
+        ),
+        tool(
+            "kq_txi_set",
+            "Edit TXI metadata",
+            ToolKind::Write,
+            "Edit a scalar directive or coordinate block in a loose or indexed TXI and write a sidecar with an automatic backup on overwrite; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "TXI resource name or file path." },
+                "directive": { "type": "string", "description": "Directive name, upperleftcoords, or lowerrightcoords." },
+                "value": { "type": "string", "description": "Scalar value or a JSON array of coordinate triples." },
+                "from": { "type": "string", "description": "Read from this container label or archive path." },
+                "output": { "type": "string", "description": "Output TXI path." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" }
+            }),
+            &["target", "directive", "value", "output"],
         ),
         tool(
             "kq_dialogue_graph",
@@ -1053,6 +1076,8 @@ pub fn build_argv(
     match name {
         "kq_layout_check" => {
             argv.push("layout-check".into());
+            opt(&mut argv, "area", a.str("area")?);
+            opt(&mut argv, "module", a.str("module")?);
             for key in ["lyt", "vis"] {
                 positionals.extend(a.str(key)?.map(str::to_owned));
             }
@@ -1150,6 +1175,16 @@ pub fn build_argv(
         "kq_check_txi" => {
             argv.push("check-txi".into());
             positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_txi_set" => {
+            argv.push("txi-set".into());
+            opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            for key in ["target", "directive", "value"] {
+                positionals.extend(a.str(key)?.map(str::to_string));
+            }
         }
         "kq_dialogue_graph" => {
             argv.extend(["dialogue".into(), "graph".into()]);
@@ -1637,6 +1672,7 @@ mod tests {
     #[test]
     fn read_and_write_tool_annotations_and_schemas_are_closed() {
         let write_names = [
+            "kq_txi_set",
             "kq_dialogue_twine_apply",
             "kq_compile",
             "kq_dialogue_redirect",
@@ -1695,7 +1731,6 @@ mod tests {
                         | "kq_layout_build"
                         | "kq_path_build"
                         | "kq_walkmesh_build"
-                        | "kq_layout_check"
                         | "kq_texture_convert"
                 )
             );

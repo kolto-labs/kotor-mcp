@@ -122,7 +122,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 eprintln!("kq: no module root named {module}");
                 return Ok(exit::NO_MATCH);
             }
-            select_from_module(&index, &name, want, module)?
+            container::find_in_module(&index, &name, want, module)?
                 // `cat --module end_m01aa end_m01aa -t git` is the natural
                 // way to ask for a module's placement graph, but retail GIT
                 // resrefs are often the area suffix (`m01aa.git`). Resolve
@@ -327,7 +327,7 @@ fn resolve_module_template<'a>(
     module: &str,
 ) -> Result<Option<&'a Resource>> {
     Ok(
-        select_from_module(index, name, Some(want), module)?.or_else(|| {
+        container::find_in_module(index, name, Some(want), module)?.or_else(|| {
             index
                 .lookup(name)
                 .iter()
@@ -344,43 +344,6 @@ fn resolve_module_template<'a>(
 /// by engine precedence, so the first same-type match is the copy that module
 /// resolution would use. Different resource types still require `--type`;
 /// choosing one by archive order would make an ambiguous ResRef look stable.
-fn select_from_module<'a>(
-    index: &'a Index,
-    name: &str,
-    want: Option<ResType>,
-    module: &str,
-) -> Result<Option<&'a Resource>> {
-    let matches: Vec<&Resource> = index
-        .lookup(name)
-        .iter()
-        .map(|&i| &index.resources[i as usize])
-        .filter(|r| want.is_none_or(|t| r.restype == t))
-        .filter(|r| {
-            index
-                .source(r)
-                .module_root
-                .as_deref()
-                .is_some_and(|root| root.eq_ignore_ascii_case(module))
-        })
-        .collect();
-
-    if want.is_none() {
-        let mut types: Vec<ResType> = matches.iter().map(|r| r.restype).collect();
-        types.sort_unstable();
-        types.dedup();
-        if types.len() > 1 {
-            let names = types
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ");
-            bail!("resource {name} has multiple types in module {module}: {names}; specify --type");
-        }
-    }
-
-    Ok(matches.into_iter().next())
-}
-
 fn module_git_alias<'a>(
     index: &'a Index,
     name: &str,
@@ -475,7 +438,7 @@ mod tests {
         let index = test_index();
         let ncs = ResType::from_extension("ncs").unwrap();
 
-        let selected = select_from_module(&index, "shared", Some(ncs), "END_M01AA")
+        let selected = container::find_in_module(&index, "shared", Some(ncs), "END_M01AA")
             .unwrap()
             .unwrap();
 
@@ -487,7 +450,7 @@ mod tests {
         let index = test_index();
         let ncs = ResType::from_extension("ncs").unwrap();
 
-        let selected = select_from_module(&index, "shared", Some(ncs), "end_m01aa")
+        let selected = container::find_in_module(&index, "shared", Some(ncs), "end_m01aa")
             .unwrap()
             .unwrap();
 
@@ -500,7 +463,7 @@ mod tests {
         let ncs = ResType::from_extension("ncs").unwrap();
 
         assert!(
-            select_from_module(&index, "missing", Some(ncs), "end_m01aa")
+            container::find_in_module(&index, "missing", Some(ncs), "end_m01aa")
                 .unwrap()
                 .is_none()
         );
@@ -510,7 +473,7 @@ mod tests {
     fn module_selector_requires_type_for_ambiguous_resref() {
         let index = test_index();
 
-        let error = select_from_module(&index, "ambiguous", None, "end_m01aa")
+        let error = container::find_in_module(&index, "ambiguous", None, "end_m01aa")
             .unwrap_err()
             .to_string();
 
@@ -534,7 +497,7 @@ mod tests {
         let ncs = ResType::from_extension("ncs").unwrap();
 
         assert!(
-            select_from_module(&index, "global_script", Some(ncs), "end_m01aa")
+            container::find_in_module(&index, "global_script", Some(ncs), "end_m01aa")
                 .unwrap()
                 .is_none()
         );
