@@ -610,6 +610,7 @@ to decoded operations. The same checks run through the read-only MCP tool
 For a source proposal, use [`kq reconstruct`](docs/reconstruction/strategy-comparison.md)
 or the read-only `kq_reconstruct` MCP tool. The [combined recovery workflow](docs/reconstruction/recovery.md)
 adds cross-script evidence and recompiles all changed consumers.
+See [incremental reconstruction](docs/reconstruction/incremental.md) for caches, benchmarks and unresolved aliases.
 
 Use `-R` to reverse a comparison, `--quiet` to return just the exit
 status, and `--stat -p` for a summary and patch. Advanced modes such as

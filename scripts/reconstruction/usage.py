@@ -113,6 +113,28 @@ def table(path, fields, rows):
         writer.writerows(rows)
 
 
+def alternatives(game, library, generated, engine):
+    """Describe body matches across the game, independent of local visibility."""
+    constants, defaults, _ = helpers._index(tuple(sorted(library.items())), engine)
+    names = defaultdict(set)
+
+    def signatures(data):
+        words, functions, _ = helpers._header(data)
+        for fn in functions:
+            yield fn.name, helpers._signature(words, fn, constants, defaults)
+
+    for path, data in sorted(library.items()):
+        for name, signature in signatures(data):
+            if signature and not helpers.placeholder(name):
+                names[signature].add(f"{path}::{name}")
+    for path, data in sorted(generated.items()):
+        for name, signature in signatures(data):
+            matches = sorted(names.get(signature, ()))
+            status = ("ambiguous_library_alias" if len(matches) > 1 else
+                      "one_candidate" if matches else "no_match" if signature else "unsupported")
+            yield [game, path, name, status, len(matches), json.dumps(matches, separators=(",", ":"))]
+
+
 def run(args):
     with gzip.open(args.report/"inventory.jsonl.gz") as f:
         rows = {r["path"]:r for r in map(json.loads, f)}
@@ -123,6 +145,7 @@ def run(args):
     with (args.recovery/"families.json").open() as f:
         diagnostics = json.load(f)
     usage, mapped, pending = [], [], []
+    candidates = []
     documents, provenance, dependencies = {}, {}, {}
     for game, spec in sorted(json.loads(args.config.read_bytes()).items()):
         files = {p: (args.corpus/p).read_bytes() for p in sorted(rows) if rows[p]["scope"] == game}
@@ -149,6 +172,9 @@ def run(args):
                     if sha(files[name]) != meta["supplemental"].get(name):
                         raise ValueError(f"Unexpected supplemental header: {file}")
                     origins[name] = "supplemental"
+        library = {p: data for p, data in files.items() if p not in consumers and p not in aliases}
+        candidates.extend(alternatives(game, library, {p: files[p] for p in aliases},
+                                       Path(spec["table"]).read_bytes()))
         paths = {p.lower():p for p in files}
         if len(paths) != len(files):
             raise ValueError("Case-dependent include lookup")
@@ -178,6 +204,7 @@ def run(args):
                           ",".join(imports[key]), sha(files[path])])
         pending.extend(residuals(consumers, rows, headers, game, diagnostics[game]["families"]))
     args.out.mkdir(parents=True, exist_ok=True)
+    table(args.out/"helper-alternatives.tsv", "game path symbol status count candidates", candidates)
     table(args.out/"include-usage.tsv",
           "game logical_header path evidence baseline_direct direct inherited_only dependencies sha256", usage)
     table(args.out/"include-map.tsv", "script baseline_direct direct inherited_only", mapped)

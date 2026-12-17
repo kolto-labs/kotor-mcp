@@ -62,7 +62,7 @@ class AliasEvidence:
         return self._counts[key]
 
     def evidence(self, path, choices, headers):
-        """Require a unique lexical winner over *all* typed body aliases."""
+        """Require a unique lexical winner among eligible typed body aliases (prefer reachable definitions)."""
         script = PurePosixPath(path)
         choices = tuple(choices)
         if (script.parts[:2] != ("K1", "Modules") or len(choices) < 2

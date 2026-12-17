@@ -71,3 +71,15 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(trial({"old": old}), ["old", "lib", "Helper", "different", 1])
         other = dict(old, consumers=[["b.nss", "sub2"]])
         self.assertEqual(trial({"old": old, "other": other}), [""] * 5)
+
+
+class AlternativeTests(unittest.TestCase):
+    def test_multiple_names_never_collapse_to_one(self):
+        from usage import alternatives
+        body = b"(int n) { return n + 10 + 1; }"
+        lib = {"z": b"int First" + body, "a": b"int Second" + body}
+        generated = {"synthetic": b"int Inferred" + body}
+        result = list(alternatives("K1", lib, generated, b""))
+        self.assertEqual(result, [["K1", "synthetic", "Inferred", "ambiguous_library_alias",
+                                   2, '["a::Second","z::First"]']])
+        self.assertEqual(result, list(alternatives("K1", dict(reversed(list(lib.items()))), generated, b"")))

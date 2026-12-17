@@ -63,3 +63,42 @@ done
 ```
 
 The harness measures CLI analysis, including index construction, source loading, compilation and report writing. It records failures separately. The frozen source pass, independent verifier, and quarantine probes are separate workloads. Wall and child CPU time, binary hashes, report hashes and coverage are in `measurement.jsonl`.
+
+## Measured results
+
+The [raw measurements](measurements) use archive `651f63b3101738e46596d063fba4b621f851e1cc` on Linux with four Rayon workers. This comparison supplies both TSL runs with the same supplemental headers, unlike the [earlier replay](strategy-comparison.md). Each row covers 13,112 K1, 5,065 TSL vanilla and 5,141 TSLRCM paths. The mod runs independently. All values are seconds.
+
+| Release CLI | K1 | TSL | Mod | Total wall | Child CPU | Changed proposals | Failed baselines |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Supplied patches | 63.07 | 36.51 | 51.76 | 151.34 | 455.66 | 11,134 | 31 |
+| Previous combined | 219.72 | 84.88 | 115.03 | 419.63 | 761.00 | 7,692 | 30 |
+| Indexed, cold | 78.12 | 31.24 | 31.82 | 141.17 | 185.50 | 7,692 | 30 |
+| Indexed, warm | 30.64 | 11.00 | 11.33 | 52.96 | 151.89 | 7,692 | 30 |
+
+One run per configuration on a shared host. Concurrent builds and verification changed CPU availability. These timings compare whole CLI configurations, including the session compiler in the last two rows. They cannot isolate any single algorithm. Policies differ, especially for identifier changes and include lookup. The earlier combined and indexed runs agreed on all 23,266 baseline hashes. All three cold reports matched their warm reports byte for byte. A CLI proposal count does not measure historical accuracy or changes accepted by the separate source pipeline.
+
+### Frozen source pipeline
+
+The vanilla input contains 18,177 paths, including 22 headers and 21 entry points that fail before editing. Rebuilding both trees independently produced **18,134 equal NCS pairs**, including all 4,317 changed entry points. 4,296 gained imports. The checkout uses 112 generated headers. A repeated expansion with a different Python hash seed produced identical output trees. Applying twice wrote zero files on the second pass. An unchanged catalog refresh invalidated zero entry points.
+
+```text
+203 original groups, 1,462 helper occurrences
+├── 103 fully moved
+├──   3 partially moved
+├──  96 entirely in unbuildable inputs
+└──   1 mixed group kept inline
+        1,076 moved + 379 blocked + 7 ambiguous = 1,462
+```
+
+A fresh census reports 98 groups across eight scripts. Its grouping changes as callers move. Use the frozen ledger for longitudinal counts. The four failing TSL consumers pass 12 paired probes after hypothesizing object parameters. That change has no buildable baseline, so those inputs remain untouched.
+
+Run the following against the same frozen input and previous group ledger to test one substitution at a time.
+
+```sh
+python3 scripts/reconstruction/counterfactuals.py "$original" "$run/report" \
+  "$run/progress/inline-families.tsv" "$run/expanded" "$run/updated/counterfactuals.tsv"
+```
+
+Of 49 substitutions for the seven retained buildable occurrences, 35 gave the same bytes and 14 diverged. Every occurrence allowed at least two visible alternatives. For example, both GetBanthaLuredLocal and GetFailedFixLocal compile identically for the same call site. A related script makes the first plausible, but the area annotation refers to another module. The probes do not establish that substitutions can be combined. In particular, merging two identical functions into one can change the call graph.
+
+The helper-alternatives.tsv file lists game-wide typed body candidates, including definitions outside a caller's visible imports. Among 176 generated functions, 18 have multiple candidates, 30 have one, 127 have none and one signature was unsupported. One body has 42 possible names. Synthetic headers factor shared code even when original symbols may have been distinct. Names inferred from module fragments compete among reachable definitions first. Never treat a generated filename, a body match or an inferred name as a recovered historical identity.

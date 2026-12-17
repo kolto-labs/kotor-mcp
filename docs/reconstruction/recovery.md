@@ -1,5 +1,7 @@
 # Corpus reconstruction without an installation
 
+See [the indexed extension](incremental.md) for the latest measurements and additional verification steps.
+
 The comparison target is the unmodified checkout at
 `651f63b3101738e46596d063fba4b621f851e1cc`, compiled with the same
 provisional environment as the proposed change. This answers whether the
