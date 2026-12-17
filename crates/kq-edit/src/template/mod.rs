@@ -158,7 +158,7 @@ pub fn init_game_with_layout(
             .iter()
             .filter_map(|layout| layout.generated_members.get(*path))
             .flatten()
-            .map(|name| retail_layout::bif_member(name))
+            .map(|name| retail_layout::bif_member(game, name))
             .collect::<Result<Vec<_>>>()?;
         contents.push(members);
     }

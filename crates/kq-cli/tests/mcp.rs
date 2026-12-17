@@ -2804,3 +2804,50 @@ fn model_build_accepts_static_ascii_over_mcp() {
     assert_eq!(std::fs::read(rebuilt.join("floor.mdl")).unwrap(), mdl);
     assert_eq!(std::fs::read(rebuilt.join("floor.mdx")).unwrap(), mdx);
 }
+
+#[test]
+fn exports_an_indexed_model_with_its_companion_in_another_bif() {
+    let dir = tempfile::tempdir().unwrap();
+    for game in ["k1", "k2"] {
+        let root = dir.path().join(game);
+        let layout = dir.path().join(format!("{game}.json"));
+        std::fs::write(
+            &layout,
+            json!({
+                "game": game,
+                "files": ["data/models.bif", "data/geometry.bif"],
+                "bif_members": {
+                    "data/models.bif": ["splitroom.mdl"],
+                    "data/geometry.bif": ["splitroom.mdx"]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let generated = session(
+            dir.path(),
+            &[call(
+                1,
+                "kq_init_game",
+                json!({"game": game, "output": root, "layout": layout}),
+            )],
+        );
+        assert_eq!(generated[0]["result"]["isError"], false, "{generated:?}");
+
+        // The selected MDL belongs to chitin.key, so a loose MDX must not win.
+        std::fs::write(root.join("override/splitroom.mdx"), b"not the companion").unwrap();
+        let exported = session(
+            &root,
+            &[call(
+                1,
+                "kq_cat",
+                json!({"resref": "splitroom.mdl", "format": "mdl-ascii"}),
+            )],
+        );
+        assert_eq!(exported[0]["result"]["isError"], false, "{exported:?}");
+        let ascii = exported[0]["result"]["structuredContent"]["ascii"]
+            .as_str()
+            .unwrap();
+        assert!(ascii.contains("newmodel splitroom"));
+    }
+}

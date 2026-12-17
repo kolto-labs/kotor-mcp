@@ -206,28 +206,37 @@ fn static_model_ascii(index: &Index, mdl: &Resource, bytes: &[u8]) -> Result<Str
     }
     // Pair the selected model with its own companion, even if a different
     // container provides the highest-precedence MDX for this ResRef.
-    let loose = matches!(
-        index.source(mdl).kind,
-        SourceKind::Loose | SourceKind::Override
-    ) && mdl.offset == 0;
+    let source_kind = index.source(mdl).kind;
+    let loose = matches!(source_kind, SourceKind::Loose | SourceKind::Override) && mdl.offset == 0;
     let mdx = if index.kind == kq_index::RootKind::File {
         read::loose_mdx(index.file(mdl))?.context("the selected model has no matching MDX")?
     } else {
-        let companion = index
+        let companions = index
             .lookup(&mdl.resref)
             .iter()
             .map(|&i| &index.resources[i as usize])
-            .find(|r| {
-                r.restype.extension() == Some("mdx")
-                    && if loose {
-                        r.source == mdl.source
-                            && r.offset == 0
-                            && index.file(r).parent() == index.file(mdl).parent()
-                    } else {
-                        r.file == mdl.file
-                    }
-            })
-            .context("the selected model has no matching MDX in its source")?;
+            .filter(|r| r.restype.extension() == Some("mdx"));
+        let local = companions.clone().find(|r| {
+            if loose {
+                r.source == mdl.source
+                    && r.offset == 0
+                    && index.file(r).parent() == index.file(mdl).parent()
+            } else {
+                r.file == mdl.file
+            }
+        });
+        let companion = if local.is_none() && source_kind == SourceKind::Chitin {
+            // Chitin keys can place the model and its companion in different BIFs.
+            let mut keyed = companions.filter(|r| index.source(r).kind == SourceKind::Chitin);
+            let companion = keyed.next();
+            if keyed.next().is_some() {
+                bail!("the selected model has multiple MDX companions in chitin.key");
+            }
+            companion
+        } else {
+            local
+        }
+        .context("the selected model has no matching MDX in its source")?;
         read::read(index, companion)?
     };
     Ok(kq_edit::model_build::static_ascii_from_pair(
