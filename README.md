@@ -485,6 +485,27 @@ printf '%s\n' '{"points":[{"position":[0,0],"destinations":[1]},{"position":[4,0
 Use `--dry-run` to check indices and preview the output. The same format is
 accepted by `kq_path_build` through MCP.
 
+### Project and scene workflow
+
+If you use Unity, Unreal, Godot, or Roblox Studio, think of a KotOR
+installation or Sky Study root as your project. A module is the playable
+scene target. Its GIT resource holds placed instances, and LYT and VIS
+describe room layout and visibility.
+
+| Task | CLI | MCP |
+| --- | --- | --- |
+| Create or select a project | `init-game`, then `--install ROOT info` | `kq_init_game`, then `kq_info` with `install` |
+| Inspect a scene | `ls --module study`, `cat --module study atrium.git`, `layout-check --area atrium --module study` | `kq_ls`, `kq_cat`, `kq_layout_check` |
+| Build a room path graph | `path-build` | `kq_path_build` |
+| Place an object | `waypoint-add` | `kq_waypoint_add` |
+| Import an asset | `import` | `kq_import` |
+| Save and verify a resource | Preview with `--dry-run`, then apply and check with `which` or `get` | Preview with `dry_run: true`, then apply and check with `kq_which` or `kq_get` |
+| Play the saved scene | [Launch the game or reone](docs/sky-study-runtime.md) | Launch the runtime separately and use the same project root |
+
+Pass the same `install` on MCP calls when working across projects. See
+[the waypoint example](#place-an-area-waypoint) for a previewable edit
+that writes into the `study` module.
+
 ### Editing, importing, exporting, and packing
 
 ```bash
@@ -647,6 +668,21 @@ NCS defaults to decompiled NSS. Use `kq cat --disasm` or `-f json` for the
 located instruction tree (`….instructions[123].name = "GetObjectByTag"`).
 
 ---
+
+## Moving from PyKotor CLI
+
+| PyKotor task | kq workflow |
+| --- | --- |
+| Read an archive member | `kq cat NAME.EXT --from ARCHIVE`. Use `--raw` for the original bytes. |
+| List or extract an archive | `kq --install ARCHIVE ls` or `kq unpack ARCHIVE -o DIRECTORY`. |
+| Find the copy a game loads | `kq --install ROOT which NAME.EXT`, followed by `cat` or `get`. |
+| Inspect an area's room references | `kq --install ROOT layout-check --area AREA --module MODULE`. Existing LYT/VIS paths also work. |
+| Convert a texture | `kq texture-convert INPUT --to tga -o OUTPUT.tga`. Choose the destination explicitly. |
+| Generate a module patch | See [`kq generate-patch`](#kq-generate-patch). |
+
+Use these examples to translate existing workflows. kq uses its own command
+arguments and JSON output. PyKotor package projects defined in
+`pykotorcli.cfg` still use PyKotor for their existing build sequence.
 
 ## Scripting
 
