@@ -6,7 +6,7 @@ use std::io;
 
 #[derive(clap::Args)]
 pub struct Args {
-    /// Blueprint JSON, or '-' to read JSON from stdin.
+    /// Blueprint JSON (set transition=true for a module transition), or '-' to read JSON from stdin.
     #[arg(value_name = "JSON", allow_hyphen_values = true)]
     blueprint: String,
     #[command(flatten)]

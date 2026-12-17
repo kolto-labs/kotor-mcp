@@ -1417,6 +1417,57 @@ fn module_diff_compares_named_archive_payloads() {
 }
 
 #[test]
+fn trigger_transition_blueprint_and_placement() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("area.git");
+    let result = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["new", "git", "area", "-o"])
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let utt = dir.path().join("exit.utt");
+    let git = dir.path().join("out.git");
+    let replies = session(
+        dir.path(),
+        &[
+            call(
+                1,
+                "kq_trigger_build",
+                json!({"blueprint":{"resref":"exit","tag":"exit","transition":true},"output":utt}),
+            ),
+            call(2, "kq_export", json!({"target":utt})),
+            call(
+                3,
+                "kq_trigger_add",
+                json!({"target":source,"trigger":{"tag":"exit","template":"exit","position":[0,0,0],"geometry":[[0,0,0],[1,0,0],[0,1,0]],"transition":{"module":"dest","waypoint":"arrival"}},"output":git}),
+            ),
+            call(4, "kq_export", json!({"target":git})),
+        ],
+    );
+    for r in &replies {
+        assert_eq!(r["result"]["isError"], false, "{r}");
+    }
+    let read = |i: usize| -> Value {
+        serde_json::from_str(replies[i]["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+    let blueprint = read(1);
+    let fields = blueprint["fields"].as_array().unwrap();
+    assert_eq!(
+        fields.iter().find(|f| f["label"] == "Type").unwrap()["value"],
+        1
+    );
+    let area = read(3);
+    let fields = area["fields"].as_array().unwrap();
+    let entry = &fields.iter().find(|f| f["label"] == "TriggerList").unwrap()["value"][0];
+    let fields = entry["fields"].as_array().unwrap();
+    let field = |name: &str| fields.iter().find(|f| f["label"] == name).unwrap();
+    assert_eq!(field("LinkedToModule")["value"], "dest");
+    assert_eq!(field("LinkedTo")["value"], "arrival");
+    assert_eq!(field("LinkedToFlags")["value"], 2);
+}
+
+#[test]
 fn install_diff_keeps_archive_and_override_copies_distinct() {
     use odyssey_formats::erf::{ArchiveKind, ErfFile, Resource};
 
