@@ -792,3 +792,5 @@ Broken pipes (`kq ls | head`) are silent success, not an error.
   the game.
 
 ---
+
+Place a UTP instance with `kq placeable-add atrium.git '{"template":"plc_example","position":[1,2,0],"bearing":0}' --dry-run`. Bearing is in radians. The MCP equivalent is `kq_placeable_add`.
