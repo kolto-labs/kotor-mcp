@@ -1033,3 +1033,30 @@ file you used when reporting a match.
 
 The read-only MCP tool `kq_recover_nss` takes `source`, `reference`, `includes`,
 `nwscript`, and `game` ("1" or "2"). The server selects the compiler from PATH.
+
+### Finding possible module includes
+
+Run `kq nss-families /path/to/K1/Modules` on one game's decompiled source tree.
+It reads `Modules/<module>/*.nss` and prints JSON. It needs Python 3.8 or
+newer. The command doesn't change your files.
+
+For each helper named like `sub1`, the scan compares the signature and body
+tokens. It ignores comments and normalizes local subroutine numbers. Two calls
+to different numbered helpers can still match if their positions agree. Check
+the called functions and global declarations before extracting shared code.
+
+Each module contributes one copy of each distinct source text with a parsed
+helper. The report counts a helper once per script, even if it appears twice.
+It reports clusters with at least three scripts and a one-sided hypergeometric
+p-value of at most 0.05 after Bonferroni correction across all helper and module
+pairs in this run. `lift` divides the within-module frequency by the frequency
+across the examined scripts. Related script templates can inflate both the
+count and the apparent significance. These numbers help prioritize review.
+They don't give the probability that the original authors used an include.
+
+Compile every affected caller against the corresponding archive's NCS before
+accepting changes. If several modules have the same filename, keep each copy
+separate. A new include's filename and symbols are inferred unless an original
+source or another independent record confirms them.
+
+The read-only MCP tool `kq_nss_families` accepts the same directory in `modules`.

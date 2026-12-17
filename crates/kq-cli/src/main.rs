@@ -23,6 +23,7 @@ mod cmd {
     pub mod cat;
     pub mod compile;
     pub mod recover_nss;
+    pub mod nss_families;
     pub mod creature_add;
     pub mod creature_build;
     pub mod delta;
@@ -188,6 +189,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Rank possible shared helpers in decompiled module scripts.
+    NssFamilies(cmd::nss_families::Args),
     /// Print an NSS reconstruction only if it compiles to the supplied NCS.
     RecoverNss(cmd::recover_nss::Args),
     /// Create an original Sky Study game root in a new directory.
@@ -382,6 +385,7 @@ fn main() -> ExitCode {
         Command::Dialogue(a) => cmd::dialogue::run(&ctx, a),
         Command::Compile(a) => cmd::compile::run(&ctx, a),
         Command::RecoverNss(a) => cmd::recover_nss::run(&ctx, a),
+        Command::NssFamilies(a) => cmd::nss_families::run(&ctx, a),
         Command::Delta(a) => cmd::delta::run(&ctx, a),
         Command::ModuleDiff(a) => cmd::module_diff::run(&ctx, a),
         Command::InstallDiff(a) => cmd::install_diff::run(&ctx, a),

@@ -31,7 +31,15 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
         "invalid NCS reference"
     );
     let proposal = Command::new("python3")
-        .args(["-I", "-c", include_str!("recover_nss.py")])
+        .args([
+            "-I",
+            "-c",
+            concat!(
+                include_str!("nss_tokens.py"),
+                "\n",
+                include_str!("recover_nss.py")
+            ),
+        ])
         .arg(&a.source)
         .arg(&a.includes)
         .output()

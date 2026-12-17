@@ -1114,6 +1114,14 @@ same ResRef across installs (`other`).",
             &["package"],
         ),
         tool(
+            "kq_nss_families",
+            "Find shared NWScript helpers",
+            ToolKind::Read,
+            "Rank recurring helper definitions in one game's Modules directory. Returns exploratory module enrichment, not include provenance.",
+            json!({"modules": {"type":"string"}}),
+            &["modules"],
+        ),
+        tool(
             "kq_recover_nss",
             "Recover NWScript includes",
             ToolKind::Read,
@@ -1724,6 +1732,10 @@ pub fn build_argv(
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             positionals.extend(a.str("package")?.map(str::to_string));
+        }
+        "kq_nss_families" => {
+            argv.push("nss-families".into());
+            positionals.extend(a.str("modules")?.map(str::to_string));
         }
         "kq_recover_nss" => {
             argv.push("recover-nss".into());

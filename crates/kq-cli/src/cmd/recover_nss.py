@@ -5,34 +5,8 @@ from pathlib import Path
 from collections import defaultdict
 
 
-LEX = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*[\s\S]*?\*/|\b\w+\b')
-HEADER = re.compile(r"(?m)^\s*(\w+)\s+(\w+)\s*\(([^;{}()]*)\)\s*\{")
-CALL = re.compile(r"\b(\w+)\s*\(")
-GLOBAL = re.compile(r"(?m)^[ \t]*int\s+(\w+)\s*=\s*\(?(-?\d+)\)?\s*;")
-
-
-def mask(s):
-    return LEX.sub(lambda m: " " * len(m[0]) if m[0][0] in '/"' else m[0], s)
-
-
-def functions(s):
-    for m in HEADER.finditer(s):
-        depth = 1
-        for b in re.finditer("[{}]", s[m.end() :]):
-            depth += 1 if b[0] == "{" else -1
-            if not depth:
-                yield (
-                    m[2],
-                    (
-                        m[1],
-                        tuple(
-                            a.strip().split()[0] for a in m[3].split(",") if a.strip()
-                        ),
-                    ),
-                    s[m.end() : m.end() + b.start()],
-                    m.start(),
-                )
-                break
+if "LEX" not in globals():
+    from nss_tokens import LEX, mask, functions, HEADER, CALL, GLOBAL
 
 
 def signature(sig, body, helpers):
@@ -190,7 +164,6 @@ NAMES = {
     "GetLastOpenedBy": "oOpener",
     "GetLastUsedBy": "oUser",
     "UT_GetTalkedToBooleanFlag": "bTalkedTo",
-
     "GetUserDefinedEventNumber": "nUser",
     "UT_DeterminesItemCost": "nAmount",
     "GetFirstPC": "oPC",
@@ -226,15 +199,52 @@ def rename_locals(s):
     return replace(s, names)
 
 
+def scope_case_vectors(s):
+    """Try one flat switch case where a decompiler lost a vector's scope."""
+    if not s.startswith("// Byte code does not match") or "switch" not in s:
+        return None
+    code = mask(s)
+    cases = re.finditer(
+        r"(?m)^(\t*)case\s+\d+:\n((?:(?!\s*(?:case\b|default:|break;))[^{}\n]*\n)+?)\1\tbreak;",
+        code,
+    )
+    found = []
+    for case in cases:
+        body = case[2]
+        vector = re.search(r"\bvector (struct\d+) = GetPositionFromLocation\(", body)
+        if not vector or not re.search(r"SetFacingPoint\(" + vector[1] + r"\)", body):
+            continue
+        indent = case[1] + "\t"
+        lines = s[case.start(2) : case.end(2)].splitlines()
+        block = (
+            indent
+            + "{\n"
+            + "".join("\t" + line + "\n" for line in lines)
+            + indent
+            + "}\n"
+        )
+        if "vFacingPoint" not in code:
+            block = replace(block, {vector[1]: "vFacingPoint"})
+        found.append(
+            (s[: case.start(2)] + block + s[case.end(2) :])
+            .split("\n", 1)[1]
+            .lstrip("\n")
+        )
+    return found[0] if len(found) == 1 else None
+
+
 def propose(path, folder):
     s = path.read_text("latin1")
-    out = Library(folder).candidate(s, path)
+    scoped = scope_case_vectors(s)
+    out = Library(folder).candidate(scoped or s, path) or scoped
     if (
         not out
         and not re.search(r"\bsub\d+\b", s)
         and len(list(HEADER.finditer(mask(s)))) == 1
     ):
         out = rename_locals(s)
+    if out and len(list(HEADER.finditer(mask(out)))) == 1:
+        out = rename_locals(out)
     if not out or out == s:
         return None
     out = re.sub(r"(?m)^ +(?=\t)", "", out)
