@@ -35,6 +35,29 @@ structures. The JSON report separates `starter_files`, `generated_files`,
 and `unsupported_files`. It leaves unsupported executable and codec
 paths absent. Paths shared with Sky Study use the starter's casing.
 
+To populate a generated RIM or ERF-family archive, add a
+`capsule_members` object keyed by a path also present in `files`.
+For example, `"capsule_members": {"modules/example.rim": ["room.are", "room.git"]}`
+adds original ARE and GIT records at those resource names. The report
+lists written and unsupported entries per archive. Only names come from
+the inventory. Capsule ARE records include typed area settings, map
+coordinates, and edition-specific fields. Capsule GIT records include
+typed audio properties and empty instance lists. Patches can update
+an audio index or append an instance to those lists. A capsule's
+`module.ifo` lists its generated ARE members and points to that area
+as the entry when there is exactly one. The entry remains unset for
+capsules with zero or multiple areas. Patches that
+modify a particular existing instance, table row, or script need
+authored fixtures for those targets. Starter archives keep their original
+contents.
+
+When building the module inventory, use
+`kq ls --install /path/to/retail --no-cache --source module-rim`. Group
+the emitted member names by their root-relative archive paths. The
+`--loaded` filter hides repeated resource names across modules and
+would omit many physical archive members, including most `module.ifo`
+records. Keep archive members scoped to their individual archives.
+
 Use `--menu` with `--layout` to include the original title screen. If the
 layout includes the K2 save/load panel in Override, kq writes the controls
 that reone binds while starting up. The Sky Study replay covers entering
