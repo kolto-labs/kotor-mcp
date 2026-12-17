@@ -1,0 +1,49 @@
+name: Compare single BIF extraction with PyKotor on Linux
+on:
+  push:
+    branches: [cairo/verify-pykotor-bif-14292dea]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 14292deaea1a1a5247c057ca080c9ac0ff0f3e26
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = 14292deaea1a1a5247c057ca080c9ac0ff0f3e26
+      - uses: dtolnay/rust-toolchain@1.82.0
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked -p kq-cli
+      - name: Compare named BIF members against PyKotor
+        run: |
+          python3 - <<'PYTHON'
+          import base64, hashlib, json, shutil, subprocess, tempfile
+          from pathlib import Path
+          files={'chitin.key': 'S0VZIFYxICACAAAAAwAAAEAAAAB4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFsAAABYAAAAEQAAADwAAABpAAAADwAAAGRhdGEvc2NyaXB0cy5iaWYAZGF0YS9ub3Rlcy5iaWYAcF9jYW5kMDEAAAAAAAAAANkHAAAAAG90aGVyX3NjcmlwdAAAAADZBwEAAABwX2NhbmQwMQAAAAAAAAAACgAAABAA', 'data/notes.bif': 'QklGRlYxICABAAAAAAAAABQAAAAAABAAJAAAABgAAAAKAAAAaW5kZXBlbmRlbnQgZml4dHVyZSBub3Rl', 'data/scripts.bif': 'QklGRlYxICACAAAAAAAAABQAAAAAAAAANAAAAA4AAADZBwAAAQAAAEQAAAAXAAAA2QcAAHZvaWQgbWFpbigpIHt9AAB2b2lkIG1haW4oKSB7IHJldHVybjsgfQ=='}
+          want={'p_cand01.nss': '340c8ac2b0e649293267ee27410a6ec6904b9e6244717604f851f1191dab59c5'}
+          binary=Path("target/debug/kq").resolve()
+          with tempfile.TemporaryDirectory() as scratch:
+              root=Path(scratch)
+              for name,data in files.items():
+                  path=root/name
+                  path.parent.mkdir(parents=True,exist_ok=True)
+                  path.write_bytes(base64.b64decode(data))
+              archive=root/"data/scripts.bif"
+              key=root/"chitin.key"
+              dest=root/"actual"
+              args=[str(binary),"unpack",str(archive),"--key-file",str(key),"--filter","p_cand??","-o",str(dest)]
+              preview=json.loads(subprocess.check_output([*args,"--dry-run"]))
+              assert preview["files"]==list(want) and not dest.exists()
+              actual=json.loads(subprocess.check_output(args))
+              assert actual["files"]==list(want)
+              assert {f.name:hashlib.sha256(f.read_bytes()).hexdigest() for f in dest.iterdir()}==want
+              print("Named BIF entries matched PyKotor:", want)
+              other=root/"unlisted.bif"
+              shutil.copyfile(archive,other)
+              invalid=root/"invalid"
+              result=subprocess.run([str(binary),"unpack",str(other),"--key-file",str(key),"-o",str(invalid)],capture_output=True)
+              assert result.returncode==1 and b"does not reference the selected BIF" in result.stderr and not invalid.exists()
+              print("An unrelated BIF is rejected before extraction.")
+          PYTHON
