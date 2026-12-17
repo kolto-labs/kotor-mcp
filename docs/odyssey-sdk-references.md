@@ -27,9 +27,11 @@ original installed game data. Use its
 to choose a game, platform, and asset source. The
 [kotor-sourceport fork](https://github.com/kotor-vendor/kotor-sourceport)
 shares that lineage. It is useful when a format difference needs a second
-runtime check alongside reone. The Sky Study verification above used
-xoreos-tools for resource inspection. A K12 playthrough of Sky Study still
-needs its own recorded run.
+runtime check alongside reone. The Linux K1 model viewer loaded Sky Study's
+authored atrium and model pairs with the installed game assets available.
+Its vertex positions and ordered triangle indices matched MDLOps. This
+covers model loading and rendering. The standalone Sky Study root needs
+a separate gameplay check in the full K12 runtime.
 
 ## Workflows that carry over from other editors
 
