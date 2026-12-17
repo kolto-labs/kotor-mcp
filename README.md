@@ -731,6 +731,23 @@ without door hooks, room transitions, or animation parent models. Texture
 inputs can be TGA or uncompressed TPC. The destination must be new, and
 the source installation is read without changing its assets.
 
+### Move a connected room group
+
+Use a native connected kit to keep room order, visibility, and WOK transitions
+when placing a doorless room group at a new origin.
+
+```sh
+kq -i ./game kit-export --module bridge --area bridge --connected --output ./bridge-kit
+kq kit-build ./bridge-kit --offset 16,-8,2 --output ./bridge-resources --dry-run
+kq kit-build ./bridge-kit --offset 16,-8,2 --output ./bridge-resources
+```
+
+The build emits LYT, VIS, baked WOK, MDL, MDX, and material resources for use
+in a module. The kit preserves room indices, including one-way links. Both
+commands require a new output directory. The connected format supports room
+layouts without door hooks, tracks, or obstacles. The MCP tools are
+`kq_kit_export` with `connected: true` and `kq_kit_build`.
+
 Use `layout-check --area AREAREF --module MODULE --walkmeshes` to check
 baked WOK transitions. The report keeps the original LYT room order and
 identifies each directed link by source room, edge and destination room.

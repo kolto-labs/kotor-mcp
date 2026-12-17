@@ -1,16 +1,20 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs, io,
     path::{Path, PathBuf},
 };
 
-use anyhow::{bail, ensure, Context, Result};
-use kq_edit::{install::publish_new_directory, texture_convert};
-use kq_format::{bwm, layout::LytFile, mdl, ResType};
+use anyhow::{ensure, Context, Result};
+use kq_edit::texture_convert;
+use kq_format::{
+    bwm,
+    layout::{check, check_walkmeshes, LytFile, VisFile},
+    mdl, ResType,
+};
 use kq_index::{Index, Resource};
 use odyssey_formats::walkmesh::translate_area;
 use serde_json::json;
 
+use super::kit_output::{resref, Manifest, Output, FORMAT};
 use crate::{container, exit, read, Ctx};
 
 #[derive(clap::Args)]
@@ -27,21 +31,13 @@ pub struct Args {
     /// Read and validate the resources without creating the kit.
     #[arg(long)]
     dry_run: bool,
+    /// Export a native room group with its original connections and placement order.
+    #[arg(long)]
+    connected: bool,
 }
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
-    match fs::symlink_metadata(&args.output) {
-        Ok(_) => bail!("output already exists: {}", args.output.display()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error).context("checking kit output path"),
-    }
-    let parent = args
-        .output
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    ensure!(parent.is_dir(), "kit output parent must be a directory");
-
+    let mut output = Output::new(args.output.clone(), args.dry_run)?;
     let area = resref(&args.area)?;
     let module = resref(&args.module)?;
     let index = ctx.index()?;
@@ -55,23 +51,25 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         "{area}.lyt contains door hooks; kit export supports rooms without door connections"
     );
 
-    let stage = if args.dry_run {
-        None
+    if args.connected {
+        ensure!(
+            layout.tracks.is_empty() && layout.obstacles.is_empty(),
+            "{area}.lyt includes tracks or obstacles outside the connected room group"
+        );
+    }
+    let folder = if args.connected {
+        Path::new("")
     } else {
-        Some(tempfile::tempdir_in(parent)?)
+        Path::new(&area)
     };
-    let destination = stage.as_ref().map(|stage| stage.path().join("kit"));
-    let mut files = Vec::new();
-    let mut write = |path: PathBuf, bytes: &[u8]| -> Result<()> {
-        if let Some(destination) = &destination {
-            let target = destination.join(&path);
-            fs::create_dir_all(target.parent().expect("path inside staging directory"))?;
-            fs::write(target, bytes)?;
+    let mut assets = BTreeSet::new();
+    let mut write_asset = |path: PathBuf, bytes: &[u8]| -> Result<()> {
+        if !args.connected || assets.insert(path.to_string_lossy().into_owned()) {
+            output.add(path, bytes)?;
         }
-        files.push(path);
         Ok(())
     };
-
+    let mut world_walkmeshes = Vec::new();
     let mut components = Vec::new();
     let mut rooms = BTreeMap::new();
     let mut textures = BTreeSet::new();
@@ -82,6 +80,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             ensure!(
                 previous == room.position,
                 "room model {name} is placed at conflicting origins in {area}.lyt"
+            );
+            ensure!(
+                !args.connected,
+                "room model {name} is reused at multiple layout indices in {area}.lyt"
             );
             continue;
         }
@@ -102,27 +104,36 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         );
 
         let wok_name = format!("{name}.wok");
-        let wok_bytes = translate_area(&read::read(&index, wok)?, room.position.map(|x| -x))
+        let baked = read::read(&index, wok)?;
+        let wok_bytes = translate_area(&baked, room.position.map(|x| -x))
             .with_context(|| format!("converting {wok_name} to room-local coordinates"))?;
-        let walkmesh = bwm::read(&wok_bytes, Path::new(&wok_name))?;
+        let walkmesh = if args.connected {
+            bwm::read_for_layout_audit(&baked, Path::new(&wok_name))?
+        } else {
+            bwm::read(&wok_bytes, Path::new(&wok_name))?
+        };
         ensure!(
             walkmesh.walkmesh_type == 1 && !walkmesh.faces.is_empty(),
             "{wok_name} must contain an area walkmesh"
         );
         ensure!(
-            walkmesh
-                .faces
-                .iter()
-                .all(|face| face.transitions.iter().all(Option::is_none)),
-            "{wok_name} contains room transitions; kit export supports standalone room walkmeshes"
+            args.connected
+                || walkmesh
+                    .faces
+                    .iter()
+                    .all(|face| face.transitions.iter().all(Option::is_none)),
+            "{wok_name} contains room transitions; use --connected for a native room kit"
         );
+        if args.connected {
+            world_walkmeshes.push(Some(walkmesh));
+        }
 
-        write(Path::new(&area).join(&filename), &mdl)?;
-        write(
-            Path::new(&area).join(format!("{name}.mdx")),
+        write_asset(folder.join(&filename), &mdl)?;
+        write_asset(
+            folder.join(format!("{name}.mdx")),
             &read::read(&index, mdx)?,
         )?;
-        write(Path::new(&area).join(wok_name), &wok_bytes)?;
+        write_asset(folder.join(wok_name), &wok_bytes)?;
         textures.extend(references.textures);
         lightmaps.extend(references.lightmaps);
         components.push(json!({"id": name, "name": name, "native": 1, "doorhooks": []}));
@@ -148,34 +159,57 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                     .map(|resource| read::read(&index, resource))
                     .transpose()?
                     .unwrap_or(embedded_txi);
-            let folder_path = Path::new(&area).join(folder);
-            write(folder_path.join(format!("{name}.tga")), &pixels)?;
+            let folder_path = if args.connected {
+                PathBuf::new()
+            } else {
+                Path::new(&area).join(folder)
+            };
+            write_asset(folder_path.join(format!("{name}.tga")), &pixels)?;
             if !txi.is_empty() {
                 // The Holocron loader uses uppercase texture TXI stems on case-sensitive hosts.
-                let stem = if folder == "textures" {
+                let stem = if !args.connected && folder == "textures" {
                     name.to_ascii_uppercase()
                 } else {
                     name
                 };
-                write(folder_path.join(format!("{stem}.txi")), &txi)?;
+                write_asset(folder_path.join(format!("{stem}.txi")), &txi)?;
             }
         }
     }
 
-    let manifest = json!({
-        "id": area, "name": area, "ht": "2.0.2", "version": 1,
-        "components": components, "doors": [],
-    });
-    write(
-        PathBuf::from(format!("{area}.json")),
-        &serde_json::to_vec_pretty(&manifest)?,
-    )?;
-
-    if let Some(destination) = destination {
-        publish_new_directory(&destination, &args.output)
-            .with_context(|| format!("publishing kit to {}", args.output.display()))?;
+    if args.connected {
+        let graph = check_walkmeshes(&layout, &world_walkmeshes);
+        ensure!(
+            graph.invalid_transitions == 0,
+            "invalid WOK transitions; run layout-check --walkmeshes"
+        );
+        let vis = container::find_room_asset(&index, Some(&module), &area, &[resource_type("vis")])
+            .with_context(|| format!("no {area}.vis for module {module}"))?;
+        let vis_bytes = read::read(&index, vis)?;
+        let visibility = VisFile::parse(&vis_bytes)?;
+        ensure!(
+            check(&layout, &visibility).missing == 0,
+            "visibility references a missing room"
+        );
+        output.add(PathBuf::from(format!("{area}.lyt")), &layout.to_bytes()?)?;
+        output.add(PathBuf::from(format!("{area}.vis")), &vis_bytes)?;
+        let manifest = Manifest {
+            format: FORMAT.into(),
+            area: area.clone(),
+            assets: assets.into_iter().collect(),
+        };
+        output.add("kit.json".into(), &serde_json::to_vec_pretty(&manifest)?)?;
+    } else {
+        let manifest = json!({
+            "id": area, "name": area, "ht": "2.0.2", "version": 1,
+            "components": components, "doors": [],
+        });
+        output.add(
+            PathBuf::from(format!("{area}.json")),
+            &serde_json::to_vec_pretty(&manifest)?,
+        )?;
     }
-    files.sort_unstable();
+    let files = output.publish()?;
     if ctx.out.text {
         let action = if args.dry_run {
             "Would create"
@@ -193,17 +227,6 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         }))?;
     }
     Ok(exit::OK)
-}
-
-fn resref(value: &str) -> Result<String> {
-    ensure!(
-        (1..=16).contains(&value.len())
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')),
-        "invalid kit resource name {value:?}"
-    );
-    Ok(value.to_ascii_lowercase())
 }
 
 fn resource_type(extension: &str) -> ResType {

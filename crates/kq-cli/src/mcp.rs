@@ -290,6 +290,7 @@ fn tool(
     if !matches!(
         name,
         "kq_init_game"
+            | "kq_kit_build"
             | "kq_generate_patch"
             | "kq_key_pack"
             | "kq_layout_build"
@@ -705,14 +706,28 @@ same ResRef across installs (`other`).",
             &["target"],
         ),
         tool(
+            "kq_kit_build",
+            "Build an Odyssey room group",
+            ToolKind::Write,
+            "Build native LYT, VIS and baked WOK assets from a connected kit; pass dry_run first to preview.",
+            json!({
+                "kit": { "type": "string", "description": "Connected room kit directory." },
+                "offset": { "type": "string", "description": "Optional translation X,Y,Z from source placement." },
+                "output": { "type": "string", "description": "New resource directory." },
+                "dry_run": { "type": "boolean" }
+            }),
+            &["kit", "output"],
+        ),
+        tool(
             "kq_kit_export",
             "Export an Odyssey indoor kit",
             ToolKind::Write,
-            "Export standalone rooms and material dependencies from a selected module area; pass dry_run first to preview.",
+            "Export rooms and material dependencies from a selected module area; pass dry_run first to preview.",
             json!({
                 "module": { "type": "string", "description": "Module root." },
                 "area": { "type": "string", "description": "Area ResRef." },
                 "output": { "type": "string", "description": "New kit directory." },
+                "connected": { "type": "boolean", "description": "Export an ordered native room group instead of a standalone Holocron kit." },
                 "dry_run": { "type": "boolean" }
             }),
             &["module", "area", "output"],
@@ -1290,11 +1305,19 @@ pub fn build_argv(
             argv.push("check-txi".into());
             positionals.extend(a.str("target")?.map(str::to_string));
         }
+        "kq_kit_build" => {
+            argv.push("kit-build".into());
+            opt(&mut argv, "offset", a.str("offset")?);
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            positionals.extend(a.str("kit")?.map(str::to_owned));
+        }
         "kq_kit_export" => {
             argv.push("kit-export".into());
             for key in ["module", "area", "output"] {
                 opt(&mut argv, key, a.str(key)?);
             }
+            flag(&mut argv, "connected", a.bool("connected")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
         }
         "kq_gui_resize_batch" => {
@@ -1859,6 +1882,7 @@ mod tests {
     #[test]
     fn read_and_write_tool_annotations_and_schemas_are_closed() {
         let write_names = [
+            "kq_kit_build",
             "kq_kit_export",
             "kq_gui_resize_batch",
             "kq_gui_resize",
@@ -1919,6 +1943,7 @@ mod tests {
                 !matches!(
                     name,
                     "kq_init_game"
+                        | "kq_kit_build"
                         | "kq_generate_patch"
                         | "kq_key_pack"
                         | "kq_layout_build"
