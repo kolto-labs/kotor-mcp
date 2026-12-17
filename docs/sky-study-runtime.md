@@ -35,6 +35,15 @@ structures. The JSON report separates `starter_files`, `generated_files`,
 and `unsupported_files`. It leaves unsupported executable and codec
 paths absent. Paths shared with Sky Study use the starter's casing.
 
+To populate a generated RIM or ERF-family archive, add a
+`capsule_members` object keyed by a path also present in `files`.
+For example, `"capsule_members": {"modules/example.rim": ["room.are", "room.git"]}`
+adds original ARE and GIT records at those resource names. The report
+lists written and unsupported entries per archive. Only names come from
+the inventory. The generated records use generic fields, so a patch for
+a particular nested field, table row, or script still needs an authored
+fixture for that target. The starter archives cannot be replaced this way.
+
 Use `--menu` with `--layout` to include the original title screen. If the
 layout includes the K2 save/load panel in Override, kq writes the controls
 that reone binds while starting up. The Sky Study replay covers entering
