@@ -120,3 +120,68 @@ pub fn add_trigger(area: &mut GffFile, placement: &Trigger) -> Result<usize> {
     entries.push(trigger);
     Ok(index)
 }
+
+/// Common K1/K2 generic trigger blueprint with enter and/or exit scripts.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Blueprint {
+    pub resref: String,
+    pub tag: String,
+    #[serde(default)]
+    pub on_enter: Option<String>,
+    #[serde(default)]
+    pub on_exit: Option<String>,
+}
+
+/// Build a non-trap, non-transition native UTT resource.
+pub fn build_blueprint(spec: &Blueprint) -> Result<GffFile> {
+    let valid_ref = |s: &str| {
+        !s.is_empty() && s.len() <= 16 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    };
+    if !valid_ref(&spec.resref) {
+        return Err(invalid(
+            "TemplateResRef",
+            "UTT ResRef of 1 to 16 ASCII letters, digits, or underscores",
+        ));
+    }
+    if spec.tag.trim().is_empty() || spec.tag.chars().any(|c| c == '\0' || u32::from(c) > 255) {
+        return Err(invalid("Tag", "nonempty Latin-1 trigger tag without NUL"));
+    }
+    if spec.on_enter.is_none() && spec.on_exit.is_none() {
+        return Err(invalid(
+            "ScriptOnEnter/ScriptOnExit",
+            "at least one script ResRef",
+        ));
+    }
+    for (name, script) in [
+        ("ScriptOnEnter", &spec.on_enter),
+        ("ScriptOnExit", &spec.on_exit),
+    ] {
+        if script.as_deref().is_some_and(|s| !valid_ref(s)) {
+            return Err(invalid(
+                name,
+                "NCS ResRef of 1 to 16 ASCII letters, digits, or underscores",
+            ));
+        }
+    }
+    let mut file = GffFile::new_file("UTT ", "trigger.utt");
+    for (name, value) in [
+        ("Tag", F::ExoString(spec.tag.clone())),
+        (
+            "TemplateResRef",
+            F::ResRef(spec.resref.to_ascii_lowercase()),
+        ),
+        ("Type", F::Int(0)),
+        (
+            "ScriptOnEnter",
+            F::ResRef(spec.on_enter.clone().unwrap_or_default()),
+        ),
+        (
+            "ScriptOnExit",
+            F::ResRef(spec.on_exit.clone().unwrap_or_default()),
+        ),
+    ] {
+        file.root.add_field(GffField::new(name, value));
+    }
+    Ok(file)
+}
