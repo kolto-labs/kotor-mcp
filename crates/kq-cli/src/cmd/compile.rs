@@ -7,8 +7,10 @@ use std::process::Command;
 
 use anyhow::{ensure, Context, Result};
 use kq_edit::install::{self, Dest};
+use kq_edit::template::FIXTURE_RESERVED_ACTION_PREFIX;
 use kq_format::{ncs, ResType};
 use kq_index::{Game, Index, RootKind};
+use kq_ncs::ActionTable;
 use serde_json::json;
 
 use crate::{edit_target, exit, mcp, read, resolve, Ctx};
@@ -128,7 +130,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         result.stderr.trim()
     );
     let bytes = fs::read(&compiled).context("odynsscomp produced no output")?;
-    ncs::read(&bytes, &compiled).context("odynsscomp produced invalid NCS")?;
+    let bytecode = ncs::read(&bytes, &compiled).context("odynsscomp produced invalid NCS")?;
+    let header = fs::read(&nwscript).context("cannot read the staged nwscript.nss")?;
+    check_fixture_actions(&header, &bytecode)?;
     let filename = format!("{name}.ncs");
     if args.dry_run {
         let destination = args
@@ -164,6 +168,26 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     };
     edit_target::print_write_report(ctx, &report)?;
     Ok(exit::OK)
+}
+
+fn check_fixture_actions(header: &[u8], bytecode: &ncs::Ncs) -> Result<()> {
+    let source = String::from_utf8_lossy(header);
+    if !source.contains(FIXTURE_RESERVED_ACTION_PREFIX) {
+        return Ok(());
+    }
+    let actions = ActionTable::from_nwscript(&source);
+    let reserved = bytecode
+        .instructions
+        .iter()
+        .filter_map(|instruction| actions.get(instruction.routine?))
+        .find(|action| action.name.starts_with(FIXTURE_RESERVED_ACTION_PREFIX));
+    if let Some(action) = reserved {
+        anyhow::bail!(
+            "{} is a reserved Sky Study action slot; use a matching nwscript.nss for this script",
+            action.name
+        );
+    }
+    Ok(())
 }
 
 fn stage_includes(index: &Index, nss: ResType, includes: &Path) -> Result<()> {

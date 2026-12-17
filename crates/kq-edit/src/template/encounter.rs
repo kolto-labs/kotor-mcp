@@ -3,6 +3,9 @@
 use kotor_ncs_isa::lookup_mnemonic;
 use std::fmt::Write as _;
 
+/// Synthetic declaration prefix for slots that Sky Study does not implement.
+pub const FIXTURE_RESERVED_ACTION_PREFIX: &str = "KqFixtureReserved";
+
 const PRINT_STRING: u16 = 1;
 const GET_GLOBAL_BOOLEAN: u16 = 578;
 const SET_GLOBAL_BOOLEAN: u16 = 579;
@@ -21,7 +24,8 @@ pub(super) fn script_interface() -> Vec<u8> {
             SET_GLOBAL_BOOLEAN => {
                 source.push_str("void SetGlobalBoolean(string name, int value);\n")
             }
-            _ => writeln!(source, "void KqFixtureReserved{slot}();").expect("write to String"),
+            _ => writeln!(source, "void {FIXTURE_RESERVED_ACTION_PREFIX}{slot}();")
+                .expect("write to String"),
         }
     }
     source.into_bytes()

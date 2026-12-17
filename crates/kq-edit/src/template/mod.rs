@@ -1,5 +1,6 @@
 //! Create the original Sky Study starter project in a fresh game root.
 mod encounter;
+pub use encounter::FIXTURE_RESERVED_ACTION_PREFIX;
 mod font;
 mod gui;
 mod menu;
