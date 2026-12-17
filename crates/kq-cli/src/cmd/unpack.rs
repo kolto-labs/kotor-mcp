@@ -1,11 +1,11 @@
-//! `kq unpack` — extract all resources from an ERF, MOD, RIM, SAV, or BIF archive to a directory.
+//! `kq unpack` — extract resources from an ERF, MOD, RIM, SAV, or BIF archive to a directory.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 
-use crate::{exit, Ctx};
+use crate::{exit, glob, Ctx};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -16,6 +16,10 @@ pub struct Args {
     /// Output directory to extract resources into.
     #[arg(short = 'o', long, value_name = "DIR")]
     output: PathBuf,
+
+    /// Match member ResRefs or filenames (case-insensitive; * and ? are wildcards).
+    #[arg(long, value_name = "PATTERN")]
+    filter: Option<String>,
 
     /// List entries that would be extracted without writing files.
     #[arg(long)]
@@ -28,7 +32,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         .with_context(|| format!("cannot read {}", archive_path.display()))?;
     let entries = kq_format::read_container_entries(&bytes, &archive_path)?;
 
-    if !args.dry_run {
+    if !args.dry_run && args.filter.is_none() {
         fs::create_dir_all(&args.output)
             .with_context(|| format!("cannot create {}", args.output.display()))?;
     }
@@ -40,6 +44,11 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             None => format!("type{}", entry.restype.0),
         };
         let file_name = format!("{}.{ext}", entry.resref);
+        if args.filter.as_ref().is_some_and(|pattern| {
+            !glob::matches(pattern, &entry.resref) && !glob::matches(pattern, &file_name)
+        }) {
+            continue;
+        }
         let start = entry.offset as usize;
         let end = start + entry.size as usize;
         if end > bytes.len() {
@@ -50,6 +59,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             );
         }
         if !args.dry_run {
+            if args.filter.is_some() && extracted.is_empty() {
+                fs::create_dir_all(&args.output)
+                    .with_context(|| format!("cannot create {}", args.output.display()))?;
+            }
             let dest = args.output.join(&file_name);
             fs::write(&dest, &bytes[start..end])
                 .with_context(|| format!("writing {}", dest.display()))?;
@@ -79,7 +92,11 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     } else {
         ctx.out.json_value(&report)?;
     }
-    Ok(exit::OK)
+    Ok(if args.filter.is_some() && extracted.is_empty() {
+        exit::NO_MATCH
+    } else {
+        exit::OK
+    })
 }
 
 fn resolve_archive_path(ctx: &Ctx, spec: &str) -> Result<PathBuf> {

@@ -33,6 +33,76 @@ fn call(id: u64, name: &str, arguments: Value) -> Value {
 }
 
 #[test]
+fn unpack_filter_previews_and_extracts_only_matching_members() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input");
+    let archive = dir.path().join("demo.mod");
+    let output = dir.path().join("output");
+    let missing = dir.path().join("missing");
+    std::fs::create_dir(&input).unwrap();
+    std::fs::write(input.join("hello.nss"), b"void main() {}").unwrap();
+    std::fs::write(input.join("notes.txt"), b"archive notes").unwrap();
+
+    let replies = session(
+        dir.path(),
+        &[
+            call(1, "kq_pack", json!({"dir": input, "output": archive})),
+            call(
+                2,
+                "kq_unpack",
+                json!({"archive": archive, "output": output, "filter": "*.NSS", "dry_run": true}),
+            ),
+            call(
+                3,
+                "kq_unpack",
+                json!({"archive": archive, "output": missing, "filter": "*.utc"}),
+            ),
+        ],
+    );
+    for reply in &replies {
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+    }
+    assert_eq!(
+        replies[1]["result"]["structuredContent"]["files"],
+        json!(["hello.nss"])
+    );
+    assert_eq!(replies[2]["result"]["content"][0]["text"], "No matches.");
+    assert!(!missing.exists());
+    assert!(!output.exists());
+
+    let replies = session(
+        dir.path(),
+        &[call(
+            4,
+            "kq_unpack",
+            json!({"archive": archive, "output": output, "filter": "hell?"}),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(
+        std::fs::read(output.join("hello.nss")).unwrap(),
+        b"void main() {}"
+    );
+    assert!(!output.join("notes.txt").exists());
+
+    let all = dir.path().join("all");
+    let replies = session(
+        dir.path(),
+        &[call(
+            5,
+            "kq_unpack",
+            json!({"archive": archive, "output": all}),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(
+        std::fs::read(all.join("notes.txt")).unwrap(),
+        b"archive notes"
+    );
+    assert!(all.join("hello.nss").is_file());
+}
+
+#[test]
 fn mcp_init_game_previews_and_creates_original_menu_assets() {
     let dir = tempfile::tempdir().unwrap();
     for (game, layout) in [
@@ -134,7 +204,22 @@ fn walkmesh_build_supports_object_outputs_and_preview() {
         assert_eq!(reply["result"]["isError"], false, "{reply}");
     }
     assert!(!pwk.exists());
-    let bytes = std::fs::read(dwk).unwrap();
+    let bytes = std::fs::read(&dwk).unwrap();
+    let exported = session(
+        dir.path(),
+        &[call(
+            3,
+            "kq_cat",
+            json!({"resref":"hinge0.dwk","from":dwk,"format":"walkmesh-source"}),
+        )],
+    );
+    let result = &exported[0]["result"];
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(
+        result["structuredContent"]["relative_hooks"],
+        json!([[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+    );
+    std::fs::write(&source, result["structuredContent"].to_string()).unwrap();
     assert_eq!(&bytes[..12], b"BWM V1.0\0\0\0\0");
     assert_eq!(bytes.len(), 136);
     let result = Command::new(env!("CARGO_BIN_EXE_kq"))
@@ -2577,6 +2662,21 @@ fn model_build_accepts_static_ascii_over_mcp() {
     let mesh = root.children[0].mesh.as_ref().unwrap();
     assert_eq!(mesh.faces.len(), 1);
     assert_eq!(mesh.tverts.len(), 3);
+
+    std::fs::remove_file(output.join("floor.mdx")).unwrap();
+    std::fs::write(output.join("FLOOR.MDX"), &mdx).unwrap();
+    let inspected = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_cat",
+            json!({"resref":"floor.mdl","from":output.join("floor.mdl")}),
+        )],
+    );
+    assert_eq!(inspected[0]["result"]["isError"], false, "{inspected:?}");
+    let uvs = &inspected[0]["result"]["structuredContent"]["content"]["root"]["children"][0]
+        ["mesh"]["tverts"];
+    assert_eq!(uvs.as_array().unwrap().len(), 3);
 
     let exported = session(
         dir.path(),

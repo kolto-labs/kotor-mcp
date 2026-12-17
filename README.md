@@ -357,8 +357,11 @@ kq model-build --game k2 --input floor-ascii.mdl --input-format ascii --output f
 The ASCII importer accepts a dummy root named after the model and one
 untransformed, textured tile mesh. It splits UV seams and hard edges and
 computes area-weighted normals within each smoothing group. It accepts
-single-bit smoothing groups and material 1. ASCII lightmaps, animations,
-additional nodes and custom material properties produce an error. The
+single-bit smoothing groups and material 1. To include a lightmap, give
+its texture with `bitmap2` or `lightmap` and its UVs with `tverts1`. Use
+`texindices1` for a separate UV index triplet per face. Without that table,
+both UV channels use the indices in `faces`. Animations, additional nodes
+and custom material properties produce an error. The
 generated pair uses the standard static mesh node name. Pass
 `"input_format": "ascii"` for the same behavior through MCP.
 
@@ -445,6 +448,35 @@ defines indexed `vertices` and a `material`. The object JSON accepts optional
 ```sh
 kq walkmesh-build door-collision.json -o study_gate0.dwk --dry-run
 ```
+
+To get editable JSON from a rebuildable walkmesh:
+
+```bash
+kq cat room.wok --from room.wok --format walkmesh-source > room.json
+kq walkmesh-build room.json -o rebuilt.wok
+```
+
+Use the same output extension as the original. The JSON preserves indexed
+geometry, surface materials, walkability, area transitions and object hooks.
+The builder regenerates face planes, adjacency tables and the area AABB tree.
+The export checks that the builder accepts the source before printing it.
+In MCP, pass `"format": "walkmesh-source"` to `kq_cat` and use its
+`structuredContent` as the builder input.
+
+For MDLOps ASCII interchange, use `walkmesh-ascii` and select ASCII input
+when rebuilding:
+
+```bash
+kq cat room.wok --from room.wok --format walkmesh-ascii > room.wok.ascii
+kq walkmesh-build room.wok.ascii --input-format ascii -o rebuilt.wok
+```
+
+ASCII accepts a single WOK node, including counted MDLOps `roomlinks` and
+PyKotor `node aabb` output. The builder derives its own AABB and adjacency
+tables. Use JSON for custom walkability overrides, door collision and
+placeable collision. MCP `kq_cat` returns ASCII in
+`structuredContent.ascii`, and `kq_walkmesh_build` accepts
+`"input_format": "ascii"`.
 
 ### `kq info`
 
@@ -693,6 +725,7 @@ kq import appearance.csv --as appearance.2da
 kq pack ./my_mod_dir -o modules/mymod.mod
 kq pack ./save_members --kind erf -o savegame.sav
 kq unpack modules/mymod.mod -o ./extracted
+kq unpack modules/mymod.mod -o ./scripts --filter '*.nss' --dry-run
 kq rm custom.utc --from override
 ```
 
@@ -976,7 +1009,7 @@ them. The MCP equivalent is `kq_layout_check` with `walkmeshes: true`.
 | PyKotor task | kq workflow |
 | --- | --- |
 | Read an archive member | `kq cat NAME.EXT --from ARCHIVE`. Use `--raw` for the original bytes. |
-| List or extract an archive | `kq --install ARCHIVE ls` or `kq unpack ARCHIVE -o DIRECTORY`. |
+| List or extract an archive | `kq --install ARCHIVE ls` lists members. `kq unpack ARCHIVE -o DIRECTORY` extracts them. Add `--filter '*.utc'` to extract only creature templates, or filter by ResRef with a pattern such as `--filter 'p_cand??'`. |
 | Find the copy a game loads | `kq --install ROOT which NAME.EXT`, followed by `cat` or `get`. |
 | Inspect an area's room references | `kq --install ROOT layout-check --area AREA --module MODULE`. Existing LYT/VIS paths also work. |
 | Verify a module's entry area | `kq --install ROOT module-check MODULE` or `kq --install MODULE.mod module-check`. Checks the IFO and the entry area's ARE and GIT within the selected module or capsule. Add `--all-areas` to check the IFO area list and the ARE/GIT pair for every declared area. Exit 5 reports invalid relationships or resources. |
