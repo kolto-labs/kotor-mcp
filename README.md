@@ -728,6 +728,7 @@ kq pack ./save_members --kind erf -o savegame.sav
 kq unpack modules/mymod.mod -o ./extracted
 kq unpack modules/mymod.mod -o ./scripts --filter '*.nss' --dry-run
 kq unpack ./chitin.key -o ./scripts --filter '*.nss'
+kq unpack ./data/scripts.bif --key-file ./chitin.key -o ./scripts
 kq rm custom.utc --from override
 ```
 

@@ -24,6 +24,10 @@ pub struct Args {
     #[arg(long, value_name = "PATTERN")]
     filter: Option<String>,
 
+    /// Name entries in the selected BIF using this KEY.
+    #[arg(long, value_name = "KEY")]
+    key_file: Option<PathBuf>,
+
     /// List entries that would be extracted without writing files.
     #[arg(long)]
     dry_run: bool,
@@ -31,12 +35,21 @@ pub struct Args {
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let archive_path = resolve_archive_path(ctx, &args.archive)?;
-    let bytes = fs::read(&archive_path)
-        .with_context(|| format!("cannot read {}", archive_path.display()))?;
+    let input = args.key_file.as_deref().unwrap_or(&archive_path);
+    let bytes = fs::read(input).with_context(|| format!("cannot read {}", input.display()))?;
     let is_key = kq_format::sniff(&bytes) == Some(ContainerKind::Key);
+    ensure!(
+        args.key_file.is_none() || is_key,
+        "--key-file must point to a KEY archive"
+    );
     let filter = args.filter.as_deref();
     let entries = if is_key {
-        key_entries(&bytes, &archive_path, filter)?
+        key_entries(
+            &bytes,
+            input,
+            filter,
+            args.key_file.as_ref().map(|_| archive_path.as_path()),
+        )?
     } else {
         kq_format::read_container_entries(&bytes, &archive_path)?
             .into_iter()
@@ -137,12 +150,34 @@ fn archive_member<'a>(bytes: &'a [u8], entry: &Entry) -> Result<&'a [u8]> {
     })
 }
 
-fn key_entries(data: &[u8], path: &Path, filter: Option<&str>) -> Result<Vec<Entry>> {
+fn key_entries(
+    data: &[u8],
+    path: &Path,
+    filter: Option<&str>,
+    only_bif: Option<&Path>,
+) -> Result<Vec<Entry>> {
     let root = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let mut key = key::Key::parse(data, path, root)?;
+    if let Some(only_bif) = only_bif {
+        let requested = only_bif
+            .canonicalize()
+            .with_context(|| format!("cannot resolve {}", only_bif.display()))?;
+        let index = key
+            .bifs
+            .iter()
+            .position(|bif| bif.path.canonicalize().is_ok_and(|path| path == requested))
+            .with_context(|| {
+                format!(
+                    "{} does not reference the selected BIF {}",
+                    path.display(),
+                    only_bif.display()
+                )
+            })?;
+        key.keys.retain(|entry| entry.bif_index == index);
+    }
     key.keys
         .retain(|entry| matches(filter, &entry.resref, entry.restype));
 
