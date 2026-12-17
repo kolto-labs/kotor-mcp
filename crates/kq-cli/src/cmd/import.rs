@@ -81,12 +81,22 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         bail!("importing from stdin requires --as <RESREF.EXT> or -o <FILE>");
     };
 
-    if matches!(doc, Doc::Ncs(_))
-        && !filename
-            .rsplit_once('.')
+    let is_ncs = matches!(doc, Doc::Ncs(_));
+    let is_ncs_name = |name: &str| {
+        name.rsplit_once('.')
             .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("ncs"))
-    {
-        bail!("NCS resources must use the .ncs extension");
+    };
+    if is_ncs != is_ncs_name(&filename) {
+        bail!("NCS content and .ncs destination must match");
+    }
+    if let Some(output) = &args.write.output {
+        let output_is_ncs = output
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("ncs"));
+        if is_ncs != output_is_ncs {
+            bail!("NCS content and .ncs output must match");
+        }
     }
 
     let origin = if args.file == "-" {

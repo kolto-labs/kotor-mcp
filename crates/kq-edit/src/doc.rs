@@ -138,6 +138,11 @@ impl Doc {
     /// rather than duplicating format lists.
     pub fn parse(bytes: &[u8], restype_or_ext: &str, path_label: &str) -> Result<Self> {
         if kq_format::ncs::sniff(bytes) || restype_or_ext.eq_ignore_ascii_case("ncs") {
+            if bytes.len() < 13 || u32::from_be_bytes(bytes[9..13].try_into().unwrap()) < 13 {
+                return Err(EditError::Format(
+                    "NCS declared size is smaller than its header".into(),
+                ));
+            }
             kq_format::ncs::read(bytes, Path::new(path_label))
                 .map_err(|e| EditError::Format(e.to_string()))?;
             return Ok(Self::Ncs(bytes.to_vec()));
