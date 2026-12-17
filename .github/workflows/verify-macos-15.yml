@@ -1,0 +1,47 @@
+name: Verify exact source on macOS 15 ARM64
+on:
+  push:
+    branches: [cairo/verify-macos-15-03e44ee]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-15
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 03e44ee2c4877c5ca7d99801d8087ada1c165ddd
+          persist-credentials: false
+      - name: Verify the exact source commit and native architecture
+        run: |
+          test "$(git rev-parse HEAD)" = 03e44ee2c4877c5ca7d99801d8087ada1c165ddd
+          test "$(uname -m)" = arm64
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --workspace --all-targets
+      - run: cargo test --locked --workspace
+      - name: Verify candidate installer scripts using the published release
+        env:
+          KQ_REPO: kolto-labs/kotor-mcp
+          KQ_VERSION: v0.4.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          export KQ_INSTALL_DIR="$RUNNER_TEMP/kq-install/bin"
+          export CARGO_INSTALL_ROOT="$RUNNER_TEMP/kq-cargo-default"
+          test -s scripts/install.sh
+          test -s scripts/install.ps1
+          pwsh -NoProfile -Command '
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              "$PWD/scripts/install.ps1", [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count) { throw ($errors | Out-String) }
+          '
+          sh -n scripts/install.sh
+          sh scripts/install.sh
+          test -x "$KQ_INSTALL_DIR/kq"
+          test "$("$KQ_INSTALL_DIR/kq" --version)" = "kq ${KQ_VERSION#v}"
+          "$KQ_INSTALL_DIR/kq" --help
