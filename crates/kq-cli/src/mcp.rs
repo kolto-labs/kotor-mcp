@@ -293,6 +293,7 @@ fn tool(
             | "kq_generate_patch"
             | "kq_key_pack"
             | "kq_layout_build"
+            | "kq_ltr_edit"
             | "kq_path_build"
             | "kq_walkmesh_build"
             | "kq_texture_convert"
@@ -866,6 +867,29 @@ same ResRef across installs (`other`).",
             &["game","output"],
         ),
         tool(
+            "kq_ltr_edit",
+            "Edit KotOR name probabilities",
+            ToolKind::Write,
+            "Set specific probabilities in a native KotOR LTR while preserving every other value; pass dry_run first to preview.",
+            json!({
+                "input": { "type": "string", "description": "Existing LTR file." },
+                "output": { "type": "string", "description": "Destination LTR file." },
+                "edits": { "type": "array", "minItems": 1, "items": {
+                    "type": "object", "additionalProperties": false,
+                    "properties": {
+                        "context": { "type": "string", "maxLength": 2, "description": "Zero, one or two preceding characters." },
+                        "position": { "type": "string", "enum": ["start", "middle", "end"] },
+                        "letter": { "type": "string", "minLength": 1, "maxLength": 1 },
+                        "chance": { "type": "number", "minimum": 0, "maximum": 1 }
+                    },
+                    "required": ["position", "letter", "chance"]
+                } },
+                "dry_run": { "type": "boolean", "description": "Validate and preview without writing." },
+                "no_backup": { "type": "boolean", "description": "Skip backing up an existing destination." }
+            }),
+            &["input", "output", "edits"],
+        ),
+        tool(
             "kq_path_build",
             "Build a native Odyssey path graph",
             ToolKind::Write,
@@ -1358,6 +1382,18 @@ pub fn build_argv(
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             positionals.extend(a.str("input")?.map(str::to_string));
         }
+        "kq_ltr_edit" => {
+            argv.push("ltr-edit".into());
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            let edits = args
+                .get("edits")
+                .filter(|value| value.is_array())
+                .ok_or_else(|| "`edits` must be an array".to_string())?;
+            positionals.extend(a.str("input")?.map(str::to_string));
+            positionals.push(edits.to_string());
+        }
         "kq_new" => {
             argv.push("new".into());
             opt(&mut argv, "from", a.str("from")?);
@@ -1687,6 +1723,7 @@ mod tests {
             "kq_module_entry",
             "kq_key_pack",
             "kq_layout_build",
+            "kq_ltr_edit",
             "kq_path_build",
             "kq_walkmesh_build",
             "kq_texture_convert",
@@ -1734,6 +1771,7 @@ mod tests {
                         | "kq_generate_patch"
                         | "kq_key_pack"
                         | "kq_layout_build"
+                        | "kq_ltr_edit"
                         | "kq_path_build"
                         | "kq_walkmesh_build"
                         | "kq_texture_convert"
