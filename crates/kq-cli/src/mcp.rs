@@ -451,6 +451,24 @@ fn all_tool_definitions() -> Vec<Value> {
     );
     set_p.insert("type".into(), json!({ "type": "string", "description": "Explicit GFF field type when creating a missing field (Byte, Short, Int, Float, ExoString, ResRef, ...)." }));
 
+    let mut faction_write = write_props(false);
+    faction_write.remove("to");
+    faction_write.insert(
+        "target".into(),
+        json!({"type":"string","description":"Save folder, SAVEGAME.sav, or loose FAC."}),
+    );
+    faction_write.insert(
+        "observer".into(),
+        json!({"type":"string","description":"The observing faction ID or name."}),
+    );
+    faction_write.insert(
+        "subject".into(),
+        json!({"type":"string","description":"The observed faction ID or name."}),
+    );
+    faction_write.insert(
+        "value".into(),
+        json!({"type":"integer","minimum":0,"maximum":100}),
+    );
     let mut area_map_p = write_props(true);
     area_map_p.insert(
         "target".into(),
@@ -1222,6 +1240,8 @@ same ResRef across installs (`other`).",
             Value::Object(add_p),
             &["target", "path", "json"],
         ),
+        tool("kq_faction_show", "Read saved faction reputations", ToolKind::Read, "Read faction slots and directional reputation records from a save folder, SAVEGAME.sav or loose FAC.", json!({"target":{"type":"string"}}), &["target"]),
+        tool("kq_faction_set_reputation", "Edit a saved faction reputation", ToolKind::Write, "Update how one faction perceives another in a save capsule or loose FAC; pass dry_run first to preview.", Value::Object(faction_write), &["target","observer","subject","value"]),
         tool("kq_area_map_set", "Calibrate an area automap", ToolKind::Write, "Write native ARE map and world anchors, north axis, resolution and zoom; pass dry_run first to preview.", Value::Object(area_map_p), &["target","calibration"]),
         tool("kq_waypoint_build", "Build a waypoint blueprint", ToolKind::Write, "Build a reusable native UTW with a name and map note; pass dry_run first to preview.", Value::Object(waypoint_build_p), &["blueprint"]),
         tool(
@@ -1813,6 +1833,23 @@ pub fn build_argv(
             positionals.extend(a.str("path")?.map(str::to_string));
             positionals.extend(a.str("json")?.map(str::to_string));
         }
+        "kq_faction_show" => {
+            argv.extend(["faction".into(), "show".into()]);
+            positionals.extend(a.str("target")?.map(str::to_owned));
+        }
+        "kq_faction_set_reputation" => {
+            argv.extend(["faction".into(), "set-reputation".into()]);
+            write_flags(&mut argv, &a)?;
+            for key in ["target", "observer", "subject"] {
+                positionals.extend(a.str(key)?.map(str::to_owned));
+            }
+            let value = args
+                .get("value")
+                .and_then(Value::as_u64)
+                .filter(|value| *value <= 100)
+                .ok_or_else(|| "`value` must be an integer between 0 and 100".to_string())?;
+            positionals.push(value.to_string());
+        }
         "kq_area_map_set" => {
             argv.push("area-map-set".into());
             opt(&mut argv, "from", a.str("from")?);
@@ -2346,6 +2383,7 @@ mod tests {
             "kq_add",
             "kq_new",
             "kq_init_game",
+            "kq_faction_set_reputation",
             "kq_area_map_set",
             "kq_waypoint_build",
             "kq_waypoint_add",

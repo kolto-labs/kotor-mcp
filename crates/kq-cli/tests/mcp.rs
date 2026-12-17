@@ -368,6 +368,110 @@ fn item_blueprint_and_placeable_inventory_use_native_fields() {
 }
 
 #[test]
+fn faction_write_updates_only_one_directed_pair_in_a_save_capsule() {
+    use odyssey_formats::erf::{extension_to_res_type, ArchiveKind, ErfFile, Resource};
+    use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let save = dir.path().join("SAVEGAME.sav");
+    let output = dir.path().join("edited.sav");
+    let mut fac = GffFile::new_file("FAC ", "repute.fac");
+    let factions = ["Player", "First", "Second"]
+        .into_iter()
+        .map(|name| {
+            let mut row = GffStruct::new();
+            row.add_field(GffField::new("FactionName", F::ExoString(name.into())));
+            row
+        })
+        .collect();
+    fac.root
+        .add_field(GffField::new("FactionList", F::List(factions)));
+    let rows = [(1, 2, 10), (2, 1, 90), (1, 2, 20)]
+        .into_iter()
+        .map(|(observer, subject, value)| {
+            let mut row = GffStruct::new();
+            for (key, value) in [
+                ("FactionID1", observer),
+                ("FactionID2", subject),
+                ("FactionRep", value),
+            ] {
+                row.add_field(GffField::new(key, F::Dword(value)));
+            }
+            row
+        })
+        .collect();
+    fac.root.add_field(GffField::new("RepList", F::List(rows)));
+
+    let mut capsule = ErfFile::create("SAVEGAME.sav", ArchiveKind::Mod);
+    for (name, ext, data) in [
+        ("repute", "fac", fac.to_bytes().unwrap()),
+        ("unrelated", "nss", vec![1, 2, 3]),
+    ] {
+        capsule
+            .upsert_resource(Resource {
+                resref: name.into(),
+                res_type: extension_to_res_type(ext),
+                reserved_erf: 0,
+                reserved_rim: 0,
+                data,
+            })
+            .unwrap();
+    }
+    let original = capsule.to_bytes().unwrap();
+    std::fs::write(&save, &original).unwrap();
+
+    let preview = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_faction_set_reputation",
+            json!({"target":dir.path(),"observer":"first","subject":"SECOND","value":73,"output":output,"dry_run":true}),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["structuredContent"]["changes"], 1);
+    assert!(!output.exists());
+
+    let result = session(
+        dir.path(),
+        &[
+            call(
+                2,
+                "kq_faction_set_reputation",
+                json!({"target":dir.path(),"observer":"first","subject":"SECOND","value":73,"output":output}),
+            ),
+            call(3, "kq_faction_show", json!({"target":output})),
+            call(
+                4,
+                "kq_faction_set_reputation",
+                json!({"target":save,"observer":"First","subject":"Player","value":10,"in_place":true}),
+            ),
+        ],
+    );
+    assert_eq!(result[0]["result"]["isError"], false);
+    let table = &result[1]["result"]["structuredContent"];
+    assert_eq!(table["factions"][1]["global_effect"], true);
+    assert_eq!(
+        table["reputations"],
+        json!([
+            {"observer":1,"subject":2,"value":10},
+            {"observer":2,"subject":1,"value":90},
+            {"observer":1,"subject":2,"value":73}
+        ])
+    );
+    assert_eq!(result[2]["result"]["isError"], true);
+    assert_eq!(std::fs::read(save).unwrap(), original);
+
+    let edited = ErfFile::parse(&std::fs::read(output).unwrap(), "edited.sav").unwrap();
+    assert_eq!(edited.kind, ArchiveKind::Mod);
+    assert_eq!(
+        edited
+            .resource_data("unrelated", extension_to_res_type("nss"))
+            .unwrap(),
+        &[1, 2, 3]
+    );
+}
+
+#[test]
 fn area_map_set_preserves_native_map_struct_and_rejects_collapsed_anchors() {
     use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
 

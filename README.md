@@ -712,6 +712,24 @@ conditions and other fields. Text changes affect only the inline translation
 shown in the export. Edit talk-table references and unprojected fields through
 the typed GFF or TLK API. The MCP write tool is `kq_dialogue_twine_apply`.
 
+### `kq faction`
+
+Inspect the faction list and directional standings in a KotOR save.
+The target can be a save folder, `SAVEGAME.sav`, or a loose `REPUTE.FAC`:
+
+```sh
+kq faction show ./save-copy
+kq faction set-reputation ./save-copy Friendly_1 Hostile_1 73 --dry-run
+kq faction set-reputation ./save-copy Friendly_1 Hostile_1 73 -o ./edited.sav
+```
+
+The first faction observes the second. Use a faction ID or name. The game
+ignores rows with faction ID 0 in the subject slot. The command preserves
+those stored rows and refuses to write another one. It keeps the reverse
+standing and other capsule resources intact. Use `--in-place` to replace
+the selected file with an automatic backup. The MCP tools are
+`kq_faction_show` and `kq_faction_set_reputation`.
+
 ### `kq sound-convert`
 
 Export a loose or indexed audio resource to WAV, MP3, or Aurora BMU.
