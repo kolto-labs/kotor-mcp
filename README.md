@@ -731,6 +731,14 @@ without door hooks, room transitions, or animation parent models. Texture
 inputs can be TGA or uncompressed TPC. The destination must be new, and
 the source installation is read without changing its assets.
 
+Use `layout-check --area AREAREF --module MODULE --walkmeshes` to check
+baked WOK transitions. The report keeps the original LYT room order and
+identifies each directed link by source room, edge and destination room.
+An invalid room reference fails the check. An edge without a geometrically
+matching reverse link is reported separately so one-way links remain visible.
+Rooms without collision are listed and become errors if a transition targets
+them. The MCP equivalent is `kq_layout_check` with `walkmeshes: true`.
+
 ## Moving from PyKotor CLI
 
 | PyKotor task | kq workflow |

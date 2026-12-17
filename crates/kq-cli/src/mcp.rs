@@ -541,6 +541,7 @@ fn all_tool_definitions() -> Vec<Value> {
             json!({
                 "area": {"type": "string", "description": "Indexed area ResRef, for example atrium"},
                 "module": {"type": "string", "description": "Limit indexed lookup to this module"},
+                "walkmeshes": {"type": "boolean", "description": "Check indexed walkmesh transitions and report unmatched reverse edges."},
                 "lyt": {"type": "string", "description": "Local LYT file path"},
                 "vis": {"type": "string", "description": "Local VIS file path"}
             }),
@@ -1184,6 +1185,7 @@ pub fn build_argv(
         }
         "kq_layout_check" => {
             argv.push("layout-check".into());
+            flag(&mut argv, "walkmeshes", a.bool("walkmeshes")?);
             opt(&mut argv, "area", a.str("area")?);
             opt(&mut argv, "module", a.str("module")?);
             for key in ["lyt", "vis"] {
