@@ -1,5 +1,5 @@
 //! Native Odyssey GIT placeable placement.
-use crate::{EditError, Result};
+use crate::{item::valid_resref, EditError, Result};
 use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
 use serde::Deserialize;
 /// Common K1/K2 instance fields; per-instance K2 tweak colors are not authored.
@@ -78,14 +78,14 @@ pub struct Blueprint {
     pub usable: bool,
     #[serde(default)]
     pub on_used: Option<String>,
+    /// Item template ResRefs in load order. Repeats create separate items.
+    #[serde(default)]
+    pub inventory: Vec<String>,
 }
 
 /// Build a native UTP blueprint for a decoration or scripted switch.
 pub fn build_blueprint(spec: &Blueprint) -> Result<GffFile> {
-    let valid_ref = |s: &str| {
-        !s.is_empty() && s.len() <= 16 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    };
-    if !valid_ref(&spec.resref) || spec.on_used.as_deref().is_some_and(|s| !valid_ref(s)) {
+    if !valid_resref(&spec.resref) || spec.on_used.as_deref().is_some_and(|s| !valid_resref(s)) {
         return Err(EditError::InvalidValue {
             path: "resref".into(),
             expected_type: "nonempty ResRef of up to 16 ASCII letters, digits, or underscores"
@@ -108,9 +108,43 @@ pub fn build_blueprint(spec: &Blueprint) -> Result<GffFile> {
             expected_type: "Latin-1 text without NUL and nonempty tag".into(),
         });
     }
+    if !spec.inventory.is_empty() && (spec.static_object || !spec.usable) {
+        return Err(EditError::InvalidValue {
+            path: "inventory".into(),
+            expected_type: "a usable non-static placeable to hold items".into(),
+        });
+    }
+    let inventory = spec
+        .inventory
+        .iter()
+        .enumerate()
+        .map(|(index, resref)| {
+            let slot = u16::try_from(index)
+                .ok()
+                .filter(|_| valid_resref(resref))
+                .ok_or_else(|| EditError::InvalidValue {
+                    path: format!("inventory[{index}]"),
+                    expected_type: "a valid UTI ResRef and an inventory index in the WORD range"
+                        .into(),
+                })?;
+            let mut entry = GffStruct::new();
+            entry.type_id = u32::from(slot);
+            entry.add_field(GffField::new(
+                "InventoryRes",
+                F::ResRef(resref.to_ascii_lowercase()),
+            ));
+            entry.add_field(GffField::new("Repos_PosX", F::Word(slot)));
+            entry.add_field(GffField::new("Repos_PosY", F::Word(0)));
+            Ok(entry)
+        })
+        .collect::<Result<Vec<_>>>()?;
     let mut file = GffFile::new_file("UTP ", "placeable.utp");
     let mut name = odyssey_formats::gff::ExoLocString::new(u32::MAX);
     name.add_string(0, &spec.name)?;
+    if !inventory.is_empty() {
+        file.root
+            .add_field(GffField::new("HasInventory", F::Byte(1)));
+    }
     for (key, value) in [
         ("Tag", F::ExoString(spec.tag.clone())),
         ("LocName", F::ExoLocString(name)),
@@ -125,7 +159,7 @@ pub fn build_blueprint(spec: &Blueprint) -> Result<GffFile> {
             "OnUsed",
             F::ResRef(spec.on_used.clone().unwrap_or_default()),
         ),
-        ("ItemList", F::List(vec![])),
+        ("ItemList", F::List(inventory)),
     ] {
         file.root.add_field(GffField::new(key, value));
     }

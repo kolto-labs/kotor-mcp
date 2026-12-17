@@ -36,6 +36,7 @@ mod cmd {
     pub mod info;
     pub mod init_game;
     pub mod install_diff;
+    pub mod item_build;
     pub mod key_pack;
     pub mod kit_build;
     pub mod kit_export;
@@ -188,6 +189,8 @@ enum Command {
     DoorBuild(cmd::door_build::Args),
     /// Build a reusable native placeable blueprint.
     PlaceableBuild(cmd::placeable_build::Args),
+    /// Build a native UTI item blueprint.
+    ItemBuild(cmd::item_build::Args),
     /// Build a reusable generic trigger blueprint.
     TriggerBuild(cmd::trigger_build::Args),
     /// Build a new chitin.key and data/*.bif from resource directories.
@@ -323,6 +326,7 @@ fn main() -> ExitCode {
         Command::PlaceableAdd(a) => cmd::placeable_add::run(&ctx, a),
         Command::DoorBuild(a) => cmd::door_build::run(&ctx, a),
         Command::PlaceableBuild(a) => cmd::placeable_build::run(&ctx, a),
+        Command::ItemBuild(a) => cmd::item_build::run(&ctx, a),
         Command::TriggerBuild(a) => cmd::trigger_build::run(&ctx, a),
         Command::WalkmeshBuild(a) => cmd::walkmesh_build::run(&ctx, a),
         Command::LayoutCheck(a) => cmd::layout_check::run(&ctx, a),
