@@ -167,6 +167,15 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         return Ok(exit::OK);
     }
 
+    if format == Format::WalkmeshSource {
+        let source = kq_edit::walkmesh::WalkmeshBuildSource::from_binary(
+            &bytes,
+            Path::new(&resource.filename()),
+        )?;
+        ctx.out.json_value(&source)?;
+        return Ok(exit::OK);
+    }
+
     let disasm = if args.disasm || format == Format::Json {
         DisasmMode::On
     } else {

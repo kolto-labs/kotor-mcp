@@ -917,8 +917,8 @@ TLK entries, NCS as decompiled NSS (or disassembly with `disasm`). Reads the loa
                 "type": { "type": "string", "description": "Resource type when the name is ambiguous." },
                 "format": {
                     "type": "string",
-                    "enum": ["json", "gron", "outline", "mdl-ascii"],
-                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported static MDL/MDX pair."
+                    "enum": ["json", "gron", "outline", "mdl-ascii", "walkmesh-source"],
+                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported static MDL/MDX pair. walkmesh-source: editable JSON for walkmesh-build."
                 },
                 "from": { "type": "string", "description": "Container label from kq_which, or a resource/archive file path." },
                 "module": { "type": "string", "description": "Read the highest-precedence copy from this module root." },
@@ -1631,9 +1631,12 @@ pub fn build_argv(
             opt(&mut argv, "tag", a.str("tag")?);
             flag(&mut argv, "disasm", a.bool("disasm")?);
             if let Some(f) = a.str("format")? {
-                if !matches!(f, "json" | "gron" | "outline" | "mdl-ascii") {
+                if !matches!(
+                    f,
+                    "json" | "gron" | "outline" | "mdl-ascii" | "walkmesh-source"
+                ) {
                     return Err(format!(
-                        "`format` must be json, gron, outline, or mdl-ascii (got {f})"
+                        "`format` must be json, gron, outline, mdl-ascii, or walkmesh-source (got {f})"
                     ));
                 }
             }

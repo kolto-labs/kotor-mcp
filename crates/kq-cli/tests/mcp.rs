@@ -266,7 +266,22 @@ fn walkmesh_build_supports_object_outputs_and_preview() {
         assert_eq!(reply["result"]["isError"], false, "{reply}");
     }
     assert!(!pwk.exists());
-    let bytes = std::fs::read(dwk).unwrap();
+    let bytes = std::fs::read(&dwk).unwrap();
+    let exported = session(
+        dir.path(),
+        &[call(
+            3,
+            "kq_cat",
+            json!({"resref":"hinge0.dwk","from":dwk,"format":"walkmesh-source"}),
+        )],
+    );
+    let result = &exported[0]["result"];
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(
+        result["structuredContent"]["relative_hooks"],
+        json!([[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+    );
+    std::fs::write(&source, result["structuredContent"].to_string()).unwrap();
     assert_eq!(&bytes[..12], b"BWM V1.0\0\0\0\0");
     assert_eq!(bytes.len(), 136);
     let result = Command::new(env!("CARGO_BIN_EXE_kq"))
