@@ -657,6 +657,22 @@ same ResRef across installs (`other`).",
             &["target"],
         ),
         tool(
+            "kq_gui_resize",
+            "Resize an Odyssey GUI",
+            ToolKind::Write,
+            "Resize a GUI layout and its nested controls into an explicit output file; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "GUI file or indexed resource." },
+                "width": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+                "height": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+                "from": { "type": "string", "description": "Source container label or archive path." },
+                "output": { "type": "string", "description": "Destination .gui file." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" }
+            }),
+            &["target", "width", "height", "output"],
+        ),
+        tool(
             "kq_txi_set",
             "Edit TXI metadata",
             ToolKind::Write,
@@ -1176,6 +1192,19 @@ pub fn build_argv(
             argv.push("check-txi".into());
             positionals.extend(a.str("target")?.map(str::to_string));
         }
+        "kq_gui_resize" => {
+            argv.push("gui-resize".into());
+            opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "output", a.str("output")?);
+            for key in ["width", "height"] {
+                if let Some(value) = a.uint(key)? {
+                    argv.push(format!("--{key}={value}"));
+                }
+            }
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
         "kq_txi_set" => {
             argv.push("txi-set".into());
             opt(&mut argv, "from", a.str("from")?);
@@ -1673,6 +1702,7 @@ mod tests {
     #[test]
     fn read_and_write_tool_annotations_and_schemas_are_closed() {
         let write_names = [
+            "kq_gui_resize",
             "kq_txi_set",
             "kq_dialogue_twine_apply",
             "kq_compile",
