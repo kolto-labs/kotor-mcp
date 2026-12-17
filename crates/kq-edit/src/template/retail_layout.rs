@@ -219,7 +219,7 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
-pub(super) fn write(root: &Path, report: &RetailLayoutReport) -> Result<()> {
+pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Result<()> {
     for path in &report.generated_files {
         // BIF files are published with their KEY directory by the template.
         if extension(path) == "bif" {
@@ -233,8 +233,12 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport) -> Result<()> {
                 let (resref, ext) = crate::doc::split_resref_ext(member)?;
                 let kind = ResType::from_extension(ext)
                     .ok_or_else(|| invalid(member, "planned resource type is unknown"))?;
-                let data = resource(member)?
-                    .ok_or_else(|| invalid(member, "planned resource has no writer"))?;
+                let data = if ext == "are" {
+                    scene::are(game, member, "Fixture area")?
+                } else {
+                    resource(member)?
+                        .ok_or_else(|| invalid(member, "planned resource has no writer"))?
+                };
                 archive.upsert_resource(Resource {
                     resref: resref.into(),
                     res_type: kind.0,
@@ -308,7 +312,19 @@ mod tests {
         let members = module.archive_members().unwrap();
         assert_eq!(members.len(), 1);
         assert_eq!(members[0].resref, "sample");
-        assert!(crate::Doc::parse(&members[0].data, "are", "sample.are").is_ok());
+        let crate::Doc::Gff(area) =
+            crate::Doc::parse(&members[0].data, "are", "sample.are").unwrap()
+        else {
+            panic!("archive area did not decode as GFF");
+        };
+        assert!(matches!(
+            area.root.field("Comments").map(|field| &field.value),
+            Some(odyssey_formats::gff::FieldValue::ExoString(comment)) if comment.is_empty()
+        ));
+        assert!(matches!(
+            area.root.field("ChanceRain").map(|field| &field.value),
+            Some(odyssey_formats::gff::FieldValue::Int(0))
+        ));
         assert_eq!(
             report.generated_members["modules/sample.mod"],
             ["sample.are"]

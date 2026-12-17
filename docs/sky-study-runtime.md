@@ -40,9 +40,10 @@ To populate a generated RIM or ERF-family archive, add a
 For example, `"capsule_members": {"modules/example.rim": ["room.are", "room.git"]}`
 adds original ARE and GIT records at those resource names. The report
 lists written and unsupported entries per archive. Only names come from
-the inventory. The generated records use generic fields, so a patch for
-a particular nested field, table row, or script still needs an authored
-fixture for that target. The starter archives cannot be replaced this way.
+the inventory. Capsule ARE records include typed area settings, map
+coordinates, and edition-specific fields. Patches that expect additional
+fields, area instances, table rows, or scripts need authored fixtures for
+those targets. Starter archives keep their original contents.
 
 Use `--menu` with `--layout` to include the original title screen. If the
 layout includes the K2 save/load panel in Override, kq writes the controls
