@@ -1171,9 +1171,9 @@ impl Parser {
         } else {
             n.node.controllers.push(Controller {
                 name: name.to_string(),
+                controller_type: controller_id(n.node.kind, name).unwrap_or_default(),
                 bezier,
                 rows: vec![row],
-                ..Controller::default()
             });
         }
     }
@@ -1197,6 +1197,14 @@ impl Parser {
                 };
             }
         }
+        bind_dummy_animation_controllers(
+            model.root.as_deref(),
+            &mut model.animations,
+            |kind, controller| {
+                controller.controller_type =
+                    controller_id(kind, &controller.name).unwrap_or_default();
+            },
+        );
         Ok(model)
     }
 }
