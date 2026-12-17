@@ -1,10 +1,13 @@
-//! Flat MDLOps WOK and PWK text. The native writer regenerates all derived tables.
+//! MDLOps walkmesh text. The native writer regenerates all derived tables.
 
 use std::{fmt::Write, str::FromStr};
 
 use anyhow::{bail, ensure, Context, Result};
 
-use super::{ObjectWalkmeshSource, ObjectWalkmeshTriangle, WalkmeshSource, WalkmeshTriangle};
+use super::{
+    DoorWalkmeshState, ObjectWalkmeshSource, ObjectWalkmeshTriangle, WalkmeshSource,
+    WalkmeshTriangle,
+};
 
 fn values<const N: usize, T: FromStr>(fields: &[&str]) -> Result<[T; N]> {
     ensure!(fields.len() == N, "expected {N} fields");
@@ -45,7 +48,7 @@ fn fields(text: &str) -> impl Iterator<Item = Vec<&str>> {
 
 pub(super) fn parse(text: &str) -> Result<WalkmeshSource> {
     let mut lines = fields(text);
-    let mesh = read_mesh(&mut lines, true)?;
+    let (mesh, _) = read_mesh(&mut lines, true)?;
     ensure!(
         lines.next().is_none(),
         "expected one complete area walkmesh node"
@@ -55,7 +58,7 @@ pub(super) fn parse(text: &str) -> Result<WalkmeshSource> {
 
 pub(super) fn parse_placeable(text: &str) -> Result<ObjectWalkmeshSource> {
     let mut lines = fields(text);
-    let mesh = read_mesh(&mut lines, false)?;
+    let (mesh, _) = read_mesh(&mut lines, false)?;
     let mut hooks = [None; 2];
     while let Some(header) = lines.next() {
         let ["node", "dummy", name] = header.as_slice() else {
@@ -69,29 +72,136 @@ pub(super) fn parse_placeable(text: &str) -> Result<ObjectWalkmeshSource> {
         } else {
             bail!("unsupported placeable hook {name}");
         };
-        let mut coordinates = None;
-        let mut ended = false;
-        for line in lines.by_ref() {
-            match line.as_slice() {
-                ["parent", _] => {}
-                ["position", values_at @ ..] if coordinates.is_none() => {
-                    coordinates = Some(values(values_at)?);
-                }
-                ["endnode"] => {
-                    ended = true;
-                    break;
-                }
-                _ => bail!("unsupported placeable hook field: {}", line.join(" ")),
-            }
-        }
-        ensure!(ended, "incomplete placeable hook {name}");
-        let coordinates = coordinates.context("placeable hook needs a position")?;
+        let coordinates = read_hook(&mut lines, &name)?;
         ensure!(
             hooks[index].replace(coordinates).is_none(),
             "duplicate placeable hook {name}"
         );
     }
-    Ok(ObjectWalkmeshSource {
+    Ok(object_mesh(
+        mesh,
+        hooks.map(|hook| native_point(hook.unwrap_or_default())),
+        [[0.; 3]; 2],
+    ))
+}
+
+pub(super) fn parse_door(text: &str, state: DoorWalkmeshState) -> Result<ObjectWalkmeshSource> {
+    let mut lines = fields(text).peekable();
+    let mut meshes = [None, None, None];
+    let mut hooks = [None; 4];
+    while let Some(header) = lines.peek() {
+        let ["node", kind, name] = header.as_slice() else {
+            bail!("expected a DWK mesh or hook node");
+        };
+        let name = name.to_ascii_lowercase();
+        match *kind {
+            "trimesh" => {
+                let index = if name.ends_with("_wg_closed") {
+                    0
+                } else if name.ends_with("_wg_open1") {
+                    1
+                } else if name.ends_with("_wg_open2") {
+                    2
+                } else {
+                    bail!("unsupported door mesh node {name}");
+                };
+                ensure!(
+                    meshes[index]
+                        .replace(read_mesh(&mut lines, false)?)
+                        .is_none(),
+                    "duplicate door mesh {name}"
+                );
+            }
+            "dummy" => {
+                let index = ["closed_01", "closed_02", "open1_01", "open2_01"]
+                    .iter()
+                    .position(|suffix| name.ends_with(suffix))
+                    .with_context(|| format!("unsupported door hook {name}"))?;
+                lines.next();
+                let position = read_hook(&mut lines, &name)?;
+                ensure!(
+                    hooks[index].replace(position).is_none(),
+                    "duplicate door hook {name}"
+                );
+            }
+            _ => bail!("unsupported door node type {kind}"),
+        }
+    }
+    let [Some((closed, closed_origin)), Some((open1, open1_origin)), Some((open2, open2_origin))] =
+        meshes
+    else {
+        bail!("ASCII DWK requires closed, open1, and open2 meshes");
+    };
+    let [Some(closed1), Some(closed2), Some(open_hook1), Some(open_hook2)] = hooks else {
+        bail!("ASCII DWK requires closed_01, closed_02, open1_01, and open2_01 hooks");
+    };
+    let sum = |a: [f64; 3], b: [f64; 3]| std::array::from_fn(|i| a[i] + b[i]);
+    let diff = |a: [f64; 3], b: [f64; 3]| std::array::from_fn(|i| a[i] - b[i]);
+    // MDLOps derives the four native slots from the active mesh origin
+    // and chooses the closed hook on the corresponding side.
+    let (mesh, relative, absolute) = match state {
+        DoorWalkmeshState::Closed => {
+            let origin = closed_origin;
+            (
+                closed,
+                [sum(origin, closed1), sum(origin, closed2)],
+                [closed1, closed2],
+            )
+        }
+        DoorWalkmeshState::Open1 => {
+            let origin = open1_origin;
+            (
+                open1,
+                [diff(closed1, origin), open_hook1],
+                [closed1, sum(origin, open_hook1)],
+            )
+        }
+        DoorWalkmeshState::Open2 => {
+            let origin = open2_origin;
+            (
+                open2,
+                [diff(closed2, origin), open_hook2],
+                [closed2, sum(origin, open_hook2)],
+            )
+        }
+    };
+    Ok(object_mesh(
+        mesh,
+        relative.map(native_point),
+        absolute.map(native_point),
+    ))
+}
+
+fn native_point(point: [f64; 3]) -> [f32; 3] {
+    point.map(|coordinate| coordinate as f32)
+}
+
+fn read_hook<'a>(lines: &mut impl Iterator<Item = Vec<&'a str>>, name: &str) -> Result<[f64; 3]> {
+    let mut coordinates = None;
+    for line in lines {
+        match line.as_slice() {
+            ["parent", _] => {}
+            ["position", values_at @ ..] if coordinates.is_none() => {
+                let point = values::<3, f64>(values_at)?;
+                ensure!(
+                    point.iter().all(|value| value.is_finite()),
+                    "nonfinite hook position"
+                );
+                coordinates = Some(point);
+            }
+            ["endnode"] => return coordinates.context("walkmesh hook needs a position"),
+            _ => bail!("unsupported walkmesh hook field: {}", line.join(" ")),
+        }
+    }
+    bail!("incomplete walkmesh hook {name}")
+}
+
+fn object_mesh(
+    mesh: WalkmeshSource,
+    relative_hooks: [[f32; 3]; 2],
+    absolute_hooks: [[f32; 3]; 2],
+) -> ObjectWalkmeshSource {
+    ObjectWalkmeshSource {
         vertices: mesh.vertices,
         triangles: mesh
             .triangles
@@ -101,16 +211,16 @@ pub(super) fn parse_placeable(text: &str) -> Result<ObjectWalkmeshSource> {
                 material: face.material,
             })
             .collect(),
-        relative_hooks: hooks.map(|hook| hook.unwrap_or_default()),
-        absolute_hooks: [[0.; 3]; 2],
+        relative_hooks,
+        absolute_hooks,
         position: mesh.position,
-    })
+    }
 }
 
 fn read_mesh<'a>(
     lines: &mut impl Iterator<Item = Vec<&'a str>>,
     area: bool,
-) -> Result<WalkmeshSource> {
+) -> Result<(WalkmeshSource, [f64; 3])> {
     let header = lines.next().context("missing walkmesh node")?;
     ensure!(
         matches!(
@@ -197,11 +307,13 @@ fn read_mesh<'a>(
             "duplicate roomlink for edge {edge}"
         );
     }
-    Ok(WalkmeshSource {
+    let position = position.unwrap_or_default();
+    let source = WalkmeshSource {
         vertices: vertices.context("missing walkmesh vertices")?,
         triangles,
-        position: position.unwrap_or_default(),
-    })
+        position: native_point(position),
+    };
+    Ok((source, position))
 }
 
 pub(super) fn write(mesh: &WalkmeshSource, name: &str) -> Result<String> {
@@ -313,6 +425,35 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("duplicate placeable hook"));
+    }
+
+    #[test]
+    fn selects_door_state_and_places_all_four_hooks() {
+        let mut source = String::new();
+        for (name, x) in [("closed", 1), ("open1", 2), ("open2", 3)] {
+            writeln!(
+                source,
+                "node trimesh door_wg_{name}\nposition {x} 0 0\nverts 0\nfaces 0\nendnode",
+            )
+            .unwrap();
+        }
+        for (name, x) in [
+            ("closed_01", -1),
+            ("closed_02", 4),
+            ("open1_01", 5),
+            ("open2_01", 7),
+        ] {
+            writeln!(source, "node dummy door_{name}\nposition {x} 0 0\nendnode").unwrap();
+        }
+        for (state, relative, absolute) in [
+            (DoorWalkmeshState::Closed, [0., 5.], [-1., 4.]),
+            (DoorWalkmeshState::Open1, [-3., 5.], [-1., 7.]),
+            (DoorWalkmeshState::Open2, [1., 7.], [4., 10.]),
+        ] {
+            let mesh = parse_door(&source, state).unwrap();
+            assert_eq!(mesh.relative_hooks.map(|point| point[0]), relative);
+            assert_eq!(mesh.absolute_hooks.map(|point| point[0]), absolute);
+        }
     }
 
     #[test]

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::{bail, Context, Result};
 use kq_edit::{
-    walkmesh::{ObjectWalkmeshSource, WalkmeshSource},
+    walkmesh::{DoorWalkmeshState, ObjectWalkmeshSource, WalkmeshSource},
     write_to_file,
 };
 
@@ -16,9 +16,13 @@ pub struct Args {
     #[arg(value_name = "FILE")]
     file: String,
 
-    /// ASCII is supported for area WOK or placeable PWK output.
+    /// ASCII supports area WOK, placeable PWK, and combined MDLOps DWK input.
     #[arg(long, value_enum, default_value = "json")]
     input_format: InputFormat,
+
+    /// State from combined MDLOps ASCII. Required for ASCII DWK output.
+    #[arg(long)]
+    door_state: Option<DoorWalkmeshState>,
 
     /// Output area, door, or placeable walkmesh path (.wok, .dwk, or .pwk).
     #[arg(short = 'o', long, value_name = "MESH")]
@@ -65,7 +69,12 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         .extension()
         .and_then(|ext| ext.to_str())
         .unwrap_or_default();
-    let (bytes, vertices, triangles) = match extension.to_ascii_lowercase().as_str() {
+    let extension = extension.to_ascii_lowercase();
+    if args.door_state.is_some() && (extension != "dwk" || args.input_format != InputFormat::Ascii)
+    {
+        bail!("--door-state applies only to ASCII DWK output");
+    }
+    let (bytes, vertices, triangles) = match extension.as_str() {
         "wok" => {
             let source = match args.input_format {
                 InputFormat::Json => read_source(&args.file)?,
@@ -78,12 +87,16 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 source.triangles.len(),
             )
         }
-        "dwk" if args.input_format == InputFormat::Ascii => {
-            bail!("ASCII walkmesh input requires .wok or .pwk output");
-        }
         "dwk" | "pwk" => {
             let source = match args.input_format {
                 InputFormat::Json => read_source(&args.file)?,
+                InputFormat::Ascii if extension == "dwk" => {
+                    let state = args
+                        .door_state
+                        .context("ASCII DWK output requires --door-state")?;
+                    ObjectWalkmeshSource::from_door_ascii(&read_ascii(&args.file)?, state)
+                        .with_context(|| format!("parsing ASCII DWK from {}", args.file))?
+                }
                 InputFormat::Ascii => {
                     ObjectWalkmeshSource::from_placeable_ascii(&read_ascii(&args.file)?)
                         .with_context(|| format!("parsing ASCII PWK from {}", args.file))?
