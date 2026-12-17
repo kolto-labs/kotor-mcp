@@ -1,0 +1,40 @@
+diff --git a/src/libs/scene/graph.cpp b/src/libs/scene/graph.cpp
+index 3a7333d..0f48949 100644
+--- a/src/libs/scene/graph.cpp
++++ b/src/libs/scene/graph.cpp
+@@ -270,15 +270,16 @@ void SceneGraph::updateSounds() {
+     glm::vec3 cameraPos(_activeCamera->localTransform()[3]);
+
+     // For each sound, calculate its distance to the camera
+     for (auto &root : _soundRoots) {
+-        root->setAudible(false);
+         if (!root->isEnabled()) {
++            root->setAudible(false);
+             continue;
+         }
+         float dist2 = root->getSquareDistanceTo(cameraPos);
+         float maxDist2 = root->maxDistance() * root->maxDistance();
+         if (dist2 > maxDist2) {
++            root->setAudible(false);
+             continue;
+         }
+         distances.push_back(std::make_pair(root.get(), dist2));
+     }
+@@ -294,15 +295,10 @@ void SceneGraph::updateSounds() {
+             return false;
+         }
+         return left.second < right.second;
+     });
+-    if (distances.size() > kMaxSoundCount) {
+-        distances.erase(distances.begin() + kMaxSoundCount, distances.end());
+-    }
+-
+-    // Mark closest sounds as audible
+-    for (auto &pair : distances) {
+-        pair.first->setAudible(true);
++    for (size_t i = 0; i < distances.size(); ++i) {
++        distances[i].first->setAudible(i < kMaxSoundCount);
+     }
+ }
+
+ void SceneGraph::refresh() {
