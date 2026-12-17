@@ -778,6 +778,66 @@ fn mcp_twine_apply_preserves_the_link_condition_and_other_translation() {
 }
 
 #[test]
+fn mcp_dialogue_build_preserves_link_order_and_validates_before_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("new.dlg");
+    let blueprint = json!({
+        "resref": "new",
+        "starts": [{"target": "second", "condition": "can_start"}, {"target": "first"}],
+        "entries": [
+            {"id": "first", "text": "Welcome", "links": [{"target": "leave"}]},
+            {"id": "second", "text": {"strref": 42}, "script2": "entry_two"}
+        ],
+        "replies": [{"id": "leave", "text": "Goodbye", "links": [{"target": "first"}]}]
+    });
+    let preview = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_dialogue_build",
+            json!({"blueprint": blueprint, "output": output, "dry_run": true}),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["structuredContent"]["dry_run"], true);
+    assert!(!output.exists());
+
+    let result = session(
+        dir.path(),
+        &[
+            call(
+                2,
+                "kq_dialogue_build",
+                json!({"blueprint": blueprint, "output": output}),
+            ),
+            call(3, "kq_dialogue_graph", json!({"target": output})),
+        ],
+    );
+    assert_eq!(result[0]["result"]["isError"], false);
+    let links = result[1]["result"]["structuredContent"]["links"]
+        .as_array()
+        .unwrap();
+    assert_eq!(links[0]["target"]["index"], 1);
+    assert_eq!(links[1]["target"]["index"], 0);
+    assert_eq!(links[2]["target"]["index"], 0);
+    assert_eq!(links[3]["target"]["index"], 0);
+    assert!(links.iter().all(|link| link["dangling"] == false));
+
+    let before = std::fs::read(&output).unwrap();
+    let mut invalid = blueprint;
+    invalid["entries"][0]["links"][0]["target"] = json!("missing");
+    let refused = session(
+        dir.path(),
+        &[call(
+            4,
+            "kq_dialogue_build",
+            json!({"blueprint": invalid, "output": output}),
+        )],
+    );
+    assert_eq!(refused[0]["result"]["isError"], true);
+    assert_eq!(std::fs::read(output).unwrap(), before);
+}
+
+#[test]
 fn mcp_dialogue_previews_and_retargets_only_an_existing_link() {
     use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
 

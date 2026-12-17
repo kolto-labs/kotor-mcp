@@ -2,6 +2,7 @@
 //! KotOR resources.
 
 pub mod csv;
+pub mod dialogue;
 pub mod doc;
 pub mod door;
 pub mod error;
