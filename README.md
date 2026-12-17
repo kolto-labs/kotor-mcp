@@ -449,6 +449,20 @@ defines indexed `vertices` and a `material`. The object JSON accepts optional
 kq walkmesh-build door-collision.json -o study_gate0.dwk --dry-run
 ```
 
+To get editable JSON from a rebuildable walkmesh:
+
+```bash
+kq cat room.wok --from room.wok --format walkmesh-source > room.json
+kq walkmesh-build room.json -o rebuilt.wok
+```
+
+Use the same output extension as the original. The JSON preserves indexed
+geometry, surface materials, walkability, area transitions and object hooks.
+The builder regenerates face planes, adjacency tables and the area AABB tree.
+The export checks that the builder accepts the source before printing it.
+In MCP, pass `"format": "walkmesh-source"` to `kq_cat` and use its
+`structuredContent` as the builder input.
+
 ### `kq info`
 
 Summarize the target: game, resource counts, containers, modules.
