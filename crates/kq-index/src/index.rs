@@ -290,8 +290,12 @@ pub fn build(install: &Install) -> Result<Index> {
             });
         }
 
+        let mut missing_rows = vec![0usize; key.bifs.len()];
         for k in &key.keys {
             let Some(res) = tables[k.bif_index].0.get(k.resource_index) else {
+                if tables[k.bif_index].1.is_none() {
+                    missing_rows[k.bif_index] += 1;
+                }
                 continue;
             };
             let file = intern(&mut files, &key.bifs[k.bif_index].path);
@@ -303,6 +307,14 @@ pub fn build(install: &Install) -> Result<Index> {
                 size: res.size as u64,
                 source: bif_sources[k.bif_index],
             });
+        }
+        for (bif, count) in key.bifs.iter().zip(missing_rows) {
+            if count > 0 {
+                warnings.push(format!(
+                    "{}: {count} KEY entries have no matching BIF row",
+                    bif.name
+                ));
+            }
         }
     }
 

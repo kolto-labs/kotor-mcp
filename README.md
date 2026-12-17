@@ -444,6 +444,24 @@ kq -i ./game module-diff study.mod --other ./reference
 The command exits with `5` when payloads differ and `0` when they match.
 The read-only MCP equivalent is `kq_module_diff`.
 
+### `kq install-diff OTHER [PATTERN]`
+
+Compare indexed resource copies across two installations. kq reports added,
+removed, and modified payloads by install-relative path and numeric type.
+Each archive member and loose copy gets its own row, so a changed MOD
+member appears even if Override contains an identical ResRef. Archive
+repacking alone does not produce changes. Executables and other files
+outside the resource index are outside this comparison.
+
+```bash
+kq -i ./before install-diff ./after
+kq -i ./before install-diff ./after --module study --type git
+```
+
+Exit `0` means the selected resources match, `5` means there are changes,
+and `1` means an error, including an incomplete index. Use
+`kq_install_diff` to get the same JSON report in read-only MCP.
+
 ### `kq patch TARGET DELTA`
 
 Apply a delta document to a resource; write the patched JSON.
