@@ -1,5 +1,6 @@
 //! Create the original Sky Study starter project in a fresh game root.
 mod encounter;
+mod fixture_files;
 mod font;
 mod gui;
 mod menu;
