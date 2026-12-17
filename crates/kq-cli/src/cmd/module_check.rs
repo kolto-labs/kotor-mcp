@@ -1,7 +1,7 @@
 use anyhow::{bail, Context, Result};
 use kq_format::{ifo, ResType};
 use kq_index::{Resource, RootKind};
-use odyssey_formats::gff::{GffFile, GffParseOptions};
+use odyssey_formats::gff::{FieldValue, GffFile, GffParseOptions, GffStruct};
 use serde::Serialize;
 
 use crate::{container, exit, read, Ctx};
@@ -13,6 +13,9 @@ pub struct Args {
     /// Check every declared area, including the entry area's membership in the IFO list.
     #[arg(long)]
     all_areas: bool,
+    /// Audit linked destination modules and waypoint or door tags.
+    #[arg(long)]
+    links: bool,
 }
 
 #[derive(Serialize)]
@@ -28,6 +31,31 @@ struct Report {
     entry_area: Option<String>,
     valid: bool,
     resources: Vec<ResourceCheck>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    links: Option<Vec<LinkCheck>>,
+}
+
+#[derive(Serialize)]
+struct LinkCheck {
+    area: String,
+    kind: String,
+    index: usize,
+    module: Option<String>,
+    tag: Option<String>,
+    problem: Option<String>,
+}
+
+fn string_field<'a>(s: &'a GffStruct, name: &str) -> Option<&'a str> {
+    match &s.field(name)?.value {
+        FieldValue::ExoString(v) | FieldValue::ResRef(v) => Some(v),
+        _ => None,
+    }
+}
+fn list_field<'a>(s: &'a GffStruct, name: &str) -> Option<&'a [GffStruct]> {
+    match &s.field(name)?.value {
+        FieldValue::List(v) => Some(v),
+        _ => None,
+    }
 }
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
@@ -38,6 +66,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         (RootKind::Install, None) => bail!("specify a module root, such as study"),
         _ => bail!("select an installation and module, or pass a standalone module capsule"),
     };
+    if args.links && (!matches!(index.kind, RootKind::Install) || args.module.is_none()) {
+        bail!("--links requires a named module in an installation");
+    }
     let find = |resref: &str, extension: &str| -> Result<Option<&Resource>> {
         let kind = ResType::from_extension(extension).expect("registered module resource type");
         if let Some(module) = &args.module {
@@ -114,20 +145,40 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         }
     }
     let mut resources = vec![module_check];
+    let mut links = Vec::new();
     for area in areas {
         let area = area.to_ascii_lowercase();
         resources.push(inspect(&area, "are", "ARE")?.0);
-        resources.push(inspect(&area, "git", "GIT")?.0);
+        let (check, git) = inspect(&area, "git", "GIT")?;
+        resources.push(check);
+        if args.links {
+            if let Some(git) = git {
+                audit_links(&index, &area, &git, &mut links)?;
+            }
+        }
     }
-    let valid = resources.iter().all(|resource| resource.problem.is_none());
+    let valid = resources.iter().all(|resource| resource.problem.is_none())
+        && links.iter().all(|link| link.problem.is_none());
     let report = Report {
         module,
         entry_area: entry_area.map(str::to_owned),
         valid,
         resources,
+        links: args.links.then_some(links),
     };
     if ctx.out.text {
         println!("Module {}", report.module);
+        if let Some(links) = &report.links {
+            for link in links {
+                println!(
+                    "{} {} {}: {}",
+                    link.area,
+                    link.kind,
+                    link.index,
+                    link.problem.as_deref().unwrap_or("valid")
+                );
+            }
+        }
         for result in &report.resources {
             println!(
                 "{}: {}",
@@ -139,4 +190,126 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         ctx.out.json_value(&report)?;
     }
     Ok(if valid { exit::OK } else { exit::DIFFER })
+}
+
+fn audit_links(
+    index: &kq_index::Index,
+    area: &str,
+    git: &GffFile,
+    out: &mut Vec<LinkCheck>,
+) -> Result<()> {
+    for (list, kind) in [("TriggerList", "trigger"), ("Door List", "door")] {
+        let Some(items) = list_field(&git.root, list) else {
+            if git.root.field(list).is_some() {
+                out.push(LinkCheck {
+                    area: area.into(),
+                    kind: kind.into(),
+                    index: 0,
+                    module: None,
+                    tag: None,
+                    problem: Some(format!("malformed {list}")),
+                });
+            }
+            continue;
+        };
+        for (i, item) in items.iter().enumerate() {
+            let flags = match item.field("LinkedToFlags").map(|f| &f.value) {
+                None if item.field("LinkedTo").is_none()
+                    && item.field("LinkedToModule").is_none() =>
+                {
+                    continue
+                }
+                Some(FieldValue::Byte(0))
+                    if string_field(item, "LinkedTo").unwrap_or("").is_empty()
+                        && string_field(item, "LinkedToModule")
+                            .unwrap_or("")
+                            .is_empty() =>
+                {
+                    continue
+                }
+                None => 255,
+                Some(FieldValue::Byte(v)) => *v,
+                _ => 255,
+            };
+            let module = string_field(item, "LinkedToModule").filter(|v| !v.is_empty());
+            let tag = string_field(item, "LinkedTo").filter(|v| !v.is_empty());
+            let mut finding = LinkCheck {
+                area: area.into(),
+                kind: kind.into(),
+                index: i,
+                module: module.map(str::to_owned),
+                tag: tag.map(str::to_owned),
+                problem: None,
+            };
+            finding.problem = match (flags, module, tag) {
+                (1 | 2, Some(module), Some(tag)) => check_destination(index, module, tag, flags)?,
+                _ => Some("malformed or unsupported link flags, module, or tag".into()),
+            };
+            out.push(finding);
+        }
+    }
+    Ok(())
+}
+
+fn check_destination(
+    index: &kq_index::Index,
+    module: &str,
+    tag: &str,
+    flags: u8,
+) -> Result<Option<String>> {
+    let load = |resref: &str, ext: &str, expected: &str| -> Result<Option<GffFile>> {
+        let kind = ResType::from_extension(ext).unwrap();
+        let Some(resource) = container::find_in_module(index, resref, Some(kind), module)? else {
+            return Ok(None);
+        };
+        let source = index.virt_path(resource);
+        let bytes = read::read(index, resource)?;
+        Ok(
+            GffFile::parse_with(&bytes, &source, GffParseOptions::lenient())
+                .ok()
+                .filter(|g| g.type_name().trim() == expected),
+        )
+    };
+    let Some(ifo) = load("module", "ifo", "IFO")? else {
+        return Ok(Some("destination module IFO missing or malformed".into()));
+    };
+    let Some(area) = ifo::entry_area(&ifo) else {
+        return Ok(Some("destination entry area missing or malformed".into()));
+    };
+    let Some(git) = load(area, "git", "GIT")? else {
+        return Ok(Some("destination entry GIT missing or malformed".into()));
+    };
+    let list = if flags == 2 {
+        "WaypointList"
+    } else {
+        "Door List"
+    };
+    let mut unresolved = false;
+    for item in list_field(&git.root, list).unwrap_or_default() {
+        let mut candidate = string_field(item, "Tag").map(str::to_owned);
+        if flags == 1 && candidate.is_none() {
+            candidate = if let Some(resref) = string_field(item, "TemplateResRef") {
+                match load(resref, "utd", "UTD")? {
+                    Some(utd) => string_field(&utd.root, "Tag").map(str::to_owned),
+                    None => None,
+                }
+            } else {
+                None
+            };
+            if candidate.is_none() {
+                unresolved = true;
+            }
+        }
+        if candidate
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case(tag))
+        {
+            return Ok(None);
+        }
+    }
+    Ok(Some(if unresolved {
+        "destination tag not found; some door templates could not be resolved".into()
+    } else {
+        "destination tag not found in entry area".into()
+    }))
 }

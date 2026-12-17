@@ -847,3 +847,5 @@ kq trigger-build '{"resref":"study_region","tag":"study_region","on_enter":"stud
 ```
 
 Remove `--dry-run` to write the UTT. Supply at least one of `on_enter` or `on_exit` as a compiled NCS ResRef; scripts are installed separately. `kq_trigger_build` provides the same write-enabled MCP workflow using a `blueprint` object and the usual write options. This authors generic regions, not traps or transitions.
+
+Use `kq -i ROOT module-check MODULE --links` to audit door and trigger links in the entry area, or add `--all-areas` to inspect every declared area. The read-only MCP equivalent is `kq_module_check` with `links: true`. Each finding names its source area and destination; missing or malformed destinations make the check fail. Destination lookup is limited to the named module's entry GIT. Door tags use the instance tag or its module-scoped UTD tag; unresolved templates are reported instead of assumed valid.
