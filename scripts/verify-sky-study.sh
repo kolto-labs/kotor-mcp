@@ -23,7 +23,7 @@ play() {
         --width 800 --height 600 --pbr false --ssao false --ssr false --fxaa false \
         --logsev 0 --logch -1 >process.log 2>&1 &
     engine_pid=$!
-    trap 'kill "$engine_pid" 2>/dev/null || true' EXIT
+    trap "kill $engine_pid 2>/dev/null || true" EXIT
     window=$(timeout 25 xdotool search --sync --onlyvisible --name '^reone$')
     window=${window%%$'\n'*}
     await_event "Loading module 'study'"
