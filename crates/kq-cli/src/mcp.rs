@@ -511,6 +511,40 @@ fn all_tool_definitions() -> Vec<Value> {
             "additionalProperties":false
         }),
     );
+    let mut creature_build_p = write_props(false);
+    creature_build_p.insert(
+        "blueprint".into(),
+        json!({
+            "type": "object",
+            "properties": {
+                "resref": {"type":"string"}, "tag": {"type":"string"}, "name": {"type":"string"},
+                "appearance": {"type":"integer", "minimum":0,"maximum":u16::MAX},
+                "faction": {"type":"integer", "minimum":0,"maximum":u16::MAX},
+                "race": {"type":"integer", "minimum":0,"maximum":u8::MAX},
+                "gender": {"type":"integer", "minimum":0,"maximum":u8::MAX},
+                "class": {"type":"integer", "minimum":0,"maximum":u8::MAX},
+                "level": {"type":"integer", "minimum":1,"maximum":i16::MAX},
+                "hit_points": {"type":"integer", "minimum":1,"maximum":i16::MAX},
+                "conversation": {"type":"string"}
+            },
+            "required": ["resref","tag","name","appearance","faction","race","gender","class","level","hit_points"],
+            "additionalProperties": false
+        }),
+    );
+    let mut creature_p = write_props(true);
+    creature_p.insert("target".into(), json!({"type":"string"}));
+    creature_p.insert(
+        "creature".into(),
+        json!({
+            "type":"object",
+            "properties":{
+                "template":{"type":"string"},
+                "position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
+                "bearing":{"type":"number","description":"Bearing in radians."}
+            },
+            "required":["template","position","bearing"], "additionalProperties":false
+        }),
+    );
     let mut store_build_p = write_props(false);
     store_build_p.insert(
         "blueprint".into(),
@@ -1078,6 +1112,8 @@ same ResRef across installs (`other`).",
         ),
         tool("kq_trigger_build", "Build a trigger blueprint", ToolKind::Write, "Build a generic scripted or transition UTT blueprint; pass dry_run first to preview.", Value::Object(trigger_build_p), &["blueprint"]),
         tool("kq_door_build", "Build a door blueprint", ToolKind::Write, "Build a native UTD using a genericdoors.2da row; pass dry_run first to preview.", Value::Object(door_build_p), &["blueprint"]),
+        tool("kq_creature_build", "Build a creature blueprint", ToolKind::Write, "Build a single-class NPC UTC; pass dry_run first to preview.", Value::Object(creature_build_p), &["blueprint"]),
+        tool("kq_creature_add", "Place a native creature", ToolKind::Write, "Append a creature to an area GIT; pass dry_run first to preview.", Value::Object(creature_p), &["target", "creature"]),
         tool("kq_store_build", "Build a store blueprint", ToolKind::Write, "Build a native UTM with stock and pricing; pass dry_run first to preview.", Value::Object(store_build_p), &["blueprint"]),
         tool("kq_store_add", "Place a native store", ToolKind::Write, "Append a store to an area GIT; pass dry_run first to preview.", Value::Object(store_p), &["target", "store"]),
         tool("kq_item_build", "Build an item blueprint", ToolKind::Write, "Build a native UTI blueprint; pass dry_run first to preview.", Value::Object(item_build_p), &["blueprint"]),
@@ -1671,7 +1707,8 @@ pub fn build_argv(
                 .ok_or_else(|| "`blueprint` must be an object".to_string())?;
             positionals.push(blueprint.to_string());
         }
-        "kq_placeable_build" | "kq_door_build" | "kq_item_build" | "kq_store_build" => {
+        "kq_placeable_build" | "kq_door_build" | "kq_item_build" | "kq_store_build"
+        | "kq_creature_build" => {
             argv.push(name.trim_start_matches("kq_").replace('_', "-"));
             write_flags(&mut argv, &a)?;
             let blueprint = args
@@ -1690,6 +1727,17 @@ pub fn build_argv(
                 .ok_or_else(|| "`door` must be an object".to_string())?;
             positionals.extend(a.str("target")?.map(str::to_string));
             positionals.push(door.to_string());
+        }
+        "kq_creature_add" => {
+            argv.push("creature-add".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let placement = args
+                .get("creature")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`creature` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_owned));
+            positionals.push(placement.to_string());
         }
         "kq_store_add" => {
             argv.push("store-add".into());
@@ -2145,6 +2193,8 @@ mod tests {
             "kq_placeable_build",
             "kq_door_build",
             "kq_item_build",
+            "kq_creature_build",
+            "kq_creature_add",
             "kq_store_build",
             "kq_store_add",
             "kq_module_entry",

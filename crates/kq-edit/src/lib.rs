@@ -1,6 +1,7 @@
 //! Lossless editing, typed JSON (`kq-typed-1`), and safe install writes for
 //! KotOR resources.
 
+pub mod creature;
 pub mod csv;
 pub mod dialogue;
 pub mod doc;
