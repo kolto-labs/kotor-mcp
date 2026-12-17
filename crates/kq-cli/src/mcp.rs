@@ -680,6 +680,20 @@ same ResRef across installs (`other`).",
             &["left"],
         ),
         tool(
+            "kq_install_diff",
+            "Compare two KotOR installations",
+            ToolKind::Read,
+            "List changed indexed resource copies across two installations, including copies inside archives.",
+            json!({
+                "other": { "type": "string", "description": "Path to the second installation." },
+                "pattern": { "type": "string", "description": "Optional ResRef pattern." },
+                "type": types_prop(),
+                "module": modules_prop(),
+                "source": source_prop(),
+            }),
+            &["other"],
+        ),
+        tool(
             "kq_module_diff",
             "Compare two module archives",
             ToolKind::Read,
@@ -1307,6 +1321,12 @@ pub fn build_argv(
             flag(&mut argv, "shadow", a.bool("shadow")?);
             positionals.extend(a.str("left")?.map(str::to_string));
             positionals.extend(a.str("right")?.map(str::to_string));
+        }
+        "kq_install_diff" => {
+            argv.push("install-diff".into());
+            filters(&mut argv, &a)?;
+            positionals.extend(a.str("other")?.map(str::to_owned));
+            positionals.extend(a.str("pattern")?.map(str::to_owned));
         }
         "kq_module_diff" => {
             argv.push("module-diff".into());

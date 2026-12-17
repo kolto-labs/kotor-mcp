@@ -1466,3 +1466,80 @@ fn trigger_transition_blueprint_and_placement() {
     assert_eq!(field("LinkedTo")["value"], "arrival");
     assert_eq!(field("LinkedToFlags")["value"], 2);
 }
+
+#[test]
+fn install_diff_keeps_archive_and_override_copies_distinct() {
+    use odyssey_formats::erf::{ArchiveKind, ErfFile, Resource};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let base = root.join("before");
+    let modified = root.join("after");
+    let input = root.join("bif-input");
+    std::fs::create_dir_all(input.join("templates")).unwrap();
+    for (root, payload) in [(&base, b"old"), (&modified, b"new")] {
+        std::fs::write(input.join("templates/base.nss"), payload).unwrap();
+        kq_edit::key_pack::key_pack(&input, root, false).unwrap();
+        std::fs::create_dir(root.join("modules")).unwrap();
+        std::fs::create_dir(root.join("Override")).unwrap();
+        std::fs::write(root.join("Override/item.nss"), b"same").unwrap();
+
+        let mut archive = ErfFile::create("level.mod", ArchiveKind::Mod);
+        archive
+            .upsert_resource(Resource {
+                resref: "item".into(),
+                res_type: 2009,
+                reserved_erf: 0,
+                reserved_rim: 0,
+                data: payload.to_vec(),
+            })
+            .unwrap();
+        std::fs::write(root.join("modules/level.mod"), archive.to_bytes().unwrap()).unwrap();
+    }
+    std::fs::write(modified.join("Override/add.nss"), []).unwrap();
+
+    let compare = |id, other, source: Option<&str>| {
+        let mut arguments = json!({"other": other});
+        if let Some(source) = source {
+            arguments["source"] = json!(source);
+        }
+        call(id, "kq_install_diff", arguments)
+    };
+    let replies = session(
+        &base,
+        &[
+            compare(1, &modified, None),
+            compare(2, &modified, Some("module-mod")),
+            compare(3, &base, None),
+        ],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{}", replies[0]);
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["changes"],
+        json!([
+            {"path":"data/templates.bif/base.nss","type_id":2009,"source":"chitin","change":"modified","before_size":3,"after_size":3},
+            {"path":"modules/level.mod/item.nss","type_id":2009,"source":"module-mod","change":"modified","before_size":3,"after_size":3},
+            {"path":"override/add.nss","type_id":2009,"source":"override","change":"added","before_size":null,"after_size":0},
+        ])
+    );
+    assert_eq!(replies[1]["result"]["structuredContent"]["before_count"], 1);
+    assert_eq!(
+        replies[1]["result"]["structuredContent"]["changes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(replies[2]["result"]["structuredContent"]["equal"], true);
+
+    let bif_path = modified.join("data/templates.bif");
+    let mut bif = std::fs::read(&bif_path).unwrap();
+    bif[8..12].fill(0); // Keep the BIF header but remove its variable table.
+    std::fs::write(bif_path, bif).unwrap();
+    let replies = session(&base, &[compare(4, &modified, None)]);
+    assert_eq!(replies[0]["result"]["isError"], true);
+    assert!(replies[0]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("KEY entries have no matching BIF row"));
+}

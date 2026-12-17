@@ -34,6 +34,7 @@ mod cmd {
     pub mod import;
     pub mod info;
     pub mod init_game;
+    pub mod install_diff;
     pub mod key_pack;
     pub mod kit_build;
     pub mod kit_export;
@@ -234,6 +235,8 @@ enum Command {
     Delta(cmd::delta::Args),
     /// Compare resource payloads inside two module archives.
     ModuleDiff(cmd::module_diff::Args),
+    /// Compare indexed resource copies across two KotOR installations.
+    InstallDiff(cmd::install_diff::Args),
     /// Apply a `kq delta` document to a resource.
     Patch(cmd::patch::Args),
     /// Three-way merge of decoded resources.
@@ -333,6 +336,7 @@ fn main() -> ExitCode {
         Command::Compile(a) => cmd::compile::run(&ctx, a),
         Command::Delta(a) => cmd::delta::run(&ctx, a),
         Command::ModuleDiff(a) => cmd::module_diff::run(&ctx, a),
+        Command::InstallDiff(a) => cmd::install_diff::run(&ctx, a),
         Command::Patch(a) => cmd::patch::run(&ctx, a),
         Command::Merge(a) => cmd::merge::run(&ctx, a),
         Command::Get(a) => cmd::get::run(&ctx, a),
