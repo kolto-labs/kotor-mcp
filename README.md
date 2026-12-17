@@ -1034,6 +1034,30 @@ file you used when reporting a match.
 The read-only MCP tool `kq_recover_nss` takes `source`, `reference`, `includes`,
 `nwscript`, and `game` ("1" or "2"). The server selects the compiler from PATH.
 
+Use `--profile` to test a historical engine declaration. The default is
+`stock`. The read-only MCP call accepts the same values in `profile`. Each
+alternative changes one declaration in a temporary copy of the specified
+`nwscript.nss`. kq rejects the wrong game or an unexpected signature.
+
+| Profile | Game | Declaration used for the comparison |
+| --- | --- | --- |
+| `conversation` | K1 | ActionStartConversation without bUseLeader |
+| `party-gui` | K1 | ShowPartySelectionGUI with the exit script only |
+| `join` | K1 | AddPartyMember with one creature argument |
+| `bark` | TSL | BarkString with the creature and string reference |
+
+Keep the profile with your results. A script verified with `join`, for
+example, may fail to compile with the current two-argument AddPartyMember.
+The command only emits a changed source candidate. It exits 3 on a clean
+second pass with no proposal.
+
+For the historical K1 layouts, copy `k_inc_plot_old.nss`, `k_inc_util_old.nss`
+and `k_inc_tat_old.nss` from the scripts checkout into the working include
+directory with the stock K1 files. For TSL's secret tomb, use the three
+`k_inc_kor_*.nss` helpers from 711KOR. One version records two quest journal
+updates that the other omits. The shared party recovery helper is
+`k_inc_revive.nss` in TSL's vanilla Scripts directory.
+
 For older TSL combat scripts, put the reconstructed `k_inc_ai_base.nss`,
 `k_inc_ai_old.nss`, `k_inc_ai_alt.nss` and `k_inc_grenade.nss` alongside the shipped TSL includes
 in a separate working directory. Pass it to `--includes`. The matcher follows

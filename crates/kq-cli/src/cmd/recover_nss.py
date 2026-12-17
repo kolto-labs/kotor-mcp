@@ -20,6 +20,140 @@ def replace(s, names):
     return LEX.sub(lambda m: names.get(m[0], m[0]), s)
 
 
+def area_plot_name(path, body, signature):
+    """Resolve repeated flag slots using the owners documented in k_inc_tat."""
+    if not path.parent.name.lower().endswith("tat_m17ae"):
+        return
+    flag = re.search(r"\((GetArea\(OBJECT_SELF\)|OBJECT_SELF), intGLOB_([123])\b", body)
+    if not flag:
+        return
+    if flag[1].startswith("GetArea"):
+        name = {"1": "CelisNicoInfo", "2": "BulliedNico", "3": "CelisDeal"}[flag[2]]
+    else:
+        owners = {
+            ("nico", "1"): "NicoHappy",
+            ("nico", "2"): "NicoTalkTimesSubstitute",
+            ("motpaid", "2"): "MottaPaidThePlayer",
+            ("garm", "1"): "GarmNamed",
+            ("yuka", "1"): "YukarNamed",
+            ("yuka", "2"): "YukarMad",
+            ("zorii", "1"): "ZoriisNamed",
+        }
+        matches = [
+            name
+            for (owner, slot), name in owners.items()
+            if slot == flag[2] and owner in path.stem.lower()
+        ]
+        if len(matches) != 1:
+            return
+        name = matches[0]
+    return ("Get" if signature[0] == "int" else "Set") + name + "Local"
+
+
+def scene_helpers(s, folder):
+    """Keep scene-specific routines when extracting common party helpers."""
+    if (
+        not re.search(r"\bsub\d+\(", s)
+        or "#include" in s
+        or not ("EffectResurrection(100)" in s or "WP_ATTON_FUTZ1" in s)
+    ):
+        return
+    code = mask(s)
+    raw = {
+        f: s[pos : code.index("{", pos) + len(body) + 2].strip()
+        for f, _, body, pos in functions(code)
+    }
+    if "main" not in raw:
+        return
+    names = {}
+    roots = []
+    keep = []
+    for f, text in raw.items():
+        if f == "main":
+            continue
+        if "EffectResurrection(100)" in text and "GetPartyMemberByIndex(" in text:
+            if "EffectHeal(" in text:
+                names[f] = "RestoreParty"
+                keep.append(replace(text, {"int1": "nIndex"}))
+            else:
+                names[f] = "RevivePartyMembers"
+                roots.append("k_inc_revive")
+        elif "SetSoloMode(0)" in text and "StartNewModule(" in text:
+            names[f] = "LeaveModule"
+            keep.append(
+                replace(text, {"stringParam1": "sModule", "stringParam2": "sWaypoint"})
+            )
+        elif (
+            "WP_ATTON_FUTZ1" in s and "CancelCombat(" in text and "wp_homebase" in text
+        ):
+            names[f] = "UT_ReturnToBase"
+            names["intGLOB_149"] = "HOSTILE_RETREAT"
+            roots.extend(["k_inc_generic", "k_inc_utility"])
+        elif "WP_ATTON_FUTZ1" in s and "BarkString(" in text:
+            names[f] = "PlayAttonBark"
+            keep.append(replace(text, {"intParam1": "nBark"}))
+        else:
+            return
+    if not names or not all((folder / (inc + ".nss")).is_file() for inc in roots):
+        return
+    main = rename_locals(raw["main"])
+    if "TelosShuttle" in main:
+        main = replace(main, {"int1": "bCanBoard"})
+    if (
+        s.startswith("// Byte code does not match")
+        and "switch (GetUserDefinedEventNumber())" in main
+    ):
+        main = re.sub(r"(?m)^(\t+)return;(?=\n\t+\})", r"\1break;", main)
+    keep.append(main)
+    out = replace("\n\n".join(keep), names)
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(out)):
+        return
+    return (
+        "".join('#include "' + inc + '"\n' for inc in roots)
+        + ("\n" if roots else "")
+        + out
+        + "\n"
+    )
+
+
+def tomb_helpers(s, folder):
+    """The tomb's debug strings preserve both names and the original library hint."""
+    if not all(
+        "k_inc_korriban: " + name + "() entered" in s
+        for name in ("QuestSuccess", "QuestFail")
+    ):
+        return
+    journal = 'AddJournalQuestEntry("hidden_power", 40' in s
+    inc = "k_inc_kor_jrnl" if journal else "k_inc_kor_quest"
+    if not (folder / (inc + ".nss")).is_file():
+        return
+    code = mask(s)
+    names = {"intGLOB_149": "HOSTILE_RETREAT"}
+    main = None
+    for f, _, body, pos in functions(code):
+        raw = s[pos : code.index("{", pos) + len(body) + 2]
+        if f == "main":
+            main = raw.strip()
+        elif "QuestSuccess() entered" in raw:
+            names[f] = "QuestSuccess"
+        elif "QuestFail() entered" in raw:
+            names[f] = "QuestFail"
+        elif '"wp_homebase"' in raw and "CancelCombat(" in body:
+            names[f] = "UT_ReturnToBase"
+    if not main:
+        return
+    main = rename_locals(replace(main, names))
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(main)):
+        return
+    includes = []
+    if '#include "k_inc_ai_old"' in s:
+        includes.append("k_inc_ai_old")
+    elif "intGLOB_155" in code:
+        includes.append("k_inc_generic")
+    includes.extend(["k_inc_utility", inc])
+    return "".join('#include "' + i + '"\n' for i in includes) + "\n" + main + "\n"
+
+
 class Library:
     def __init__(self, folder):
         self.files = {
@@ -37,6 +171,8 @@ class Library:
             }
         self.index = defaultdict(list)
         for inc, fs in self.defs.items():
+            if inc in ("k_inc_tat_old", "k_inc_util_old", "k_inc_plot_old"):
+                continue
             for f, sig, body, _ in fs:
                 self.index[signature(sig, body, self.names)].append((inc, f))
 
@@ -122,6 +258,12 @@ class Library:
                 return
             sig, body, _ = fs[f]
             hits = self.index[signature(sig, body, fs)]
+            if n == 151 and len(hits) > 1:
+                preferred = area_plot_name(path, body, sig)
+                if "intGLOB_26" in body and sig == ("void", ("object",)):
+                    preferred = "UT_LightMed"
+                if preferred:
+                    hits = [(i, h) for i, h in hits if h == preferred]
             if len(hits) > 1:
                 original = s[fs[f][2] :].split("}", 1)[0]
                 literals = re.findall(r'"[^"\n]+"', original)
@@ -173,6 +315,13 @@ class Library:
                 lambda m: m[1] + constants.get(m[2], m[2]) + m[3],
                 out,
             )
+        if (
+            n == 151
+            and [v for _, v in globals[-3:]] == ["2390", "2329", "2251"]
+            and "k_inc_tat_old" in self.files
+        ):
+            roots = ["k_inc_tat_old" if inc == "k_inc_tat" else inc for inc in roots]
+            out = re.sub(r"(?m)^ (?=\})", "", out)
         out = rename_locals(out)
         return "".join('#include "' + i + '"\n' for i in roots) + "\n" + out + "\n"
 
@@ -547,7 +696,80 @@ def combat_variants(s, library):
         yield prefix + rename_locals(out) + "\n"
 
 
-def proposals(path, folder, reference):
+def implicit_defaults(s):
+    """An omitted -1 default emits CONSTI directly, without unary negation."""
+    code = mask(s)
+    spans = []
+    for match in re.finditer(
+        r"\b(ExecuteScript|RevealMap|ShowPartySelectionGUI)\s*\(", code
+    ):
+        depth = 1
+        commas = []
+        for i in range(match.end(), len(code)):
+            if code[i] == "(":
+                depth += 1
+            elif code[i] == ")":
+                depth -= 1
+                if not depth:
+                    break
+            elif code[i] == "," and depth == 1:
+                commas.append(i)
+        if depth or not commas:
+            continue
+        start = i
+        for comma in reversed(commas):
+            if s[comma + 1 : start].strip() != "-1":
+                break
+            start = comma
+            if match[1] != "ShowPartySelectionGUI":
+                break
+        if start < i:
+            spans.append((start, i))
+    for start, end in sorted(spans, reverse=True):
+        s = s[:start] + s[end:]
+    return s
+
+
+def historical_sources(s, folder, reference, profile):
+    if profile == "join" and s.startswith("// Original could not recompile"):
+        call = re.fullmatch(
+            r"void main\(\)\s*\{\s*AddPartyMember\(NPC_\w+, ([^;]+)\);\s*\}",
+            s.split("\n", 1)[1].strip(),
+        )
+        if call:
+            yield "void main() {\n\tAddPartyMember(" + call[1] + ");\n}\n"
+    if profile == "party-gui" and (folder / "k_inc_plot_old.nss").is_file():
+        entry = re.search(
+            r"(?m)^void main\(\) \{\n\t(sub\d+)\(OBJECT_SELF, (\d), 1\);", s
+        )
+        if entry and "ShowPartySelectionGUI(" in s and "intGLOB_11 = 10;" in s:
+            yield '#include "k_inc_plot_old"\n\n' + s[entry.start() :].replace(
+                entry[1] + "(OBJECT_SELF, " + entry[2] + ", 1);",
+                "UT_SetPlotBooleanFlag(OBJECT_SELF, " + entry[2] + ", TRUE);",
+            )
+    if (folder / "k_inc_util_old.nss").is_file() and any(
+        reference.startswith(b"\x2a\x00", i) for i in (483, 485, 835, 837)
+    ):
+        restored = re.sub(
+            r'(?m)^(\s*#include\s+)"k_inc_utility"', r'\1"k_inc_util_old"', s
+        )
+        if restored != s:
+            yield restored
+    if (
+        s.startswith("// Byte code does not match")
+        and "switch (GetUserDefinedEventNumber())" in s
+    ):
+        fixed = re.sub(
+            r"(?m)^(\t+)return;(?=\n\t+(?:case |default:|\}))", r"\1break;", s
+        )
+        if fixed != s:
+            yield fixed.split("\n", 1)[1].lstrip("\n")
+    implicit = implicit_defaults(s)
+    if implicit != s:
+        yield implicit
+
+
+def proposals(path, folder, reference, profile="stock"):
     s = path.read_text("latin1")
     if "\x00" in s:
         raise ValueError("NSS input contains NUL")
@@ -559,12 +781,28 @@ def proposals(path, folder, reference):
         yield ('#include "k_inc_utility"\r\n\r\n' + s.replace("\n", "\r\n")).encode(
             "latin1"
         )
+    scene = scene_helpers(s, folder)
+    if scene and scene.strip() != s.strip():
+        yield encode_source(scene)
+    for historical in historical_sources(s, folder, reference, profile):
+        yield re.sub(r"(?m)^ +(?=\t)", "", historical).replace("\n", "\r\n").encode(
+            "latin1"
+        )
     repaired = scope_case_vectors(s) or repair_treasure(s)
+    if (
+        profile == "bark"
+        and s.startswith("// Byte code does not match")
+        and "BarkString(" in s
+    ):
+        repaired = s.split("\n", 1)[1].lstrip("\n")
     for ordered in ordered_globals(s, reference):
         ordered = rename_locals(ordered)
         yield ordered.replace("\n", "\r\n").encode("latin1")
     for positioned in generic_positions(s):
         yield positioned.replace("\n", "\r\n").encode("latin1")
+    tomb = tomb_helpers(s, folder)
+    if tomb:
+        yield encode_source(tomb)
     library = Library(folder)
     mixed = mixed_combat(s, library)
     if mixed:
@@ -577,7 +815,7 @@ def proposals(path, folder, reference):
         and not re.search(r"\bsub\d+\b", s)
         and len(list(HEADER.finditer(mask(s)))) == 1
     ):
-        out = rename_locals(s)
+        out = rename_locals(repaired or s)
     if out and len(list(HEADER.finditer(mask(out)))) == 1:
         out = rename_locals(out)
     if out and out != s:
@@ -594,7 +832,10 @@ if __name__ == "__main__":
     sys.stdout.buffer.write(
         b"\0".join(
             proposals(
-                Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]).read_bytes()
+                Path(sys.argv[1]),
+                Path(sys.argv[2]),
+                Path(sys.argv[3]).read_bytes(),
+                sys.argv[4],
             )
         )
     )

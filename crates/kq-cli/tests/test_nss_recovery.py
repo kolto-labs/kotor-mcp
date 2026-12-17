@@ -10,6 +10,10 @@ from recover_nss import (
     scope_case_vectors,
     replace,
     generic_positions,
+    area_plot_name,
+    tomb_helpers,
+    implicit_defaults,
+    historical_sources,
     ordered_globals,
     mixed_combat,
     match_call_graph,
@@ -54,6 +58,59 @@ void main() {
         target["Round"] = "Heal(); Round();"
         self.assertIsNone(match_call_graph(original, target, "sub1", "Round"))
         self.assertIsNone(match_call_graph(target, original, "Round", "sub1"))
+
+    def test_default_omission_only_touches_trailing_arguments(self):
+        source = 'ExecuteScript("scene", GetObjectByTag("A", 0), -1); // RevealMap(v, -1)\nShowPartySelectionGUI("next", -1, -1); Other(x, -1);'
+        fixed = implicit_defaults(source)
+        self.assertEqual(
+            fixed,
+            'ExecuteScript("scene", GetObjectByTag("A", 0)); // RevealMap(v, -1)\nShowPartySelectionGUI("next"); Other(x, -1);',
+        )
+        self.assertEqual(implicit_defaults(fixed), fixed)
+
+    def test_switch_returns_are_candidates_only_in_flagged_sources(self):
+        source = "// Byte code does not match\n\nvoid main() {\n\tswitch (GetUserDefinedEventNumber()) {\n\t\tcase 1:\n\t\t\treturn;\n\t\tdefault:\n\t\t\treturn;\n\t}\n}"
+        [fixed] = historical_sources(source, Path("."), b"", "stock")
+        self.assertEqual(fixed.count("break;"), 2)
+        self.assertEqual(list(historical_sources(fixed, Path("."), b"", "stock")), [])
+
+    def test_area_and_creature_plot_slots_have_different_owners(self):
+        path = Path("M17AE_Swoop_tat_m17ae/k_ptat_garmname.nss")
+        self.assertEqual(
+            area_plot_name(
+                path, "sub2(OBJECT_SELF, intGLOB_1, value)", ("void", ("int",))
+            ),
+            "SetGarmNamedLocal",
+        )
+        self.assertEqual(
+            area_plot_name(path, "sub2(GetArea(OBJECT_SELF), intGLOB_1)", ("int", ())),
+            "GetCelisNicoInfoLocal",
+        )
+        self.assertIsNone(
+            area_plot_name(
+                Path("other/test.nss"), "sub2(OBJECT_SELF, intGLOB_1)", ("int", ())
+            )
+        )
+
+    def test_tomb_journal_variant_is_not_silently_dropped(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "k_inc_kor_quest.nss").touch()
+            source = """void sub2() { PrintString("k_inc_korriban: QuestFail() entered"); }
+void sub1() { PrintString("k_inc_korriban: QuestSuccess() entered"); }
+void main() { sub1(); sub2(); }"""
+            fixed = tomb_helpers(source, root)
+            self.assertIn("QuestSuccess(); QuestFail();", fixed)
+            self.assertIsNone(tomb_helpers(fixed, root))
+            journal = source.replace(
+                "void sub1() {",
+                'void sub1() { AddJournalQuestEntry("hidden_power", 40, 0);',
+            )
+            self.assertIsNone(tomb_helpers(journal, root))
+            (root / "k_inc_kor_jrnl.nss").touch()
+            self.assertIn('"k_inc_kor_jrnl"', tomb_helpers(journal, root))
 
     def test_generic_and_utility_order(self):
         for first in (0, 1):

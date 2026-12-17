@@ -11,6 +11,9 @@ pub struct Args {
     /// Game whose engine table and include files were supplied.
     #[arg(long, default_value = "1", value_parser = ["1","2"])]
     game: String,
+    /// Historical declaration to test in a temporary copy of nwscript.
+    #[arg(long, default_value = "stock", value_parser = ["stock","conversation","party-gui","join","bark"])]
+    profile: String,
     /// Original NCS from the same archive.
     #[arg(long)]
     reference: PathBuf,
@@ -24,12 +27,64 @@ pub struct Args {
     compiler: PathBuf,
 }
 
+/// Adjust only the requested declaration in a temporary copy. Keep non-UTF8
+/// comments and the exact position of each engine routine in the action table.
+fn declarations(game: &str, profile: &str, mut bytes: Vec<u8>) -> anyhow::Result<Vec<u8>> {
+    let (prefix, suffix, replacement) = match (game, profile) {
+        ("1", "conversation") => (
+            "void ActionStartConversation(",
+            ", int bUseLeader = FALSE);",
+            ");",
+        ),
+        ("1", "party-gui") => (
+            "void ShowPartySelectionGUI(",
+            ", int nForceNPC1 = -1, int nForceNPC2 = -1);",
+            ");",
+        ),
+        ("1", "join") => (
+            "int AddPartyMember(",
+            "int nNPC, object oCreature);",
+            "object oCreature);",
+        ),
+        ("2", "bark") => (
+            "void BarkString(",
+            ", int nBarkX = -1, int nBarkY = -1);",
+            ");",
+        ),
+        _ => anyhow::bail!("unsupported declaration profile {profile} for game {game}"),
+    };
+    let mut position = None;
+    let mut offset = 0;
+    for line in bytes.split(|b| *b == b'\n') {
+        let trimmed = line.strip_suffix(b"\r").unwrap_or(line);
+        if trimmed.starts_with(prefix.as_bytes()) && trimmed.ends_with(suffix.as_bytes()) {
+            ensure!(position.is_none(), "ambiguous declaration for {profile}");
+            position = Some(offset + trimmed.len() - suffix.len());
+        }
+        offset += line.len() + 1;
+    }
+    let start = position.context("expected stock engine declaration was not found")?;
+    bytes.splice(start..start + suffix.len(), replacement.bytes());
+    Ok(bytes)
+}
+
 pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
     let reference = fs::read(&a.reference)?;
     ensure!(
         reference.starts_with(b"NCS V1.0") && reference.len() >= 13,
         "invalid NCS reference"
     );
+    let profile_dir = tempfile::tempdir()?;
+    let nwscript = if a.profile == "stock" {
+        a.nwscript.clone()
+    } else {
+        let path = profile_dir.path().join("nwscript.nss");
+        fs::write(
+            &path,
+            declarations(&a.game, &a.profile, fs::read(&a.nwscript)?)?,
+        )?;
+        path
+    };
     let proposal = Command::new("python3")
         .args([
             "-I",
@@ -43,6 +98,7 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
         .arg(&a.source)
         .arg(&a.includes)
         .arg(&a.reference)
+        .arg(&a.profile)
         .output()
         .context("running Python 3 for include recovery")?;
     ensure!(
@@ -66,7 +122,7 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
             .arg("-c")
             .arg(&source)
             .args(["-g", a.game.as_str(), "-n"])
-            .arg(&a.nwscript)
+            .arg(&nwscript)
             .arg("-i")
             .arg(&a.includes)
             .arg("-o")
@@ -94,4 +150,22 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
     );
     eprintln!("kq: candidate differs from the supplied NCS");
     Ok(exit::DIFFER)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::declarations;
+
+    #[test]
+    fn profile_is_game_specific_and_preserves_other_bytes() {
+        let input = b"// \x96\r\nvoid BarkString(object oCreature,int strRef, int nBarkX = -1, int nBarkY = -1);\r\n";
+        let output = declarations("2", "bark", input.to_vec()).unwrap();
+        assert_eq!(
+            output,
+            b"// \x96\r\nvoid BarkString(object oCreature,int strRef);\r\n"
+        );
+        assert!(declarations("1", "bark", input.to_vec()).is_err());
+        assert!(declarations("2", "bark", output).is_err());
+        assert!(declarations("2", "bark", input.repeat(2)).is_err());
+    }
 }

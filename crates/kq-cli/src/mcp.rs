@@ -1132,6 +1132,7 @@ same ResRef across installs (`other`).",
                 "includes": {"type":"string"},
                 "nwscript": {"type":"string"},
                 "game": {"type":"string","enum":["1","2"]},
+                "profile": {"type":"string","enum":["stock","conversation","party-gui","join","bark"]},
             }),
             &["source", "reference", "includes", "nwscript", "game"],
         ),
@@ -1739,7 +1740,7 @@ pub fn build_argv(
         }
         "kq_recover_nss" => {
             argv.push("recover-nss".into());
-            for key in ["game", "reference", "includes", "nwscript"] {
+            for key in ["game", "reference", "includes", "nwscript", "profile"] {
                 opt(&mut argv, key, a.str(key)?);
             }
             positionals.extend(a.str("source")?.map(str::to_string));
