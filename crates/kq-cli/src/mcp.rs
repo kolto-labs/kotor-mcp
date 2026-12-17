@@ -452,7 +452,7 @@ fn all_tool_definitions() -> Vec<Value> {
     placeable_p.insert("target".into(), json!({"type":"string"}));
     placeable_p.insert("placeable".into(), json!({"type":"object", "properties":{"template":{"type":"string"}, "position":{"type":"array", "items":{"type":"number"}, "minItems":3, "maxItems":3}, "bearing":{"type":"number", "description":"Bearing in radians."}}, "required":["template","position","bearing"], "additionalProperties":false}));
     let mut trigger_build_p = write_props(false);
-    trigger_build_p.insert("blueprint".into(), json!({"type":"object", "properties":{"resref":{"type":"string"},"tag":{"type":"string"},"on_enter":{"type":"string"},"on_exit":{"type":"string"}}, "required":["resref","tag"], "anyOf":[{"required":["on_enter"]},{"required":["on_exit"]}], "additionalProperties":false}));
+    trigger_build_p.insert("blueprint".into(), json!({"type":"object", "properties":{"resref":{"type":"string"},"tag":{"type":"string"},"on_enter":{"type":"string"},"on_exit":{"type":"string"},"transition":{"type":"boolean"}}, "required":["resref","tag"], "anyOf":[{"required":["on_enter"]},{"required":["on_exit"]},{"properties":{"transition":{"const":true}},"required":["transition"]}], "additionalProperties":false}));
     let mut placeable_build_p = write_props(false);
     placeable_build_p.insert("blueprint".into(), json!({"type":"object", "properties":{"resref":{"type":"string"},"tag":{"type":"string"},"name":{"type":"string"},"appearance":{"type":"integer", "minimum":0},"static_object":{"type":"boolean"},"usable":{"type":"boolean"},"on_used":{"type":"string"}}, "required":["resref","tag","name","appearance","static_object","usable"], "additionalProperties":false}));
     let mut module_entry_p = write_props(true);
@@ -483,6 +483,7 @@ fn all_tool_definitions() -> Vec<Value> {
             "tag": { "type": "string", "minLength": 1 },
             "template": { "type": "string", "minLength": 1, "maxLength": 16, "pattern": "^[A-Za-z0-9_]+$", "description": "Existing UTT ResRef; scripts stay in that blueprint." },
             "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+            "transition": { "type": "object", "properties": {"module":{"type":"string"}, "waypoint":{"type":"string"}}, "required":["module","waypoint"], "additionalProperties":false },
             "geometry": { "type": "array", "minItems": 3, "items": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }, "description": "Polygon XYZ points relative to position, with nonzero XY area." }
         },
         "required": ["tag", "template", "position", "geometry"],
@@ -926,7 +927,7 @@ same ResRef across installs (`other`).",
             Value::Object(waypoint_p),
             &["target", "waypoint"],
         ),
-        tool("kq_trigger_build", "Build a trigger blueprint", ToolKind::Write, "Build a generic scripted UTT blueprint; pass dry_run first to preview.", Value::Object(trigger_build_p), &["blueprint"]),
+        tool("kq_trigger_build", "Build a trigger blueprint", ToolKind::Write, "Build a generic scripted or transition UTT blueprint; pass dry_run first to preview.", Value::Object(trigger_build_p), &["blueprint"]),
         tool("kq_placeable_build", "Build a placeable blueprint", ToolKind::Write, "Build a native UTP blueprint; pass dry_run first to preview.", Value::Object(placeable_build_p), &["blueprint"]),
         tool("kq_placeable_add", "Place a placeable", ToolKind::Write, "Append a native placeable to an area GIT; pass dry_run first to preview.", Value::Object(placeable_p), &["target", "placeable"]),
         tool(
