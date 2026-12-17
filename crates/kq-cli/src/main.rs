@@ -22,6 +22,8 @@ mod cmd {
     pub mod cache;
     pub mod cat;
     pub mod compile;
+    pub mod creature_add;
+    pub mod creature_build;
     pub mod delta;
     pub mod dialogue;
     pub mod door_add;
@@ -200,6 +202,10 @@ enum Command {
     StoreBuild(cmd::store_build::Args),
     /// Place a native store in an area GIT.
     StoreAdd(cmd::store_add::Args),
+    /// Build a native NPC creature blueprint.
+    CreatureBuild(cmd::creature_build::Args),
+    /// Place a creature blueprint in an area's GIT.
+    CreatureAdd(cmd::creature_add::Args),
     /// Build a reusable generic trigger blueprint.
     TriggerBuild(cmd::trigger_build::Args),
     /// Build a new chitin.key and data/*.bif from resource directories.
@@ -339,6 +345,8 @@ fn main() -> ExitCode {
         Command::ItemBuild(a) => cmd::item_build::run(&ctx, a),
         Command::StoreBuild(a) => cmd::store_build::run(&ctx, a),
         Command::StoreAdd(a) => cmd::store_add::run(&ctx, a),
+        Command::CreatureBuild(a) => cmd::creature_build::run(&ctx, a),
+        Command::CreatureAdd(a) => cmd::creature_add::run(&ctx, a),
         Command::TriggerBuild(a) => cmd::trigger_build::run(&ctx, a),
         Command::WalkmeshBuild(a) => cmd::walkmesh_build::run(&ctx, a),
         Command::LayoutCheck(a) => cmd::layout_check::run(&ctx, a),

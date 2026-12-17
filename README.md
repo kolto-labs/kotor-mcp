@@ -942,6 +942,19 @@ to 100. Use `prop_upgrade` only for KotOR II. The builders support
 `--dry-run` and the corresponding MCP tools, `kq_item_build` and
 `kq_placeable_build`, accept the same blueprint objects.
 
+Build a single-class NPC and place it in an area. Use the target game's
+appearance, faction, race, gender, and class IDs. If you specify
+`conversation`, make that DLG available to the module.
+
+```sh
+kq creature-build '{"resref":"study_keeper","tag":"study_keeper","name":"Study keeper","appearance":0,"faction":2,"race":0,"gender":0,"class":0,"level":1,"hit_points":10,"conversation":"study_chat"}' --to module:study
+kq creature-add atrium.git '{"template":"study_keeper","position":[3,-1.5,0],"bearing":0.75}' --to module:study --dry-run
+```
+
+Remove `--dry-run` to append the creature to the area. Position is XYZ in
+game units and bearing is in radians, with zero facing +Y. The MCP tools
+are `kq_creature_build` and `kq_creature_add`.
+
 Build a merchant and place it in an area GIT. Supply each item's UTI in
 the module or Override. An `infinite` entry remains stocked after purchase.
 

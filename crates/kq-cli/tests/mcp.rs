@@ -303,6 +303,93 @@ fn item_blueprint_and_placeable_inventory_use_native_fields() {
 }
 
 #[test]
+fn creature_blueprint_and_placement_use_native_fields() {
+    use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let template = dir.path().join("keeper.utc");
+    let area = dir.path().join("study.git");
+    let output = dir.path().join("placed.git");
+    let mut git = GffFile::new_file("GIT ", "study.git");
+    let mut original_creature = GffStruct::new();
+    original_creature.type_id = 4;
+    original_creature.add_field(GffField::new("TemplateResRef", F::ResRef("other".into())));
+    git.root.add_field(GffField::new(
+        "Creature List",
+        F::List(vec![original_creature]),
+    ));
+    git.root
+        .add_field(GffField::new("StoreList", F::List(Vec::new())));
+    let original = git.to_bytes().unwrap();
+    std::fs::write(&area, &original).unwrap();
+
+    let blueprint = json!({
+        "resref":"keeper","tag":"keeper","name":"Study Keeper","appearance":0,
+        "faction":2,"race":0,"gender":0,"class":0,"level":2,"hit_points":24,
+        "conversation":"study_chat"
+    });
+    let creature = json!({"template":"keeper","position":[3,-1.5,0],"bearing":0.75});
+    let preview = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_creature_add",
+            json!({"target":area,"creature":creature,"output":output,"dry_run":true}),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["structuredContent"]["dry_run"], true);
+    assert!(!output.exists());
+
+    let results = session(
+        dir.path(),
+        &[
+            call(
+                2,
+                "kq_creature_build",
+                json!({"blueprint":blueprint,"output":template}),
+            ),
+            call(
+                3,
+                "kq_creature_add",
+                json!({"target":area,"creature":creature,"output":output}),
+            ),
+        ],
+    );
+    assert!(results
+        .iter()
+        .all(|reply| reply["result"]["isError"] == false));
+    assert_eq!(std::fs::read(area).unwrap(), original);
+
+    let utc = GffFile::parse(&std::fs::read(template).unwrap(), "keeper.utc").unwrap();
+    assert!(
+        matches!(&utc.root.field("Conversation").unwrap().value, F::ResRef(value) if value == "study_chat")
+    );
+    assert!(
+        matches!(&utc.root.field("SkillList").unwrap().value, F::List(skills) if skills.len() == 8)
+    );
+
+    let placed = GffFile::parse(&std::fs::read(output).unwrap(), "placed.git").unwrap();
+    let F::List(creatures) = &placed.root.field("Creature List").unwrap().value else {
+        panic!("expected Creature List");
+    };
+    assert_eq!(creatures.len(), 2);
+    assert!(
+        matches!(&creatures[0].field("TemplateResRef").unwrap().value, F::ResRef(value) if value == "other")
+    );
+    assert_eq!(creatures[1].type_id, 4);
+    assert!(
+        matches!(&creatures[1].field("TemplateResRef").unwrap().value, F::ResRef(value) if value == "keeper")
+    );
+    assert!(matches!(
+        creatures[1].field("XPosition").unwrap().value,
+        F::Float(3.0)
+    ));
+    assert!(
+        matches!(&placed.root.field("StoreList").unwrap().value, F::List(stores) if stores.is_empty())
+    );
+}
+
+#[test]
 fn store_blueprint_and_placement_use_native_fields() {
     use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
 
