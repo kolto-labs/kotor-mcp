@@ -1,12 +1,89 @@
-//! Preservation of native Odyssey GIT door instances during scene placement.
+//! Native Odyssey UTD blueprints and preservation of GIT door instances.
 
 use std::collections::BTreeSet;
 
-use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
+use odyssey_formats::gff::{ExoLocString, FieldValue, GffField, GffFile, GffStruct};
+use serde::Deserialize;
 
 use crate::{EditError, Result};
 
 const LIST: &str = "Door List";
+
+/// An indestructible generic door blueprint using fields shared by K1 and K2.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Blueprint {
+    pub resref: String,
+    pub tag: String,
+    pub name: String,
+    pub generic_type: u8,
+    /// When present, the door starts locked at this Open Lock difficulty class.
+    #[serde(default)]
+    pub lock_dc: Option<u8>,
+    #[serde(default)]
+    pub on_open: Option<String>,
+}
+
+/// Build a UTD. The destination installation supplies the genericdoors.2da row and model.
+pub fn build_blueprint(spec: &Blueprint) -> Result<GffFile> {
+    for (path, value) in std::iter::once(("resref", spec.resref.as_str()))
+        .chain(spec.on_open.as_deref().map(|name| ("on_open", name)))
+    {
+        if value.is_empty()
+            || value.len() > 16
+            || !value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        {
+            return Err(EditError::InvalidValue {
+                path: path.into(),
+                expected_type: "nonempty ResRef of up to 16 ASCII letters, digits, or underscores"
+                    .into(),
+            });
+        }
+    }
+    for (path, value) in [("tag", &spec.tag), ("name", &spec.name)] {
+        if value.is_empty() || value.chars().any(|c| c == '\0' || u32::from(c) > 255) {
+            return Err(EditError::InvalidValue {
+                path: path.into(),
+                expected_type: "nonempty Latin-1 text without NUL".into(),
+            });
+        }
+    }
+
+    let mut file = GffFile::new_file("UTD ", "door.utd");
+    let mut name = ExoLocString::new(u32::MAX);
+    name.add_string(0, &spec.name)?;
+    let locked = u8::from(spec.lock_dc.is_some());
+    for (key, value) in [
+        (
+            "TemplateResRef",
+            FieldValue::ResRef(spec.resref.to_ascii_lowercase()),
+        ),
+        ("Tag", FieldValue::ExoString(spec.tag.clone())),
+        ("LocName", FieldValue::ExoLocString(name)),
+        ("GenericType", FieldValue::Byte(spec.generic_type)),
+        ("Plot", FieldValue::Byte(1)),
+        ("Lockable", FieldValue::Byte(locked)),
+        ("Locked", FieldValue::Byte(locked)),
+        (
+            "OpenLockDC",
+            FieldValue::Byte(spec.lock_dc.unwrap_or_default()),
+        ),
+        (
+            "OnOpen",
+            FieldValue::ResRef(
+                spec.on_open
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase(),
+            ),
+        ),
+    ] {
+        file.root.add_field(GffField::new(key, value));
+    }
+    Ok(file)
+}
 
 /// The ordered door records of a native GIT.
 pub struct DoorGroup(Vec<GffStruct>);

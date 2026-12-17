@@ -24,6 +24,7 @@ mod cmd {
     pub mod compile;
     pub mod delta;
     pub mod dialogue;
+    pub mod door_build;
     pub mod export;
     pub mod generate_patch;
     pub mod get;
@@ -183,6 +184,8 @@ enum Command {
     /// Place a named waypoint in an area GIT.
     WaypointAdd(cmd::waypoint_add::Args),
     PlaceableAdd(cmd::placeable_add::Args),
+    /// Build a native UTD door blueprint from JSON.
+    DoorBuild(cmd::door_build::Args),
     /// Build a reusable native placeable blueprint.
     PlaceableBuild(cmd::placeable_build::Args),
     /// Build a reusable generic trigger blueprint.
@@ -318,6 +321,7 @@ fn main() -> ExitCode {
         Command::TriggerAdd(a) => cmd::trigger_add::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::PlaceableAdd(a) => cmd::placeable_add::run(&ctx, a),
+        Command::DoorBuild(a) => cmd::door_build::run(&ctx, a),
         Command::PlaceableBuild(a) => cmd::placeable_build::run(&ctx, a),
         Command::TriggerBuild(a) => cmd::trigger_build::run(&ctx, a),
         Command::WalkmeshBuild(a) => cmd::walkmesh_build::run(&ctx, a),
