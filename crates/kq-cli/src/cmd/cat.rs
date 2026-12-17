@@ -14,8 +14,8 @@ use crate::{container, exit, read, Ctx};
 
 #[derive(clap::Args)]
 pub struct Args {
-    /// ResRef to print, with or without an extension.
-    #[arg(value_name = "RESREF", required_unless_present = "tag")]
+    /// ResRef to print, or an explicit path to a loose resource file.
+    #[arg(value_name = "RESREF_OR_PATH", required_unless_present = "tag")]
     resref: Option<String>,
 
     /// Read a placed GIT object by its Tag. Requires --module and --type.
@@ -86,8 +86,25 @@ impl Args {
 }
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
+    // Only path-qualified arguments opt into standalone lookup. A bare ResRef
+    // must keep installation precedence even if a loose file shares its name.
+    let positional_file = match (&args.resref, &args.from, &args.module, &args.tag) {
+        (Some(target), None, None, None) => {
+            let path = Path::new(target);
+            path.parent()
+                .filter(|parent| !parent.as_os_str().is_empty() && path.is_file())
+                .map(|_| path)
+        }
+        _ => None,
+    };
     let (name, want) = match (&args.resref, &args.tag) {
-        (Some(resref), None) => crate::parse_ref(resref, args.restype.as_deref())?,
+        (Some(resref), None) => {
+            let name = positional_file
+                .and_then(Path::file_name)
+                .and_then(|name| name.to_str())
+                .unwrap_or(resref);
+            crate::parse_ref(name, args.restype.as_deref())?
+        }
         (None, Some(tag)) => (
             tag.to_ascii_lowercase(),
             args.restype.as_deref().map(parse_type).transpose()?,
@@ -96,7 +113,12 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     };
     // An explicit file is a complete source, even outside an install or when
     // KQ_INSTALL points elsewhere. Bare container labels retain indexed lookup.
-    let from_file = args.from.as_deref().map(Path::new).filter(|p| p.is_file());
+    let from_file = args
+        .from
+        .as_deref()
+        .map(Path::new)
+        .filter(|path| path.is_file())
+        .or(positional_file);
     let index = match from_file {
         Some(path) => kq_index::open_standalone(path)?,
         None => ctx.index()?,
@@ -105,7 +127,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let resource = match (&args.tag, &args.from, &args.module) {
         (Some(tag), None, Some(module)) => select_tag_from_module(&index, tag, want, module)?,
         (Some(_), _, _) => bail!("--tag requires --module and cannot be used with --from"),
-        (None, Some(_), None) if from_file.is_some() => index.resolve(&name, want),
+        (None, _, None) if from_file.is_some() => index.resolve(&name, want),
         (None, Some(label), None) => match container::find(&index, &name, want, "--from", label) {
             Ok(resource) => Some(resource),
             Err(message) => {
@@ -168,8 +190,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     }
 
     if format == Format::WalkmeshAscii {
-        let ascii =
-            kq_edit::walkmesh::area_ascii_from_binary(&bytes, Path::new(&resource.filename()))?;
+        let ascii = kq_edit::walkmesh::ascii_from_binary(&bytes, Path::new(&resource.filename()))?;
         w.write_all(ascii.as_bytes())?;
         return Ok(exit::OK);
     }
@@ -207,28 +228,37 @@ fn static_model_ascii(index: &Index, mdl: &Resource, bytes: &[u8]) -> Result<Str
     }
     // Pair the selected model with its own companion, even if a different
     // container provides the highest-precedence MDX for this ResRef.
-    let loose = matches!(
-        index.source(mdl).kind,
-        SourceKind::Loose | SourceKind::Override
-    ) && mdl.offset == 0;
+    let source_kind = index.source(mdl).kind;
+    let loose = matches!(source_kind, SourceKind::Loose | SourceKind::Override) && mdl.offset == 0;
     let mdx = if index.kind == kq_index::RootKind::File {
         read::loose_mdx(index.file(mdl))?.context("the selected model has no matching MDX")?
     } else {
-        let companion = index
+        let companions = index
             .lookup(&mdl.resref)
             .iter()
             .map(|&i| &index.resources[i as usize])
-            .find(|r| {
-                r.restype.extension() == Some("mdx")
-                    && if loose {
-                        r.source == mdl.source
-                            && r.offset == 0
-                            && index.file(r).parent() == index.file(mdl).parent()
-                    } else {
-                        r.file == mdl.file
-                    }
-            })
-            .context("the selected model has no matching MDX in its source")?;
+            .filter(|r| r.restype.extension() == Some("mdx"));
+        let local = companions.clone().find(|r| {
+            if loose {
+                r.source == mdl.source
+                    && r.offset == 0
+                    && index.file(r).parent() == index.file(mdl).parent()
+            } else {
+                r.file == mdl.file
+            }
+        });
+        let companion = if local.is_none() && source_kind == SourceKind::Chitin {
+            // Chitin keys can place the model and its companion in different BIFs.
+            let mut keyed = companions.filter(|r| index.source(r).kind == SourceKind::Chitin);
+            let companion = keyed.next();
+            if keyed.next().is_some() {
+                bail!("the selected model has multiple MDX companions in chitin.key");
+            }
+            companion
+        } else {
+            local
+        }
+        .context("the selected model has no matching MDX in its source")?;
         read::read(index, companion)?
     };
     Ok(kq_edit::model_build::static_ascii_from_pair(

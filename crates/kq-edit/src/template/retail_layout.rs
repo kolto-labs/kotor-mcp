@@ -136,6 +136,13 @@ pub(super) fn plan(
         .map(|path| (path.to_ascii_lowercase(), path))
         .collect();
     let mut seen_bif_members = BTreeSet::new();
+    let bif_model_parts: BTreeSet<_> = layout
+        .bif_members
+        .values()
+        .flatten()
+        .filter(|name| matches!(extension(name).as_str(), "mdl" | "mdx"))
+        .map(|name| name.to_ascii_lowercase())
+        .collect();
     let archives = layout
         .capsule_members
         .iter()
@@ -180,7 +187,18 @@ pub(super) fn plan(
             )) {
                 return Err(invalid(member, "duplicate archive resource"));
             }
-            if let (Some(kind), Some(_)) = (kind, resource(&name)?) {
+            let companion = match ext {
+                "mdl" => Some("mdx"),
+                "mdx" => Some("mdl"),
+                _ => None,
+            };
+            let model_pair = is_bif
+                && resref
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                && companion
+                    .is_some_and(|ext| bif_model_parts.contains(&format!("{resref}.{ext}")));
+            if let (Some(kind), true) = (kind, model_pair || resource(&name)?.is_some()) {
                 if is_bif && !seen_bif_members.insert((resref.to_string(), kind.0)) {
                     return Err(invalid(
                         member,
@@ -305,11 +323,15 @@ pub(super) fn bif_paths(report: &RetailLayoutReport) -> impl Iterator<Item = &st
         .map(String::as_str)
 }
 
-pub(super) fn bif_member(name: &str) -> Result<(&str, u16, Vec<u8>)> {
+pub(super) fn bif_member(game: Game, name: &str) -> Result<(&str, u16, Vec<u8>)> {
     let (resref, ext) = crate::doc::split_resref_ext(name)?;
     let kind = ResType::from_extension(ext)
         .ok_or_else(|| invalid(name, "planned resource type is unknown"))?;
-    let data = resource(name)?.ok_or_else(|| invalid(name, "planned resource has no writer"))?;
+    let data = match ext {
+        "mdl" => scene::fixture_model(game, resref)?.mdl,
+        "mdx" => scene::fixture_model(game, resref)?.mdx,
+        _ => resource(name)?.ok_or_else(|| invalid(name, "planned resource has no writer"))?,
+    };
     Ok((resref, kind.0, data))
 }
 
@@ -326,6 +348,7 @@ mod tests {
             game: Game::K2,
             files: [
                 "data/templates.bif",
+                "data/models.bif",
                 "modules/sample.mod",
                 "Override/SaveLoad_P.GUI",
                 "streamvoice/sample.wav",
@@ -344,15 +367,22 @@ mod tests {
                     "sample.ncs".into(),
                 ],
             )]),
-            bif_members: BTreeMap::from([(
-                "data/templates.bif".into(),
-                vec![
-                    "fixture.2da".into(),
-                    "saveload.gui".into(),
-                    "loadscreen.gui".into(),
-                    "example.gui".into(),
-                ],
-            )]),
+            bif_members: BTreeMap::from([
+                (
+                    "data/templates.bif".into(),
+                    vec![
+                        "fixture.2da".into(),
+                        "saveload.gui".into(),
+                        "loadscreen.gui".into(),
+                        "example.gui".into(),
+                        "example.mdx".into(),
+                    ],
+                ),
+                (
+                    "data/models.bif".into(),
+                    vec!["example.mdl".into(), "orphan.mdl".into()],
+                ),
+            ]),
         };
         let report =
             init_game_with_layout(Game::K2, &root, &GameRootOptions::default(), Some(&layout))
@@ -361,6 +391,11 @@ mod tests {
                 .unwrap();
         assert_eq!(report.starter_files, ["dialog.tlk"]);
         assert_eq!(report.unsupported_files, ["swkotor2.exe"]);
+        assert_eq!(report.generated_members["data/models.bif"], ["example.mdl"]);
+        assert_eq!(
+            report.unsupported_members["data/models.bif"],
+            ["orphan.mdl"]
+        );
         assert!(!root.join("swkotor2.exe").exists());
         let key = fs::read(root.join("chitin.key")).unwrap();
         assert!(key

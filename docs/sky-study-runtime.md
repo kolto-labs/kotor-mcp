@@ -43,6 +43,13 @@ BIF path when building this inventory. kq rejects duplicate resource
 keys across BIFs. The report lists supported and unsupported members
 for each archive.
 
+When the BIF inventory lists both halves of an MDL/MDX pair, kq builds
+edition-specific files from one original static triangle and uses the
+requested resource name. The pair can span BIFs. These stand-ins
+exercise lookup, export, and replacement of paired model files. They
+carry no retail geometry, animations, or collision. A half with no
+listed companion remains unsupported.
+
 To populate a generated RIM or ERF-family archive, add a
 `capsule_members` object keyed by a path also present in `files`.
 For example, `"capsule_members": {"modules/example.rim": ["room.are", "room.git"]}`
