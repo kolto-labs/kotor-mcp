@@ -401,6 +401,27 @@ fn all_tool_definitions() -> Vec<Value> {
         "Remove a resource from `override` or from a writable container archive.{WRITE_SUFFIX}"
     );
 
+    let dialogue_links = json!({"type":"array","items":{"type":"object","properties":{
+        "target":{"type":"string"},"condition":{"type":"string"},"condition2":{"type":"string"},
+        "is_child":{"type":"boolean"}
+    },"required":["target"],"additionalProperties":false}});
+    let dialogue_nodes = json!({"type":"array","items":{"type":"object","properties":{
+        "id":{"type":"string"},
+        "text":{"oneOf":[{"type":"string"},{"type":"object","properties":{
+            "strref":{"type":"integer","minimum":0,"maximum":u32::MAX}
+        },"required":["strref"],"additionalProperties":false}]},
+        "links": dialogue_links, "speaker":{"type":"string"},"listener":{"type":"string"},
+        "script":{"type":"string"},"script2":{"type":"string"},"sound":{"type":"string"},
+        "voice":{"type":"string"},"delay":{"type":"integer","minimum":0,"maximum":u32::MAX}
+    },"required":["id","text"],"additionalProperties":false}});
+    let mut dialogue_build = write_props(false);
+    dialogue_build.insert(
+        "blueprint".into(),
+        json!({"type":"object","properties":{
+        "resref":{"type":"string"},"starts":dialogue_links,"entries":dialogue_nodes,
+        "replies":dialogue_nodes,"end_script":{"type":"string"},"abort_script":{"type":"string"}
+    },"required":["resref","starts","entries"],"additionalProperties":false}),
+    );
     let mut dialogue_write = write_props(true);
     dialogue_write.insert(
         "target".into(),
@@ -916,6 +937,14 @@ same ResRef across installs (`other`).",
                 "no_backup": { "type": "boolean" }
             }),
             &["target", "directive", "value", "output"],
+        ),
+        tool(
+            "kq_dialogue_build",
+            "Build a native dialogue",
+            ToolKind::Write,
+            "Build a DLG from ordered starting links, NPC entries, and player replies; pass dry_run first to preview.",
+            Value::Object(dialogue_build),
+            &["blueprint"],
         ),
         tool(
             "kq_dialogue_graph",
@@ -1517,6 +1546,15 @@ pub fn build_argv(
                 positionals.extend(a.str(key)?.map(str::to_string));
             }
         }
+        "kq_dialogue_build" => {
+            argv.extend(["dialogue".into(), "build".into()]);
+            write_flags(&mut argv, &a)?;
+            let blueprint = args
+                .get("blueprint")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`blueprint` must be an object".to_string())?;
+            positionals.push(blueprint.to_string());
+        }
         "kq_dialogue_graph" => {
             argv.extend(["dialogue".into(), "graph".into()]);
             opt(&mut argv, "from", a.str("from")?);
@@ -2090,6 +2128,7 @@ mod tests {
             "kq_gui_resize_batch",
             "kq_gui_resize",
             "kq_txi_set",
+            "kq_dialogue_build",
             "kq_dialogue_twine_apply",
             "kq_compile",
             "kq_dialogue_redirect",

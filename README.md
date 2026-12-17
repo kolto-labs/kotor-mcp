@@ -606,6 +606,32 @@ See the [Editing](docs/user-guide.md#editing) section for path syntax, destinati
 
 ### `kq dialogue`
 
+Build a new DLG from a JSON blueprint. For example, save this as
+`study_chat.json`:
+
+```json
+{
+  "resref": "study_chat",
+  "starts": [{"target": "welcome"}],
+  "entries": [
+    {"id": "welcome", "text": "The study is open.", "links": [{"target": "leave"}]}
+  ],
+  "replies": [{"id": "leave", "text": "Goodbye."}]
+}
+```
+
+```bash
+kq dialogue build study_chat.json --output ./study_chat.dlg --dry-run
+kq dialogue build study_chat.json --output ./study_chat.dlg
+```
+
+Use an entry ID for a start or reply link and a reply ID for an entry link.
+Keep links in the order the game should consider them. Use a string for inline
+English text or `{"strref": 42}` to look it up in the game's talk table. Set
+`condition` on a link and `script` on a node to reference compiled NWScript
+resources. KotOR II also supports `condition2` and `script2`.
+The MCP tool is `kq_dialogue_build`.
+
 List DLG links and identify dangling targets. Use a link path from the graph
 or a path such as `StartingList[0]` to retarget one link. Entry and reply
 indices are zero-based.
