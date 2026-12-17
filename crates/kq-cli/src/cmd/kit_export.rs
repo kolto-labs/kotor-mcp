@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -8,6 +8,7 @@ use anyhow::{bail, ensure, Context, Result};
 use kq_edit::{install::publish_new_directory, texture_convert};
 use kq_format::{bwm, layout::LytFile, mdl, ResType};
 use kq_index::{Index, Resource, SourceKind};
+use odyssey_formats::walkmesh::translate_area;
 use serde_json::json;
 
 use crate::{container, exit, read, Ctx};
@@ -72,12 +73,16 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     };
 
     let mut components = Vec::new();
-    let mut rooms = BTreeSet::new();
+    let mut rooms = BTreeMap::new();
     let mut textures = BTreeSet::new();
     let mut lightmaps = BTreeSet::new();
     for room in &layout.rooms {
         let name = resref(&room.model)?;
-        if !rooms.insert(name.clone()) {
+        if let Some(previous) = rooms.insert(name.clone(), room.position) {
+            ensure!(
+                previous == room.position,
+                "room model {name} is placed at conflicting origins in {area}.lyt"
+            );
             continue;
         }
 
@@ -96,8 +101,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             "{filename} depends on an animation parent; kit export supports standalone room models"
         );
 
-        let wok_bytes = read::read(&index, wok)?;
         let wok_name = format!("{name}.wok");
+        let wok_bytes = translate_area(&read::read(&index, wok)?, room.position.map(|x| -x))
+            .with_context(|| format!("converting {wok_name} to room-local coordinates"))?;
         let walkmesh = bwm::read(&wok_bytes, Path::new(&wok_name))?;
         ensure!(
             walkmesh.walkmesh_type == 1 && !walkmesh.faces.is_empty(),
@@ -182,7 +188,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         );
     } else {
         ctx.out.json_value(&json!({
-            "output": args.output, "dry_run": args.dry_run, "rooms": rooms, "files": files,
+            "output": args.output, "dry_run": args.dry_run, "rooms": rooms.keys().collect::<Vec<_>>(), "files": files,
         }))?;
     }
     Ok(exit::OK)

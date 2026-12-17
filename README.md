@@ -724,8 +724,9 @@ kq -i ./game kit-export --module study --area atrium --output ./study-kit
 ```
 
 Open the output directory as a kit folder. It contains a manifest and the
-room MDL, MDX, WOK, textures, lightmaps, and any TXI sidecars. Holocron can
-generate the preview from each WOK. Kit export supports standalone rooms
+room MDL, MDX, WOK, textures, lightmaps, and any TXI sidecars. The kit stores collision in room-local
+coordinates so Indoor Builder can place the component at a new origin.
+Holocron can generate the preview from each WOK. Kit export supports standalone rooms
 without door hooks, room transitions, or animation parent models. Texture
 inputs can be TGA or uncompressed TPC. The destination must be new, and
 the source installation is read without changing its assets.
