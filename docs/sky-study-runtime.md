@@ -4,7 +4,7 @@ Sky Study uses Odyssey data formats for both KotOR editions. Generate each game 
 
 ```sh
 cargo install --git https://github.com/kolto-labs/kotor-mcp \
-  --rev 75b185d0c7f853caa91c72990aef10f805ddb736 --locked kq-cli
+  --rev 46018b2a28939e70eaa23a53035911f6660a5684 --locked kq-cli
 kq init-game --game k1 --output "$PWD/sky-study-k1"
 kq init-game --game k2 --output "$PWD/sky-study-k2"
 ```
@@ -154,6 +154,26 @@ rm -f "$commands"
 Hold **W** until you pass the threshold, then cross it again with **S**. The runtime log shows a first crossing and a repeat crossing. These messages are emitted by the compiled original script included in the module. This launch route covers movement, collision and an in-session global state change. It enters the room directly and does not exercise the retail menus or save/reload.
 
 [Public reone source](https://github.com/OpenKotOR/reone/tree/020b32fd9eee169c51fb9540a66ad2c1c96e44b7)
+
+## Replay both editions on Linux
+
+Build the patched runtime and place `shaderpack.erf` beside its `engine`
+binary. The replay script needs Xvfb with software EGL, xdotool, Python 3,
+and libX11. Give it a fresh output directory. It copies the runtime into
+the output and uses a virtual display.
+
+```sh
+bash "$KQ_SOURCE/scripts/verify-sky-study.sh" \
+  "$(command -v kq)" "$PWD/sky-study-reone/build/bin/engine" \
+  "$PWD/sky-study-replay"
+```
+
+For each edition, the script checks that two generated roots have identical
+file hashes, enters `study`, crosses the threshold in both directions, and
+requests a normal exit. It checks the two script messages and compares the
+complete game file manifest before and after play. The output includes the
+input binary hashes and the engine log from each edition. This replay uses
+direct entry. Use the title-screen steps above to exercise Start and Exit.
 
 ## Play authored sound emitters
 
