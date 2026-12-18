@@ -252,6 +252,9 @@ Use `--game k2` for The Sith Lords. The root contains native KEY/BIF resources, 
 
 Add `--menu` to include the original Sky Study title screen with Start and Exit. Use a [runtime with project menu support](docs/sky-study-runtime.md#start-from-the-title-screen) to enter `study` from that screen.
 
+See [Odyssey authoring and validation references](docs/odyssey-sdk-references.md)
+for independent format tools and the workflows they can verify.
+
 ## Calibrate an area map
 
 Update the two map anchors and their matching world positions together.
