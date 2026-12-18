@@ -1,0 +1,4 @@
+{
+ "K1": {"release":"diagnostic", "platform":"unspecified", "provenance":"PyKotor 2.3.12", "table":"/tmp/recovered/K1/nwscript.nss"},
+ "TSL/Vanilla": {"release":"diagnostic", "platform":"unspecified", "provenance":"PyKotor 2.3.12", "table":"/tmp/recovered/TSL/nwscript.nss","includes":["/tmp/recovered/TSL/includes"]}
+}
