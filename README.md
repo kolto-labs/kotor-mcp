@@ -368,7 +368,10 @@ To add clips, place `newanim` blocks between `endmodelgeom` and `donemodel`.
 Give each clip a length in seconds. You can add timed events, a transition time,
 and linear `positionkey`, `orientationkey`, and `scalekey` tracks. For
 `positionbezierkey` and `scalebezierkey`, each row gives the time, the value,
-and both handles in Odyssey file order. Orientation rows use an axis
+and both handles in Odyssey file order. A position row has 10 numbers (time
+and three XYZ tuples). A scale row has four numbers (time and three scalars).
+Use a single track for each property on a node. For example, choose either
+`scalekey` or `scalebezierkey` for the mesh scale. Orientation rows use an axis
 and an angle in radians. Name the two animation targets after
 the model root and `mesh` (`geometry` if the model itself is named `mesh`).
 Unsupported directives produce an error before the output directory is created.

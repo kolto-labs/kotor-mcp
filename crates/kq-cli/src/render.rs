@@ -29,7 +29,7 @@ pub enum Format {
     Outline,
     /// The decoded value as JSON.
     Json,
-    /// Recompilable ASCII for a supported static MDL/MDX pair.
+    /// Recompilable ASCII for a supported static or animated MDL/MDX pair.
     MdlAscii,
     /// Editable input for walkmesh-build.
     WalkmeshSource,
