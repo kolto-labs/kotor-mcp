@@ -40,6 +40,10 @@ pub struct Args {
     #[arg(long, conflicts_with = "face")]
     frame: Option<usize>,
 
+    /// Recover a missing fps value from the legacy TXI spelling fp.
+    #[arg(long, requires = "frame")]
+    compatible: bool,
+
     /// Source mip level to export as TGA, numbered from zero.
     #[arg(long)]
     level: Option<usize>,
@@ -63,7 +67,11 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             "--face and --frame require a native TPC source and a TGA or DDS destination"
         );
         let (width, height, format, alpha_test, txi, levels) = if let Some(frame) = args.frame {
-            let texture = texture_convert::Flipbook::parse(&input)?;
+            let texture = if args.compatible {
+                texture_convert::Flipbook::parse_compatible(&input)?
+            } else {
+                texture_convert::Flipbook::parse(&input)?
+            };
             let grid = texture.grid()?;
             let count = texture.frames.len();
             let levels = texture.frames.into_iter().nth(frame).with_context(|| {
@@ -156,6 +164,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 "Source flipbook frame {frame} in a {} by {} grid at {} frames per second.",
                 grid.columns, grid.rows, grid.frames_per_second
             );
+            if grid.uses_legacy_rate {
+                println!("Recovered the frame rate from the legacy TXI spelling fp.");
+            }
         }
         if let Some(level) = level {
             println!(
@@ -184,6 +195,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 "rows": grid.rows,
                 "frames_per_second": grid.frames_per_second,
             });
+            if grid.uses_legacy_rate {
+                report["source_frame_grid"]["uses_legacy_rate"] = true.into();
+            }
         }
         ctx.out.json_value(&report)?;
     }
