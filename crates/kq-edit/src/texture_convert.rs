@@ -195,12 +195,10 @@ fn downsample_rgba(
                 }
             }
             let total = (rows.len() * cols.len()) as u32;
+            let alpha_sum = sums[3];
             for &sum in &sums[..3] {
-                output.push(if sums[3] == 0 {
-                    0
-                } else {
-                    ((sum + sums[3] / 2) / sums[3]) as u8
-                });
+                let channel = (sum + alpha_sum / 2).checked_div(alpha_sum).unwrap_or(0);
+                output.push(channel as u8);
             }
             output.push(((sums[3] + total / 2) / total) as u8);
         }
