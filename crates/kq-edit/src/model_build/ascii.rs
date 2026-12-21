@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{bail, ensure, Context, Result};
-use odyssey_formats::mdl::{ModelClassification, TileSettings};
+use odyssey_formats::mdl::{MeshUvAnimation, ModelClassification, TileSettings};
 
 use super::{MeshLightmap, MeshVertex, StaticMesh};
 
@@ -28,6 +28,7 @@ struct Geometry {
     lightmapped: Option<bool>,
     lightmap_texcoords: Option<Vec<[f32; 2]>>,
     lightmap_indices: Option<Vec<[usize; 3]>>,
+    uv_animation: MeshUvAnimation,
     dangly: Option<DanglyInput>,
     skin: bool,
     weights: Option<Vec<kq_format::mdl::Weight>>,
@@ -177,6 +178,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
         meshes,
         dangly,
         skins,
+        uv_animations,
         animations,
         header,
         supermodel,
@@ -199,6 +201,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
         collision.is_none()
             && dangly.is_empty()
             && skins.is_empty()
+            && uv_animations.is_empty()
             && lights.is_empty()
             && emitters.is_empty()
             && groups.is_empty()
@@ -225,6 +228,7 @@ pub(super) struct TileAscii {
     pub meshes: Vec<NamedMesh>,
     pub dangly: Vec<(usize, Dangly)>,
     pub skins: Vec<(usize, Vec<kq_format::mdl::Weight>)>,
+    pub uv_animations: Vec<(usize, MeshUvAnimation)>,
     pub collision: Option<super::collision::Collision>,
     pub lights: Vec<super::light::LightSource>,
     pub emitters: Vec<super::emitter::EmitterSource>,
@@ -422,19 +426,32 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     | "rotatetexture"
                     | "backgroundgeometry"
                     | "m_bisbackgroundgeometry"
-                    | "animateuv"
                     | "tangentspace"
                     | "dirt_enabled"
                     | "dirt_texture"
                     | "dirt_worldspace"
                     | "hologram_donotdraw"
-                    | "shininess"
-                    | "uvdirectionx"
-                    | "uvdirectiony"
-                    | "uvjitter"
-                    | "uvjitterspeed",
+                    | "shininess",
                     values,
                 ) if numbers::<1>(values)? == [0.] => {}
+                (Section::Mesh, "animateuv", values) => {
+                    let [flag] = numbers(values)?;
+                    ensure!(flag == 0. || flag == 1., "animateuv must be 0 or 1");
+                    geometry.uv_animation.enabled = flag == 1.;
+                }
+                (
+                    Section::Mesh,
+                    "uvdirectionx" | "uvdirectiony" | "uvjitter" | "uvjitterspeed",
+                    values,
+                ) => {
+                    let [value] = numbers(values)?;
+                    match key.as_str() {
+                        "uvdirectionx" => geometry.uv_animation.direction[0] = value,
+                        "uvdirectiony" => geometry.uv_animation.direction[1] = value,
+                        "uvjitter" => geometry.uv_animation.jitter = value,
+                        _ => geometry.uv_animation.jitter_speed = value,
+                    }
+                }
                 (Section::Mesh, "bitmap", [value]) if !value.eq_ignore_ascii_case("null") => {
                     geometry.texture = Some((*value).into());
                 }
@@ -599,7 +616,16 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let mut encoded_meshes = Vec::with_capacity(meshes.len());
     let mut deformations = Vec::new();
     let mut skins = Vec::new();
+    let mut uv_animations = Vec::new();
     for (index, (node, geometry)) in meshes.into_iter().enumerate() {
+        let uv = geometry.uv_animation;
+        if uv.enabled
+            || [uv.direction[0], uv.direction[1], uv.jitter, uv.jitter_speed]
+                .iter()
+                .any(|value| value.to_bits() != 0)
+        {
+            uv_animations.push((index, uv));
+        }
         let (mesh, deformation) = geometry.into_mesh(name)?;
         encoded_meshes.push((node, mesh));
         match deformation {
@@ -615,6 +641,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         meshes: encoded_meshes,
         dangly: deformations,
         skins,
+        uv_animations,
         collision,
         lights,
         emitters,
@@ -1245,6 +1272,13 @@ fn write_flat_mesh(
         "node {kind} {mesh_name}\n  parent {name}\n  bitmap {}",
         mesh.bitmap
     )?;
+    if let Some(animation) = mesh.uv_animation {
+        writeln!(text, "  animateuv {}", u8::from(animation.enabled))?;
+        writeln!(text, "  uvdirectionx {}", animation.direction[0])?;
+        writeln!(text, "  uvdirectiony {}", animation.direction[1])?;
+        writeln!(text, "  uvjitter {}", animation.jitter)?;
+        writeln!(text, "  uvjitterspeed {}", animation.jitter_speed)?;
+    }
     if lightmapped {
         writeln!(text, "  lightmap {}", mesh.lightmap)?;
         writeln!(text, "  lightmapped 1")?;
@@ -1392,6 +1426,32 @@ donemodel sample
             )
             .unwrap();
             assert!(text.contains("setsupermodel sample base\n"));
+        }
+    }
+
+    #[test]
+    fn retains_native_uv_animation_through_ascii_round_trip() {
+        let source = INPUT.replace(
+            "bitmap stone",
+            "bitmap stone\nanimateuv 1\nuvdirectionx -0.125\nuvdirectiony 0.25\nuvjitter 0.0625\nuvjitterspeed 2",
+        );
+        let tile = parse_tile(&source).unwrap();
+        assert!(parse(&source).is_err());
+        let path = std::path::Path::new("sample.mdl");
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let pair = super::super::encode_tile(game, &tile).unwrap();
+            let model = kq_format::mdl::read_with_mdx(&pair.mdl, &pair.mdx, path).unwrap();
+            let root = model.root.unwrap();
+            let mesh = root.children[0].mesh.as_ref().unwrap();
+            let settings = mesh.uv_animation.unwrap();
+            assert!(settings.enabled);
+            assert_eq!(settings.direction, [-0.125, 0.25]);
+            assert_eq!(settings.jitter, 0.0625);
+            assert_eq!(settings.jitter_speed, 2.);
+            let ascii = export(&pair.mdl, &pair.mdx, path, true, false).unwrap();
+            let rebuilt = super::super::encode_tile(game, &parse_tile(&ascii).unwrap()).unwrap();
+            assert_eq!(rebuilt.mdl, pair.mdl);
+            assert_eq!(rebuilt.mdx, pair.mdx);
         }
     }
 
