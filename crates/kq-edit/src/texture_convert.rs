@@ -22,9 +22,32 @@ pub fn embedded_txi(bytes: &[u8]) -> Result<(Vec<u8>, usize), TpcError> {
     }
 }
 
-/// Read a legacy DDS container without decoding or reordering its blocks.
-pub fn from_dds(bytes: &[u8]) -> AnyResult<(Texture, &[u8])> {
-    let (width, height, format, alpha_test, levels, trailing) = if bytes.starts_with(b"DDS ") {
+pub struct DdsInput<'a> {
+    pub texture: Texture,
+    pub trailing: &'a [u8],
+    pub dx10: Option<dds::Dx10>,
+}
+
+impl DdsInput<'_> {
+    pub fn check_alpha_for_conversion(&self) -> AnyResult<()> {
+        if let Some(metadata) = self.dx10 {
+            ensure!(
+                !matches!(
+                    metadata.alpha_mode,
+                    dds::AlphaMode::Premultiplied | dds::AlphaMode::Custom
+                ),
+                "DX10 DDS uses {:?} alpha; choose Microsoft DDS output to retain this mode",
+                metadata.alpha_mode
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Read a DDS surface without decoding or reordering its blocks.
+pub fn read_dds(bytes: &[u8]) -> AnyResult<DdsInput<'_>> {
+    let (width, height, format, alpha_test, levels, trailing, dx10) = if bytes.starts_with(b"DDS ")
+    {
         let image = dds::Texture::parse(bytes)?;
         (
             image.width,
@@ -33,6 +56,7 @@ pub fn from_dds(bytes: &[u8]) -> AnyResult<(Texture, &[u8])> {
             1.0,
             image.levels,
             &[][..],
+            image.dx10,
         )
     } else {
         let image = bioware_dds::Texture::parse(bytes)?;
@@ -49,6 +73,7 @@ pub fn from_dds(bytes: &[u8]) -> AnyResult<(Texture, &[u8])> {
             image.alpha(),
             image.levels,
             image.trailing,
+            None,
         )
     };
     let mut levels = levels.into_iter();
@@ -56,21 +81,37 @@ pub fn from_dds(bytes: &[u8]) -> AnyResult<(Texture, &[u8])> {
     let mut texture = Texture::new(width, height, format, first.to_vec());
     texture.alpha_test = alpha_test;
     texture.levels.extend(levels.map(<[u8]>::to_vec));
-    Ok((texture, trailing))
+    Ok(DdsInput {
+        texture,
+        trailing,
+        dx10,
+    })
 }
 
-/// Wrap a compressed texture in the legacy Microsoft DDS container.
-pub fn to_dds(texture: &Texture, trailing: &[u8]) -> AnyResult<Vec<u8>> {
+/// Read a DDS surface for use in an Odyssey texture.
+pub fn from_dds(bytes: &[u8]) -> AnyResult<(Texture, &[u8])> {
+    let input = read_dds(bytes)?;
+    input.check_alpha_for_conversion()?;
+    Ok((input.texture, input.trailing))
+}
+
+/// Wrap a compressed texture in a Microsoft DDS container with optional DX10 metadata.
+pub fn to_dds(texture: &Texture, trailing: &[u8], dx10: Option<dds::Dx10>) -> AnyResult<Vec<u8>> {
     ensure!(
         trailing.is_empty(),
         "Microsoft DDS cannot retain the source's opaque suffix"
     );
-    Ok(dds::encode(
-        texture.width,
-        texture.height,
-        texture.format,
-        &texture.levels,
-    )?)
+    let Texture {
+        width,
+        height,
+        format,
+        levels,
+        ..
+    } = texture;
+    Ok(match dx10 {
+        Some(metadata) => dds::encode_dx10(*width, *height, *format, levels, metadata)?,
+        None => dds::encode(*width, *height, *format, levels)?,
+    })
 }
 
 /// Write a compact BioWare DDS, preserving the alpha word and native suffix.

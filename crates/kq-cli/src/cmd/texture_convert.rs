@@ -162,7 +162,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         return write_conversion(ctx, args, bytes, info);
     }
     let mut frame_grid = None;
-    let (mut texture, trailing) = if let Some(compression) = args.compression {
+    let (mut texture, trailing, dx10) = if let Some(compression) = args.compression {
         ensure!(
             !is_dds && !microsoft_dds && !matches!(args.to, OutputFormat::Tga),
             "--compression requires a TGA source and a TPC or DDS destination"
@@ -170,6 +170,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         (
             texture_convert::compress_tga(&input, compression.into(), args.mipmaps)?,
             &[][..],
+            None,
         )
     } else if args.face.is_some() || args.frame.is_some() {
         ensure!(
@@ -213,13 +214,17 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         texture.levels = levels;
         texture.alpha_test = alpha_test;
         texture.txi = txi;
-        (texture, &[][..])
+        (texture, &[][..], None)
     } else if is_dds || microsoft_dds {
-        texture_convert::from_dds(&input)?
+        let source = texture_convert::read_dds(&input)?;
+        if !matches!(args.to, OutputFormat::Dds) {
+            source.check_alpha_for_conversion()?;
+        }
+        (source.texture, source.trailing, source.dx10)
     } else if matches!(args.to, OutputFormat::Tpc) {
-        (texture_convert::from_tga(&input)?, &[][..])
+        (texture_convert::from_tga(&input)?, &[][..], None)
     } else {
-        (texture_convert::Texture::parse(&input)?, &[][..])
+        (texture_convert::Texture::parse(&input)?, &[][..], None)
     };
 
     let level = if matches!(args.to, OutputFormat::Tga) {
@@ -252,7 +257,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             );
             texture.to_bytes()?
         }
-        OutputFormat::Dds => texture_convert::to_dds(&texture, trailing)?,
+        OutputFormat::Dds => texture_convert::to_dds(&texture, trailing, dx10)?,
         OutputFormat::BiowareDds => texture_convert::to_bioware_dds(&texture, trailing)?,
         OutputFormat::Txi => unreachable!("TXI export handled before reading pixels"),
     };
