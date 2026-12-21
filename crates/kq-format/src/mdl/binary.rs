@@ -74,11 +74,19 @@ const TRIMESH_BITMAP_OFF: usize = 88;
 
 /// Collect dependencies from the geometry header and mesh nodes.
 pub(super) fn model_references(mdl: &[u8]) -> Result<ModelReferences> {
+    model_references_at(mdl, Path::new("<mdl-texture-refs>"))
+}
+
+pub(super) fn model_references_at(mdl: &[u8], path: &Path) -> Result<ModelReferences> {
     if mdl.len() < PREAMBLE + NODE_HEADER {
-        return Ok(ModelReferences::default());
+        return Err(FormatError::Truncated {
+            path: path.to_path_buf(),
+            offset: 0,
+            needed: PREAMBLE + NODE_HEADER,
+            len: mdl.len(),
+        });
     }
     let geom = &mdl[PREAMBLE..];
-    let path = Path::new("<mdl-texture-refs>");
     let mut r = Reader::new(geom, path);
     let _layout0 = r.u32()?;
     let _layout1 = r.u32()?;

@@ -45,9 +45,13 @@ pub struct FlipbookArgs {
 
 #[derive(clap::Args)]
 pub struct CubemapArgs {
-    /// Compressed DDS faces in Odyssey file order.
-    #[arg(required = true, num_args = 6, value_name = "DDS")]
+    /// Six compressed DDS faces, or six TGA faces with --compression, in Odyssey file order.
+    #[arg(required = true, num_args = 6, value_name = "FACE")]
     faces: Vec<PathBuf>,
+
+    /// Encode TGA faces as BC1 or BC3 and generate their mip chains.
+    #[arg(long, value_enum)]
+    compression: Option<Compression>,
 
     #[command(flatten)]
     build: BuildOptions,
@@ -55,7 +59,7 @@ pub struct CubemapArgs {
 
 #[derive(clap::Args)]
 struct BuildOptions {
-    /// Override the DDS alpha-test values.
+    /// Override the shared alpha-test value.
     #[arg(long, allow_negative_numbers = true)]
     alpha_test: Option<f32>,
 
@@ -142,7 +146,7 @@ fn flipbook_from_dds(
         args.rows,
         args.frames.len()
     );
-    let mut images = load_images(&args.frames, args.build.alpha_test)?;
+    let mut images = load_images(&args.frames, args.build.alpha_test, load_dds)?;
     let mip_count = texture_convert::Flipbook::frame_mip_count(images.width, images.height);
     let mut omitted_mip_levels = 0;
     for (path, levels) in args.frames.iter().zip(&mut images.levels) {
@@ -173,7 +177,15 @@ fn flipbook_from_dds(
 
 pub fn cubemap(ctx: &Ctx, args: CubemapArgs) -> Result<i32> {
     args.build.validate_output()?;
-    let images = load_images(&args.faces, args.build.alpha_test)?;
+    let images = load_images(&args.faces, args.build.alpha_test, |path| {
+        if let Some(compression) = args.compression {
+            let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+            texture_convert::compress_tga(&bytes, compression.into(), true)
+                .with_context(|| format!("compressing TGA face {}", path.display()))
+        } else {
+            load_dds(path)
+        }
+    })?;
     ensure!(
         images.width == images.height,
         "cubemap faces must be square"
@@ -181,7 +193,7 @@ pub fn cubemap(ctx: &Ctx, args: CubemapArgs) -> Result<i32> {
     let faces = images
         .levels
         .try_into()
-        .map_err(|_| anyhow::anyhow!("supply exactly six DDS faces"))?;
+        .map_err(|_| anyhow::anyhow!("supply exactly six cubemap faces"))?;
     let mut cubemap = texture_convert::Cubemap::new(images.width, images.format, faces);
     cubemap.alpha_test = images.alpha_test;
     cubemap.txi = args.build.txi_with(&[("cube", "1".to_owned())])?;
@@ -198,7 +210,7 @@ pub fn cubemap(ctx: &Ctx, args: CubemapArgs) -> Result<i32> {
     )
 }
 
-struct DdsImages {
+struct Images {
     width: u16,
     height: u16,
     format: texture_convert::PixelFormat,
@@ -206,15 +218,19 @@ struct DdsImages {
     levels: Vec<Vec<Vec<u8>>>,
 }
 
-fn load_images(paths: &[PathBuf], override_alpha: Option<f32>) -> Result<DdsImages> {
+fn load_images(
+    paths: &[PathBuf],
+    override_alpha: Option<f32>,
+    load: impl Fn(&Path) -> Result<texture_convert::Texture>,
+) -> Result<Images> {
     let mut inputs = paths.iter();
-    let first = load_frame(inputs.next().context("supply at least one DDS image")?)?;
+    let first = load(inputs.next().context("supply at least one image")?)?;
     let (width, height, format) = (first.width, first.height, first.format);
     let alpha_test = override_alpha.unwrap_or(first.alpha_test);
     let mut frames = Vec::with_capacity(paths.len());
     frames.push(first.levels);
     for path in inputs {
-        let frame = load_frame(path)?;
+        let frame = load(path)?;
         ensure!(
             (frame.width, frame.height, frame.format) == (width, height, format),
             "{} does not match the first image's size and compression",
@@ -228,7 +244,7 @@ fn load_images(paths: &[PathBuf], override_alpha: Option<f32>) -> Result<DdsImag
         frames.push(frame.levels);
     }
 
-    Ok(DdsImages {
+    Ok(Images {
         width,
         height,
         format,
@@ -237,7 +253,7 @@ fn load_images(paths: &[PathBuf], override_alpha: Option<f32>) -> Result<DdsImag
     })
 }
 
-fn load_frame(path: &Path) -> Result<texture_convert::Texture> {
+fn load_dds(path: &Path) -> Result<texture_convert::Texture> {
     let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let (frame, trailing) = texture_convert::from_dds(&bytes)
         .with_context(|| format!("reading compressed DDS image {}", path.display()))?;
