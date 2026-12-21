@@ -304,7 +304,6 @@ fn tool(
             | "kq_save_set_party"
             | "kq_save_inventory"
             | "kq_save_set_inventory"
-            | "kq_texture_convert"
     ) {
         properties.insert("install".into(), install_prop());
     }
@@ -1579,12 +1578,13 @@ same ResRef across installs (`other`).",
             "kq_texture_convert",
             "Convert a 2D texture",
             ToolKind::Write,
-            "Convert a TGA to TPC or export an uncompressed TPC mip level to TGA; pass dry_run first to preview.",
+            "Convert TGA to TPC, export a TGA mip, or interchange compressed TPC and DDS; pass dry_run first to preview.",
             json!({
-                "input": { "type": "string", "description": "Source file." },
-                "to": { "type": "string", "enum": ["tga", "tpc"], "description": "Output format." },
+                "input": { "type": "string", "description": "Source file or indexed texture resource." },
+                "from": { "type": "string", "description": "Container to read the indexed texture from." },
+                "to": { "type": "string", "enum": ["tga", "tpc", "dds", "bioware-dds"], "description": "Output format. dds is Microsoft DDS and bioware-dds uses the compact native header." },
                 "output": { "type": "string", "description": "Output file." },
-                "level": { "type": "integer", "minimum": 0, "description": "TPC mip level to export, default 0." },
+                "level": { "type": "integer", "minimum": 0, "description": "Source mip level to export as TGA, default 0." },
                 "dry_run": { "type": "boolean", "description": "Preview without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up existing output." }
             }),
@@ -2377,6 +2377,7 @@ pub fn build_argv(
         }
         "kq_texture_convert" => {
             argv.push("texture-convert".into());
+            opt(&mut argv, "from", a.str("from")?);
             opt(&mut argv, "to", a.str("to")?);
             opt(&mut argv, "output", a.str("output")?);
             if let Some(level) = a.uint("level")? {
@@ -2830,7 +2831,6 @@ mod tests {
                         | "kq_save_set_party"
                         | "kq_save_inventory"
                         | "kq_save_set_inventory"
-                        | "kq_texture_convert"
                 )
             );
         }
