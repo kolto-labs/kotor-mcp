@@ -12,7 +12,7 @@ pub struct Args {
     #[arg(long, default_value = "1", value_parser = ["1","2"])]
     game: String,
     /// Historical declaration to test in a temporary copy of nwscript.
-    #[arg(long, default_value = "stock", value_parser = ["stock","conversation","party-gui","party-object","nw-dialog","nw-spells","join","bark","module","pazaak","conversation-5","alignment"])]
+    #[arg(long, default_value = "stock", value_parser = ["stock","conversation","party-gui","party-object","nw-dialog","nw-spells","action-bark","endgame","join","bark","module","pazaak","conversation-5","alignment"])]
     profile: String,
     /// Print the reconstructed K1 or TSL treasure include after verifying its caller.
     #[arg(long)]
@@ -110,6 +110,16 @@ fn declarations(game: &str, profile: &str, mut bytes: Vec<u8>) -> anyhow::Result
         return Ok(bytes);
     }
     let (prefix, suffix, replacement) = match (game, profile) {
+        ("1", "action-bark") => (
+            "void ActionBarkString(",
+            "int strRef);",
+            "object oTarget, int strRef);",
+        ),
+        ("1", "endgame") => (
+            "void EndGame(",
+            " int nShowEndGameGui=TRUE );",
+            ");",
+        ),
         ("1", "nw-dialog") => (
             "int BeginConversation(",
             r#"int BeginConversation(string sResRef="", object oObjectToDialog=OBJECT_INVALID);"#,

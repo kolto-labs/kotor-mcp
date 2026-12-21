@@ -10,6 +10,8 @@ from recover_nss import (
     scene_scopes,
     swoop_vectors,
     repair_treasure,
+    repeated_tag_lookups,
+    party_literals,
     trask_sources,
     spells_section,
     taris_creature,
@@ -43,6 +45,37 @@ from recover_nss import (
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_repeated_lookups_require_matching_call_counts(self):
+        source = 'void main() {\n object oGate = GetObjectByTag("gate", 0);\n Use(oGate); Use(oGate); // oGate\n}'
+        call = (
+            bytes.fromhex("04030000000004050004")
+            + b"gate"
+            + bytes.fromhex("050000c802")
+        )
+        self.assertFalse(list(repeated_tag_lookups(source, call)))
+        (out,) = repeated_tag_lookups(source, call * 2)
+        self.assertEqual(out.count('Use(GetObjectByTag("gate", 0))'), 2)
+        self.assertIn("// oGate", out)
+        self.assertFalse(list(repeated_tag_lookups(out, call * 2)))
+
+    def test_party_literals_preserve_strings_and_comments(self):
+        source = 'SetPartyLeader(NPC_PLAYER); // NPC_PLAYER\nPrintString("NPC_PLAYER");'
+        self.assertEqual(
+            list(party_literals(source, b"")), [source.replace("NPC_PLAYER", "-1", 1)]
+        )
+        script = 'ExecuteScript("scene", OBJECT_SELF, -1);'
+        self.assertEqual(
+            list(party_literals(script, b"")), ['ExecuteScript("scene", OBJECT_SELF);']
+        )
+
+    def test_terminal_switch_jump_follows_selector_cleanup(self):
+        source = "void main() {\n switch (n) {\n case 10:\n  DoIt();\n  break;\n }\n}"
+        jump = bytes.fromhex("1d0000000006 1b00fffffffc 2000")
+        self.assertFalse(list(switch_variants(source, jump)))
+        self.assertEqual(
+            list(switch_variants(source, jump[6:])), [source.replace("  break;\n", "")]
+        )
+
     def test_trask_state_uses_only_unique_uncommented_globals(self):
         from tempfile import TemporaryDirectory
 
