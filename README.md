@@ -354,6 +354,19 @@ Set it to zero to disable the native area map. Supply the matching
 `lbl_map<module>` TGA or TPC separately. The MCP equivalent is
 `kq_area_map_set`, with the same `calibration` object.
 
+The area's GIT holds music and ambient-audio settings. For example, to assign
+day and night music to different rows in `ambientmusic.2da`:
+
+```bash
+kq --install ./sky-study area-audio-set atrium.git '{"music_day":1,"music_night":2}' --from study.mod --to module:study --dry-run
+```
+
+Use rows that exist in the target installation and supply their audio assets
+before playing the area. You can also set `music_battle`, `music_delay`,
+`ambient_day`, `ambient_day_volume`, `ambient_night`, `ambient_night_volume`,
+or `environment`. Only supplied fields are edited. Remove `--dry-run` to
+write the GIT. MCP accepts the same `audio` object in `kq_area_audio_set`.
+
 ## Place an area waypoint
 
 ```bash
