@@ -4017,6 +4017,50 @@ def restore_dantooine_training(s, folder, reference):
             yield header + "\n\n" + body
 
 
+def restore_lehon_combat(s, folder, reference):
+    """Recover two Lehon callers with a shared early combat implementation."""
+    mission = '#include "k_inc_unk_combat_mz"'
+    guard = '#include "k_inc_unk_combat_guard"'
+    if (
+        mission in s
+        or guard in s
+        or not (folder / "k_inc_unk_combat_common.nss").is_file()
+    ):
+        return
+    if (
+        all(
+            mark in reference for mark in (b"UNK_PARTYSHOWDOWN", b"mission", b"zaalbar")
+        )
+        and '#include "k_inc_generic"' in s
+        and "GN_DetermineCombatRound(OBJECT_INVALID)" in s
+        and (folder / "k_inc_unk_combat_mz.nss").is_file()
+    ):
+        yield s.replace('#include "k_inc_generic"', mission)
+    if (
+        all(
+            mark in reference
+            for mark in (b"rakspawn3", b"Unk_RedHostile", b"g_rakatan01")
+        )
+        and (folder / "k_inc_unk_combat_guard.nss").is_file()
+        and 'SetGlobalBoolean("Unk_RedHostile", 1);' in s
+        and s.count("void main()") == 1
+        and s.count("void sub1() {") == 1
+        and "sub2(OBJECT_INVALID);" in s[s.index("void main()") :]
+    ):
+        body = replace(
+            s[s.index("void sub1() {") :],
+            {"sub1": "UNK_SetRedRakataHostile", "sub2": "GN_DetermineCombatRound"},
+        )
+        body = body.replace(
+            'SetGlobalBoolean("Unk_RedHostile", 1);',
+            'SetGlobalBoolean("Unk_RedHostile", TRUE);',
+        ).replace(
+            "ChangeToStandardFaction(oAreaObject, 1);",
+            "ChangeToStandardFaction(oAreaObject, STANDARD_FACTION_HOSTILE_1);",
+        )
+        yield guard + "\n\n" + body
+
+
 def restore_tatooine_combat(s, folder, reference):
     """Use the common earlier combat include for the Tatooine combat callers."""
     header = '#include "k_inc_tat_combat"'
@@ -4883,6 +4927,8 @@ def proposals(path, folder, reference, profile="stock"):
             yield encode_source(separated_dialog)
         yield encode_source(candidate)
     if profile == "stock":
+        for candidate in restore_lehon_combat(s, folder, reference):
+            yield encode_source(candidate)
         for candidate in restore_tatooine_combat(s, folder, reference):
             yield encode_source(candidate)
         for candidate in restore_dantooine_training(s, folder, reference):
