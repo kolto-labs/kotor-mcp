@@ -687,35 +687,116 @@ def peragus_fuel_depot_scene(s, path, folder, reference):
     return include + out
 
 def tsl_healer_spawn(s, path, folder):
-    """Restore the repeated TSL healer spawn using the shipped generic AI."""
+    """Restore the TSL healer spawn variants and their archive-specific setup."""
     if (
-        path.stem != "k_def_spawn_heal"
+        path.stem not in {"k_def_spawn_heal", "k_fab_healer_si"}
         or "#include" in s
         or not (folder / "k_inc_generic.nss").is_file()
     ):
         return
-    main = next((body for name, _, body, _ in functions(mask(s)) if name == "main"), "")
-    settings = re.fullmatch(
-        r"sub1\(intGLOB_93,1\);sub1\(intGLOB_92,1\);SetNPCAIStyle\(OBJECT_SELF,6\);"
-        r"sub2\((\d+)\);sub3\((\d+)\);sub4\(intGLOB_84\);sub5\(\);sub8\(\);",
-        re.sub(r"\s+", "", main),
-    )
-    if not settings:
+    code = mask(s)
+    main = next((s[start:].lstrip() for name, _, _, start in functions(code) if name == "main"), "")
+    if not main.startswith(
+        "void main() {\n\tsub1(intGLOB_93, 1);\n\tsub1(intGLOB_92, 1);\n"
+    ):
         return
-    n_percentage, n_threshold = settings.groups()
-    return (
-        '#include "k_inc_generic"\n\n'
-        'void main() {\n'
-        '\tGN_SetSpawnInCondition(SW_FLAG_EVENT_ON_HEARTBEAT, TRUE);\n'
-        '\tGN_SetSpawnInCondition(SW_FLAG_EVENT_ON_DEATH, TRUE);\n'
-        '\tSetNPCAIStyle(OBJECT_SELF, 6);\n'
-        f'\tGN_SetHealPercentage({n_percentage});\n'
-        f'\tGN_SetHealThreshold({n_threshold});\n'
-        '\tGN_SetDayNightPresence(AMBIENT_PRESENCE_ALWAYS_PRESENT);\n'
-        '\tGN_SetListeningPatterns();\n'
-        '\tGN_WalkWayPoints();\n'
-        '}\n'
+    treasure_call = "sub2(OBJECT_SELF, (Random(4) - 2), 0);"
+    has_treasure = treasure_call in main
+    calls = (
+        "GN_SetHealPercentage",
+        "GN_SetHealThreshold",
+        "GN_SetDayNightPresence",
+        "GN_SetListeningPatterns",
+        "GN_WalkWayPoints",
     )
+    indices = (12, 13, 14, 15, 18) if has_treasure else (2, 3, 4, 5, 8)
+    percent, threshold, ambient, listening, waypoints = indices
+    setup = (
+        rf"SetNPCAIStyle\(OBJECT_SELF,6\);sub{percent}\(\d+\);sub{threshold}\(\d+\);"
+        rf"sub{ambient}\(intGLOB_84\);sub{listening}\(\);sub{waypoints}\(\);"
+    )
+    if not re.search(setup, re.sub(r"\s+", "", mask(main))):
+        return
+    header = '#include "k_inc_generic"\n'
+    names = {f"sub{index}": call for index, call in zip(indices, calls)}
+    if has_treasure:
+        if not (folder / "k_inc_tres_old.nss").is_file():
+            return
+        header += '#include "k_inc_tres_old"\n'
+        names["sub2"] = "PlaceTreasureDroid"
+    names.update({
+        "sub1": "GN_SetSpawnInCondition",
+        "intGLOB_93": "SW_FLAG_EVENT_ON_HEARTBEAT",
+        "intGLOB_92": "SW_FLAG_EVENT_ON_DEATH",
+        "intGLOB_84": "AMBIENT_PRESENCE_ALWAYS_PRESENT",
+    })
+    main = replace(main, names)
+    main = re.sub(r"(GN_SetSpawnInCondition\(SW_FLAG_EVENT_ON_\w+, )1\);", r"\1TRUE);", main)
+    if re.search(r"\b(?:sub\d+|intGLOB_\d+)\b", mask(main)):
+        return
+    return header + "\n" + main
+
+
+def tsl_generic_waypoint_spawn(s, folder):
+    """Recover the generic waypoint graph and the older optional spawn treasure call."""
+    if "#include" in s or not (folder / "k_inc_generic.nss").is_file():
+        return
+    code = mask(s)
+    defs = {
+        name: (sig, s[code.index("{", start) + 1:code.index("{", start) + 1 + len(body)], start)
+        for name, sig, body, start in functions(code)
+    }
+    if "main" not in defs:
+        return
+    main = s[defs["main"][2]:].lstrip()
+    if "intGLOB_84" not in main:
+        return
+    calls = set(re.findall(r"\b(sub\d+)\(", mask(main)))
+    names = {}
+    for name in calls:
+        sig, body, _ = defs.get(name, (None, "", 0))
+        compact = re.sub(r"\s+", "", mask(body))
+        if sig == ("void", ("int", "int")) and compact == "SetLocalBoolean(OBJECT_SELF,intParam1,intParam2);":
+            names[name] = "GN_SetSpawnInCondition"
+        elif sig == ("void", ("int",)) and compact == "SetLocalNumber(OBJECT_SELF,intGLOB_51,intParam1);":
+            names[name] = "GN_SetWalkWayPointsSeries"
+        elif sig == ("void", ("int",)) and not compact and f"{name}(intGLOB_84)" in main:
+            names[name] = "GN_SetDayNightPresence"
+        elif sig == ("void", ()) and all(
+            evidence in body for evidence in ('"GEN_I_WAS_ATTACKED"', '"GEN_I_AM_DEAD"', "SetListening(")
+        ):
+            names[name] = "GN_SetListeningPatterns"
+        elif sig == ("void", ()) and all(
+            evidence in body for evidence in ('"POST_"', '"WP_"', "GetLocalNumber(OBJECT_SELF, intGLOB_49)")
+        ):
+            names[name] = "GN_WalkWayPoints"
+    if "GN_WalkWayPoints" not in names.values() or "GN_SetDayNightPresence" not in names.values():
+        return
+
+    flags = {
+        52: "AMBIENT_ANIMATIONS", 54: "WAYPOINT_START_AT_NEAREST", 55: "WAYPOINT_WALK_ONCE",
+        56: "WAYPOINT_WALK_CIRCULAR", 57: "WAYPOINT_WALK_PATH", 58: "WAYPOINT_WALK_RANDOM",
+        59: "WAYPOINT_WALK_RUN", 62: "WAYPOINT_PAUSE_SHORT", 64: "WAYPOINT_PAUSE_RANDOM",
+        65: "WAYPOINT_WALK_STOP", 67: "WAYPOINT_WALK_STOP_RANDOM", 92: "EVENT_ON_DEATH",
+        93: "EVENT_ON_HEARTBEAT", 112: "COMMONER_BEHAVIOR",
+    }
+    names.update({f"intGLOB_{index}": "SW_FLAG_" + flag for index, flag in flags.items()})
+    names["intGLOB_84"] = "AMBIENT_PRESENCE_ALWAYS_PRESENT"
+    main = replace(main, names)
+    header = '#include "k_inc_generic"\n'
+    unresolved = set(re.findall(r"\b(?:sub\d+|intGLOB_\d+)\b", mask(main)))
+    if not unresolved:
+        yield header + "\n" + main
+    elif len(unresolved) == 1 and (folder / "k_inc_tres_old.nss").is_file():
+        treasure = next(iter(unresolved))
+        sig, _, _ = defs.get(treasure, (None, "", 0))
+        if sig == ("void", ("object", "int", "int")) and re.search(
+            rf"\b{treasure}\(OBJECT_SELF, \(Random\(\d+\) [+-] \d+\), 0\);", main,
+        ):
+            header += '#include "k_inc_tres_old"\n'
+            for name in ("PlaceCritterTreasure", "PlaceTreasureDroid"):
+                yield header + "\n" + replace(main, {treasure: name})
+
 
 def peragus_hk50_events(s, path, folder):
     """Restore shipped generic and utility calls in the Fuel Depot HK-50 handler."""
@@ -2410,6 +2491,86 @@ def restore_flattened_utility(s, folder, reference):
     if re.search(r"\b\w+GLOB_\d+\b", mask(body)):
         return
     return '#include "k_inc_utility"\n\n' + body
+
+
+def restore_shipped_utility_calls(s, path, folder):
+    """Recognize flattened Taris and utility functions with their shipped bodies."""
+    utility = '#include "k_inc_utility"'
+    if utility not in s or not (folder / "k_inc_utility.nss").is_file():
+        return
+    code = mask(s)
+    defs = {}
+    for name, sig, body, start in functions(code):
+        if re.fullmatch(r"sub\d+", name):
+            defs[name] = (sig, re.sub(r"\s+", "", body), start, code.index("{", start) + len(body) + 2)
+    replacements = {}
+    use_taris = False
+    use_debug = False
+    for name, (sig, body, _, _) in defs.items():
+        if sig == ("void", ("object", "int")) and re.fullmatch(
+            r"ActionForceMoveToObject\((\w+),(\w+),1\.0,30\.0\);"
+            r"ActionDoCommand\(SetCommandable\(1,OBJECT_SELF\)\);SetCommandable\(0,OBJECT_SELF\);",
+            body,
+        ):
+            replacements[name] = "UT_PlotMoveObject"
+        if sig == ("void", ("object", "location")) and re.fullmatch(
+            r"if\(\(!GetIsObjectValid\((\w+)\)\)\)\{return;\}"
+            r"if\(\(GetCurrentHitPoints\(\1\)<1\)\)\{"
+            r"ApplyEffectToObject\(0,EffectResurrection\(\),\1,0\.0\);"
+            r"ApplyEffectToObject\(0,EffectHeal\(1\),\1,0\.0\);\}"
+            r"SetCommandable\(1,\1\);AssignCommand\(\1,ClearAllActions\(\)\);"
+            r"AssignCommand\(\1,ActionJumpToLocation\(\w+\)\);",
+            body,
+        ):
+            replacements[name] = "UT_TeleportPartyMember"
+        if sig == ("void", ("string", "int", "int", "float")) and re.fullmatch(
+            r"if\(\(!ShipBuild\(\)\)\)\{AurPostString\(\w+,\w+,\w+,\w+\);\}", body,
+        ):
+            if (folder / "k_inc_debug.nss").is_file():
+                replacements[name] = "Db_PostString"
+                use_debug = True
+        if sig == ("void", ("object",)) and (folder / "k_inc_tar.nss").is_file():
+            mark = re.fullmatch(r"(sub\d+)\(\w+,SW_PLOT_BOOLEAN_10,1\);", body)
+            if not mark or mark[1] not in defs:
+                continue
+            flag = mark[1]
+            flag_sig, flag_body, _, _ = defs[flag]
+            if (
+                flag_sig == ("void", ("object", "int", "int"))
+                and flag_body.startswith("intnLevel=GetHitDice(GetFirstPC());")
+                and flag_body.count("GiveXPToCreature(") == 3
+                and flag_body.count("SetLocalBoolean(") == 1
+                and len(re.findall(rf"\b{flag}\s*\(", code)) == 3
+            ):
+                replacements[name] = "TAR_MarkForCleanup"
+                replacements[flag] = "UT_SetPlotBooleanFlag"
+                use_taris = True
+    if not replacements:
+        return
+
+    spans = [(defs[name][2], defs[name][3]) for name in replacements]
+    for name in replacements:
+        prototype = re.search(rf"(?m)^void {name}\([^\n]*\);[^\S\n]*\n", code)
+        if prototype:
+            spans.append(prototype.span())
+    for start, end in sorted(spans, reverse=True):
+        s = s[:start] + "\n" + s[end:]
+    if use_taris:
+        s = s.replace(utility, '#include "k_inc_tar"', 1)
+    elif use_debug:
+        s = s.replace(utility, '#include "k_inc_debug"\n' + utility, 1)
+    s = re.sub(r"(?m)^// Prototypes\s*\n(?=void \w+\([^\n]*\) \{)", "", s)
+    names = {
+        "k_ptar_racvic1a": {"sub1": "TransformRakghoulVictim", "sub3": "SpawnRakghoul",
+                             "objectParam1": "oVictim", "locationParam1": "lSpawn",
+                             "location1": "lVictim", "oPtar_wpgraveyard": "oGraveyard"},
+        "k_ptar_victrans": {"sub1": "TransformRakghoulVictim", "objectParam1": "oVictim",
+                           "location1": "lVictim", "oPtar_wpgraveyard": "oGraveyard"},
+    }.get(path.stem, {})
+    result = replace(re.sub(r"\n{3,}", "\n\n", s), {**names, **replacements})
+    if len(list(HEADER.finditer(mask(result)))) == 1:
+        result = caller_locals(rename_locals(result))
+    return result
 
 
 def ordered_globals(s, reference, folder=None):
@@ -7440,6 +7601,8 @@ def proposals(path, folder, reference, profile="stock"):
     )
     if fuel_depot:
         yield encode_source(fuel_depot)
+    for waypoint_spawn in tsl_generic_waypoint_spawn(s, folder):
+        yield encode_source(waypoint_spawn)
     mine = tsl_mine_damage(s, path, folder)
     if mine:
         yield encode_source(mine)
@@ -7494,6 +7657,9 @@ def proposals(path, folder, reference, profile="stock"):
         for scoped in scene_scopes(variant):
             yield encode_source(scoped)
         yield encode_source(variant)
+    stock_utility = restore_shipped_utility_calls(s, path, folder)
+    if stock_utility:
+        yield encode_source(stock_utility)
     out = library.candidate(repaired or s, path)
     if (
         not out
@@ -7532,6 +7698,9 @@ def proposals(path, folder, reference, profile="stock"):
                 yield encode_source(historical)
     utility = restore_flattened_utility(s, folder, reference)
     if utility:
+        stock_utility = restore_shipped_utility_calls(utility, path, folder)
+        if stock_utility:
+            yield encode_source(stock_utility)
         yield encode_source(utility)
     if repaired and repaired != out:
         if len(list(HEADER.finditer(mask(repaired)))) == 1:
