@@ -2568,6 +2568,57 @@ def recover_tsl_scene_helpers(s, path, folder):
         return generic + detonate + "\n\n" + main + "\n"
 
 
+def restore_manaan_encounters(s, path, folder):
+    """Restore calls sharing the earlier Manaan declaration block."""
+    if (
+        "#include" in s or 'intGLOB_152 = 3012;' not in s
+        or '"man27_visstm0"' not in s or '"man26_repdip"' not in s
+        or not (folder / "k_inc_man_early.nss").is_file()
+    ):
+        return
+    plot_getter = "GetManaanMainPlotVariable"
+    configs = {
+        "k_pman_kolto03": ({"sub1": plot_getter}, ("sub1",)),
+        "k_pman_kolto04": ({"sub1": plot_getter}, ("sub1",)),
+        "k_pman_28b_area": ({"sub1": plot_getter}, ("sub1",)),
+        "k_pkor_mikkolto": ({"sub1": plot_getter, "int1": "bResult"}, ("sub1",)),
+        "k_pman_merc01": ({"sub1": "GN_DetermineCombatRound"}, ()),
+        "k_pman_starmap05": ({"sub1": "GetStarMapOpenAnimation", "int1": "nUserEvent"}, ("sub1",)),
+        "k_pman_safe01": ({
+            "sub1": plot_getter, "sub2": "MarkSafeEncounterOnce",
+            "sub3": "UT_GetPlotBooleanFlag", "sub4": "UT_SetPlotBooleanFlag",
+        }, ("sub1", "sub2")),
+        "k_pman_dthbyfish": ({"sub1": plot_getter, "sub2": "UT_NPC_InitConversation"}, ("sub1",)),
+        "k_pman_roland03": ({
+            "sub1": "UT_GetPlotBooleanFlag", "sub2": plot_getter, "sub3": "MarkRolandEncounterOnce",
+            "sub4": "UT_SetPlotBooleanFlag", "sub5": "UT_NPC_InitConversation",
+        }, ("sub2", "sub3")),
+    }
+    setup = configs.get(path.stem)
+    if not setup:
+        return
+    if s.startswith("// Byte code does not match\n"):
+        s = re.sub(r"(?m)^ ", "", s.split("\n", 1)[1])
+    code = mask(s)
+    defs = {
+        name: s[start:code.index("{", start) + len(body) + 2].strip()
+        for name, _, body, start in functions(code)
+    }
+    entry = "main" if "main" in defs else "StartingConditional"
+    names, locals_ = setup
+    if entry not in defs or not all(name in defs for name in locals_):
+        return
+    body = "\n\n".join([*(body for name, body in defs.items() if name in locals_), defs[entry]])
+    body = replace(body, {
+        "intGLOB_119": "SW_PLOT_BOOLEAN_02", "intGLOB_120": "SW_PLOT_BOOLEAN_03",
+        "intGLOB_127": "SW_PLOT_BOOLEAN_10", "intGLOB_156": "PLOT_HARVEST_STOPPED",
+        "intGLOB_157": "PLOT_KOLTO_DESTROYED", **names,
+    })
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(body)):
+        return
+    return '#include "k_inc_man_early"\n\n' + body + "\n"
+
+
 def restore_k1_dantooine_revision(s, path, folder):
     """Recover scene calls that use distinct earlier Dantooine declaration layouts."""
     stem = path.stem
@@ -7936,6 +7987,7 @@ def proposals(path, folder, reference, profile="stock"):
         yield encode_source(tomb_actor)
     scene = (
         recover_tsl_scene_helpers(s, path, folder)
+        or restore_manaan_encounters(s, path, folder)
         or restore_k1_dantooine_revision(s, path, folder)
         or restore_dantooine_scene(s, path, folder)
     )
