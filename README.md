@@ -259,6 +259,16 @@ kq cubemap-build -o reflection.tpc face-0.dds face-1.dds face-2.dds \
   face-3.dds face-4.dds face-5.dds
 ```
 
+To build directly from six square TGA faces, supply `--compression bc1`
+or `--compression bc3`. KQ generates each face's mip chain and keeps the
+same file order as DDS input. Use BC3 for graded alpha. In MCP, pass the
+same paths in `faces` and choose `compression`.
+
+```sh
+kq cubemap-build --compression bc3 -o reflection.tpc \
+  face-0.tga face-1.tga face-2.tga face-3.tga face-4.tga face-5.tga
+```
+
 For a native animated TPC, use `--frame N` to export a frame in file order,
 starting at zero. TGA exports one mip. Either DDS format exports the frame's
 full compressed mip chain as a 2D texture. `kq_texture_convert` accepts
@@ -354,6 +364,17 @@ an explicit `.txi` path.
 kq check-txi floor.txi
 kq txi-set floor.txi mipmap 0 -o edited-floor.txi --dry-run
 kq txi-set font.txi upperleftcoords '[[0,0,0],[0.5,0,0]]' -o edited-font.txi
+```
+
+Use `txi-set --embedded` to edit a native TPC's metadata in place or in a copy
+without recompressing the texture. It supports 2D textures, cubemaps and
+flipbooks. It preserves the header, all image blocks and trailing TXI NULs.
+Use the texture builders to change cube or animation layout directives.
+Use `--install` to find an indexed TPC and `--from` to select a specific
+source. In MCP, pass `embedded: true`.
+
+```sh
+kq txi-set --embedded floor.tpc envmaptexture reflection -o edited-floor.tpc
 ```
 
 For an indexed TXI, pass the resource name and `--install`. Use `--from`
@@ -1739,6 +1760,12 @@ LYT and VIS resolved, missing room references and any out-of-range WOK
 transitions. Missing or unreadable layout data and invalid references return
 exit 5. Rooms without WOK files and transitions without a matching reverse
 edge are also listed for inspection.
+
+Add `--layout-models` to `module-check --layout` (MCP `layout_models: true`)
+to check the MDL and MDX resources used by LYT rooms, tracks and obstacles.
+The audit also reports direct texture, lightmap and supermodel references and
+flags an MDX shorter than its MDL declares. To check one area on its own, use
+`layout-check --area AREA --models` or `kq_layout_check` with `models: true`.
 
 For stock layouts with text after `donelayout` or an inaccurate VIS observer
 count, add `--layout-compatible` to `module-check --layout`, or

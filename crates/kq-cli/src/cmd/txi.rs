@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use anyhow::{ensure, Context, Result};
-use kq_edit::write_to_file;
+use kq_edit::{texture_convert, write_to_file};
 use odyssey_formats::txi::{Coordinate, Corners, TxiFile};
 use serde_json::json;
 
@@ -58,7 +58,7 @@ pub fn check(ctx: &Ctx, args: CheckArgs) -> Result<i32> {
 
 #[derive(clap::Args)]
 pub struct SetArgs {
-    /// A TXI sidecar path or resource name in the install.
+    /// A TXI sidecar path or resource name, or a native TPC with --embedded.
     target: String,
 
     /// A scalar directive or an upperleftcoords/lowerrightcoords block.
@@ -68,11 +68,15 @@ pub struct SetArgs {
     #[arg(allow_hyphen_values = true)]
     value: String,
 
-    /// Read the original TXI from this container.
+    /// Read the original TXI or TPC from this container.
     #[arg(long)]
     from: Option<String>,
 
-    /// Write the edited TXI to this path.
+    /// Edit the TXI inside a native TPC, keeping the texture bytes intact.
+    #[arg(long)]
+    embedded: bool,
+
+    /// Write the edited .txi sidecar or .tpc texture here.
     #[arg(short = 'o', long)]
     output: PathBuf,
 
@@ -86,31 +90,43 @@ pub struct SetArgs {
 }
 
 pub fn set(ctx: &Ctx, args: SetArgs) -> Result<i32> {
+    let extension = if args.embedded { "tpc" } else { "txi" };
     ensure!(
         args.output
             .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("txi")),
-        "TXI output must have a .txi extension"
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(extension)),
+        "output must have a .{extension} extension"
     );
-    let (source, bytes) = read_named(ctx, &args.target, args.from.as_deref(), "txi")?;
-    let mut file = TxiFile::parse(&bytes).with_context(|| format!("reading {source}"))?;
-    let corners = match args.directive.to_ascii_lowercase().as_str() {
-        "upperleftcoords" => Some(Corners::UpperLeft),
-        "lowerrightcoords" => Some(Corners::LowerRight),
-        _ => None,
-    };
-    if let Some(corners) = corners {
-        let triples: Vec<[f32; 3]> = serde_json::from_str(&args.value)
-            .context("expected a JSON array of TXI coordinate triples")?;
-        let points: Vec<_> = triples
-            .into_iter()
-            .map(|[u, v, z]| Coordinate { u, v, z })
-            .collect();
-        file.set_coordinates(corners, &points)?;
+    let (source, mut bytes) = read_named(ctx, &args.target, args.from.as_deref(), extension)?;
+    let edited = if args.embedded {
+        ensure!(
+            !["cube", "proceduretype", "numx", "numy"]
+                .iter()
+                .any(|key| args.directive.eq_ignore_ascii_case(key)),
+            "{} defines the native texture layout; use the texture builder to change it",
+            args.directive
+        );
+        let (txi, _) = texture_convert::embedded_txi(&bytes)
+            .with_context(|| format!("reading native TPC {source}"))?;
+        let end = txi
+            .iter()
+            .rposition(|&byte| byte != 0)
+            .map_or(0, |last| last + 1);
+        let texture_len = bytes.len() - txi.len();
+        let replacement = edit_txi(&source, &txi[..end], &args.directive, &args.value)?;
+        bytes.truncate(texture_len);
+        bytes.extend_from_slice(&replacement);
+        bytes.extend_from_slice(&txi[end..]);
+        let (validated, _) = texture_convert::embedded_txi(&bytes)
+            .with_context(|| format!("validating the edited native TPC {source}"))?;
+        ensure!(
+            validated == bytes[texture_len..],
+            "the edit must preserve the native texture layout"
+        );
+        bytes
     } else {
-        file.set_scalar(&args.directive, &args.value)?;
-    }
-    let edited = file.to_bytes();
+        edit_txi(&source, &bytes, &args.directive, &args.value)?
+    };
     let backup = if args.dry_run {
         None
     } else {
@@ -133,4 +149,25 @@ pub fn set(ctx: &Ctx, args: SetArgs) -> Result<i32> {
         }))?;
     }
     Ok(exit::OK)
+}
+
+fn edit_txi(source: &str, bytes: &[u8], directive: &str, value: &str) -> Result<Vec<u8>> {
+    let mut file = TxiFile::parse(bytes).with_context(|| format!("reading {source}"))?;
+    let corners = match directive.to_ascii_lowercase().as_str() {
+        "upperleftcoords" => Some(Corners::UpperLeft),
+        "lowerrightcoords" => Some(Corners::LowerRight),
+        _ => None,
+    };
+    if let Some(corners) = corners {
+        let triples: Vec<[f32; 3]> = serde_json::from_str(value)
+            .context("expected a JSON array of TXI coordinate triples")?;
+        let points: Vec<_> = triples
+            .into_iter()
+            .map(|[u, v, z]| Coordinate { u, v, z })
+            .collect();
+        file.set_coordinates(corners, &points)?;
+    } else {
+        file.set_scalar(directive, value)?;
+    }
+    Ok(file.to_bytes())
 }

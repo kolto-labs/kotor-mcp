@@ -1,3 +1,5 @@
+mod models;
+
 use crate::{container, exit, read, Ctx};
 use anyhow::{bail, ensure, Context, Result};
 use kq_format::bwm;
@@ -29,6 +31,10 @@ pub struct Args {
     #[arg(long, requires = "area")]
     walkmeshes: bool,
 
+    /// Audit indexed LYT model pairs and their direct material dependencies.
+    #[arg(long, requires = "area")]
+    models: bool,
+
     /// Recover supported retail layout variants and report source diagnostics.
     #[arg(long)]
     compatible: bool,
@@ -36,6 +42,7 @@ pub struct Args {
 
 pub(super) struct LayoutOptions {
     pub(super) walkmeshes: bool,
+    pub(super) models: bool,
     pub(super) compatible: bool,
 }
 
@@ -68,6 +75,8 @@ pub(super) struct Report {
     layout: LayoutCheck,
     #[serde(skip_serializing_if = "Option::is_none")]
     walkmeshes: Option<WalkmeshCheck>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    models: Option<Vec<models::ModelCheck>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     source_diagnostics: Vec<SourceDiagnostic>,
 }
@@ -79,6 +88,10 @@ impl Report {
                 .walkmeshes
                 .as_ref()
                 .is_none_or(|walkmeshes| walkmeshes.invalid_transitions == 0)
+            && self
+                .models
+                .as_ref()
+                .is_none_or(|models| models.iter().all(|check| check.problem.is_none()))
     }
 
     pub(super) fn print(&self) {
@@ -91,6 +104,11 @@ impl Report {
                 "{} {} refers to missing room {}",
                 d.reference, d.owner, d.room
             );
+        }
+        if let Some(model_checks) = &self.models {
+            for check in model_checks {
+                check.print();
+            }
         }
         for diagnostic in &self.source_diagnostics {
             let source = &diagnostic.source;
@@ -153,6 +171,7 @@ pub(super) fn check_indexed(
     module: Option<&str>,
     LayoutOptions {
         walkmeshes,
+        models,
         compatible,
     }: LayoutOptions,
 ) -> Result<IndexedReport> {
@@ -187,8 +206,12 @@ pub(super) fn check_indexed(
     let report = check_pair(
         &lyt,
         &vis,
-        walkmeshes.then_some((index, module)),
-        compatible,
+        Some((index, module)),
+        LayoutOptions {
+            walkmeshes,
+            models,
+            compatible,
+        },
     )?;
     Ok(IndexedReport {
         lyt_source: lyt.0,
@@ -200,8 +223,12 @@ pub(super) fn check_indexed(
 fn check_pair(
     (lyt_source, lyt): &(String, Vec<u8>),
     (vis_source, vis): &(String, Vec<u8>),
-    graph_context: Option<(&kq_index::Index, Option<&str>)>,
-    compatible: bool,
+    indexed: Option<(&kq_index::Index, Option<&str>)>,
+    LayoutOptions {
+        walkmeshes,
+        models,
+        compatible,
+    }: LayoutOptions,
 ) -> Result<Report> {
     let (layout, trailing_line) = if compatible {
         LytFile::parse_compatible(lyt)
@@ -243,7 +270,8 @@ fn check_pair(
                 }),
         )
         .collect();
-    let walkmeshes = graph_context
+    let walkmeshes = indexed
+        .filter(|_| walkmeshes)
         .map(|(index, module)| -> Result<_> {
             let kind = ResType::from_extension("wok").expect("registered Odyssey WOK type");
             let walkmeshes = layout
@@ -270,6 +298,9 @@ fn check_pair(
     Ok(Report {
         layout: check(&layout, &vis),
         walkmeshes,
+        models: indexed
+            .filter(|_| models)
+            .map(|(index, module)| models::check(index, module, &layout)),
         source_diagnostics,
     })
 }
@@ -282,6 +313,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             args.module.as_deref(),
             LayoutOptions {
                 walkmeshes: args.walkmeshes,
+                models: args.models,
                 compatible: args.compatible,
             },
         )?
@@ -292,7 +324,16 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             let bytes = fs::read(&path).with_context(|| source.clone())?;
             Ok::<_, anyhow::Error>((source, bytes))
         };
-        check_pair(&load(lyt)?, &load(vis)?, None, args.compatible)?
+        check_pair(
+            &load(lyt)?,
+            &load(vis)?,
+            None,
+            LayoutOptions {
+                walkmeshes: false,
+                models: false,
+                compatible: args.compatible,
+            },
+        )?
     } else {
         bail!("specify LYT and VIS paths or --area RESREF");
     };

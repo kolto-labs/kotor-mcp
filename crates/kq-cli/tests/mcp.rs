@@ -2183,6 +2183,114 @@ fn mcp_txi_set_previews_and_preserves_other_directives() {
 }
 
 #[test]
+fn mcp_txi_set_embedded_keeps_the_native_texture_prefix() {
+    use odyssey_formats::tpc::{PixelFormat, Texture};
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("floor.tpc");
+    let output = dir.path().join("edited.tpc");
+    let mut prefix = Texture::new(2, 2, PixelFormat::Gray, vec![32, 64, 128, 255])
+        .to_bytes()
+        .unwrap();
+    prefix[42] = 0x99;
+    let original = [prefix.as_slice(), b"clamp 1\r\n\0\0"].concat();
+    std::fs::write(&source, &original).unwrap();
+    let mut args = json!({
+        "target":source,"embedded":true,"directive":"envmaptexture",
+        "value":"reflection","output":output,"dry_run":true
+    });
+    let reply = session(dir.path(), &[call(1, "kq_txi_set", args.clone())]);
+    assert_eq!(reply[0]["result"]["isError"], false);
+    assert!(!output.exists());
+    args["dry_run"] = json!(false);
+    let reply = session(dir.path(), &[call(2, "kq_txi_set", args.clone())]);
+    assert_eq!(reply[0]["result"]["isError"], false);
+    let edited = std::fs::read(&output).unwrap();
+    assert_eq!(
+        edited,
+        [
+            prefix.as_slice(),
+            b"clamp 1\r\nenvmaptexture reflection\r\n\0\0"
+        ]
+        .concat()
+    );
+    assert_eq!(std::fs::read(source).unwrap(), original);
+
+    args["directive"] = json!("numx");
+    args["value"] = json!("2");
+    let reply = session(dir.path(), &[call(3, "kq_txi_set", args)]);
+    assert_eq!(reply[0]["result"]["isError"], true);
+    assert_eq!(std::fs::read(output).unwrap(), edited);
+}
+
+#[test]
+fn layout_model_audit_reports_missing_lightmaps_and_short_vertex_buffers() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("game");
+    let init = session(
+        temp.path(),
+        &[call(1, "kq_init_game", json!({"game":"k1","output":root}))],
+    );
+    assert_eq!(init[0]["result"]["isError"], false, "{init:?}");
+    let module = root.join("modules/study.mod");
+    let original = std::fs::read(&module).unwrap();
+    let lightmap = root.join("override/studylight.tga");
+    let saved = temp.path().join("studylight.tga");
+    let override_mdx = root.join("override/platform.mdx");
+
+    let requests = [
+        call(
+            2,
+            "kq_layout_check",
+            json!({"area":"atrium","module":"study","models":true}),
+        ),
+        call(
+            3,
+            "kq_module_check",
+            json!({"module":"study","layout":true,"layout_models":true}),
+        ),
+        call(
+            4,
+            "kq_layout_check",
+            json!({"area":"atrium","module":"study"}),
+        ),
+    ];
+    let clean = session(&root, &requests);
+    let layout = &clean[0]["result"]["structuredContent"];
+    assert_eq!(clean[1]["result"]["structuredContent"]["valid"], true);
+    let valid = layout["models"].as_array().unwrap();
+    assert!(valid
+        .iter()
+        .any(|row| row["source"] == "override/studylight.tga"));
+    assert!(clean[2]["result"]["structuredContent"]
+        .get("models")
+        .is_none());
+
+    std::fs::rename(lightmap, saved).unwrap();
+    std::fs::write(override_mdx, [0]).unwrap();
+    let broken = session(&root, &requests);
+    let layout = &broken[0]["result"]["structuredContent"];
+    let module_report = &broken[1]["result"]["structuredContent"];
+    assert_eq!(module_report["valid"], false);
+    assert_eq!(
+        module_report["layouts"][0]["checked"]["models"],
+        layout["models"]
+    );
+    let findings = layout["models"].as_array().unwrap();
+    assert!(findings.iter().any(|row| {
+        row["kind"] == "lightmap" && row["resource"] == "studylight" && row["source"].is_null()
+    }));
+    assert!(findings.iter().any(|row| {
+        row["kind"] == "vertex_buffer"
+            && row["source"] == "override/platform.mdx"
+            && row["problem"]
+                .as_str()
+                .is_some_and(|error| error.contains("only 1"))
+    }));
+    assert_eq!(std::fs::read(module).unwrap(), original);
+}
+
+#[test]
 fn module_layout_preflight_reuses_the_scoped_layout_report() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("game");
@@ -4842,4 +4950,49 @@ fn mcp_cubemap_build_preserves_native_face_order() {
     assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
     let result = Cubemap::parse(&std::fs::read(output).unwrap()).unwrap();
     assert_eq!(result.faces, faces);
+}
+
+#[test]
+fn mcp_cubemap_build_compresses_tga_faces_with_full_mips() {
+    use odyssey_formats::tpc::{Cubemap, PixelFormat};
+
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("reflection.tpc");
+    let colors = [
+        [255, 0, 0, 64],
+        [0, 255, 0, 128],
+        [0, 0, 255, 192],
+        [255, 255, 255, 255],
+        [255, 255, 0, 128],
+        [255, 0, 255, 64],
+    ];
+    let paths: Vec<_> = colors
+        .iter()
+        .enumerate()
+        .map(|(index, &[r, g, b, a])| {
+            let path = dir.path().join(format!("face-{index}.tga"));
+            let mut tga = vec![0; 18];
+            tga[2] = 10;
+            tga[12] = 4;
+            tga[14] = 4;
+            tga[16] = 32;
+            tga[17] = 0x28;
+            tga.extend_from_slice(&[0x8f, b, g, r, a]);
+            std::fs::write(&path, tga).unwrap();
+            path
+        })
+        .collect();
+
+    let request = json!({"output":output,"faces":paths,"compression":"bc3"});
+    let replies = session(dir.path(), &[call(1, "kq_cubemap_build", request)]);
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(replies[0]["result"]["structuredContent"]["mip_levels"], 3);
+    let cube = Cubemap::parse(&std::fs::read(output).unwrap()).unwrap();
+    assert_eq!((cube.side, cube.format), (4, PixelFormat::Bc3));
+    for (index, color) in colors.iter().enumerate() {
+        assert_eq!(
+            cube.decode_face_mip(index, 2).unwrap().pixels.as_ref(),
+            color
+        );
+    }
 }

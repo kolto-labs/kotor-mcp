@@ -1030,6 +1030,7 @@ fn all_tool_definitions() -> Vec<Value> {
                 "scripts": {"type":"boolean", "description":"Check compiled scripts bound to module, area and placed-object events. With dialogues enabled, also check scripts bound to referenced dialogue."},
                 "dialogues": {"type":"boolean", "description":"Check conversation references and link targets for placed creatures, doors and placeables."},
                 "layout": {"type":"boolean", "description":"Check room placement, visibility references and area walkmesh transitions."},
+                "layout_models": {"type":"boolean", "description":"With layout enabled, audit model pairs and direct material dependencies."},
                 "layout_compatible": {"type":"boolean", "description":"With layout enabled, recover supported retail layout variants and report source diagnostics."}
             }),
             &[],
@@ -1044,6 +1045,7 @@ fn all_tool_definitions() -> Vec<Value> {
                 "area": {"type": "string", "description": "Indexed area ResRef, for example atrium"},
                 "module": {"type": "string", "description": "Limit indexed lookup to this module"},
                 "walkmeshes": {"type": "boolean", "description": "Check indexed walkmesh transitions and report unmatched reverse edges."},
+                "models": {"type": "boolean", "description": "Check indexed LYT model pairs and their direct material dependencies."},
                 "lyt": {"type": "string", "description": "Local LYT file path"},
                 "vis": {"type": "string", "description": "Local VIS file path"}
             }),
@@ -1300,13 +1302,14 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             "kq_txi_set",
             "Edit TXI metadata",
             ToolKind::Write,
-            "Edit a scalar directive or coordinate block in a loose or indexed TXI and write a sidecar with an automatic backup on overwrite; pass dry_run first to preview.",
+            "Edit a scalar directive or coordinate block in a TXI sidecar or native TPC, with an automatic backup on overwrite; pass dry_run first to preview.",
             json!({
-                "target": { "type": "string", "description": "TXI resource name or file path." },
+                "target": { "type": "string", "description": "TXI resource name or file path, or a native TPC with embedded enabled." },
                 "directive": { "type": "string", "description": "Directive name, upperleftcoords, or lowerrightcoords." },
                 "value": { "type": "string", "description": "Scalar value or a JSON array of coordinate triples." },
                 "from": { "type": "string", "description": "Read from this container label or archive path." },
-                "output": { "type": "string", "description": "Output TXI path." },
+                "embedded": { "type": "boolean", "description": "Edit the embedded TXI of a native TPC without changing its header or pixel bytes." },
+                "output": { "type": "string", "description": "Output .txi or .tpc path." },
                 "dry_run": { "type": "boolean" },
                 "no_backup": { "type": "boolean" }
             }),
@@ -1808,9 +1811,10 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             "kq_cubemap_build",
             "Build an Odyssey TPC cubemap",
             ToolKind::Write,
-            "Build a native TPC cubemap from six compressed DDS faces in Odyssey file order, and pass dry_run first to preview.",
+            "Build a native TPC cubemap from six DDS or TGA faces in Odyssey file order, and pass dry_run first to preview.",
             json!({
-                "faces": { "type": "array", "items": { "type": "string" }, "minItems": 6, "maxItems": 6, "description": "DDS face paths in native file order." },
+                "faces": { "type": "array", "items": { "type": "string" }, "minItems": 6, "maxItems": 6, "description": "Six DDS face paths, or six TGA face paths with compression, in native file order." },
+                "compression": { "type": "string", "enum": ["bc1", "bc3"], "description": "Compress TGA faces and generate their mip chains." },
                 "alpha_test": { "type": "number", "description": "Optional common alpha-test value." },
                 "txi": { "type": "string", "description": "Optional TXI sidecar for other texture settings." },
                 "output": { "type": "string", "description": "Destination .tpc file." },
@@ -2041,12 +2045,14 @@ pub fn build_argv(
             flag(&mut argv, "dialogues", a.bool("dialogues")?);
             flag(&mut argv, "layout", a.bool("layout")?);
             flag(&mut argv, "layout-compatible", a.bool("layout_compatible")?);
+            flag(&mut argv, "layout-models", a.bool("layout_models")?);
             flag(&mut argv, "scripts", a.bool("scripts")?);
             positionals.extend(a.str("module")?.map(str::to_owned));
         }
         "kq_layout_check" => {
             argv.push("layout-check".into());
             flag(&mut argv, "walkmeshes", a.bool("walkmeshes")?);
+            flag(&mut argv, "models", a.bool("models")?);
             flag(&mut argv, "compatible", a.bool("compatible")?);
             opt(&mut argv, "area", a.str("area")?);
             opt(&mut argv, "module", a.str("module")?);
@@ -2248,6 +2254,7 @@ pub fn build_argv(
             argv.push("txi-set".into());
             opt(&mut argv, "from", a.str("from")?);
             opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "embedded", a.bool("embedded")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             for key in ["target", "directive", "value"] {
@@ -2770,6 +2777,7 @@ pub fn build_argv(
         }
         "kq_cubemap_build" => {
             argv.push("cubemap-build".into());
+            opt(&mut argv, "compression", a.str("compression")?);
             texture_build_options(&mut argv, &a)?;
             positionals.extend(a.strs("faces")?.into_iter().map(str::to_string));
         }
