@@ -25,11 +25,10 @@ const SOUND_TABLE: &str = "override/guisounds.2da";
 const HOVER_SOUND: &str = "streamsounds/study_hover.wav";
 const CLICK_SOUND: &str = "streamsounds/study_click.wav";
 
+pub(super) const SOUND_PATHS: [&str; 3] = [SOUND_TABLE, HOVER_SOUND, CLICK_SOUND];
+
 pub(super) fn asset_paths() -> impl Iterator<Item = &'static str> {
-    TEXTURES
-        .into_iter()
-        .map(|(path, _)| path)
-        .chain([SOUND_TABLE, HOVER_SOUND, CLICK_SOUND])
+    TEXTURES.into_iter().map(|(path, _)| path)
 }
 
 pub(super) fn layout_path(game: Game) -> &'static str {
@@ -44,6 +43,10 @@ pub(super) fn write(root: &Path, game: Game) -> Result<()> {
     for (path, render) in TEXTURES {
         fs::write(root.join(path), render())?;
     }
+    Ok(())
+}
+
+pub(super) fn write_sounds(root: &Path) -> Result<()> {
     let sounds = twoda::build(
         &["label", "soundresref"],
         &[
