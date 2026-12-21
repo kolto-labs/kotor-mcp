@@ -3962,6 +3962,23 @@ def include_resource_source(path, s, folder, reference):
     return "".join(f"int {key} = {value};\n" for key, value in entries) + "\n" + main
 
 
+def grenade_check(s, reference):
+    if (
+        '"tar05_corpsepile"' not in s
+        or s.count("StartingConditional") != 1
+        or b"EATING - " not in reference
+    ):
+        return
+    out = s.replace("\tint nGrenCheck;\n", "").replace(
+        "\tint nInvNum;", "\tint nInvNum;"
+    )
+    out = out.replace("\tobject oPile;", "\tint bHasGrenade;\n\tobject oPile;").replace(
+        "nGrenCheck", "bHasGrenade"
+    )
+    out = out.replace("DestroyObject(oInvItem);", "DestroyObject(oInvItem, 0.0, TRUE);")
+    yield out
+
+
 def proposals(path, folder, reference, profile="stock"):
     s = path.read_text("latin1")
     if "\x00" in s:
@@ -3993,6 +4010,8 @@ def proposals(path, folder, reference, profile="stock"):
             body = s[s.index("void main()") :] if "void main()" in s else s
             yield encode_source(body.replace(old, 'StartCreditSequence(FALSE, "");'))
         return
+    for candidate in grenade_check(s, reference):
+        yield encode_source(candidate)
     if profile == "stock":
         flag = "GetLocalBoolean(OBJECT_SELF, 10)"
         if (
