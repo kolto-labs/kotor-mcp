@@ -14,6 +14,7 @@ struct Face {
     points: [usize; 3],
     uv: [usize; 3],
     group: u32,
+    material: u32,
 }
 
 #[derive(Default)]
@@ -120,8 +121,8 @@ fn read_indices(values: &[&str]) -> Result<[usize; 3]> {
 }
 
 fn read_face(fields: &[&str], inline_uvs: bool) -> Result<Face> {
-    let [a, b, c, group, u, v, w, "1"] = fields else {
-        bail!("expected three vertex indices, smoothing group, three UV indices and material 1");
+    let [a, b, c, group, u, v, w, material] = fields else {
+        bail!("expected three vertex indices, smoothing group, three UV indices and a material ID");
     };
     let group: u32 = group.parse()?;
     ensure!(
@@ -133,7 +134,15 @@ fn read_face(fields: &[&str], inline_uvs: bool) -> Result<Face> {
         ["-1", "-1", "-1"] if inline_uvs => points,
         _ => [u.parse()?, v.parse()?, w.parse()?],
     };
-    Ok(Face { points, uv, group })
+    let material = material
+        .parse::<u32>()
+        .or_else(|_| material.parse::<i32>().map(|value| value as u32))?;
+    Ok(Face {
+        points,
+        uv,
+        group,
+        material,
+    })
 }
 
 struct InlineVertex {
@@ -192,6 +201,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
     let TileAscii {
         meshes,
         mesh_transforms,
+        face_materials,
         dangly,
         skins,
         uv_animations,
@@ -224,7 +234,8 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
             && references.is_empty()
             && groups.is_empty()
             && attachments.is_empty()
-            && mesh_transforms.is_empty(),
+            && mesh_transforms.is_empty()
+            && face_materials.is_empty(),
         "mesh-only ASCII import requires a single direct render mesh"
     );
     let [(_, mesh)] =
@@ -246,6 +257,7 @@ pub(super) struct TileAscii {
     pub supermodel: Option<String>,
     pub meshes: Vec<NamedMesh>,
     pub mesh_transforms: Vec<odyssey_formats::mdl::TileMeshTransform>,
+    pub face_materials: Vec<(usize, Vec<u32>)>,
     pub dangly: Vec<(usize, Dangly)>,
     pub skins: Vec<(usize, Vec<kq_format::mdl::Weight>)>,
     pub lightsabers: Vec<(usize, Lightsaber)>,
@@ -710,6 +722,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let name = name.context("missing model name")?;
     let mut encoded_meshes = Vec::with_capacity(meshes.len());
     let mut mesh_transforms = Vec::new();
+    let mut face_materials = Vec::new();
     let mut deformations = Vec::new();
     let mut skins = Vec::new();
     let mut lightsabers = Vec::new();
@@ -756,6 +769,12 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         {
             uv_animations.push((index, uv));
         }
+        if geometry.faces.iter().any(|face| face.material != 1) {
+            face_materials.push((
+                index,
+                geometry.faces.iter().map(|face| face.material).collect(),
+            ));
+        }
         let (mesh, deformation) = geometry.into_mesh(name)?;
         encoded_meshes.push((node, mesh));
         match deformation {
@@ -770,6 +789,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         supermodel,
         meshes: encoded_meshes,
         mesh_transforms,
+        face_materials,
         dangly: deformations,
         skins,
         lightsabers,
@@ -1379,7 +1399,7 @@ fn write_lightsaber(text: &mut String, parent: &str, node: &kq_format::mdl::Node
     writeln!(text, "  faces {}", mesh.faces.len())?;
     for face in &mesh.faces {
         let (a, b, c) = (face.v1, face.v2, face.v3);
-        writeln!(text, "    {a} {b} {c} 1 {a} {b} {c} 1")?;
+        writeln!(text, "    {a} {b} {c} 1 {a} {b} {c} {}", face.material)?;
     }
     writeln!(text, "  saber_verts {}", blade.vertices.len())?;
     for vertex in &blade.vertices {
@@ -2112,8 +2132,12 @@ donemodel room
             "newmodel room\nbeginmodelgeom room\nnode dummy room\nparent NULL\nendnode\n\
              node trimesh mesh\nposition 10 20 30\norientationquat 0.5 0.5 0.5 0.5\nscale 2\n{}\n\
              node trimesh child\nposition 0 0 2\n{}\nendmodelgeom room\ndonemodel room",
-            shape.replace("parent sample", "parent room"),
-            shape.replace("parent sample", "parent mesh"),
+            shape
+                .replace("parent sample", "parent room")
+                .replace("0 1 2 1 0 1 2 1", "0 1 2 1 0 1 2 6"),
+            shape
+                .replace("parent sample", "parent mesh")
+                .replace("0 1 2 1 0 1 2 1", "0 1 2 1 0 1 2 -1"),
         );
         let invalid = source.replace("0.5 0.5 0.5 0.5", "1 1 1 1");
         let duplicate = source.replace("orientationquat", "orientation 0 0 1 0\norientationquat");
@@ -2129,6 +2153,8 @@ donemodel room
             assert_eq!(parent.position.x, 10.);
             assert_eq!(parent.orientation.w, 0.5);
             assert_eq!(child.position.z, 2.);
+            assert_eq!(parent.mesh.as_ref().unwrap().faces[0].material, 6);
+            assert_eq!(child.mesh.as_ref().unwrap().faces[0].material, -1);
             assert_eq!(parent.controllers[0].rows[0].data, [10., 20., 30.]);
             assert_eq!(parent.controllers[1].rows[0].data, [0.5; 4]);
             assert_eq!(parent.controllers[2].controller_type, 36);
