@@ -333,6 +333,9 @@ pub struct Controller {
     pub bezier: bool,
     #[serde(default, skip_serializing_if = "skip_empty_vec")]
     pub rows: Vec<ControllerRow>,
+    /// Original Odyssey packed words in row order, for animation rotations only.
+    #[serde(default, skip_serializing_if = "skip_empty_vec")]
+    pub packed_orientation_words: Vec<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -599,9 +599,13 @@ kq model-build --game k1 --input-format model-json --input spark.json --output s
 The input accepts the JSON from `cat` or just its `content` object. Pass
 `"input_format": "model-json"` to `kq_model_build`. This compiles the supported
 model geometry and animation through the same PC writer as ASCII input.
-The writer regenerates details such as node IDs, bounding volumes and packed
-animation storage. An unsupported static controller fails the build before any
-files are created. Use a native binary editing command when you need to
+The writer regenerates details such as node IDs and bounding volumes.
+A decoded packed animation track includes `packed_orientation_words` in row
+order. An unchanged quaternion reuses its original word. If you edit a
+quaternion, the writer quantizes that row again. Remove the words to author
+the track as floating-point rotation keys. An unsupported static controller
+fails the build before any files are created. Use a native binary editing
+command when you need to
 preserve the original layout. The default `json` format still takes the
 single-mesh input shown above.
 

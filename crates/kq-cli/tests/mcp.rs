@@ -4452,8 +4452,8 @@ fn model_build_accepts_decoded_effect_json_over_cli_and_mcp() {
          node dummy spark\nparent NULL\nendnode\n\
          node emitter plume\nparent spark\ntexture glow\nemitterreserved 63\nbirthrate 4\nendnode\n\
          endmodelgeom spark\nnewanim pulse spark\nlength 1\nanimroot spark\n\
-         node dummy spark\nparent NULL\nendnode\n\
-         node dummy plume\nparent spark\norientationkey 2\n0 0 0 1 0\n1 0 0 1 1.25\nendnode\n\
+         node dummy spark\nparent NULL\norientationkey 2\n0 0 0 1 0\n1 0 0 1 1.25\nendnode\n\
+         node dummy plume\nparent spark\norientationpackedkey 2\n0 0x7fdffbff\n1 0xd01ffbff\nendnode\n\
          doneanim pulse spark\ndonemodel spark\n",
     )
     .unwrap();
@@ -4486,6 +4486,15 @@ fn model_build_accepts_decoded_effect_json_over_cli_and_mcp() {
         .output()
         .unwrap();
     assert!(decoded.status.success(), "{decoded:?}");
+    let document: Value = serde_json::from_slice(&decoded.stdout).unwrap();
+    let animation_root = &document["content"]["animations"][0]["nodes"][0];
+    assert!(animation_root["controllers"][0]
+        .get("packed_orientation_words")
+        .is_none());
+    assert_eq!(
+        animation_root["children"][0]["controllers"][0]["packed_orientation_words"],
+        json!([0x7fdffbff_u32, 0xd01ffbff_u32])
+    );
     std::fs::write(&input, decoded.stdout).unwrap();
     build(&input, "model-json", &cli);
     for dry_run in [true, false] {
