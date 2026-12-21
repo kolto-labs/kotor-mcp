@@ -14,6 +14,7 @@ from recover_nss import (
     order_scene_actions,
     short_circuit_variants,
     delay_precision,
+    early_plot_sources,
     switch_variants,
     utility_initializers,
     scope_case_vectors,
@@ -156,6 +157,32 @@ class RecoveryTests(unittest.TestCase):
         self.assertIn("object o;\n\t\t\tbreak;\n\t\t}", out)
         self.assertIn("Stack warning.", out)
         self.assertFalse(list(switch_variants(out)))
+
+    def test_waypoint_flag_is_read_from_the_caller(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for inc in ["k_inc_flag_early", "k_inc_tar_early"]:
+                (root / (inc + ".nss")).touch()
+            ref = (
+                bytes(21)
+                + utility_initializers()[:242]
+                + bytes.fromhex("2a 00")
+                + b"".join(f"ptar_testwp{i}".encode() for i in range(1, 7))
+            )
+            src = 'void sub3() { PrintString("ptar_testwp6"); }\nvoid main() { sub9(OBJECT_SELF, intGLOB_4, 1); sub3(); }'
+            [out] = early_plot_sources(src, root, ref, "stock")
+            self.assertIn("SW_PLOT_BOOLEAN_04", out)
+            self.assertFalse(list(early_plot_sources(out, root, ref, "stock")))
+            self.assertFalse(list(early_plot_sources(src, root, ref[:-1], "stock")))
+            self.assertFalse(
+                list(
+                    early_plot_sources(
+                        src.replace("intGLOB_4", "intGLOB_6"), root, ref, "stock"
+                    )
+                )
+            )
 
     def test_swoop_stack_order(self):
         source = (

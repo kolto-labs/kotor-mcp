@@ -12,7 +12,7 @@ pub struct Args {
     #[arg(long, default_value = "1", value_parser = ["1","2"])]
     game: String,
     /// Historical declaration to test in a temporary copy of nwscript.
-    #[arg(long, default_value = "stock", value_parser = ["stock","conversation","party-gui","join","bark"])]
+    #[arg(long, default_value = "stock", value_parser = ["stock","conversation","party-gui","join","bark","module","pazaak"])]
     profile: String,
     /// Print the reconstructed K1 treasure include after verifying its caller.
     #[arg(long)]
@@ -48,6 +48,16 @@ fn declarations(game: &str, profile: &str, mut bytes: Vec<u8>) -> anyhow::Result
             "int AddPartyMember(",
             "int nNPC, object oCreature);",
             "object oCreature);",
+        ),
+        ("1", "module") => (
+            "void StartNewModule(",
+            r#", string sMovie3="", string sMovie4="", string sMovie5="", string sMovie6="");"#,
+            ");",
+        ),
+        ("1", "pazaak") => (
+            "void PlayPazaak(",
+            ", object oOpponent=OBJECT_INVALID);",
+            ");",
         ),
         ("2", "bark") => (
             "void BarkString(",
@@ -185,6 +195,27 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::declarations;
+
+    #[test]
+    fn early_module_and_pazaak_profiles_only_remove_trailing_arguments() {
+        for (profile, start, tail) in [
+            (
+                "module",
+                r#"void StartNewModule(string name, string wp="", string a="", string b="""#,
+                r#", string sMovie3="", string sMovie4="", string sMovie5="", string sMovie6="""#,
+            ),
+            (
+                "pazaak",
+                "void PlayPazaak(int deck, string script, int wager, int tutorial=FALSE",
+                ", object oOpponent=OBJECT_INVALID",
+            ),
+        ] {
+            let input = format!("{start}{tail});\r\n");
+            let actual = declarations("1", profile, input.as_bytes().to_vec()).unwrap();
+            assert_eq!(actual, format!("{start});\r\n").as_bytes());
+            assert!(declarations("2", profile, input.into_bytes()).is_err());
+        }
+    }
 
     #[test]
     fn profile_is_game_specific_and_preserves_other_bytes() {

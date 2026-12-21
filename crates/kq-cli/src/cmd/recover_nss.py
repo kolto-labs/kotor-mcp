@@ -1570,10 +1570,125 @@ def order_scene_actions(s, reference):
         yield "\n".join(out) + "\n"
 
 
+def early_plot_sources(s, folder, reference, profile):
+    """Match the eleven early plot globals before choosing the getter revision."""
+    prefix = utility_initializers()[: 11 * 22] + b"\x2a\x00"
+    if not reference.startswith(prefix, 21):
+        return
+    if not (folder / "k_inc_flag_early.nss").is_file():
+        return
+    if profile == "module" and "K_CURRENT_PLANET" in s and "pebn_swoopdrd" in s:
+        # Both module copies retain the four-argument transition call. The
+        # surviving BIF source has the matching branches and local names.
+        stock = folder / "k_pebn_swoop.nss"
+        if (
+            stock.is_file()
+            and (folder / "k_inc_util_swp.nss").is_file()
+            and b"\x05\x00\x01\xfd\x04" in reference
+        ):
+            candidate = stock.read_text("latin1").replace(
+                '#include "k_inc_utility"', '#include "k_inc_util_swp"'
+            )
+            if (
+                candidate.strip() != s.strip()
+                and '#include "k_inc_util_swp"' not in s
+                and "\0" not in candidate
+            ):
+                yield candidate
+        return
+    if not (folder / "k_inc_tar_early.nss").is_file() or not all(
+        f"ptar_testwp{i}".encode() in reference for i in range(1, 7)
+    ):
+        return
+    if '#include "k_inc_tar"' in s and "TAR_WalkWaypoints();" in mask(s):
+        yield s.replace('#include "k_inc_tar"', '#include "k_inc_tar_early"')
+        return
+    if '"ptar_testwp6"' not in s:
+        return
+    caller = re.search(
+        r"void main\(\)\s*\{\s*(?:sub\d+\(OBJECT_SELF, intGLOB_([1-5]), 1\);\s*)?sub\d+\(\);\s*\}\s*$",
+        mask(s),
+    )
+    if caller:
+        flag = (
+            f"\tUT_SetPlotBooleanFlag(OBJECT_SELF, SW_PLOT_BOOLEAN_0{caller[1]}, TRUE);\n"
+            if caller[1]
+            else ""
+        )
+        yield '#include "k_inc_tar_early"\n\nvoid main() {\n' + flag + "\tTAR_WalkWaypoints();\n}\n"
+
+
+def utility_layouts(s, reference):
+    """Check for utility globals that are absent or were compiled first."""
+    if reference.startswith(b"\x2a\x00", 21 + 2396) and reference.startswith(
+        bytes.fromhex("02 03 04 03 00 00 00 01"), 21
+    ):
+        if '#include "k_inc_generic"' in s and '#include "k_inc_utility"' in s:
+            yield s.replace('#include "k_inc_utility"\n', "")
+        if '#include "k_inc_kas"' in s:
+            yield s.replace('#include "k_inc_kas"', '#include "k_inc_generic"')
+    if '#include "k_inc_utility"' in s:
+        return
+    if (
+        reference.startswith(utility_initializers(), 21)
+        and '#include "k_inc_generic"' in s
+        and '"TURNING AI OFF - "' in s
+    ):
+        out = replace(
+            s,
+            {
+                "sub1": "DisableGangAI",
+                "objectParam1": "oTarget",
+                "intParam2": "nFaction",
+                "int1": "nIndex",
+                "object1": "oGangMember",
+            },
+        )
+        out = out.replace(
+            "DisableGangAI(oGangMember, 2)",
+            "DisableGangAI(oGangMember, STANDARD_FACTION_FRIENDLY_1)",
+        ).replace(
+            "DisableGangAI(oGangMember, 4)",
+            "DisableGangAI(oGangMember, STANDARD_FACTION_FRIENDLY_2)",
+        )
+        yield '#include "k_inc_utility"\n' + out
+    if (
+        utility_prefix(reference)
+        and s.startswith("// Byte code does not match\n")
+        and not re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(s))
+    ):
+        out = re.sub(r"(?m)^ (?=\S|\t)", "", s.split("\n", 1)[1].lstrip())
+        yield '#include "k_inc_utility"\n' + (
+            "" if out.startswith("#include") else "\n"
+        ) + out
+
+
 def proposals(path, folder, reference, profile="stock"):
     s = path.read_text("latin1")
     if "\x00" in s:
         raise ValueError("NSS input contains NUL")
+    for candidate in early_plot_sources(s, folder, reference, profile):
+        yield encode_source(candidate)
+    for candidate in utility_layouts(s, reference):
+        yield encode_source(candidate)
+    if (
+        profile == "pazaak"
+        and s.startswith("// Byte code does not match\n")
+        and b"\x05\x00\x01\x6c\x04" in reference
+        and "PlayPazaak(" in mask(s)
+    ):
+        yield encode_source(
+            s.split("\n", 1)[1]
+            .lstrip()
+            .replace(
+                'SetGlobalBoolean("G_Paz_JustPlayed", 1)',
+                'SetGlobalBoolean("G_Paz_JustPlayed", TRUE)',
+            )
+            .replace(
+                'PlayPazaak(1, "k_ptar_pazvulken", 5, 0);',
+                'PlayPazaak(1, "k_ptar_pazvulken", 5, FALSE);',
+            )
+        )
     if (
         not re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(s))
         and set(re.findall(r'(?m)^\s*#include\s+"([^"]+)"', s)) <= {"k_inc_debug"}

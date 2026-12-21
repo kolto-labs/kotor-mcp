@@ -1044,6 +1044,8 @@ alternative changes one declaration in a temporary copy of the specified
 | `conversation` | K1 | ActionStartConversation without bUseLeader |
 | `party-gui` | K1 | ShowPartySelectionGUI with the exit script only |
 | `join` | K1 | AddPartyMember with one creature argument |
+| `module` | K1 | StartNewModule with a waypoint and two movie arguments |
+| `pazaak` | K1 | PlayPazaak without the opponent object |
 | `bark` | TSL | BarkString with the creature and string reference |
 
 Keep the profile with your results. A script verified with `join`, for
@@ -1058,6 +1060,12 @@ directory with the stock K1 files. For the six Dreshdae scripts, add
 `k_inc_kor_*.nss` helpers from 711KOR. One version records two quest journal
 updates that the other omits. The shared party recovery helper is
 `k_inc_revive.nss` in TSL's vanilla Scripts directory.
+
+For early Taris waypoint tests, include `k_inc_tar_early.nss` and
+`k_inc_flag_early.nss` in the include directory. The Ebon Hawk swoop scripts
+use the same eleven globals with a different getter. Add `k_inc_util_swp.nss`
+and the shipped BIF copy of `k_pebn_swoop.nss`, then select `--profile module`.
+The two module copies use four arguments for each of their 38 transitions.
 
 For the Tomb of Naga Sadow, add the reconstructed module include
 `k_inc_kor39.nss` to the K1 include directory. Recovery looks for the
