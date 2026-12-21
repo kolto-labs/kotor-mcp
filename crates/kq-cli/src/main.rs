@@ -22,6 +22,8 @@ mod cmd {
     pub mod ls;
     pub mod merge;
     pub mod patch;
+    pub mod recover_nss;
+    pub mod nss_families;
     pub mod which;
 }
 
@@ -121,6 +123,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Rank possible shared helpers in decompiled module scripts.
+    NssFamilies(cmd::nss_families::Args),
+    /// Print an NSS reconstruction only if it compiles to the supplied NCS.
+    RecoverNss(cmd::recover_nss::Args),
     /// Summarize the installation.
     Info(cmd::info::Args),
     /// List resources.
@@ -156,6 +162,8 @@ fn main() -> ExitCode {
     };
 
     let result = match cli.command {
+        Command::RecoverNss(a) => cmd::recover_nss::run(&ctx, a),
+        Command::NssFamilies(a) => cmd::nss_families::run(&ctx, a),
         Command::Info(a) => cmd::info::run(&ctx, a),
         Command::Ls(a) => cmd::ls::run(&ctx, a),
         Command::Which(a) => cmd::which::run(&ctx, a),

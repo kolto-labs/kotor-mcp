@@ -1,0 +1,237 @@
+//! Script source proposals are only printed after recompilation against an explicit reference.
+use std::{fs, io::Write, path::PathBuf, process::Command};
+
+use crate::{exit, Ctx};
+use anyhow::{ensure, Context};
+
+#[derive(clap::Args)]
+pub struct Args {
+    /// Decompiled Script source file.
+    source: PathBuf,
+    /// Game whose engine table and include files were supplied.
+    #[arg(long, default_value = "1", value_parser = ["1","2"])]
+    game: String,
+    /// Historical declaration to test in a temporary copy of nwscript.
+    #[arg(long, default_value = "stock", value_parser = ["stock","conversation","party-gui","join","bark","module","pazaak","conversation-5"])]
+    profile: String,
+    /// Print the reconstructed K1 treasure include after verifying its caller.
+    #[arg(long)]
+    emit_treasure_include: bool,
+    /// Original NCS from the same archive.
+    #[arg(long)]
+    reference: PathBuf,
+    /// Directory containing the game’s k_inc_*.nss sources.
+    #[arg(long)]
+    includes: PathBuf,
+    /// Game engine declaration file.
+    #[arg(long)]
+    nwscript: PathBuf,
+    #[arg(long, default_value = "odynsscomp")]
+    compiler: PathBuf,
+}
+
+/// Adjust only the requested declaration in a temporary copy. Keep non-UTF8
+/// comments and the exact position of each engine routine in the action table.
+fn declarations(game: &str, profile: &str, mut bytes: Vec<u8>) -> anyhow::Result<Vec<u8>> {
+    let (prefix, suffix, replacement) = match (game, profile) {
+        ("1", "conversation-5") => (
+            "void ActionStartConversation(",
+            r#", string sNameObjectToIgnore1 = "", string sNameObjectToIgnore2 = "", string sNameObjectToIgnore3 = "", string sNameObjectToIgnore4 = "", string sNameObjectToIgnore5 = "", string sNameObjectToIgnore6 = "", int bUseLeader = FALSE);"#,
+            ");",
+        ),
+        ("1", "conversation") => (
+            "void ActionStartConversation(",
+            ", int bUseLeader = FALSE);",
+            ");",
+        ),
+        ("1", "party-gui") => (
+            "void ShowPartySelectionGUI(",
+            ", int nForceNPC1 = -1, int nForceNPC2 = -1);",
+            ");",
+        ),
+        ("1", "join") => (
+            "int AddPartyMember(",
+            "int nNPC, object oCreature);",
+            "object oCreature);",
+        ),
+        ("1", "module") => (
+            "void StartNewModule(",
+            r#", string sMovie3="", string sMovie4="", string sMovie5="", string sMovie6="");"#,
+            ");",
+        ),
+        ("1", "pazaak") => (
+            "void PlayPazaak(",
+            ", object oOpponent=OBJECT_INVALID);",
+            ");",
+        ),
+        ("2", "bark") => (
+            "void BarkString(",
+            ", int nBarkX = -1, int nBarkY = -1);",
+            ");",
+        ),
+        _ => anyhow::bail!("unsupported declaration profile {profile} for game {game}"),
+    };
+    let mut position = None;
+    let mut offset = 0;
+    for line in bytes.split(|b| *b == b'\n') {
+        let trimmed = line.strip_suffix(b"\r").unwrap_or(line);
+        if trimmed.starts_with(prefix.as_bytes()) && trimmed.ends_with(suffix.as_bytes()) {
+            ensure!(position.is_none(), "ambiguous declaration for {profile}");
+            position = Some(offset + trimmed.len() - suffix.len());
+        }
+        offset += line.len() + 1;
+    }
+    let start = position.context("expected stock engine declaration was not found")?;
+    bytes.splice(start..start + suffix.len(), replacement.bytes());
+    Ok(bytes)
+}
+
+pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
+    if a.emit_treasure_include {
+        ensure!(
+            a.game == "1" && a.profile == "stock",
+            "treasure recovery requires stock K1 declarations"
+        );
+        ensure!(
+            !a.includes.join("k_inc_tres_old.nss").exists(),
+            "use an include directory without k_inc_tres_old.nss to verify the generated header"
+        );
+    }
+    let reference = fs::read(&a.reference)?;
+    ensure!(
+        reference.starts_with(b"NCS V1.0") && reference.len() >= 13,
+        "invalid NCS reference"
+    );
+    let profile_dir = tempfile::tempdir()?;
+    let nwscript = if a.profile == "stock" {
+        a.nwscript.clone()
+    } else {
+        let path = profile_dir.path().join("nwscript.nss");
+        fs::write(
+            &path,
+            declarations(&a.game, &a.profile, fs::read(&a.nwscript)?)?,
+        )?;
+        path
+    };
+    let proposal = Command::new("python3")
+        .args([
+            "-I",
+            "-c",
+            concat!(
+                include_str!("nss_tokens.py"),
+                "\n",
+                include_str!("recover_nss.py")
+            ),
+        ])
+        .arg(&a.source)
+        .arg(&a.includes)
+        .arg(&a.reference)
+        .arg(&a.profile)
+        .args(a.emit_treasure_include.then_some("treasure"))
+        .output()
+        .context("running Python 3 for include recovery")?;
+    ensure!(
+        proposal.status.success(),
+        "{}",
+        String::from_utf8_lossy(&proposal.stderr)
+    );
+    if proposal.stdout.is_empty() {
+        return Ok(exit::NO_MATCH);
+    }
+    // Candidates are NUL-separated. A fresh directory prevents stale output
+    // from an earlier attempt satisfying the byte check for the next source.
+    let mut failure = None;
+    let mut compiled_any = false;
+    let mut candidates = proposal.stdout.split(|b| *b == 0);
+    let header = if a.emit_treasure_include {
+        let header = candidates.next().context("missing treasure include")?;
+        ensure!(
+            !header.is_empty() && candidates.clone().count() == 1,
+            "invalid treasure recovery result"
+        );
+        Some(header)
+    } else {
+        None
+    };
+    for candidate in candidates {
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("candidate.nss");
+        let compiled = dir.path().join("candidate.ncs");
+        if let Some(bytes) = header {
+            fs::write(dir.path().join("k_inc_tres_old.nss"), bytes)?;
+        }
+        fs::write(&source, candidate)?;
+        let result = Command::new(&a.compiler)
+            .arg("-c")
+            .arg(&source)
+            .args(["-g", a.game.as_str(), "-n"])
+            .arg(&nwscript)
+            .arg("-i")
+            .arg(&a.includes)
+            .arg("-o")
+            .arg(&compiled)
+            .output()
+            .context("running odynsscomp")?;
+        if !result.status.success() {
+            failure = Some(format!(
+                "{}{}",
+                String::from_utf8_lossy(&result.stderr),
+                String::from_utf8_lossy(&result.stdout)
+            ));
+            continue;
+        }
+        compiled_any = true;
+        if fs::read(compiled)? == reference {
+            std::io::stdout()
+                .lock()
+                .write_all(header.unwrap_or(candidate))?;
+            return Ok(exit::OK);
+        }
+    }
+    ensure!(
+        compiled_any,
+        "compiler rejected proposals: {}",
+        failure.unwrap_or_default()
+    );
+    eprintln!("kq: candidate differs from the supplied NCS");
+    Ok(exit::DIFFER)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::declarations;
+
+    #[test]
+    fn early_module_and_pazaak_profiles_only_remove_trailing_arguments() {
+        for (profile, start, tail) in [
+            (
+                "module",
+                r#"void StartNewModule(string name, string wp="", string a="", string b="""#,
+                r#", string sMovie3="", string sMovie4="", string sMovie5="", string sMovie6="""#,
+            ),
+            (
+                "pazaak",
+                "void PlayPazaak(int deck, string script, int wager, int tutorial=FALSE",
+                ", object oOpponent=OBJECT_INVALID",
+            ),
+        ] {
+            let input = format!("{start}{tail});\r\n");
+            let actual = declarations("1", profile, input.as_bytes().to_vec()).unwrap();
+            assert_eq!(actual, format!("{start});\r\n").as_bytes());
+            assert!(declarations("2", profile, input.into_bytes()).is_err());
+        }
+    }
+
+    #[test]
+    fn profile_is_game_specific_and_preserves_other_bytes() {
+        let input = b"// \x96\r\nvoid BarkString(object oCreature,int strRef, int nBarkX = -1, int nBarkY = -1);\r\n";
+        let output = declarations("2", "bark", input.to_vec()).unwrap();
+        assert_eq!(
+            output,
+            b"// \x96\r\nvoid BarkString(object oCreature,int strRef);\r\n"
+        );
+        assert!(declarations("1", "bark", input.to_vec()).is_err());
+        assert!(declarations("2", "bark", output).is_err());
+        assert!(declarations("2", "bark", input.repeat(2)).is_err());
+    }
+}

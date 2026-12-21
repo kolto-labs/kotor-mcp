@@ -384,3 +384,131 @@ Broken pipes (`kq ls | head`) are silent success, not an error.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+## Recovering NWScript includes
+
+If a decompiler has turned shared functions into names like `sub1`, you can try
+`kq recover-nss`. You need Python 3, `odynsscomp` on PATH, the game's
+`nwscript.nss`, and a directory with its `k_inc_*.nss` files. Use the NCS
+from the same module as the source. Two modules can use the same filename for
+different scripts.
+
+```sh
+kq recover-nss yav50_suvspawn.nss --game 1 \
+  --reference yav50_suvspawn.ncs --includes ./includes \
+  --nwscript ./includes/nwscript.nss > candidate.nss
+```
+
+Use `--game 2` for TSL. Always redirect to a separate file. Your shell truncates
+the destination before kq reads the source. The command prints raw NSS only
+when the compiler reproduces every byte. Exit 3 means no proposal, 5 means
+different bytes, and 1 means an input or compiler error.
+
+The matcher compares parameter types, calls, literals, and known layouts of
+global variables. It infers local names from their initializers. A byte match
+doesn't establish original spellings, comments, or include boundaries. Some
+older scripts call engine routines with fewer parameters than the shipped
+declarations specify. Keep alternate declarations separate and record which
+file you used when reporting a match.
+
+Use `--profile` to test a historical engine declaration. The default is
+`stock`. The read-only MCP call accepts the same values in `profile`. Each
+alternative changes one declaration in a temporary copy of the specified
+`nwscript.nss`. kq rejects the wrong game or an unexpected signature.
+
+| Profile | Game | Declaration used for the comparison |
+| --- | --- | --- |
+| `conversation` | K1 | ActionStartConversation without bUseLeader |
+| `conversation-5` | K1 | ActionStartConversation through bIgnoreStartRange, before the six ignored objects and bUseLeader |
+| `party-gui` | K1 | ShowPartySelectionGUI with the exit script only |
+| `join` | K1 | AddPartyMember with one creature argument |
+| `module` | K1 | StartNewModule with a waypoint and two movie arguments |
+| `pazaak` | K1 | PlayPazaak without the opponent object |
+| `bark` | TSL | BarkString with the creature and string reference |
+
+Keep the profile with your results. A script verified with `join`, for
+example, may fail to compile with the current two-argument AddPartyMember.
+The command only emits a changed source candidate. It exits 3 on a clean
+second pass with no proposal.
+
+For the historical K1 layouts, copy `k_inc_plot_old.nss`, `k_inc_util_old.nss`
+`k_inc_tat_old.nss` and `k_inc_man_old.nss` from the scripts checkout into the working include
+directory with the stock K1 files. For the six Dreshdae scripts, add
+`k_inc_kor33.nss` from M33AA. For TSL's secret tomb, use the three
+`k_inc_kor_*.nss` helpers from 711KOR. One version records two quest journal
+updates that the other omits. The shared party recovery helper is
+`k_inc_revive.nss` in TSL's vanilla Scripts directory.
+
+The early Lehon and mystery box scripts share a nine-field combat record.
+Add `k_inc_gen_leh.nss`, `k_inc_util_leh.nss`, `k_inc_walk_leh.nss` and
+`k_inc_walk_box.nss` to the K1 includes. The two waypoint routines use
+different distance functions and print different messages. The recovery
+command checks the global declarations before choosing a routine.
+
+For the earlier Star Map and landing scripts, add `k_inc_map_old.nss` and
+`k_inc_land_old.nss`. The first keeps the shorter Star Map diagnostic. The
+second restores the landing movie for planet 45. Both use the shipped
+includes for the functions that stayed the same.
+
+For early Taris waypoint tests, include `k_inc_tar_early.nss` and
+`k_inc_flag_early.nss` in the include directory. The Ebon Hawk swoop scripts
+use the same eleven globals with a different getter. Add `k_inc_util_swp.nss`
+and the shipped BIF copy of `k_pebn_swoop.nss`, then select `--profile module`.
+The two module copies use four arguments for each of their 38 transitions.
+
+For the Tomb of Naga Sadow, add the reconstructed module include
+`k_inc_kor39.nss` to the K1 include directory. Recovery looks for the
+utility globals followed by all ten pillar coordinates and facing values.
+If the AI globals come first, the generated script includes the AI library
+first too. Some encounters need `k_inc_gen_early.nss`. Use the matching
+module NCS even when the script name starts with a different area prefix.
+
+For K1 treasure containers, put the stock treasure include and the reconstructed
+`k_inc_util_old.nss` in a working directory. Run the original caller through
+`recover-nss` with `--emit-treasure-include` to print the earlier loot table.
+The MCP equivalent is `emit_treasure_include: true`. The command checks every
+item name in order, recovers the roll ranges and compiles the caller with
+the generated include. Save successful output as `k_inc_tres_old.nss` in
+that directory, then rerun without the flag to recover the caller. Redirect
+the first output outside the include directory to avoid creating an empty
+file there before verification.
+
+For earlier K1 combat scripts, add `k_inc_gen_base.nss`, `k_inc_gen_early.nss` and the corresponding
+`k_inc_end_early.nss`, `k_inc_man_early.nss` and `k_inc_unk_early.nss` files.
+These versions omit seven diagnostic calls. They also differ in how they
+check Valor effects and handle a failed grenade selection. The stock files
+remain available for later scripts. The intermediate version uses
+`k_inc_gen_mid.nss` and `k_inc_tat_mid.nss`. It retains the shield and
+grenade messages while omitting the three Valor messages.
+
+For older TSL combat scripts, put the reconstructed `k_inc_ai_base.nss`,
+`k_inc_ai_old.nss`, `k_inc_ai_alt.nss` and `k_inc_grenade.nss` alongside the shipped TSL includes
+in a separate working directory. Pass it to `--includes`. The matcher follows
+calls from the combat round routine, including recursive calls back from the
+healer. It tries the shipped routines and the two recovered versions against
+the same reference. The two versions differ in whether a party member with
+pending combat actions returns early. Their filenames are inferred.
+
+### Finding possible module includes
+
+Run `kq nss-families /path/to/K1/Modules` on one game's decompiled source tree.
+It reads `Modules/<module>/*.nss` and prints JSON. It needs Python 3.8 or
+newer. The command doesn't change your files.
+
+For each helper named like `sub1`, the scan compares the signature and body
+tokens. It ignores comments and normalizes local subroutine numbers. Two calls
+to different numbered helpers can still match if their positions agree. Check
+the called functions and global declarations before extracting shared code.
+
+Each module contributes one copy of each distinct source text with a parsed
+helper. The report counts a helper once per script, even if it appears twice.
+It reports clusters with at least three scripts and a one-sided hypergeometric
+p-value of at most 0.05 after Bonferroni correction across all helper and module
+pairs in this run. `lift` divides the within-module frequency by the frequency
+across the examined scripts. Related script templates can inflate both the
+count and the apparent significance. These numbers help prioritize review.
+They don't give the probability that the original authors used an include.
+
+Compile every affected caller against the corresponding archive's NCS before
+accepting changes. If several modules have the same filename, keep each copy
+separate. A new include's filename and symbols are inferred unless an original
+source or another independent record confirms them.

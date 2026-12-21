@@ -1,0 +1,2159 @@
+"""Recover KotOR include candidates. Never accept without an independent NCS comparison."""
+
+import re
+from pathlib import Path
+from collections import defaultdict
+
+if "LEX" not in globals():
+    from nss_tokens import LEX, mask, functions, HEADER, CALL, GLOBAL
+
+
+def signature(sig, body, helpers):
+    return sig, tuple(
+        "LOCAL" if c in helpers else c
+        for c in CALL.findall(body)
+        if c not in ("if", "while", "for", "switch", "return")
+    )
+
+
+def replace(s, names):
+    return LEX.sub(lambda m: names.get(m[0], m[0]), s)
+
+
+def area_plot_name(path, body, signature):
+    """Resolve repeated flag slots using the owners documented in k_inc_tat."""
+    if not path.parent.name.lower().endswith("tat_m17ae"):
+        return
+    flag = re.search(r"\((GetArea\(OBJECT_SELF\)|OBJECT_SELF), intGLOB_([123])\b", body)
+    if not flag:
+        return
+    if flag[1].startswith("GetArea"):
+        name = {"1": "CelisNicoInfo", "2": "BulliedNico", "3": "CelisDeal"}[flag[2]]
+    else:
+        owners = {
+            ("nico", "1"): "NicoHappy",
+            ("nico", "2"): "NicoTalkTimesSubstitute",
+            ("motpaid", "2"): "MottaPaidThePlayer",
+            ("garm", "1"): "GarmNamed",
+            ("yuka", "1"): "YukarNamed",
+            ("yuka", "2"): "YukarMad",
+            ("zorii", "1"): "ZoriisNamed",
+        }
+        matches = [
+            name
+            for (owner, slot), name in owners.items()
+            if slot == flag[2] and owner in path.stem.lower()
+        ]
+        if len(matches) != 1:
+            return
+        name = matches[0]
+    return ("Get" if signature[0] == "int" else "Set") + name + "Local"
+
+
+def scene_helpers(s, folder):
+    """Keep scene-specific routines when extracting common party helpers."""
+    if (
+        not re.search(r"\bsub\d+\(", s)
+        or "#include" in s
+        or not ("EffectResurrection(100)" in s or "WP_ATTON_FUTZ1" in s)
+    ):
+        return
+    code = mask(s)
+    raw = {
+        f: s[pos : code.index("{", pos) + len(body) + 2].strip()
+        for f, _, body, pos in functions(code)
+    }
+    if "main" not in raw:
+        return
+    names = {}
+    roots = []
+    keep = []
+    for f, text in raw.items():
+        if f == "main":
+            continue
+        if "EffectResurrection(100)" in text and "GetPartyMemberByIndex(" in text:
+            if "EffectHeal(" in text:
+                names[f] = "RestoreParty"
+                keep.append(replace(text, {"int1": "nIndex"}))
+            else:
+                names[f] = "RevivePartyMembers"
+                roots.append("k_inc_revive")
+        elif "SetSoloMode(0)" in text and "StartNewModule(" in text:
+            names[f] = "LeaveModule"
+            keep.append(
+                replace(text, {"stringParam1": "sModule", "stringParam2": "sWaypoint"})
+            )
+        elif (
+            "WP_ATTON_FUTZ1" in s and "CancelCombat(" in text and "wp_homebase" in text
+        ):
+            names[f] = "UT_ReturnToBase"
+            names["intGLOB_149"] = "HOSTILE_RETREAT"
+            roots.extend(["k_inc_generic", "k_inc_utility"])
+        elif "WP_ATTON_FUTZ1" in s and "BarkString(" in text:
+            names[f] = "PlayAttonBark"
+            keep.append(replace(text, {"intParam1": "nBark"}))
+        else:
+            return
+    if not names or not all((folder / (inc + ".nss")).is_file() for inc in roots):
+        return
+    main = rename_locals(raw["main"])
+    if "TelosShuttle" in main:
+        main = replace(main, {"int1": "bCanBoard"})
+    if (
+        s.startswith("// Byte code does not match")
+        and "switch (GetUserDefinedEventNumber())" in main
+    ):
+        main = re.sub(r"(?m)^(\t+)return;(?=\n\t+\})", r"\1break;", main)
+    keep.append(main)
+    out = replace("\n\n".join(keep), names)
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(out)):
+        return
+    return (
+        "".join('#include "' + inc + '"\n' for inc in roots)
+        + ("\n" if roots else "")
+        + out
+        + "\n"
+    )
+
+
+def tomb_helpers(s, folder):
+    """The tomb's debug strings preserve both names and the original library hint."""
+    if not all(
+        "k_inc_korriban: " + name + "() entered" in s
+        for name in ("QuestSuccess", "QuestFail")
+    ):
+        return
+    journal = 'AddJournalQuestEntry("hidden_power", 40' in s
+    inc = "k_inc_kor_jrnl" if journal else "k_inc_kor_quest"
+    if not (folder / (inc + ".nss")).is_file():
+        return
+    code = mask(s)
+    names = {"intGLOB_149": "HOSTILE_RETREAT"}
+    main = None
+    for f, _, body, pos in functions(code):
+        raw = s[pos : code.index("{", pos) + len(body) + 2]
+        if f == "main":
+            main = raw.strip()
+        elif "QuestSuccess() entered" in raw:
+            names[f] = "QuestSuccess"
+        elif "QuestFail() entered" in raw:
+            names[f] = "QuestFail"
+        elif '"wp_homebase"' in raw and "CancelCombat(" in body:
+            names[f] = "UT_ReturnToBase"
+    if not main:
+        return
+    main = rename_locals(replace(main, names))
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(main)):
+        return
+    includes = []
+    if '#include "k_inc_ai_old"' in s:
+        includes.append("k_inc_ai_old")
+    elif "intGLOB_155" in code:
+        includes.append("k_inc_generic")
+    includes.extend(["k_inc_utility", inc])
+    return "".join('#include "' + i + '"\n' for i in includes) + "\n" + main + "\n"
+
+
+class Library:
+    def __init__(self, folder):
+        self.files = {
+            p.stem: mask(p.read_text("latin1"))
+            for p in sorted(folder.glob("k_inc_*.nss"))
+        }
+        self.defs = {n: list(functions(s)) for n, s in self.files.items()}
+        self.names = {f for fs in self.defs.values() for f, *_ in fs}
+        self.raw = {}
+        for inc, fs in self.defs.items():
+            text = (folder / (inc + ".nss")).read_text("latin1")
+            self.raw[inc] = {
+                f: text[start : start + len(body) + text[start:].index("{") + 1]
+                for f, _, body, start in fs
+            }
+        self.index = defaultdict(list)
+        for inc, fs in self.defs.items():
+            if inc.endswith(("_early", "_mid")) or inc in (
+                "k_inc_gen_base",
+                "k_inc_tres_old",
+                "k_inc_tat_old",
+                "k_inc_man_old",
+                "k_inc_land_old",
+                "k_inc_map_old",
+                "k_inc_util_old",
+                "k_inc_plot_old",
+            ):
+                continue
+            for f, sig, body, _ in fs:
+                self.index[signature(sig, body, self.names)].append((inc, f))
+
+        generic_names = []
+        for inc in ("gensupport", "walkways", "drop", "generic"):
+            if inc == "generic":
+                generic_names.extend([None] * 9)  # flattened combat struct
+            generic_names.extend(
+                re.findall(
+                    r"^int\s+(\w+)\s*(?:=[^;]+)?;",
+                    self.files.get("k_inc_" + inc, ""),
+                    re.M,
+                )
+            )
+        util_names = [k for k, v in GLOBAL.findall(self.files.get("k_inc_utility", ""))]
+        # The utility include also contains local declarations in function bodies.
+        self.layouts = generic_names, util_names[:27]
+        self.events = GLOBAL.findall(self.files.get("k_inc_switch", ""))
+
+    def candidate(self, s, path):
+        if not re.search(r"\b(?:sub\d+|intGLOB_\d+)\b", s):
+            return
+        code = mask(s)
+        fs = {f: (sig, body, start) for f, sig, body, start in functions(code)}
+        entry = fs.get("main") or fs.get("StartingConditional")
+        if (
+            not entry
+            or "#include" in code
+            or any(i > entry[2] for _, _, i in fs.values())
+        ):
+            return
+        globals = GLOBAL.findall(code[: entry[2]])
+        n = len(re.findall(r"\bint\s+intGLOB_\d+\b", code[: entry[2]]))
+        if n and not globals:
+            return
+        utility = ["k_inc_utility"]
+        generic = ["k_inc_generic"]
+        roots = (
+            {
+                0: [],
+                27: utility,
+                43: ["k_inc_treas_k2"],
+                128: generic,
+                155: utility + generic if globals[0][1] == "0" else generic + utility,
+                171: generic + ["k_inc_debug", "k_inc_treas_k2"],
+                117: generic,
+                144: utility + generic if globals[0][1] == "0" else generic + utility,
+                151: ["k_inc_tat"],
+                158: ["k_inc_man"],
+            }.get(n)
+            if n
+            else []
+        )
+        events = (
+            n
+            and len(self.events) == n
+            and [v for _, v in self.events] == [v for _, v in globals]
+        )
+        if events:
+            roots = ["k_inc_switch"]
+        if roots is None or any(root not in self.files for root in roots):
+            return
+        mapping = {}
+        if n:
+            generic_names, util_names = self.layouts
+            names = (
+                util_names + generic_names
+                if globals[0][1] == "0"
+                else generic_names + util_names
+            )
+            if events:
+                names = [k for k, _ in self.events]
+            if n in (151, 158):
+                names += [k for k, v in GLOBAL.findall(self.files[roots[0]])]
+            for i, name in enumerate(names[:n], 1):
+                if name:
+                    mapping["intGLOB_" + str(i)] = name
+        used = set()
+        for f in CALL.findall(entry[1]):
+            if not re.fullmatch("sub[0-9]+", f):
+                continue
+            if f not in fs:
+                return
+            sig, body, _ = fs[f]
+            hits = self.index[signature(sig, body, fs)]
+            if n == 151 and len(hits) > 1:
+                preferred = area_plot_name(path, body, sig)
+                if "intGLOB_26" in body and sig == ("void", ("object",)):
+                    preferred = "UT_LightMed"
+                if preferred:
+                    hits = [(i, h) for i, h in hits if h == preferred]
+            if len(hits) > 1:
+                original = s[fs[f][2] :].split("}", 1)[0]
+                literals = re.findall(r'"[^"\n]+"', original)
+                if literals:
+                    hits = [
+                        (i, h)
+                        for i, h in hits
+                        if all(t.lower() in self.raw[i][h].lower() for t in literals)
+                    ]
+            if len(hits) > 1:
+                hits = [
+                    (i, h)
+                    for i, h in hits
+                    if i in roots
+                    or i == "k_inc_utility"
+                    and n in (27, 144, 151, 158)
+                    or i[6:] in Path(path).parent.name.lower().split("_")
+                ]
+            if len(hits) != 1:
+                return
+            inc, name = hits[0]
+            mapping[f] = name
+            used.add(inc)
+        covered = set(roots)
+        if n in (144, 151, 158):
+            covered.update(utility + generic)
+        if "k_inc_treas_k2" in covered:
+            covered.update(["k_inc_q_crystal", "k_inc_utility", "k_inc_treasure"])
+        if "k_inc_generic" in covered:
+            covered.update(["k_inc_gensupport", "k_inc_walkways", "k_inc_drop"])
+        roots = roots + sorted(used - covered)
+        if "k_inc_utility" in roots and any(
+            i in roots for i in ("k_inc_tar", "k_inc_lev", "k_inc_kas", "k_inc_unk")
+        ):
+            roots.remove("k_inc_utility")
+        # Both area headers load utility before generic. A separate generic
+        # prefix reverses their globals, even when the NCS length is unchanged.
+        if (
+            n == 144
+            and globals[0][1] == "0"
+            and set(roots) & {"k_inc_kas", "k_inc_unk"}
+        ):
+            roots = [inc for inc in roots if inc != "k_inc_generic"]
+        if "k_inc_unk" in roots:
+            roots = [inc for inc in roots if inc != "k_inc_debug"]
+        if (
+            n == 158
+            and "k_inc_man_old" in self.files
+            and [dict(globals).get(f"intGLOB_{i}") for i in range(152, 156)]
+            == ["2382", "2325", "2250", "2248"]
+        ):
+            roots = ["k_inc_man_old" if inc == "k_inc_man" else inc for inc in roots]
+        if not roots:
+            return
+        out = replace(s[entry[2] :].strip(), mapping)
+        if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(out)):
+            return
+        if (
+            events
+            and "GetUserDefinedEventNumber" in out
+            and len(re.findall(r"\bswitch\s*\(", mask(out))) == 1
+        ):
+            constants = {v: k for k, v in self.events}
+            out = re.sub(
+                r"(?m)^(\s*case\s+)(\d+)(\s*:)",
+                lambda m: m[1] + constants.get(m[2], m[2]) + m[3],
+                out,
+            )
+        if (
+            n == 151
+            and [v for _, v in globals[-3:]] == ["2390", "2329", "2251"]
+            and "k_inc_tat_old" in self.files
+        ):
+            roots = ["k_inc_tat_old" if inc == "k_inc_tat" else inc for inc in roots]
+            out = re.sub(r"(?m)^ (?=\})", "", out)
+        out = rename_locals(out)
+        return "".join('#include "' + i + '"\n' for i in roots) + "\n" + out + "\n"
+
+
+# Common spellings in K1's shipped scripts.bif source, grouped by initializer.
+NAMES = {
+    "GetLocation": "lLocation",
+    "GetPartyMemberByIndex": "oPartyMember",
+    "GetItemPossessedBy": "oItem",
+    "GetModuleItemAcquired": "oItem",
+    "GetCurrentHitPoints": "nCurrentHP",
+    "GetMaxHitPoints": "nMaxHP",
+    "GetCurrentForcePoints": "nCurrentFP",
+    "GetMaxForcePoints": "nMaxFP",
+    "EffectVisualEffect": "eVisual",
+    "EffectHeal": "eHeal",
+    "EffectHealForcePoints": "eHealFP",
+    "GetLastOpenedBy": "oOpener",
+    "GetLastUsedBy": "oUser",
+    "UT_GetTalkedToBooleanFlag": "bTalkedTo",
+    "GetUserDefinedEventNumber": "nUser",
+    "UT_DeterminesItemCost": "nAmount",
+    "GetFirstPC": "oPC",
+    "GetPCSpeaker": "oPC",
+    "GetEnteringObject": "oEnter",
+    "GetAttackTarget": "oTarget",
+    "GetLastHostileActor": "oAttacker",
+    "GetHitDice": "nLevel",
+    "GetTag": "sTag",
+    "GetGender": "iGender",
+    "Random": "nRandom",
+    "EffectDamage": "eDamage",
+    "GetFirstItemInInventory": "oItem",
+}
+
+
+def rename_locals(s):
+    code = mask(s)
+    names = {}
+    taken = set(re.findall(r"\b\w+\b", code))
+    for t, old, call in re.findall(
+        r"\b(object|int|string|effect|location)\s+(\w+)\s*=\s*(\w+)\s*\(", code
+    ):
+        new = NAMES.get(call)
+        if (
+            new
+            and new not in taken
+            and re.fullmatch(t + r"\d+", old)
+            and len(re.findall(r"\b" + t + r"\s+" + old + r"\b", code)) == 1
+        ):
+            names[old] = new
+            taken.add(new)
+    return replace(s, names)
+
+
+def scope_case_vectors(s):
+    """Try one flat switch case where a decompiler lost a vector's scope."""
+    if not s.startswith("// Byte code does not match") or "switch" not in s:
+        return None
+    code = mask(s)
+    cases = re.finditer(
+        r"(?m)^(\t*)case\s+\d+:\n((?:(?!\s*(?:case\b|default:|break;))[^{}\n]*\n)+?)\1\tbreak;",
+        code,
+    )
+    found = []
+    for case in cases:
+        body = case[2]
+        vector = re.search(r"\bvector (struct\d+) = GetPositionFromLocation\(", body)
+        if not vector or not re.search(r"SetFacingPoint\(" + vector[1] + r"\)", body):
+            continue
+        indent = case[1] + "\t"
+        lines = s[case.start(2) : case.end(2)].splitlines()
+        block = (
+            indent
+            + "{\n"
+            + "".join("\t" + line + "\n" for line in lines)
+            + indent
+            + "}\n"
+        )
+        if "vFacingPoint" not in code:
+            block = replace(block, {vector[1]: "vFacingPoint"})
+        found.append(
+            (s[: case.start(2)] + block + s[case.end(2) :])
+            .split("\n", 1)[1]
+            .lstrip("\n")
+        )
+    return found[0] if len(found) == 1 else None
+
+
+def repair_treasure(s):
+    # Both shipped treasure includes assign the index before comparing it.
+    if not s.startswith("// Byte code does not match"):
+        return None
+    fixed = re.sub(r'(\w+ = FindSubString\(\w+, "\["\)) >= 0', r"(\1) >= 0", s)
+    if fixed != s:
+        return fixed.split("\n", 1)[1].lstrip("\n")
+
+
+def encode_source(out):
+    out = re.sub(r"(?m)^ +(?=\t)", "", out)
+    return "".join(line.rstrip() + "\r\n" for line in out.splitlines()).encode("latin1")
+
+
+def utility_initializers():
+    """Encode all 27 K1 utility initializers."""
+    code = bytearray()
+    for value in [*range(20), 1100, -6, -5, -4, -2, -1, 0]:
+        # RSADDI, CONSTI, optional NEGI, CPDOWNSP and MOVSP.
+        code.extend(b"\x02\x03\x04\x03" + abs(value).to_bytes(4, "big"))
+        if value < 0:
+            code.extend(b"\x19\x03")
+        code.extend(bytes.fromhex("01 01 ff ff ff f8 00 04 1b 00 ff ff ff fc"))
+    return bytes(code)
+
+
+def utility_prefix(reference):
+    code = utility_initializers() + b"\x2a\x00"
+    return any(reference.startswith(code, offset) for offset in (21, 23))
+
+
+def ordered_globals(s, reference):
+    """Try K1 generic layouts, including utility pulled in by another include."""
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(s)):
+        return
+    directives = list(re.finditer(r'(?m)^#include\s+"([^"]+)"[^\n]*\n', s))
+    existing = {m[1] for m in directives}
+    if "k_inc_generic" in existing or any(
+        i.endswith(("_early", "_mid")) for i in existing
+    ):
+        return
+    # The shipped generic initializers occupy 2396 bytes. With utility the
+    # combined block occupies 3000. The first initialized int identifies order.
+    for offset in (21, 23):
+        if not reference.startswith(bytes.fromhex("02 03 04 03 00 00 00"), offset):
+            continue
+        first = reference[offset + 7]
+        if first not in (0, 1):
+            continue
+        both = reference.startswith(b"\x2a\x00", offset + 3000)
+        if not both and not (
+            first == 1 and reference.startswith(b"\x2a\x00", offset + 2396)
+        ):
+            continue
+        generic = '#include "k_inc_generic"\n'
+        utility = '#include "k_inc_utility"\n'
+        # The Kashyyyk and Lehon headers already bring in utility, then
+        # generic. Only an earlier generic directive can change that order.
+        if both and first == 0 and existing & {"k_inc_kas", "k_inc_unk"}:
+            return
+        if directives and both and first == 0:
+            end = directives[-1].end()
+            yield s[:end] + generic + s[end:]
+        elif directives or not both:
+            yield generic + ("" if s.startswith("#include") else "\n") + s
+        if both and "k_inc_utility" not in existing:
+            prefix = generic + utility if first else utility + generic
+            yield prefix + ("" if s.startswith("#include") else "\n") + s
+        return
+
+
+def generic_positions(s):
+    """Initialized globals before an omitted include change the stack layout."""
+    code = mask(s)
+    if not re.search(r"\bGN_SetSpawnInCondition\s*\(", code) or re.search(
+        r'(?m)^\s*#include\s+"k_inc_(?:generic|walkways|gen_early|gen_mid)"', s
+    ):
+        return
+    entry = HEADER.search(code)
+    if not entry:
+        return
+    for decl in re.finditer(
+        r"(?m)^object\s+\w+\s*=\s*GetObjectByTag\([^;]+\);", code[: entry.start()]
+    ):
+        yield s[: decl.end()] + '\n\n#include "k_inc_generic"' + s[decl.end() :]
+
+
+def mixed_combat(s, library):
+    """Follow calls until a library boundary, retaining local scene helpers."""
+    if not s.startswith("// Could not recompile") or "#include" in s:
+        return
+    code = mask(s)
+    fs = {f: (sig, body, pos) for f, sig, body, pos in functions(code)}
+    if "main" not in fs:
+        return
+    pending = ["main"]
+    local, names, includes = {}, {}, set()
+    while pending:
+        f = pending.pop()
+        if f in local or f in names:
+            continue
+        if f not in fs:
+            return
+        sig, body, pos = fs[f]
+        start = code.index("{", pos)
+        raw = s[pos : start + len(body) + 2].strip()
+        if f != "main":
+            # The decompiler mistypes the recursive AI argument as an int.
+            if (
+                "START DETERMINE COMBAT ROUND" in raw
+                and "GetIsObjectValid(intParam1)" in body
+            ):
+                sig = ("void", ("object",))
+            hits = library.index[signature(sig, body, fs)]
+            if len(hits) > 1:
+                literals = set(re.findall(r'"[^"\n]+"', raw))
+                hits = [
+                    (inc, name)
+                    for inc, name in hits
+                    if literals and all(t in library.raw[inc][name] for t in literals)
+                ]
+            if len(hits) == 1:
+                inc, names[f] = hits[0]
+                includes.add(inc)
+                continue
+        local[f] = (pos, raw)
+        pending.extend(c for c in CALL.findall(body) if re.fullmatch(r"sub\d+", c))
+
+    if includes == {"k_inc_generic", "k_inc_glob_party"}:
+        roots = ["k_inc_generic", "k_inc_utility", "k_inc_glob_party"]
+    elif includes == {"k_inc_fakecombat", "k_inc_utility"}:
+        roots = ["k_inc_utility", "k_inc_fakecombat"]
+        names["intGLOB_1"] = "SW_PLOT_BOOLEAN_01"
+    else:
+        return
+    out = "\n\n".join(raw for _, raw in sorted(local.values()))
+    out = replace(out, names)
+    if "GetNPCTag" in out and 'GetObjectByTag("Handmaiden",' in out:
+        for f, (_, raw) in local.items():
+            if f != "main" and "GN_DetermineCombatRound(" in replace(raw, names):
+                names.update({f: "StartHandmaidenFight", "objectParam1": "oOpponent"})
+        npc = re.search(r"GetNPCTag\((int\d+)\)", mask(out))
+        if npc:
+            names[npc[1]] = "nNPC"
+        fighter = re.search(r'object (object\d+) = GetObjectByTag\("Handmaiden",', out)
+        if fighter:
+            names[fighter[1]] = "oFighter"
+        unused = [
+            v
+            for v in re.findall(r"object (object\d+);", mask(out))
+            if len(re.findall(r"\b" + v + r"\b", mask(out))) == 1
+        ]
+        if len(unused) == 1:
+            names[unused[0]] = "oUnused"
+    if "unknown unknown1 = EventUserDefined(" in mask(out):
+        out = out.replace(
+            "unknown unknown1 = EventUserDefined(", "event eEvent = EventUserDefined("
+        )
+        names["unknown1"] = "eEvent"
+        if "MusicRoom" in out and "SoundObjectStop(" in out:
+            for f, (_, raw) in local.items():
+                if f != "main" and "EventUserDefined(1011)" in raw:
+                    names[f] = "ResumePerformance"
+                if f != "main" and "ActionPlayAnimation(19," in raw:
+                    names[f] = "StopPerformance"
+            names["objectParam1"] = "oPerformer"
+            out = out.replace(
+                "ActionPlayAnimation(19,",
+                "ActionPlayAnimation(ANIMATION_LOOPING_READY,",
+            )
+    out = replace(out, names)
+    if re.search(r"\b\w+GLOB_\d+\b", mask(out)):
+        return
+    return "".join('#include "' + inc + '"\n' for inc in roots) + "\n" + out + "\n"
+
+
+def match_call_graph(source, target, root, symbol):
+    """Unify ordered calls, including back edges, with a one-to-one binding."""
+    pending = [(root, symbol)]
+    forward, reverse = {}, {}
+    while pending:
+        f, g = pending.pop()
+        if f in forward:
+            if forward[f] != g:
+                return
+            continue
+        if g in reverse or f not in source or g not in target:
+            return
+        forward[f], reverse[g] = g, f
+        left = [x for x in CALL.findall(source[f]) if x in source]
+        right = [x for x in CALL.findall(target[g]) if x in target]
+        if len(left) != len(right):
+            return
+        pending.extend(zip(left, right))
+    return forward
+
+
+def combat_variants(s, library):
+    """Match the reachable combat functions and keep unrelated local definitions."""
+    if "#include" in s or "START DETERMINE COMBAT ROUND" not in s:
+        return
+    code = mask(s)
+    raw, bodies = {}, {}
+    for f, sig, body, pos in functions(code):
+        start = code.index("{", pos)
+        raw[f] = s[pos : start + len(body) + 2].strip()
+        bodies[f] = body
+    roots = [f for f in raw if "START DETERMINE COMBAT ROUND" in raw[f]]
+    if len(roots) != 1 or "main" not in raw:
+        return
+    entry = roots[0]
+    generic, utility = library.layouts
+    first = re.search(r"int intGLOB_1 = ([01]);", code)
+    if not first or len(generic) != 128:
+        return
+    util_first = first[1] == "0"
+    layout = utility + generic if util_first else generic + utility
+    common = [
+        "k_inc_generic",
+        "k_inc_gensupport",
+        "k_inc_walkways",
+        "k_inc_drop",
+        "k_inc_debug",
+    ]
+    for inc in ["k_inc_generic", "k_inc_ai_old", "k_inc_ai_alt"]:
+        if inc not in library.defs:
+            continue
+        files = common if inc == "k_inc_generic" else common + ["k_inc_ai_base", inc]
+        target = {
+            f: body
+            for name in files
+            for f, _, body, _ in library.defs.get(name, [])
+            if f not in ("if", "while", "switch", "for", "return")
+        }
+        symbol = (
+            "GN_DetermineCombatRound"
+            if inc == "k_inc_generic"
+            else "GN_OldDetermineCombatRound"
+        )
+        names = match_call_graph(bodies, target, entry, symbol)
+        if not names:
+            continue
+        keep = [f for f in raw if f not in names]
+        names.update({"intGLOB_" + str(i): n for i, n in enumerate(layout, 1) if n})
+        out = "\n\n".join(replace(raw[f], names) for f in keep)
+        if re.search(r"\b\w+GLOB_\d+\b", mask(out)):
+            continue
+        includes = [inc]
+        if "intGLOB_155" in code:
+            includes.insert(0 if util_first else 1, "k_inc_utility")
+        prefix = "".join('#include "' + name + '"\n' for name in includes) + "\n"
+        # Extra helpers can also come from the includes already in scope.
+        aliases = {}
+        covered = set(files + includes)
+        for f, sig, body, _ in functions(mask(out)):
+            if f == "main":
+                continue
+            hits = [
+                (i, h)
+                for i, h in library.index[
+                    signature(sig, body, library.names | set(keep))
+                ]
+                if i in covered
+            ]
+            if (
+                "k_inc_grenade" in library.defs
+                and "GetHasFeat(56," in body
+                and "GetHasFeat(57," in body
+                and sig == ("int", ("object",))
+            ):
+                aliases[f] = "GR_GetGrenadeDC"
+                if '"k_inc_grenade"' not in prefix:
+                    prefix = prefix.rstrip() + '\n#include "k_inc_grenade"\n\n'
+            elif len(hits) == 1 and body.strip():
+                aliases[f] = hits[0][1]
+            elif not body.strip() and f + "(AMBIENT_PRESENCE_" in out:
+                aliases[f] = "GN_SetDayNightPresence"
+            elif (
+                "WALKWAYS_SERIES_NUMBER" in body
+                and "SetLocalNumber" in body
+                and len(CALL.findall(body)) == 1
+            ):
+                aliases[f] = "GN_SetWalkWayPointsSeries"
+            elif "SW_CONSTANT_DARK_HIT_MEDIUM" in body:
+                aliases[f] = "UT_DarkMed"
+            elif "SW_CONSTANT_DARK_HIT_LOW" in body:
+                aliases[f] = "UT_DarkLow"
+        if aliases:
+            restored = "\n\n".join(
+                replace(raw[f], {**names, **aliases}) for f in keep if f not in aliases
+            )
+            yield prefix + rename_locals(restored) + "\n"
+        yield prefix + rename_locals(out) + "\n"
+
+
+def implicit_defaults(s):
+    """An omitted -1 default emits CONSTI directly, without unary negation."""
+    code = mask(s)
+    spans = []
+    for match in re.finditer(
+        r"\b(ExecuteScript|RevealMap|ShowPartySelectionGUI)\s*\(", code
+    ):
+        depth = 1
+        commas = []
+        for i in range(match.end(), len(code)):
+            if code[i] == "(":
+                depth += 1
+            elif code[i] == ")":
+                depth -= 1
+                if not depth:
+                    break
+            elif code[i] == "," and depth == 1:
+                commas.append(i)
+        if depth or not commas:
+            continue
+        start = i
+        for comma in reversed(commas):
+            if s[comma + 1 : start].strip() != "-1":
+                break
+            start = comma
+            if match[1] != "ShowPartySelectionGUI":
+                break
+        if start < i:
+            spans.append((start, i))
+    for start, end in sorted(spans, reverse=True):
+        s = s[:start] + s[end:]
+    return s
+
+
+def historical_sources(s, folder, reference, profile):
+    if profile == "join" and s.startswith("// Original could not recompile"):
+        call = re.fullmatch(
+            r"void main\(\)\s*\{\s*AddPartyMember\(NPC_\w+, ([^;]+)\);\s*\}",
+            s.split("\n", 1)[1].strip(),
+        )
+        if call:
+            yield "void main() {\n\tAddPartyMember(" + call[1] + ");\n}\n"
+    if profile == "party-gui" and (folder / "k_inc_plot_old.nss").is_file():
+        entry = re.search(
+            r"(?m)^void main\(\) \{\n\t(sub\d+)\(OBJECT_SELF, (\d), 1\);", s
+        )
+        if entry and "ShowPartySelectionGUI(" in s and "intGLOB_11 = 10;" in s:
+            yield '#include "k_inc_plot_old"\n\n' + s[entry.start() :].replace(
+                entry[1] + "(OBJECT_SELF, " + entry[2] + ", 1);",
+                "UT_SetPlotBooleanFlag(OBJECT_SELF, " + entry[2] + ", TRUE);",
+            )
+    if (folder / "k_inc_util_old.nss").is_file() and any(
+        reference.startswith(b"\x2a\x00", i) for i in (483, 485, 835, 837)
+    ):
+        restored = re.sub(
+            r'(?m)^(\s*#include\s+)"k_inc_utility"', r'\1"k_inc_util_old"', s
+        )
+        if restored != s:
+            yield restored
+    if (
+        s.startswith("// Byte code does not match")
+        and "switch (GetUserDefinedEventNumber())" in s
+    ):
+        fixed = re.sub(
+            r"(?m)^(\t+)return;(?=\n\t+(?:case |default:|\}))", r"\1break;", s
+        )
+        if fixed != s:
+            yield fixed.split("\n", 1)[1].lstrip("\n")
+    implicit = implicit_defaults(s)
+    if implicit != s:
+        yield implicit
+
+
+def delay_precision(s, reference):
+    """Recover a rounded DelayCommand duration from the adjacent binary32 value."""
+    import struct
+
+    suffix = bytes.fromhex("05 00 00 07 02")
+    for m in re.finditer(r"\bDelayCommand\(\s*(\d{1,6}\.\d{1,9})(?=\s*,)", mask(s)):
+        bits = int.from_bytes(struct.pack(">f", float(m[1])), "big")
+        if not bits or b"\x04\x04" + bits.to_bytes(4, "big") + suffix in reference:
+            continue
+        for neighbor in (bits - 1, bits + 1):
+            raw = neighbor.to_bytes(4, "big")
+            if b"\x04\x04" + raw + suffix not in reference:
+                continue
+            value = struct.unpack(">f", raw)[0]
+            for digits in range(1, 10):
+                spelling = f"{value:.{digits}f}"
+                if struct.pack(">f", float(spelling)) == raw:
+                    yield s[: m.start(1)] + spelling + s[m.end(1) :]
+                    break
+
+
+def short_circuit_variants(s):
+    """Restore OR groups lost when a decompiler prints mixed boolean tests."""
+    for line in re.finditer(r"(?m)^[ \t]*(?:if \(|int \w+ = )([^;\n]+)(?:;|$)", s):
+        expr = line[1]
+        if " || " not in expr or " && " not in expr:
+            continue
+        if line[0].lstrip().startswith("if ("):
+            if not expr.endswith(")"):
+                continue
+            expr = expr[:-1]
+        start = line.start(1)
+        code = mask(expr)
+        if "/*" in expr or "//" in expr:
+            continue
+        # Strip a single pair enclosing the complete assignment.
+        if code.startswith("(") and code.endswith(")"):
+            depth = 0
+            for i, c in enumerate(code):
+                depth += (c == "(") - (c == ")")
+                if depth == 0:
+                    break
+            if i == len(code) - 1:
+                start += 1
+                expr = expr[1:-1]
+                code = mask(expr)
+        depth = 0
+        ops = []
+        for m in re.finditer(r"\(|\)| && | \|\| ", code):
+            if m[0] == "(":
+                depth += 1
+            elif m[0] == ")":
+                depth -= 1
+            elif not depth:
+                ops.append(m)
+        if depth:
+            continue
+        if (
+            len(ops) >= 2
+            and ops[0][0] == " && "
+            and all(op[0] == " || " for op in ops[1:])
+        ):
+            fixed = expr[: ops[0].end()] + "(" + expr[ops[0].end() :] + ")"
+        elif len(ops) == 2 and ops[0][0] == " || " and ops[1][0] == " && ":
+            fixed = "(" + expr[: ops[1].start()] + ")" + expr[ops[1].start() :]
+        elif (
+            len(ops) == 1
+            and ops[0][0] == " || "
+            and code.startswith("(")
+            and code[: ops[0].start()].endswith(")")
+            and code.count(" && ") == 1
+        ):
+            split = code.find(" && ")
+            if split >= ops[0].start():
+                continue
+            left, right = expr[1:split], expr[split + 4 : ops[0].start() - 1]
+            fixed = left + " && (" + right + expr[ops[0].start() :] + ")"
+        else:
+            continue
+        yield s[:start] + fixed + s[start + len(expr) :]
+
+
+def switch_variants(s):
+    """Try local scopes and switch exits lost in DeNCS output."""
+    if "Partial binary match." in s and "switch (" in mask(s):
+        # Jump out before discarding the case local. Preserve the warning
+        # about the original stack imbalance even when compilation matches.
+        for m in re.finditer(r"(?m)^(\t+)\t}\n\1break;", s):
+            out = s[: m.start()] + m[1] + "\t\tbreak;\n" + m[1] + "\t}" + s[m.end() :]
+            yield out.replace(
+                "Manual reconstruction. Partial binary match.",
+                "Manual reconstruction.",
+                1,
+            )
+    if not s.startswith("// Byte code does not match\n") or "switch (" not in s:
+        return
+    s = s.split("\n", 1)[1].lstrip("\n")
+    code = mask(s)
+    cases = re.finditer(
+        r"(?m)^(\t+)case \d+:\n((?:\1\t(?!break;)[^{}\n]*\n)+?)\1\tbreak;\n", code
+    )
+    for case in cases:
+        if not re.search(
+            r"\b(?:object|effect|int|vector|location|float|string) \w+", case[2]
+        ):
+            continue
+        begin, end = case.start(2), case.end()
+        block = "".join("\t" + line for line in s[begin:end].splitlines(True))
+        scoped = s[: begin - 1] + " {\n" + block + case[1] + "}\n" + s[end:]
+        if '"MAL_TURNINTO_REMOTE"' in s and "SwitchPlayerCharacter((-1))" in code:
+            scoped = replace(
+                scoped,
+                {
+                    "sub1": "SwitchToPlayer",
+                    "sub2": "ReturnToRemote",
+                    "oPortcullis2": "oPortcullis",
+                },
+            )
+        yield scoped
+
+    # The BIF influence scripts supply the names. The module variant skips
+    # the final assignment on every branch, so adding a default changes NCS.
+    if "ModifyInfluence(nParam1," in code and "break;\n\t\t\tnParam2 = int3;" in code:
+        yield replace(
+            s.replace("nParam2 = int3;", "int8 = int2;"),
+            {
+                "int1": "nInfluenceLow",
+                "int2": "nInfluenceMedium",
+                "int3": "nInfluenceHigh",
+                "nParam1": "nNPC",
+                "nParam2": "nImpact",
+                "int8": "nInfluenceChange",
+            },
+        )
+
+    # Case zero and the default share a target. The assigned actions run
+    # after the switch regardless of which character repaired the speeder.
+    if '"airtaxi"' in s and "case 0:" in code and "oPC = GetFirstPC();" in code:
+        start = code.find("\t\t\tAssignCommand(oPC, ClearAllActions());")
+        end = code.find("\t\tdefault:\n\t}", start)
+        if 0 < start < end:
+            prefix = s[:start].replace("\t\tcase 0:", "\t\tdefault:\n\t\tcase 0:")
+            actions = re.sub(r"(?m)^\t\t", "", s[start:end])
+            out = prefix + "\t}\n" + actions + s[end + len("\t\tdefault:\n\t}\n") :]
+            yield replace(out, {"int3": "nAnimation", "oPC": "oMechanic"})
+
+
+def treasure_header(folder, reference):
+    """Reconstruct the pre-March 15 treasure table from K1 roll comparisons."""
+    stock = folder / "k_inc_treasure.nss"
+    if not stock.is_file():
+        return
+    source = stock.read_text("latin1")
+    if "removed parts and spikes from tables" not in source or "\0" in source:
+        return
+    # CONST string, CPDOWNSP, MOVSP, RSADDI, CONST upper, CONST lower.
+    pattern = re.compile(
+        rb"\x04\x05\x00(.) (\w+) \x01\x01.{6} \x1b\x00.{4} "
+        rb"\x02\x03\x04\x03(.{4})\x04\x03(.{4})",
+        re.S | re.X,
+    )
+    rolls = []
+    for size, item, upper, lower in pattern.findall(reference):
+        lo, hi = int.from_bytes(lower, "big"), int.from_bytes(upper, "big")
+        if size[0] != len(item) or not 0 <= lo <= hi < 100:
+            return
+        rolls.append((item.decode("ascii"), lo, hi))
+    if not rolls:
+        return
+
+    def restore(match):
+        block = match[0][2:-2]
+        if '"g_i_parts01"' not in block:
+            return match[0]
+        # The civilian block also contains unused clothing entries.
+        if "G_A_CLOTHES" in block:
+            start = block.find('sTemplate = "g_i_progspike01"')
+            if start < 0:
+                return match[0]
+            block = block[start:]
+        return block.strip()
+
+    source = re.sub(r"/\*.*?\*/", restore, source, flags=re.S)
+    entries = list(
+        re.finditer(
+            r'sTemplate\s*=\s*"(\w+)";\s*if\(SWTR_InRange\(iRoll,\s*(\d+,\s*\d+)\)',
+            source,
+        )
+    )
+    if [entry[1] for entry in entries] != [item for item, _, _ in rolls]:
+        return
+    for entry, (_, lo, hi) in reversed(list(zip(entries, rolls))):
+        source = source[: entry.start(2)] + f"{lo},{hi}" + source[entry.end(2) :]
+    source = re.sub(r'(?m)^[ \t]*sTemplate = "', '      sTemplate = "', source)
+    source = source.replace(
+        "//  March 15, 2003  J.B.\n//      removed parts and spikes from tables",
+        "// Reconstructed before the March 15, 2003 removal of parts and spikes.",
+    )
+    return encode_source(source)
+
+
+def treasure_caller(s):
+    if "SWTR_PopulateTreasure(" not in mask(s) or '#include "k_inc_treasure"' not in s:
+        return
+    return s.replace('#include "k_inc_utility"', '#include "k_inc_util_old"').replace(
+        '#include "k_inc_treasure"', '#include "k_inc_tres_old"'
+    )
+
+
+def early_combat(s, folder, reference):
+    """Use diagnostic strings to distinguish two K1 combat revisions."""
+    if (
+        b"START DETERMINE COMBAT ROUND" not in reference
+        or b"Spell Effect 22" in reference
+    ):
+        return
+    diagnostics = [
+        marker in reference
+        for marker in (
+            b"Terminating AI from Shields",
+            b"Forcefield Search Fallthrough",
+            b"Grenade AI Fall Through",
+        )
+    ]
+    if any(diagnostics) and not all(diagnostics):
+        return
+    revision = "mid" if all(diagnostics) else "early"
+    out = s
+    for owner, short in (
+        ("generic", "gen"),
+        ("man", "man"),
+        ("end", "end"),
+        ("unk", "unk"),
+        ("tat", "tat"),
+    ):
+        old = f'#include "k_inc_{owner}"'
+        name = f"k_inc_{short}_{revision}"
+        if old in out and (folder / (name + ".nss")).is_file():
+            out = out.replace(old, f'#include "{name}"')
+    if out == s:
+        return
+    warning = "Bytecode match for main function, mismatch in include functions due to changes in k_inc_generic during development."
+    out = out.removeprefix("// Bytecode does not match. " + warning + "\n\n")
+    out = out.removeprefix("// " + warning + "\n\n").replace(" " + warning, "")
+    out = re.sub(r"(?m)^ +(?=\t|void main|})", "", out)
+    out = out.replace(
+        "// Byte code does not match. Original appears to use an earlier version of ActionStartConversation",
+        "// Original appears to use an earlier version of ActionStartConversation",
+        1,
+    ).removeprefix("// Byte code does not match\n")
+    out = re.sub(r"(?m)^[ \t]+$", "", out).lstrip("\n")
+    yield out
+    # Other Star Forge phase scripts retain the drain guard and alternate
+    # between the two invisible speakers. Test each binding against NCS.
+    if '"STA_MALAK_DRAIN"' in out and '"sta_jedi_conv"' in out:
+        if "nDrain != FALSE" in mask(out):
+            yield out.replace("nDrain != FALSE", "nDrain != TRUE")
+        duplicate = 'object oInvis1 = GetObjectByTag("sta_invis_conv_2", 0);'
+        if duplicate in out and "oInvis2" not in mask(out):
+            fixed = out.replace(duplicate, duplicate.replace("oInvis1", "oInvis2"))
+            calls = list(
+                re.finditer(
+                    r"AssignCommand\(oInvis1, ActionStartConversation\(oInvis1,",
+                    mask(fixed),
+                )
+            )
+            if 1 <= len(calls) <= 4:
+                for choice in range(1 << len(calls)):
+                    candidate = fixed
+                    for index, call in enumerate(calls):
+                        if choice & (1 << index):
+                            candidate = (
+                                candidate[: call.start()]
+                                + call[0].replace("oInvis1", "oInvis2")
+                                + candidate[call.end() :]
+                            )
+                    yield candidate
+    if '#include "k_inc_gen_early"' in out and '#include "k_inc_utility"' not in out:
+        for candidate in ordered_globals(
+            s.replace('#include "k_inc_generic"\n', ""), reference
+        ):
+            if '#include "k_inc_utility"' in candidate:
+                yield candidate.replace('"k_inc_generic"', '"k_inc_gen_early"')
+
+    # Preserve the order of a group of locals when their initializers all
+    # follow the change of faction in the reference.
+    block = re.search(
+        r"(?m)^((?:\tobject \w+ = [^;\n]+;\n)+)\n(\tChangeToStandardFaction\(OBJECT_SELF, [^;]+;\n)\n",
+        out,
+    )
+    if block:
+        yield out[: block.start()] + block[2] + "\n" + block[1] + "\n" + out[
+            block.end() :
+        ]
+
+    # A decompiler may hoist a local above other actions. Try its first use
+    # in the same block, keeping the declaration above any nested scopes.
+    for name in ("oCarth", "oPC", "oSaber"):
+        code = mask(out)
+        decl = re.search(r"(?m)^\tobject " + name + r" = [^;\n]+;\n", code)
+        if not decl:
+            continue
+        use = re.search(r"\b" + name + r"\b", code[decl.end() :])
+        if not use:
+            continue
+        pos = code.rfind("\n", 0, decl.end() + use.start()) + 1
+        if pos <= decl.end() or not re.match(r"\t(?:if |DelayCommand\()", code[pos:]):
+            continue
+        between = code[decl.end() : pos]
+        if between.count("{") != between.count("}"):
+            continue
+        out = (
+            out[: decl.start()]
+            + out[decl.end() : pos].lstrip("\n")
+            + out[decl.start() : decl.end()]
+            + "\n"
+            + out[pos:]
+        )
+        yield out
+
+
+def pillar_main(s, folder, generic_first):
+    """Identify reachable helper calls in a flattened Korriban encounter."""
+    code = mask(s)
+    names = {}
+    main = None
+    roots = ["k_inc_kor39"]
+    if generic_first:
+        roots.insert(0, "k_inc_generic")
+    for name, sig, body, start in functions(code):
+        opening = code.index("{", start)
+        raw = s[opening + 1 : opening + 1 + len(body)]
+        if name == "main":
+            main = s[start : opening + len(body) + 2].strip()
+        elif "START DETERMINE COMBAT ROUND" in raw and sig == ("void", ("object",)):
+            names[name] = "GN_DetermineCombatRound"
+        elif "AurPostString(" in body and "ShipBuild(" in body:
+            names[name] = "Db_PostString"
+        elif 'SetGlobalNumber("KOR39_SITH_HOSTILE",' in raw:
+            names[name] = "SetSithHostile"
+        elif 'return GetGlobalNumber("KOR39_SITH_HOSTILE");' in raw:
+            names[name] = "GetSithHostile"
+        elif 'return GetGlobalNumber("KOR_PILLARR");' in raw:
+            names[name] = "GetRightPillar"
+        elif (
+            sig == ("void", ("string", "string", "object"))
+            and "ActionStartConversation(" in body
+            and "GetPartyMemberByIndex(" in body
+        ):
+            names[name] = "UT_NPC_InitConversation"
+        elif re.fullmatch(r"\s*return sub\d+\(OBJECT_SELF, intGLOB_1\);\s*", body):
+            names[name] = "GetFlag"
+        elif re.fullmatch(r"\s*sub\d+\(OBJECT_SELF, intGLOB_1, intParam1\);\s*", body):
+            names[name] = "SetFlag"
+    if not main:
+        return
+    names.update(
+        {
+            "oKor39_yuthura": "oYuthura",
+            "oKor39_utharwynn": "oUthar",
+            "oKor39_kor36": "oDoorExit",
+            "oKor39_dooracid": "oDoorAcid",
+            "oK39_door_starmap": "oDoorStarMap",
+            "oKor39_uthar": "oUthar",
+            "oK39_door_trap3": "oDoor3",
+            "oK39_door_trap4": "oDoor4",
+        }
+    )
+    for var, item in re.findall(
+        r'object (object\d+) = GetItemPossessedBy\(\w+, "(\w+)"\);', main
+    ):
+        label = {
+            "G_W_DBLSBR002": "oUtharSaber",
+            "g_w_lghtsbr02": "oYuthuraSaber",
+            "g_w_shortsbr02": "oShortSaber",
+        }.get(item)
+        if label:
+            names[var] = label
+    for var in re.findall(
+        r"object (object\d+) = GetItemInSlot\(4, oKor39_yuthura\);", main
+    ):
+        names[var] = "oYuthuraWeapon"
+    if "GetUserDefinedEventNumber()" in main:
+        names["int1"] = "nUser"
+        for var, tag in re.findall(
+            r'object (object\d+) = GetObjectByTag\("(kor39_kor36|kor39_dooracid|k39_door_starmap)", 0\);',
+            main,
+        ):
+            names[var] = {
+                "kor39_kor36": "oDoorExit",
+                "kor39_dooracid": "oDoorAcid",
+                "k39_door_starmap": "oDoorStarMap",
+            }[tag]
+        main = re.sub(r"SetLocked\((\w+), 0\);", r"SetLocked(\1, FALSE);", main)
+    main = replace(main, names)
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+|object\d+)\b", mask(main)):
+        return
+    main = main.replace("GetFlag() == 0", "GetFlag() == FALSE").replace(
+        "SetFlag(1);", "SetFlag(TRUE);"
+    )
+    main = re.sub(
+        r"ChangeToStandardFaction\((\w+), 1\);",
+        r"ChangeToStandardFaction(\1, STANDARD_FACTION_HOSTILE_1);",
+        main,
+    )
+    main = re.sub(r"SetLocked\((\w+), 1\);", r"SetLocked(\1, TRUE);", main)
+    if "Db_PostString(" in main:
+        roots.append("k_inc_debug")
+    variants = (
+        ["k_inc_generic", "k_inc_gen_early", "k_inc_gen_mid"]
+        if "GN_DetermineCombatRound(" in main
+        else [None]
+    )
+    for variant in variants:
+        includes = roots + ([variant] if variant else [])
+        if all((folder / (inc + ".nss")).is_file() for inc in includes):
+            yield "".join(
+                f'#include "{inc}"\n' for inc in includes
+            ) + "\n" + main + "\n"
+
+
+def pillar_variants(s, folder, reference):
+    """Match the tomb's ten initialized floats, independent of script names."""
+    import struct
+
+    header = folder / "k_inc_kor39.nss"
+    if not header.is_file() or '#include "k_inc_kor39"' in s:
+        return
+    library = header.read_text("latin1")
+    coords = re.findall(r"(?m)^float fPillar\w+ = ([\d.]+);", library)
+    if len(coords) != 10:
+        return
+    init = b"".join(
+        b"\x02\x04\x04\x04"
+        + struct.pack(">f", float(x))
+        + bytes.fromhex("01 01 ff ff ff f8 00 04 1b 00 ff ff ff fc")
+        for x in coords
+    )
+    # The utility block and pillar floats are adjacent even when the
+    # generic AI library contributes globals before both of them.
+    offset = reference.find(utility_initializers() + init)
+    if offset < 0:
+        return
+    generic_first = offset not in (21, 23)
+
+    if "floatGLOB_1" in mask(s):
+        yield from pillar_main(s, folder, generic_first)
+        return
+
+    # Compare complete simple accessor bodies, normalizing the parameter only.
+    def accessors(text):
+        code = mask(text)
+        for name, sig, body, start in functions(code):
+            opening = code.index("{", start)
+            end = opening + len(body) + 2
+            raw = text[opening + 1 : end - 1]
+            if sig[1] == ("int",):
+                arg = code[start:opening].split("(")[1].split(")")[0].split()[-1]
+                raw = replace(raw, {arg: "nValue"})
+            if (
+                sig[1] in ((), ("int",))
+                and raw.count(";") == 1
+                and ("Global" in raw or name in ("SetFlag", "GetFlag"))
+            ):
+                yield (sig, raw.strip()), name, start, end
+
+    shared = {key: name for key, name, _, _ in accessors(library)}
+    names = {}
+    for key, name, start, end in reversed(list(accessors(s))):
+        if key in shared:
+            names[name] = shared[key]
+            s = s[:start] + "\n" + s[end:]
+    s = replace(s, names)
+    s = re.sub(r'(?m)^\s*#include "k_inc_utility"\s*$', "\n", s)
+    s = s.removeprefix("// Byte code does not match\n")
+    s = re.sub(r"(?m)^ (?=\S|\t)", "", s)
+    if '"KOR_START_FINAL"' in s:
+        s = replace(s, {"location1": "lUthar", "location3": "lYuthura"})
+    if "GetPiillarStart" in mask(s):
+        s = replace(s, {"GetPiillarStart": "GetPillarStarted", "int1": "nUnused"})
+    s = s.strip()
+    s = (
+        '#include "k_inc_kor39"\n'
+        + ("" if s.startswith("#include") else "\n")
+        + s
+        + "\n"
+    )
+    s = re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", s)
+    yield s
+    if "ActionPlayAnimation(ANIMATION_PLACEABLE_" in mask(s):
+        yield replace(
+            s,
+            {
+                "ANIMATION_PLACEABLE_ACTIVATE": "PILLAR_ANIM_IN",
+                "ANIMATION_PLACEABLE_DEACTIVATE": "PILLAR_ANIM_OUT",
+            },
+        )
+
+    # Adjacent scripts declare the door and waypoint handles at first use.
+    lines = s.splitlines()
+
+    def before(source, target):
+        matches = [l for l in lines if l.strip().startswith(source)]
+        targets = [l for l in lines if l.strip().startswith(target)]
+        if len(matches) == len(targets) == 1 and matches[0] != targets[0]:
+            lines.remove(matches[0])
+            lines.insert(lines.index(targets[0]), matches[0])
+
+    if '"KOR_FINAL_TEST"' in s:
+        for name in ("oDoorExit", "oDoorAcid", "oDoorStarMap"):
+            before("object " + name + " =", "SetLocked(" + name + ",")
+        before("object oWP_Exit =", 'SetGlobalNumber("KOR_FINAL_TEST"')
+    elif '"KOR_START_FINAL"' in s:
+        before('Db_PostString("Final Started"', "object oDoor =")
+        for name in ("oUthar", "oYuthura"):
+            before("object " + name + " =", "if ((!GetIsObjectValid(" + name + ")")
+    elif '"k39_itm_cersaber"' in s:
+        for name in ("oSaber", "oWP_Uthar", "oWP_Yuthura"):
+            before("object " + name + " =", "object oUthar =")
+        before("SetFlag(1);", "object oDoor =")
+    out = re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", "\n".join(lines) + "\n")
+    if out != s:
+        yield out
+
+
+def module_variants(s, folder):
+    """Use only helper definitions and historical headers present in the library."""
+    if '#include "k_inc_man"' in s and (folder / "k_inc_man_old.nss").is_file():
+        yield s.replace('#include "k_inc_man"', '#include "k_inc_man_old"')
+    if "void SetShaarGlobal(" not in s:
+        return
+    include = folder / "k_inc_kor33.nss"
+    if not include.is_file():
+        return
+    helper = include.read_text("latin1").split("\n", 1)[-1].strip()
+    if not helper.startswith("void SetShaarGlobal(") or helper not in s:
+        return
+    out = s.replace(helper, '#include "k_inc_kor33"', 1)
+    out = re.sub(r"^// Likely used a Korriban include[^\n]*\n\n", "", out)
+    out = out.replace('\n\n#include "k_inc_kor33"', '\n#include "k_inc_kor33"')
+    yield out
+    walk = out.replace("ActionMoveToObject(oWP, TRUE)", "ActionMoveToObject(oWP)")
+    if walk != out:
+        yield walk
+
+
+def swoop_damage(s):
+    """Separate the gear switch from the damage code that follows it."""
+    if not s.startswith("// Could not recompile\n") or "int intGLOB_48 = 84;" not in s:
+        return
+    code = mask(s)
+    start = code.find("int StartingConditional()")
+    body = code.find("\t\t\t\tSWMG_SetPlayerSpeed(float18);", start)
+    end = code.rfind("\t\t\t\tbreak;\n")
+    if not 0 < start < body < end or "SWMG_SetFollowerHitPoints(" not in code[body:end]:
+        return
+    # The stock support include emits the same 48 globals in this order.
+    prefix = s[start:body].replace("\t\t\tcase 1:", "\t\t\tdefault:\n\t\t\tcase 1:")
+    actions = re.sub(r"(?m)^\t\t", "", s[body:end])
+    out = prefix + "\t\t}\n" + actions + "\t}\n"
+    names = {
+        "intGLOB_12": "SW_NUMBER_HEALERAI_THRESHOLD",
+        "object1": "oPlayer",
+        "object5": "oSwoop",
+        "oDamage": "oSound",
+        "location1": "lImpact",
+        "struct2": "vPosition",
+        "nGlobal": "nGear",
+        "float14": "fSpeedScale",
+        "float16": "fAccelScale",
+        "float18": "fSpeed",
+        "float19": "fMinSpeed",
+        "float20": "fMaxSpeed",
+        "float21": "fAcceleration",
+    }
+    for gear in range(1, 6):
+        names[f"float{gear + 3}"] = f"fSpeed{gear}"
+        names[f"float{gear + 8}"] = f"fAccel{gear}"
+    hit = "SWMG_AdjustFollowerHitPoints(" in code[end:]
+    if hit:
+        # The damage local is popped before the return value is assigned.
+        pos = out.find("\tint int1 = 100;")
+        if pos < 0:
+            return
+        adjustment = s[end:].splitlines()[1].strip()
+        if not adjustment.startswith("SWMG_AdjustFollowerHitPoints("):
+            return
+        scoped = out[pos:] + "\t" + adjustment + "\n"
+        out = out[:pos] + "\t{\n" + re.sub(r"(?m)^(?=\t)", "\t", scoped) + "\t}\n"
+        names["int1"] = "nDamage"
+    else:
+        names.update(int4="nDamage", int5="nOldGear")
+    for index, name in zip(
+        (5, 6, 7, 10, 12) if hit else (7, 8, 9, 12, 14),
+        ("nNewGear", "nSpeedUpgrade", "nAccelUpgrade", "nHitPoints", "nRemainingHP"),
+    ):
+        names[f"int{index}"] = name
+    return '#include "k_inc_gensupport"\n\n' + replace(out, names) + "\treturn 0;\n}\n"
+
+
+def swoop_vectors(s):
+    """DeNCS emitted the tunnel bounds in stack order on both games."""
+    if not s.startswith("// Byte code does not match\n"):
+        return
+    code = mask(s)
+    if "SWMG_GetPlayerSpeed()" not in code or '"MIN_RACE_GEAR"' not in s:
+        return
+    number = r"(\d+\.\d+)"
+    pattern = r"\bSWMG_SetPlayerTunnelPos\(\[" + ",".join([number] * 3) + r"\]\)"
+    matches = list(re.finditer(pattern, code))
+    if not matches:
+        return
+    for m in reversed(matches):
+        s = s[: m.start(1)] + f"{m[3]}, {m[2]}, {m[1]}" + s[m.end(3) :]
+    names = {
+        "nGlobal": "nGear",
+        "oEngine05": "oSound",
+        "struct1": "vTunnelNeg",
+        "struct2": "vPosition",
+        "struct3": "vWideTunnelNeg",
+        "float20": "fPositionY",
+    }
+    scaled = "TAR_SWOOP_ACCEL" in s
+    for gear in range(1, 6):
+        names[f"float{gear}"] = f"fSpeed{gear}"
+        names[f"float{gear + 5 + scaled}"] = f"fAccel{gear}"
+    if scaled:
+        names["float6"] = "fAccelScale"
+    if "SWMG_GetSwoopUpgrade(" in code:
+        names.update(
+            int1="nSpeedUpgrade",
+            int2="nAccelUpgrade",
+            float11="fSpeedScale",
+            float13="fAccelScale",
+        )
+    for old, value in re.findall(
+        r"\b(?:int|float) (\w+) = (nGlobal|SWMG_GetPlayerSpeed\(\));", code
+    ):
+        names[old] = "nOldGear" if value == "nGlobal" else "fSpeed"
+    return replace(s.split("\n", 1)[1].lstrip("\n"), names)
+
+
+def direct_actions(reference):
+    """Index the main routine's ACTION instructions, skipping stored commands."""
+    if reference[:9] != b"NCS V1.0B" or reference[13:19] != bytes.fromhex(
+        "1e 00 00 00 00 08"
+    ):
+        return {}
+    i = 21
+    actions = defaultdict(list)
+    while i + 2 <= len(reference):
+        op, ty = reference[i : i + 2]
+        if op == 0x20:
+            return actions
+        if op == 0x2A and reference[i + 2 : i + 8] == bytes.fromhex(
+            "1e 00 00 00 00 10"
+        ):
+            # SAVEBP, then the wrapper's JSR to main.
+            i += 18
+        elif op == 0x2C:
+            # STORE_STATE followed by JMP over the deferred action body.
+            jump = i + 10
+            if reference[jump : jump + 2] != b"\x1d\x00":
+                return {}
+            size = int.from_bytes(reference[jump + 2 : jump + 6], "big", signed=True)
+            if size < 8 or reference[jump + size - 2 : jump + size] != b"\x20\x00":
+                return {}
+            i = jump + size
+        elif op == 5:
+            actions[reference[i + 2 : i + 5]].append(i)
+            i += 5
+        elif op == 4 and ty == 5:
+            i += 4 + int.from_bytes(reference[i + 2 : i + 4], "big")
+        elif op in (1, 3, 0x21, 0x26, 0x27):
+            i += 8
+        elif op in (4, 0x1B, 0x1D, 0x1E, 0x1F, 0x23, 0x24, 0x25, 0x28, 0x29):
+            i += 6
+        elif op in (0x0B, 0x0C) and ty == 0x24:
+            i += 4
+        elif op == 2 or 6 <= op <= 0x1A or op in (0x22, 0x2B, 0x2D):
+            i += 2
+        else:
+            return {}
+    return {}
+
+
+def order_scene_actions(s, reference):
+    """Restore straight-line K1 scene statements using NCS ACTION positions."""
+    # Only use action numbers with known K1 signatures. Nested actions are
+    # emitted before their enclosing call, including stored commands.
+    actions = {
+        "AssignCommand": (6, 2),
+        "DelayCommand": (7, 2),
+        "ActionMoveToObject": (22, 3),
+        "GetArea": (24, 1),
+        "EffectAssuredHit": (51, 0),
+        "GetLocation": (213, 1),
+        "TalentFeat": (302, 1),
+        "ChangeToStandardFaction": (412, 2),
+        "MusicBackgroundStop": (426, 1),
+        "GetPartyMemberByIndex": (577, 1),
+        "ActionTakeItem": (136, 2),
+        "SetCommandable": (162, 2),
+        "GetObjectByTag": (200, 2),
+        "ActionWait": (202, 1),
+        "ActionStartConversation": (204, 12),
+        "ActionPauseConversation": (205, 0),
+        "ActionResumeConversation": (206, 0),
+        "ActionDoCommand": (294, 1),
+        "SetLocked": (324, 2),
+        "AddJournalQuestEntry": (367, 3),
+        "GetFirstPC": (548, 0),
+        "SetGlobalNumber": (581, 2),
+        "SetLocalBoolean": (680, 3),
+        "GivePlotXP": (714, 2),
+    }
+    code = mask(s)
+    if (
+        "GetObjectByTag(" not in code
+        or "void main()" not in code
+        or len(list(HEADER.finditer(code))) != 1
+    ):
+        return
+    hits = direct_actions(reference)
+    if not hits:
+        return
+    lines = s.splitlines()
+    masked = code.splitlines()
+    if len(masked) != len(lines):
+        return
+    occurrences = defaultdict(list)
+    ranked = {}
+    for i, line in enumerate(lines):
+        match = re.fullmatch(
+            r"([ \t]*)(?:(?:object|location|talent|effect) \w+\s*=\s*)?(\w+)\(.*\);[ \t]*",
+            line,
+        )
+        if not match or ";" in line[:-1] or not masked[i].strip():
+            continue
+        indent, name = match.groups()
+        if name not in actions:
+            continue
+        number, count = actions[name]
+        key = number.to_bytes(2, "big") + bytes([count])
+        tag = re.fullmatch(
+            r'\s*object \w+\s*=\s*GetObjectByTag\("([^"]+)"(?:, 0)?\);\s*', line
+        )
+        if tag:
+            raw = tag[1].encode("latin1")
+            if len(raw) > 65535:
+                continue
+            marker = b"\x04\x05" + len(raw).to_bytes(2, "big") + raw
+            offsets = [
+                pos
+                for pos in hits.get(key, [])
+                if reference[pos - len(marker) : pos] == marker
+            ]
+            if len(offsets) == 1:
+                ranked[i] = (indent, offsets[0])
+        elif name != "GetObjectByTag":
+            occurrences[key].append((i, indent))
+    for key, rows in occurrences.items():
+        if len(rows) == len(hits.get(key, [])):
+            for (i, indent), pos in zip(rows, hits[key]):
+                ranked[i] = (indent, pos)
+    groups = []
+    for i in sorted(ranked):
+        if (
+            not groups
+            or ranked[groups[-1][-1]][0] != ranked[i][0]
+            or any(l.strip() for l in lines[groups[-1][-1] + 1 : i])
+        ):
+            groups.append([])
+        groups[-1].append(i)
+    out = lines.copy()
+    for group in groups:
+        if not any("GetObjectByTag(" in lines[i] for i in group):
+            continue
+        for i, j in zip(group, sorted(group, key=lambda k: ranked[k][1])):
+            out[i] = lines[j]
+    if out != lines:
+        yield "\n".join(out) + "\n"
+
+
+def historical_helpers(s, out, folder):
+    """Select earlier helpers by the literals retained in the flattened body."""
+    if not out:
+        return
+    if (
+        '"K_STAR_MAP Before = "' in s
+        and (folder / "k_inc_map_old.nss").is_file()
+        and "UT_StarMap" in out
+    ):
+        header = '#include "k_inc_map_old"'
+        if '#include "k_inc_utility"' in out:
+            out = out.replace('#include "k_inc_utility"', header)
+        else:
+            out = out.replace("\n\nvoid main()", "\n" + header + "\n\nvoid main()")
+        yield replace(
+            out,
+            {
+                "UT_StarMap1VariableSet": "UT_StarMap1VariableSetEarly",
+                "UT_StarMap4RunStarMap": "UT_StarMap4RunStarMapEarly",
+            },
+        )
+    if (
+        'return "05_8a";' in s
+        and "ST_PlayGenericLanding()" in out
+        and (folder / "k_inc_land_old.nss").is_file()
+    ):
+        yield out.replace('"k_inc_stunt"', '"k_inc_land_old"').replace(
+            "ST_PlayGenericLanding()", "ST_PlayGenericLandingEarly()"
+        )
+    if (
+        "GetArea(objectParam1), intGLOB_1)" in mask(s)
+        and "GetTuskenContainerLocal(OBJECT_SELF)" in out
+    ):
+        helper = """int GetTuskenContainerLocalEarly(object oTarget = OBJECT_SELF) {
+\treturn UT_GetPlotBooleanFlag(GetArea(oTarget), SW_PLOT_BOOLEAN_01);
+}
+
+"""
+        yield out.replace(
+            "int StartingConditional()", helper + "int StartingConditional()"
+        ).replace(
+            "GetTuskenContainerLocal(OBJECT_SELF)", "GetTuskenContainerLocalEarly()"
+        )
+
+
+def caller_locals(s):
+    """Use a caller's initializer or its surviving debug text to name a local."""
+    names = {}
+    code = mask(s)
+    for var, tag in re.findall(
+        r'\bobject (object\d+) = GetObjectByTag\("kor37_bridge(\d+)"', s
+    ):
+        names[var] = "oBridge" + tag
+    if "XP to be granted = " in s and "GetRunScriptVar()" in code:
+        names.update(int1="nLevel", int3="nTargetXP", int4="nXPToGrant", int5="nIndex")
+    if "ST_GetCurrentStarmapVisionRender()" in code:
+        names["string1"] = "sRender"
+    if "GetKashyyykPazaakStateGlobal()" in code:
+        names.update(int1="bResult", int2="nPazaakState")
+    if "TAR_GetWearingSithArmor(" in code:
+        names["int1"] = "bHasAccess"
+    if "GetNearestObjectByTag(GetTag(OBJECT_SELF)" in code:
+        names["object7"] = "oNearest"
+    if '"sta_bastila"' in s and "object object9 = GetFirstPC()" in code:
+        names.update(object5="oBastila", object7="oPlayer", object9="oPlayerToMove")
+    for t, old in re.findall(r"\b(int|object) ((?:object|int)\d+);", code):
+        if len(re.findall(r"\b" + old + r"\b", code)) == 1:
+            names[old] = "nUnused" if t == "int" else "oUnused"
+    taken = set(re.findall(r"\b\w+\b", code))
+    return replace(
+        s,
+        {
+            k: v
+            for k, v in names.items()
+            if v not in taken and list(names.values()).count(v) == 1
+        },
+    )
+
+
+def animal_events(s, reference):
+    """Reattach stacked case labels using the JNZ destinations in the dispatch."""
+    if "switch (nRandom)" not in s or "UT_ReturnToBase(" not in s:
+        return
+    lines = s.splitlines()
+    first = next((i for i, l in enumerate(lines) if l.strip() == "case 0:"), None)
+    if first is None or not any(l.strip() == "return;" for l in lines[first:]):
+        return
+    stop = next(i for i, l in enumerate(lines) if i > first and l.strip() == "return;")
+    if stop + 1 >= len(lines) or not lines[stop + 1].strip().startswith(
+        "if ((nUser == 1002))"
+    ):
+        return
+    labels = [i for i, l in enumerate(lines) if re.fullmatch(r"\s*case \d+:", l)]
+    orphan = [i for i in labels if i > stop]
+    if not orphan:
+        return
+    branches = list(
+        re.finditer(rb"\x04\x03(.{4})\x0b\x20\x25\x00(.{4})", reference, re.S)
+    )
+    if [int.from_bytes(m[1], "big") for m in branches] != list(range(len(labels))):
+        return
+    groups = defaultdict(list)
+    tab = lines[first].split("case")[0]
+    for i, m in enumerate(branches):
+        groups[m.start() + 8 + int.from_bytes(m[2], "big")].append(tab + f"case {i}:")
+    blocks = []
+    block = []
+    for l in lines[first:stop]:
+        if l.strip().startswith("case "):
+            continue
+        block.append(l)
+        if l.strip() == "break;":
+            blocks.append(block)
+            block = []
+    if len(blocks) < len(groups) or any(
+        l.strip() != "break;" for b in blocks[len(groups) :] for l in b
+    ):
+        return
+    body = lines[:first]
+    for cases, block in zip(groups.values(), blocks):
+        body.extend(cases)
+        if any("object object1 =" in l for l in block):
+            body.extend(
+                [
+                    tab + "{",
+                    *[replace(l, {"object1": "oNearest"}) for l in block],
+                    tab + "}",
+                ]
+            )
+        else:
+            body.extend(block)
+    body.extend(lines[orphan[-1] + 1 : -1])
+    body.append("\telse {")
+    body.extend(l[len(tab) - 1 :] for l in lines[stop + 1 : orphan[0]])
+    body.extend(["\t}", "}"])
+    # A label can point directly at the switch cleanup with no break.
+    if reference.startswith(b"\x1b\x00", max(groups)):
+        last = body.index(tab + f"case {len(labels)-1}:")
+        if body[last + 1].strip() == "break;":
+            del body[last + 1]
+    animations = {
+        1: "LOOPING_PAUSE2",
+        10: "LOOPING_GET_LOW",
+        11: "LOOPING_GET_MID",
+        100: "FIREFORGET_HEAD_TURN_LEFT",
+        101: "FIREFORGET_HEAD_TURN_RIGHT",
+        107: "FIREFORGET_TAUNT",
+        108: "FIREFORGET_VICTORY1",
+    }
+    for i, line in enumerate(body):
+        for n, name in animations.items():
+            line = line.replace(
+                f"ActionPlayAnimation({n},", f"ActionPlayAnimation(ANIMATION_{name},"
+            )
+        body[i] = line
+    yield "\n".join(body) + "\n"
+
+
+def early_waypoints(s, folder):
+    """Recognize the pre-treasure generic globals and the nine-field tLastRound."""
+    if "intGLOB_95" not in s or not (folder / "k_inc_gen_leh.nss").is_file():
+        return
+    main = re.search(r"(?m)^void main\(\) \{", s)
+    if not main:
+        return
+    prefix, body = s[: main.start()], s[main.start() :]
+    layout = re.findall(r"(?m)^\s*(int|object) \w+GLOB_\d+(?: = (\d+))?;", mask(prefix))
+    slots = [3, 4, 5, 6, *range(1, 30), 59, 0, 1, 2, *range(34, 40), 41, 42, 46, 47]
+    flags = [
+        1,
+        2,
+        3,
+        *range(20, 34),
+        40,
+        43,
+        44,
+        45,
+        *range(48, 59),
+        *range(60, 64),
+        1,
+        2,
+        3,
+        4,
+    ]
+    expected = [("int", str(n)) for n in slots]
+    expected += [("int", "")] * 3 + [("object", "")] + [("int", "")] * 5
+    expected += [("int", str(n)) for n in flags]
+    utility = layout == expected + [("int", str(n)) for n in (*range(20), 1100)]
+    if layout != expected and not utility:
+        return
+    header, extra = "k_inc_gen_leh", "k_inc_util_old" if utility else None
+    if "GEN_I_WAS_ATTACKED" in prefix and "Move to Post Marked as " in prefix:
+        series = "GetDistanceBetween2D(" in mask(prefix)
+        header = "k_inc_walk_leh" if series else "k_inc_walk_box"
+        body = replace(
+            body,
+            {
+                "sub1": "GN_SetSpawnInCondition",
+                "sub2": (
+                    "GN_SetWalkWayPointsSeries" if series else "GN_SetDayNightPresence"
+                ),
+                "sub3": "GN_SetListeningPatterns",
+                "sub5": "GN_WalkWayPoints",
+                "intGLOB_38": "SW_FLAG_WAYPOINT_WALK_ONCE",
+                "intGLOB_39": "SW_FLAG_WAYPOINT_WALK_CIRCULAR",
+                "intGLOB_58": "AMBIENT_PRESENCE_ALWAYS_PRESENT",
+            },
+        )
+        body = re.sub(
+            r"(GN_SetSpawnInCondition\(SW_FLAG_WAYPOINT_WALK_\w+), 1\)", r"\1)", body
+        )
+        body = body.replace(
+            "ChangeToStandardFaction(OBJECT_SELF, 2)",
+            "ChangeToStandardFaction(OBJECT_SELF, STANDARD_FACTION_FRIENDLY_1)",
+        )
+    elif (
+        utility
+        and "sub2(GetLastSpell())" in mask(body)
+        and "AurPostString(" in mask(prefix)
+    ):
+        extra = "k_inc_util_leh"
+        body = replace(
+            body,
+            {"int1": "nUser", "sub1": "Db_PostString", "sub2": "UT_IsDarkSidePower"},
+        )
+        body = body.replace("oAreaObject, 5)", "oAreaObject, STANDARD_FACTION_NEUTRAL)")
+        body = body.replace(
+            'ActionStartConversation(GetFirstPC(), "", 0, 0, 0)',
+            'ActionStartConversation(GetFirstPC(), "", FALSE, CONVERSATION_TYPE_CINEMATIC, FALSE)',
+        )
+    elif utility and 'GetNearestObjectByTag("unk42_wpworship"' in body:
+        body = replace(body, {"oNearestUnk42_wpworship": "oWorship"})
+        body = body.replace(
+            "ActionPlayAnimation(4,", "ActionPlayAnimation(ANIMATION_LOOPING_WORSHIP,"
+        )
+    else:
+        return
+    includes = [header] + ([extra] if extra else [])
+    if all((folder / (name + ".nss")).is_file() for name in includes):
+        yield "".join(f'#include "{name}"\n' for name in includes) + "\n" + body
+
+
+def conversation_revisions(s, folder, reference, profile):
+    """Try only source revisions supported by the conversation ACTION arity."""
+    if profile == "conversation-5" and b"\x05\x00\x00\xcc\x05" in reference:
+        if (
+            "EffectResurrection(" in s
+            and "intGLOB_11" in s
+            and (folder / "k_inc_conv_early.nss").is_file()
+        ):
+            main = re.search(r"(?ms)^void main\(\) \{.*?\}\s*\Z", s)
+            if (
+                main
+                and "sub1(OBJECT_SELF)" in main[0]
+                and "sub2(OBJECT_SELF, 1)" in main[0]
+                and 'sub3("' in main[0]
+            ):
+                body = replace(
+                    main[0],
+                    {
+                        "sub1": "UT_GetTalkedToBooleanFlag",
+                        "sub2": "UT_SetTalkedToBooleanFlag",
+                        "sub3": "UT_NPC_InitConversation",
+                    },
+                )
+                body = body.replace(
+                    "UT_SetTalkedToBooleanFlag(OBJECT_SELF, 1)",
+                    "UT_SetTalkedToBooleanFlag(OBJECT_SELF, TRUE)",
+                )
+                yield '#include "k_inc_conv_early"\n\n' + body
+        if "ActionStartConversation(" not in mask(s) or "intGLOB_" in mask(s):
+            return
+        out = s.removeprefix("// Byte code does not match\n\n")
+        out = out.replace(
+            "GetNearestCreature(1, 1, OBJECT_SELF, 1, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF)",
+            "GetNearestCreature(CREATURE_TYPE_PLAYER_CHAR, PLAYER_CHAR_IS_PC)",
+        )
+        out = re.sub(
+            r'(?m)^(.*\bActionStartConversation\(.*?, "[^"]*", )0, ([01]), ([01])(\)+;)$',
+            lambda m: m[1]
+            + "FALSE, CONVERSATION_TYPE_"
+            + ("COMPUTER" if m[2] == "1" else "CINEMATIC")
+            + ", "
+            + ("TRUE" if m[3] == "1" else "FALSE")
+            + m[4],
+            out,
+        )
+        if out != s:
+            yield out
+        return
+    if profile != "conversation" or b"\x05\x00\x00\xcc\x0b" not in reference:
+        return
+    out = re.sub(r"^// Byte code does not match\.?[^\n]*\n\n", "", s)
+    out = out.replace(
+        "Manual reconstruction. Partial binary match.", "Manual reconstruction."
+    )
+    out = re.sub(
+        r'(?m)^#include "k_inc_utility"\s*#include "k_inc_generic"',
+        '#include "k_inc_generic"\n#include "k_inc_utility"',
+        out,
+    )
+    out = re.sub(r"(?m)^ (?=\S|\t)", "", out)
+    if out != s and '#include "k_inc_generic"' in out:
+        yield out
+    if b"\x04\x04\x3e\xb3\x33\x34" in reference and "vDrink1.z + 0.35)" in s:
+        out = re.sub(
+            r"Bytecode match for main function and added subroutine, except original used an earlier version\n// of ActionStartConversation with one less input variable\.",
+            "Uses an earlier ActionStartConversation declaration.",
+            out,
+        )
+        yield out.replace("vDrink1.z + 0.35)", "vDrink1.z + 0.35000002)")
+    for before, after in [
+        ("SW_PLOT_BOOLEAN_01 == FALSE))", "SW_PLOT_BOOLEAN_01) == FALSE)"),
+        (
+            "AssignCommand(oCellDoor, ActionOpenDoor(oPtyDoor))",
+            "AssignCommand(oPtyDoor, ActionOpenDoor(oPtyDoor))",
+        ),
+        (
+            "GetIsPC(oOpener) || (oOpener == OBJECT_SELF && !UT_GetTalkedToBooleanFlag(OBJECT_SELF))",
+            "(GetIsPC(oOpener) || oOpener == OBJECT_SELF) && !UT_GetTalkedToBooleanFlag(OBJECT_SELF)",
+        ),
+    ]:
+        if before in out:
+            yield out.replace(before, after)
+    # One dialog can be a computer interaction even in a cinematic scene.
+    for call in re.finditer(
+        r"\bActionStartConversation\([^;\n]*?\bCONVERSATION_TYPE_CINEMATIC\b", mask(out)
+    ):
+        start = call.end() - len("CONVERSATION_TYPE_CINEMATIC")
+        if s != out:
+            yield out[:start] + "CONVERSATION_TYPE_COMPUTER" + out[call.end() :]
+
+
+def early_plot_sources(s, folder, reference, profile):
+    """Match the eleven early plot globals before choosing the getter revision."""
+    prefix = utility_initializers()[: 11 * 22] + b"\x2a\x00"
+    if not reference.startswith(prefix, 21):
+        return
+    if not (folder / "k_inc_flag_early.nss").is_file():
+        return
+    if profile == "module" and "K_CURRENT_PLANET" in s and "pebn_swoopdrd" in s:
+        # Both module copies retain the four-argument transition call. The
+        # surviving BIF source has the matching branches and local names.
+        stock = folder / "k_pebn_swoop.nss"
+        if (
+            stock.is_file()
+            and (folder / "k_inc_util_swp.nss").is_file()
+            and b"\x05\x00\x01\xfd\x04" in reference
+        ):
+            candidate = stock.read_text("latin1").replace(
+                '#include "k_inc_utility"', '#include "k_inc_util_swp"'
+            )
+            if (
+                candidate.strip() != s.strip()
+                and '#include "k_inc_util_swp"' not in s
+                and "\0" not in candidate
+            ):
+                yield candidate
+        return
+    if not (folder / "k_inc_tar_early.nss").is_file() or not all(
+        f"ptar_testwp{i}".encode() in reference for i in range(1, 7)
+    ):
+        return
+    if '#include "k_inc_tar"' in s and "TAR_WalkWaypoints();" in mask(s):
+        yield s.replace('#include "k_inc_tar"', '#include "k_inc_tar_early"')
+        return
+    if '"ptar_testwp6"' not in s:
+        return
+    caller = re.search(
+        r"void main\(\)\s*\{\s*(?:sub\d+\(OBJECT_SELF, intGLOB_([1-5]), 1\);\s*)?sub\d+\(\);\s*\}\s*$",
+        mask(s),
+    )
+    if caller:
+        flag = (
+            f"\tUT_SetPlotBooleanFlag(OBJECT_SELF, SW_PLOT_BOOLEAN_0{caller[1]}, TRUE);\n"
+            if caller[1]
+            else ""
+        )
+        yield '#include "k_inc_tar_early"\n\nvoid main() {\n' + flag + "\tTAR_WalkWaypoints();\n}\n"
+
+
+def utility_layouts(s, reference):
+    """Check for utility globals that are absent or were compiled first."""
+    if reference.startswith(b"\x2a\x00", 21 + 2396) and reference.startswith(
+        bytes.fromhex("02 03 04 03 00 00 00 01"), 21
+    ):
+        if '#include "k_inc_generic"' in s and '#include "k_inc_utility"' in s:
+            yield s.replace('#include "k_inc_utility"\n', "")
+        if '#include "k_inc_kas"' in s:
+            yield s.replace('#include "k_inc_kas"', '#include "k_inc_generic"')
+    if '#include "k_inc_utility"' in s:
+        return
+    if (
+        reference.startswith(utility_initializers(), 21)
+        and '#include "k_inc_generic"' in s
+        and '"TURNING AI OFF - "' in s
+    ):
+        out = replace(
+            s,
+            {
+                "sub1": "DisableGangAI",
+                "objectParam1": "oTarget",
+                "intParam2": "nFaction",
+                "int1": "nIndex",
+                "object1": "oGangMember",
+            },
+        )
+        out = out.replace(
+            "DisableGangAI(oGangMember, 2)",
+            "DisableGangAI(oGangMember, STANDARD_FACTION_FRIENDLY_1)",
+        ).replace(
+            "DisableGangAI(oGangMember, 4)",
+            "DisableGangAI(oGangMember, STANDARD_FACTION_FRIENDLY_2)",
+        )
+        yield '#include "k_inc_utility"\n' + out
+    if (
+        utility_prefix(reference)
+        and s.startswith("// Byte code does not match\n")
+        and not re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(s))
+    ):
+        out = re.sub(r"(?m)^ (?=\S|\t)", "", s.split("\n", 1)[1].lstrip())
+        yield '#include "k_inc_utility"\n' + (
+            "" if out.startswith("#include") else "\n"
+        ) + out
+
+
+def proposals(path, folder, reference, profile="stock"):
+    s = path.read_text("latin1")
+    if "\x00" in s:
+        raise ValueError("NSS input contains NUL")
+    if "#include" in s and not re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(s)):
+        renamed = caller_locals(s)
+        if renamed != s:
+            yield encode_source(renamed)
+    for candidate in early_waypoints(s, folder):
+        yield encode_source(candidate)
+    if "intGLOB_" not in s or profile == "conversation-5":
+        for candidate in conversation_revisions(s, folder, reference, profile):
+            yield encode_source(candidate)
+    for candidate in early_plot_sources(s, folder, reference, profile):
+        yield encode_source(candidate)
+    for candidate in utility_layouts(s, reference):
+        yield encode_source(candidate)
+    if (
+        profile == "pazaak"
+        and s.startswith("// Byte code does not match\n")
+        and b"\x05\x00\x01\x6c\x04" in reference
+        and "PlayPazaak(" in mask(s)
+    ):
+        yield encode_source(
+            s.split("\n", 1)[1]
+            .lstrip()
+            .replace(
+                'SetGlobalBoolean("G_Paz_JustPlayed", 1)',
+                'SetGlobalBoolean("G_Paz_JustPlayed", TRUE)',
+            )
+            .replace(
+                'PlayPazaak(1, "k_ptar_pazvulken", 5, 0);',
+                'PlayPazaak(1, "k_ptar_pazvulken", 5, FALSE);',
+            )
+        )
+    if (
+        not re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(s))
+        and set(re.findall(r'(?m)^\s*#include\s+"([^"]+)"', s)) <= {"k_inc_debug"}
+        and utility_prefix(reference)
+    ):
+        yield encode_source('#include "k_inc_utility"\n\n' + s)
+    if (folder / "k_inc_tres_old.nss").is_file():
+        caller = treasure_caller(s)
+        if caller:
+            yield encode_source(caller)
+    for variant in early_combat(s, folder, reference):
+        yield encode_source(variant)
+    for precise in delay_precision(s, reference):
+        yield encode_source(precise)
+    for logic in short_circuit_variants(s):
+        yield encode_source(logic)
+    for scene_order in order_scene_actions(s, reference):
+        yield encode_source(scene_order)
+    for variant in switch_variants(s):
+        yield encode_source(variant)
+    for variant in pillar_variants(s, folder, reference):
+        yield encode_source(variant)
+    for variant in module_variants(s, folder):
+        yield encode_source(variant)
+    swoop = swoop_damage(s) or swoop_vectors(s)
+    if swoop:
+        yield encode_source(swoop)
+    scene = scene_helpers(s, folder)
+    if scene and scene.strip() != s.strip():
+        yield encode_source(scene)
+    for historical in historical_sources(s, folder, reference, profile):
+        yield re.sub(r"(?m)^ +(?=\t)", "", historical).replace("\n", "\r\n").encode(
+            "latin1"
+        )
+    repaired = scope_case_vectors(s) or repair_treasure(s)
+    if (
+        profile == "bark"
+        and s.startswith("// Byte code does not match")
+        and "BarkString(" in s
+    ):
+        repaired = s.split("\n", 1)[1].lstrip("\n")
+    for ordered in ordered_globals(s, reference):
+        ordered = rename_locals(ordered)
+        yield encode_source(ordered)
+    for positioned in generic_positions(s):
+        yield positioned.replace("\n", "\r\n").encode("latin1")
+    tomb = tomb_helpers(s, folder)
+    if tomb:
+        yield encode_source(tomb)
+    library = Library(folder)
+    mixed = mixed_combat(s, library)
+    if mixed:
+        yield encode_source(mixed)
+    for variant in combat_variants(s, library):
+        yield encode_source(variant)
+    out = library.candidate(repaired or s, path)
+    if (
+        not out
+        and not re.search(r"\bsub\d+\b", s)
+        and len(list(HEADER.finditer(mask(s)))) == 1
+    ):
+        out = rename_locals(repaired or s)
+    if out:
+        out = re.sub(r"(?m)^ +(?=}$)", "", out)
+        for candidate in historical_helpers(s, out, folder):
+            yield encode_source(candidate)
+        for candidate in animal_events(out, reference):
+            yield encode_source(candidate)
+        if (
+            '"ptar_sithpapers"' in out
+            and "\t(!int2);\n" in out
+            and "int2 || (!UT_GetTalkedToBooleanFlag" in out
+        ):
+            fixed = out.replace("\t(!int2);\n", "").replace("int2 ||", "(!int2) ||")
+            yield encode_source(
+                replace(fixed, {"int1": "bResult", "int2": "bHasPapersOrArmor"})
+            )
+    if out and len(list(HEADER.finditer(mask(out)))) == 1:
+        out = rename_locals(out)
+    if out and out != s:
+        yield encode_source(caller_locals(out))
+    if repaired and repaired != out:
+        if len(list(HEADER.finditer(mask(repaired)))) == 1:
+            repaired = rename_locals(repaired)
+        yield encode_source(repaired)
+
+
+if __name__ == "__main__":
+    import sys
+
+    if len(sys.argv) > 5:
+        caller = treasure_caller(Path(sys.argv[1]).read_text("latin1"))
+        header = treasure_header(Path(sys.argv[2]), Path(sys.argv[3]).read_bytes())
+        if caller and header and "\0" not in caller:
+            sys.stdout.buffer.write(header + b"\0" + encode_source(caller))
+        sys.exit(0)
+
+    sys.stdout.buffer.write(
+        b"\0".join(
+            proposals(
+                Path(sys.argv[1]),
+                Path(sys.argv[2]),
+                Path(sys.argv[3]).read_bytes(),
+                sys.argv[4],
+            )
+        )
+    )
