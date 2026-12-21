@@ -1381,10 +1381,11 @@ same ResRef across installs (`other`).",
                 "affected_by_fog": { "type": "boolean" },
                 "animation_scale": { "type": "number" },
                 "output": { "type": "string", "description": "Destination .mdl file." },
+                "to": { "type": "string", "description": "Install destination (override or module:<name>). Use this or output." },
                 "dry_run": { "type": "boolean" },
                 "no_backup": { "type": "boolean" }
             }),
-            &["target", "output"],
+            &["target"],
         ),
         tool(
             "kq_model_material_set",
@@ -1398,10 +1399,11 @@ same ResRef across installs (`other`).",
                 "old": { "type": "string", "description": "Existing texture ResRef to match, ignoring case." },
                 "new": { "type": "string", "description": "Replacement texture ResRef." },
                 "output": { "type": "string", "description": "Destination .mdl file." },
+                "to": { "type": "string", "description": "Install destination (override or module:<name>). Use this or output." },
                 "dry_run": { "type": "boolean" },
                 "no_backup": { "type": "boolean" }
             }),
-            &["target", "slot", "old", "new", "output"],
+            &["target", "slot", "old", "new"],
         ),
         tool(
             "kq_ltr_edit",
@@ -2138,6 +2140,7 @@ pub fn build_argv(
             argv.push("model-header-set".into());
             opt(&mut argv, "from", a.str("from")?);
             opt(&mut argv, "output", a.str("output")?);
+            opt(&mut argv, "to", a.str("to")?);
             if let Some(value) = args.get("affected_by_fog").filter(|value| !value.is_null()) {
                 let value = value
                     .as_bool()
@@ -2158,6 +2161,7 @@ pub fn build_argv(
             argv.push("model-material-set".into());
             opt(&mut argv, "from", a.str("from")?);
             opt(&mut argv, "output", a.str("output")?);
+            opt(&mut argv, "to", a.str("to")?);
             opt(&mut argv, "slot", a.str("slot")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);

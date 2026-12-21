@@ -1,13 +1,14 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
-use kq_edit::write_to_file;
+use kq_edit::{resolve_module_mod_path, write_resource_to_install, write_to_file, Dest};
 use odyssey_formats::mdl::{
     edit_pc_model_header, replace_pc_model_material, MaterialSlot, ModelHeaderEdit,
 };
 use serde::Serialize;
 use serde_json::json;
 
+use crate::edit_target::{parse_dest, require_install_root, valid_resref_filename, TargetOrigin};
 use crate::{exit, read::read_named, Ctx};
 
 #[derive(clap::Args)]
@@ -20,8 +21,17 @@ struct ModelTarget {
     from: Option<String>,
 
     /// Destination MDL path.
-    #[arg(short = 'o', long)]
-    output: PathBuf,
+    #[arg(
+        short = 'o',
+        long,
+        conflicts_with = "to",
+        required_unless_present = "to"
+    )]
+    output: Option<PathBuf>,
+
+    /// Install destination for the same resource name: override or module:<name>.
+    #[arg(long, value_name = "DEST")]
+    to: Option<String>,
 
     /// Validate the change without writing.
     #[arg(long)]
@@ -34,12 +44,6 @@ struct ModelTarget {
 
 impl ModelTarget {
     fn read(&self, ctx: &Ctx) -> Result<(String, Vec<u8>)> {
-        ensure!(
-            self.output
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("mdl")),
-            "model output must have an .mdl extension"
-        );
         read_named(ctx, &self.target, self.from.as_deref(), "mdl")
     }
 
@@ -51,23 +55,78 @@ impl ModelTarget {
         description: &str,
         changes: impl Serialize,
     ) -> Result<i32> {
-        let backup = if self.dry_run {
-            None
+        let (output, resource, report) = if let Some(output) = &self.output {
+            ensure!(
+                output
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("mdl")),
+                "model output must have an .mdl extension"
+            );
+            let report = (!self.dry_run)
+                .then(|| write_to_file(output, bytes, self.no_backup))
+                .transpose()?;
+            (output.clone(), None, report)
         } else {
-            write_to_file(&self.output, bytes, self.no_backup)?.backup
+            let dest = parse_dest(self.to.as_deref().context("specify --output or --to")?)?;
+            let root = require_install_root(ctx, &TargetOrigin::Indexed { install_root: None })?;
+            let install = kq_index::discover::open(&root)?;
+            let target = Path::new(&self.target);
+            let name = target
+                .file_name()
+                .and_then(|name| name.to_str())
+                .context("expected a model resource name")?;
+            let name = if target.extension().is_some() {
+                name.to_owned()
+            } else {
+                format!("{name}.mdl")
+            };
+            let (filename, kind) = valid_resref_filename(&name)?;
+            ensure!(
+                kind.extension() == Some("mdl"),
+                "expected a model resource name"
+            );
+            let output = match &dest {
+                Dest::Module(module) => resolve_module_mod_path(&install, module)?,
+                Dest::Override => match &install.override_dir {
+                    Some(dir) => kq_index::discover::child(dir, &filename)
+                        .unwrap_or_else(|| dir.join(&filename)),
+                    None => root.join("Override").join(&filename),
+                },
+                Dest::File(_) => unreachable!("parse_dest returns install destinations"),
+            };
+            let report = (!self.dry_run)
+                .then(|| {
+                    write_resource_to_install(&root, &dest, &filename, bytes, self.no_backup, false)
+                })
+                .transpose()?;
+            (output, Some(filename), report)
         };
+        let backup = report.as_ref().and_then(|report| report.backup.as_deref());
+        if let Some(warning) = report.as_ref().and_then(|report| report.warning.as_deref()) {
+            crate::output::warn(warning);
+        }
         if ctx.out.text {
             let verb = if self.dry_run { "Would write" } else { "Wrote" };
-            println!("{verb} {description} to {}", self.output.display());
-            if let Some(backup) = &backup {
+            println!("{verb} {description} to {}", output.display());
+            if let Some(backup) = backup {
                 println!("Backup at {}", backup.display());
             }
+            if let Some(shadowed_by) = report
+                .as_ref()
+                .and_then(|report| report.shadowed_by.as_deref())
+            {
+                println!("Shadowed by {shadowed_by}");
+            }
         } else {
+            let install_report = resource.as_ref().and(report.as_ref());
             ctx.out.json_value(&ModelWriteReport {
                 source,
-                output: &self.output,
+                output: &output,
                 dry_run: self.dry_run,
                 backup,
+                resource: resource.as_deref(),
+                effective: install_report.map(|report| report.effective),
+                shadowed_by: install_report.and_then(|report| report.shadowed_by.as_deref()),
                 changes,
             })?;
         }
@@ -80,7 +139,13 @@ struct ModelWriteReport<'a, T> {
     source: &'a str,
     output: &'a std::path::Path,
     dry_run: bool,
-    backup: Option<PathBuf>,
+    backup: Option<&'a Path>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resource: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effective: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shadowed_by: Option<&'a str>,
     #[serde(flatten)]
     changes: T,
 }
