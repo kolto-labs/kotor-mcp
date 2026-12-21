@@ -3,9 +3,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+use kq_format::ltr::LETTERS;
 use kq_format::ResType;
 use odyssey_formats::erf::{ErfFile, Resource};
 use odyssey_formats::{
+    ltr::{Alphabet, Context, LtrFile, Position},
     lyt::{LytFile, Placement},
     text::string_to_resref,
     twoda,
@@ -633,6 +635,44 @@ fn fixture_dialogue(game: Game, name: &str, shape: &DialogueShape) -> Result<Vec
         .map_err(|error| invalid(name, &error.to_string()))
 }
 
+fn fixture_letter_table() -> Vec<u8> {
+    let alphabet = Alphabet::KnightsOfTheOldRepublic;
+    let mut table = LtrFile::new(alphabet);
+    let vowels = b"aeiou";
+    let consonants = b"bdklmnrstv";
+    let mut fill = |context, choices: &[u8]| {
+        for position in [Position::Start, Position::Middle, Position::End] {
+            let cumulative = table.probabilities_bits_mut(context, position).unwrap();
+            let mut seen = 0;
+            for (letter, threshold) in LETTERS.iter().zip(cumulative) {
+                seen += usize::from(choices.contains(letter));
+                *threshold = (seen as f32 / choices.len() as f32).to_bits();
+            }
+        }
+    };
+    // Alternate consonants and vowels in every history, including histories
+    // that cannot arise from these starting letters.
+    fill(Context::Single, consonants);
+    for (previous, letter) in LETTERS.iter().enumerate() {
+        let choices = if vowels.contains(letter) {
+            &consonants[..]
+        } else {
+            &vowels[..]
+        };
+        fill(Context::Pair { previous }, choices);
+        for first in 0..LETTERS.len() {
+            fill(
+                Context::Triple {
+                    first,
+                    second: previous,
+                },
+                choices,
+            );
+        }
+    }
+    table.to_bytes()
+}
+
 fn resource(path: &str) -> Result<Option<Vec<u8>>> {
     let filename = path.rsplit('/').next().unwrap_or(path);
     if filename.eq_ignore_ascii_case("nwscript.nss") {
@@ -660,6 +700,7 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
     };
     let bytes = match ext.as_str() {
         "wav" => menu::tone(0, 50),
+        "ltr" => fixture_letter_table(),
         "ncs" => encounter::return_only_bytecode(),
         "nss" => b"// Original fixture source placeholder\r\n".to_vec(),
         "gui" => gui::placeholder_panel()?,
