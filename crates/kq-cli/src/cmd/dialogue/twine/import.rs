@@ -180,6 +180,7 @@ fn build_node(id: String, text: &str, custom: Custom) -> Result<Node> {
         sound: nonempty(custom.sound),
         voice: nonempty(custom.vo_resref),
         delay: None,
+        static_camera_id: None,
     })
 }
 

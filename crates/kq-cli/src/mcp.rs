@@ -411,7 +411,7 @@ fn all_tool_definitions() -> Vec<Value> {
         "target":{"type":"string"},"condition":{"type":"string"},"condition2":{"type":"string"},
         "is_child":{"type":"boolean"}
     },"required":["target"],"additionalProperties":false}});
-    let dialogue_nodes = json!({"type":"array","items":{"type":"object","properties":{
+    let dialogue_replies = json!({"type":"array","items":{"type":"object","properties":{
         "id":{"type":"string"},
         "text":{"oneOf":[{"type":"string"},{"type":"object","properties":{
             "strref":{"type":"integer","minimum":0,"maximum":u32::MAX},
@@ -421,12 +421,17 @@ fn all_tool_definitions() -> Vec<Value> {
         "script":{"type":"string"},"script2":{"type":"string"},"sound":{"type":"string"},
         "voice":{"type":"string"},"delay":{"type":"integer","minimum":0,"maximum":u32::MAX}
     },"required":["id","text"],"additionalProperties":false}});
+    let mut dialogue_entries = dialogue_replies.clone();
+    dialogue_entries["items"]["properties"]["static_camera_id"] = json!({
+        "type":"integer","minimum":1,"maximum":i32::MAX,
+        "description":"ID of a static camera placed in the area's GIT."
+    });
     let mut dialogue_build = write_props(false);
     dialogue_build.insert(
         "blueprint".into(),
         json!({"type":"object","properties":{
-        "resref":{"type":"string"},"starts":dialogue_links,"entries":dialogue_nodes,
-        "replies":dialogue_nodes,"end_script":{"type":"string"},"abort_script":{"type":"string"}
+        "resref":{"type":"string"},"starts":dialogue_links,"entries":dialogue_entries,
+        "replies":dialogue_replies,"end_script":{"type":"string"},"abort_script":{"type":"string"}
     },"required":["resref","starts","entries"],"additionalProperties":false}),
     );
     let mut dialogue_write = write_props(true);
