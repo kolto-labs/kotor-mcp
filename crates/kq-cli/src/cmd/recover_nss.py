@@ -162,9 +162,11 @@ class Library:
         }
         self.defs = {n: list(functions(s)) for n, s in self.files.items()}
         self.names = {f for fs in self.defs.values() for f, *_ in fs}
+        self.headers = {}
         self.raw = {}
         for inc, fs in self.defs.items():
             text = (folder / (inc + ".nss")).read_text("latin1")
+            self.headers[inc] = text
             self.raw[inc] = {
                 f: text[start : start + len(body) + text[start:].index("{") + 1]
                 for f, _, body, start in fs
@@ -177,6 +179,7 @@ class Library:
                 "k_inc_tat_old",
                 "k_inc_man_old",
                 "k_inc_land_old",
+                "k_inc_tusken",
                 "k_inc_map_old",
                 "k_inc_util_old",
                 "k_inc_plot_old",
@@ -200,6 +203,94 @@ class Library:
         # The utility include also contains local declarations in function bodies.
         self.layouts = generic_names, util_names[:27]
         self.events = GLOBAL.findall(self.files.get("k_inc_switch", ""))
+
+    def narrow(self, hits, body, mapping, path, source):
+        """Disambiguate matching call sequences with preserved arguments and area notes."""
+        if len(hits) < 2:
+            return hits
+        slots = {
+            mapping[k] for k in re.findall(r"\bintGLOB_\d+\b", body) if k in mapping
+        }
+        faction = re.search(r"ChangeToStandardFaction\(\w+, (\d+)\)", body)
+        if faction:
+            name = {
+                "1": "HOSTILE_1",
+                "2": "FRIENDLY_1",
+                "4": "FRIENDLY_2",
+                "5": "NEUTRAL",
+            }.get(faction[1])
+            if name:
+                slots.add("STANDARD_FACTION_" + name)
+        if slots:
+            matches = [
+                (inc, f)
+                for inc, f in hits
+                if slots <= set(re.findall(r"\b\w+\b", mask(self.raw[inc][f])))
+            ]
+            if matches:
+                hits = matches
+        if len(hits) < 2:
+            return hits
+        # A local boolean belongs to an area or to a particular object.
+        if any(name.startswith("SW_PLOT_BOOLEAN_") for name in slots):
+            target = "GetArea(" if "GetArea(" in body else "OBJECT_SELF"
+            matches = [
+                (inc, f)
+                for inc, f in hits
+                if target in mask(self.raw[inc][f])
+                and ("GetArea(" in body) == ("GetArea(" in mask(self.raw[inc][f]))
+            ]
+            if matches:
+                hits = matches
+            # Identical Bantha and Griff callers were copied between areas.
+            # Their resource names and debug strings distinguish reused flags.
+            stem = path.stem.lower()
+            preferred = None
+            if "banth" in stem or "komad" in stem:
+                if "GetArea(" in body:
+                    preferred = (
+                        {
+                            "SW_PLOT_BOOLEAN_05": "BanthaLured",
+                            "SW_PLOT_BOOLEAN_06": "KomadReady",
+                        }.get(next(iter(slots)))
+                        if len(slots) == 1
+                        else None
+                    )
+            if "griff" in stem and "SW_PLOT_BOOLEAN_01" in slots:
+                if "Griff Spawn = " in source:
+                    preferred = "GriffSpawn"
+                elif "grifftlkm" in stem or "griffmiss" in stem:
+                    preferred = "GriffSawMission"
+            if preferred:
+                specific = [(inc, f) for inc, f in hits if f[3:] == preferred + "Local"]
+                if len(specific) == 1:
+                    return specific
+            area = re.match(r"m(\d\d[a-z]{2})_", path.parent.name.lower())
+            if area:
+                marked = [
+                    (inc, f)
+                    for inc, f in hits
+                    if re.search(r"\b\w+_m?" + area[1] + r"\b", self.raw[inc][f], re.I)
+                ]
+                if marked:
+                    hits = marked
+            if len(hits) > 1:
+                # Only accept a unique owner token from a documented area.
+                tokens = set(re.findall(r"[a-z]{4,}", path.stem.lower().split("_")[-1]))
+                owners = []
+                for inc, f in hits:
+                    words = re.findall(r"\b[a-z]{4,}\b", self.raw[inc][f].lower())
+                    if any(
+                        word in token
+                        for word in words
+                        for token in tokens
+                        if word
+                        not in ("area", "this", "uses", "local", "with", "from", "that")
+                    ):
+                        owners.append((inc, f))
+                if len(owners) == 1:
+                    hits = owners
+        return hits
 
     def candidate(self, s, path):
         if not re.search(r"\b(?:sub\d+|intGLOB_\d+)\b", s):
@@ -230,6 +321,8 @@ class Library:
                 117: generic,
                 144: utility + generic if globals[0][1] == "0" else generic + utility,
                 151: ["k_inc_tat"],
+                156: ["k_inc_dan"],
+                175: ["k_inc_end"],
                 158: ["k_inc_man"],
             }.get(n)
             if n
@@ -245,6 +338,17 @@ class Library:
         if roots is None or any(root not in self.files for root in roots):
             return
         mapping = {}
+        if n in (156, 175):
+            # String globals are numbered independently from the combat record.
+            raw = self.headers[roots[0]]
+            strings = re.findall(r'(?m)^string\s+(\w+)\s*=\s*("[^"\n]*")\s*;', raw)
+            actual = re.findall(
+                r'(?m)^[ \t]*string\s+(stringGLOB_\d+)\s*=\s*("[^"\n]*")\s*;',
+                s[: entry[2]],
+            )
+            if not strings or [v for _, v in actual] != [v for _, v in strings]:
+                return
+            mapping.update({a: b for (a, _), (b, _) in zip(actual, strings)})
         if n:
             generic_names, util_names = self.layouts
             names = (
@@ -254,7 +358,7 @@ class Library:
             )
             if events:
                 names = [k for k, _ in self.events]
-            if n in (151, 158):
+            if n in (151, 156, 158, 175):
                 names += [k for k, v in GLOBAL.findall(self.files[roots[0]])]
             for i, name in enumerate(names[:n], 1):
                 if name:
@@ -288,16 +392,17 @@ class Library:
                     for i, h in hits
                     if i in roots
                     or i == "k_inc_utility"
-                    and n in (27, 144, 151, 158)
+                    and n in (27, 144, 151, 156, 158, 175)
                     or i[6:] in Path(path).parent.name.lower().split("_")
                 ]
+            hits = self.narrow(hits, body, mapping, Path(path), s)
             if len(hits) != 1:
                 return
             inc, name = hits[0]
             mapping[f] = name
             used.add(inc)
         covered = set(roots)
-        if n in (144, 151, 158):
+        if n in (144, 151, 156, 158, 175):
             covered.update(utility + generic)
         if "k_inc_treas_k2" in covered:
             covered.update(["k_inc_q_crystal", "k_inc_utility", "k_inc_treasure"])
@@ -354,6 +459,8 @@ class Library:
 
 # Common spellings in K1's shipped scripts.bif source, grouped by initializer.
 NAMES = {
+    "GetItemActivator": "oActivator",
+    "GetListenPatternNumber": "nPattern",
     "GetLocation": "lLocation",
     "GetPartyMemberByIndex": "oPartyMember",
     "GetItemPossessedBy": "oItem",
@@ -1330,9 +1437,16 @@ def pillar_variants(s, folder, reference):
         yield out
 
 
-def module_variants(s, folder):
+def module_variants(s, folder, reference):
     """Use only helper definitions and historical headers present in the library."""
-    if '#include "k_inc_man"' in s and (folder / "k_inc_man_old.nss").is_file():
+    if (
+        '#include "k_inc_man"' in s
+        and (folder / "k_inc_man_old.nss").is_file()
+        and all(
+            b"\x04\x03" + time.to_bytes(4, "big") in reference
+            for time in (2382, 2325, 2250, 2248)
+        )
+    ):
         yield s.replace('#include "k_inc_man"', '#include "k_inc_man_old"')
     if "void SetShaarGlobal(" not in s:
         return
@@ -1587,6 +1701,21 @@ def order_scene_actions(s, reference):
             out[i] = lines[j]
     if out != lines:
         yield "\n".join(out) + "\n"
+
+
+def tusken_container(s, folder):
+    """The earlier getter and setter use the area's first plot slot."""
+    if not (folder / "k_inc_tusken.nss").is_file():
+        return
+    prefix = '#include "k_inc_tusken"\n\n'
+    if "int GetTuskenContainerLocalEarly(" in s and "int StartingConditional()" in s:
+        yield prefix + s[s.index("int StartingConditional()") :]
+    if (
+        "GetArea(objectParam2), intGLOB_1, intParam1" in mask(s)
+        and "sub1(1, OBJECT_SELF);" in s
+        and "intGLOB_151" in s
+    ):
+        yield prefix + "void main() {\n\tSetTuskenContainerLocalEarly(TRUE);\n}\n"
 
 
 def historical_helpers(s, out, folder):
@@ -2023,6 +2152,9 @@ def proposals(path, folder, reference, profile="stock"):
         renamed = caller_locals(s)
         if renamed != s:
             yield encode_source(renamed)
+    if path.parent.name.lower().endswith("tat_m20aa"):
+        for candidate in tusken_container(s, folder):
+            yield encode_source(candidate)
     for candidate in early_waypoints(s, folder):
         yield encode_source(candidate)
     if "intGLOB_" not in s or profile == "conversation-5":
@@ -2072,7 +2204,7 @@ def proposals(path, folder, reference, profile="stock"):
         yield encode_source(variant)
     for variant in pillar_variants(s, folder, reference):
         yield encode_source(variant)
-    for variant in module_variants(s, folder):
+    for variant in module_variants(s, folder, reference):
         yield encode_source(variant)
     swoop = swoop_damage(s) or swoop_vectors(s)
     if swoop:
@@ -2116,6 +2248,7 @@ def proposals(path, folder, reference, profile="stock"):
         out = re.sub(r"(?m)^ +(?=}$)", "", out)
         for candidate in historical_helpers(s, out, folder):
             yield encode_source(candidate)
+        out = re.sub(r"(?m)^ +(?=\t)", "", out)
         for candidate in animal_events(out, reference):
             yield encode_source(candidate)
         if (

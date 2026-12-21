@@ -16,6 +16,7 @@ from recover_nss import (
     delay_precision,
     early_plot_sources,
     conversation_revisions,
+    module_variants,
     early_waypoints,
     animal_events,
     historical_helpers,
@@ -420,6 +421,55 @@ void main() { sub1(); sub2(); }"""
             self.assertIsNone(tomb_helpers(journal, root))
             (root / "k_inc_kor_jrnl.nss").touch()
             self.assertIn('"k_inc_kor_jrnl"', tomb_helpers(journal, root))
+
+    def test_area_notes_distinguish_the_same_slot(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "k_inc_tat.nss").write_text(
+                "int GetFirstLocal() { // for area tat_m17aa.\n return Flag(OBJECT_SELF, SW_PLOT_BOOLEAN_01); }\n"
+                "int GetSecondLocal() { // for area tat_m18aa.\n return Flag(OBJECT_SELF, SW_PLOT_BOOLEAN_01); }\n"
+                "int GetAreaLocal() { // for area tat_m18aa.\n return Flag(GetArea(OBJECT_SELF), SW_PLOT_BOOLEAN_01); }\n"
+            )
+            lib = Library(folder)
+            hits = [("k_inc_tat", key) for key in lib.raw["k_inc_tat"]]
+            slot = {"intGLOB_1": "SW_PLOT_BOOLEAN_01"}
+            path = folder / "M18AA_Desert_tat_m18aa" / "a.nss"
+            self.assertEqual(
+                lib.narrow(hits, "sub1(OBJECT_SELF, intGLOB_1)", slot, path, ""),
+                [("k_inc_tat", "GetSecondLocal")],
+            )
+            self.assertEqual(
+                lib.narrow(
+                    hits, "sub1(GetArea(OBJECT_SELF), intGLOB_1)", slot, path, ""
+                ),
+                [("k_inc_tat", "GetAreaLocal")],
+            )
+            self.assertEqual(
+                len(
+                    lib.narrow(
+                        hits, "sub1(OBJECT_SELF, intGLOB_1)", slot, folder / "x.nss", ""
+                    )
+                ),
+                2,
+            )
+
+    def test_early_race_table_requires_all_four_constants(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "k_inc_man_old.nss").touch()
+            s = '#include "k_inc_man"\nvoid main() {}'
+            ref = b"".join(
+                b"\x04\x03" + v.to_bytes(4, "big") for v in [2382, 2325, 2250, 2248]
+            )
+            self.assertEqual(list(module_variants(s, folder, ref[:-1])), [])
+            self.assertEqual(
+                list(module_variants(s, folder, ref)),
+                [s.replace("k_inc_man", "k_inc_man_old")],
+            )
 
     def test_generic_and_utility_order(self):
         for first in (0, 1):
