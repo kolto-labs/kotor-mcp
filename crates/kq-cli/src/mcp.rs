@@ -930,6 +930,7 @@ fn all_tool_definitions() -> Vec<Value> {
                 "all_areas": {"type": "boolean", "description": "Check the IFO area list and the ARE/GIT pair for each declared area."},
                 "links": {"type":"boolean", "description":"Audit linked destination modules and entry-area tags."},
                 "blueprints": {"type":"boolean", "description":"Check the native blueprints referenced by area placements."},
+                "audio": {"type":"boolean", "description":"Check area music and ambient-sound table rows and audio asset references."},
                 "scripts": {"type":"boolean", "description":"Check compiled scripts bound to module, area and placed-object events. With dialogues enabled, also check scripts bound to referenced dialogue."},
                 "dialogues": {"type":"boolean", "description":"Check conversation references and link targets for placed creatures, doors and placeables."},
                 "layout": {"type":"boolean", "description":"Check room placement, visibility references and area walkmesh transitions."},
@@ -1712,7 +1713,8 @@ same ResRef across installs (`other`).",
             json!({
                 "input": { "type": "string", "description": "Source file or indexed texture resource." },
                 "from": { "type": "string", "description": "Container to read the indexed texture from." },
-                "to": { "type": "string", "enum": ["tga", "tpc", "dds", "bioware-dds"], "description": "Output format. dds is Microsoft DDS and bioware-dds uses the compact native header." },
+                "to": { "type": "string", "enum": ["tga", "tpc", "dds", "bioware-dds", "txi"], "description": "Output format. dds is Microsoft DDS and bioware-dds uses the compact native header." },
+                "txi": { "type": "string", "description": "Optional TXI sidecar to embed in a 2D TPC output." },
                 "output": { "type": "string", "description": "Output file." },
                 "level": { "type": "integer", "minimum": 0, "description": "Source mip level to export as TGA, default 0." },
                 "face": { "type": "integer", "minimum": 0, "maximum": 5, "description": "TPC cubemap face in native file order." },
@@ -1918,6 +1920,7 @@ pub fn build_argv(
             flag(&mut argv, "all-areas", a.bool("all_areas")?);
             flag(&mut argv, "links", a.bool("links")?);
             flag(&mut argv, "blueprints", a.bool("blueprints")?);
+            flag(&mut argv, "audio", a.bool("audio")?);
             flag(&mut argv, "dialogues", a.bool("dialogues")?);
             flag(&mut argv, "layout", a.bool("layout")?);
             flag(&mut argv, "layout-compatible", a.bool("layout_compatible")?);
@@ -2628,6 +2631,7 @@ pub fn build_argv(
             opt(&mut argv, "from", a.str("from")?);
             opt(&mut argv, "to", a.str("to")?);
             opt(&mut argv, "output", a.str("output")?);
+            opt(&mut argv, "txi", a.str("txi")?);
             if let Some(level) = a.uint("level")? {
                 argv.push(format!("--level={level}"));
             }

@@ -165,6 +165,15 @@ pub struct Vertex {
     pub uv2: Option<Vec2>,
 }
 
+/// Render geometry stored in an Odyssey Lightsaber node's dedicated arrays.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LightsaberMesh {
+    /// Position, normal, and first UV channel in MDL storage order.
+    pub vertices: Vec<Vertex>,
+    /// Draw triangles indexed into the stored vertices.
+    pub triangles: Vec<[u16; 3]>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Face {
     pub v1: i32,
@@ -340,6 +349,8 @@ pub struct Node {
     pub orientation: Quat,
     #[serde(default, skip_serializing_if = "skip_none")]
     pub mesh: Option<Mesh>,
+    #[serde(default, skip_serializing_if = "skip_none")]
+    pub saber: Option<LightsaberMesh>,
     #[serde(default, skip_serializing_if = "skip_none")]
     pub light: Option<Light>,
     #[serde(default, skip_serializing_if = "skip_none")]

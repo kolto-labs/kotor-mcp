@@ -1,10 +1,26 @@
-//! Texture conversion for Odyssey TPC, uncompressed Targa, and BC1/BC3 DDS.
+//! Texture conversion for Odyssey TPC, Targa, and BC1/BC3 DDS.
 
 use anyhow::{ensure, Context, Result as AnyResult};
 pub use odyssey_formats::bioware_dds::BlockCompression;
 use odyssey_formats::{bioware_dds, dds};
 
 pub use odyssey_formats::tpc::{Cubemap, Flipbook, FrameGrid, PixelFormat, Texture, TpcError};
+
+/// Return the embedded TXI bytes and mip count from a supported Odyssey TPC.
+pub fn embedded_txi(bytes: &[u8]) -> Result<(Vec<u8>, usize), TpcError> {
+    match Texture::parse(bytes) {
+        Ok(texture) => Ok((texture.txi, texture.levels.len())),
+        Err(flat_error) => {
+            if let Ok(texture) = Cubemap::parse(bytes) {
+                Ok((texture.txi, texture.faces[0].len()))
+            } else if let Ok(texture) = Flipbook::parse_compatible(bytes) {
+                Ok((texture.txi, texture.frames[0].len()))
+            } else {
+                Err(flat_error)
+            }
+        }
+    }
+}
 
 /// Read a legacy DDS container without decoding or reordering its blocks.
 pub fn from_dds(bytes: &[u8]) -> AnyResult<(Texture, &[u8])> {
@@ -77,7 +93,7 @@ pub fn to_bioware_dds(texture: &Texture, trailing: &[u8]) -> AnyResult<Vec<u8>> 
 
 const TGA_HEADER_SIZE: usize = 18;
 
-/// Decode a grayscale or true-color TGA to a single Odyssey mip level.
+/// Decode a raw or run-length encoded grayscale or true-color TGA.
 /// TGA origin flags are normalized to bottom-left, left-to-right storage.
 pub fn from_tga(bytes: &[u8]) -> Result<Texture, TpcError> {
     let header = bytes
@@ -88,22 +104,37 @@ pub fn from_tga(bytes: &[u8]) -> Result<Texture, TpcError> {
     }
     let attribute_bits = header[17] & 0x0f;
     let (format, stride) = match (header[2], header[16], attribute_bits) {
-        (3, 8, 0) => (PixelFormat::Gray, 1),
-        (2, 24, 0) => (PixelFormat::Rgb, 3),
-        (2, 32, 0 | 8) => (PixelFormat::Rgba, 4),
-        _ => return Err(TpcError("expected an uncompressed 8, 24, or 32-bit TGA")),
+        (3 | 11, 8, 0) => (PixelFormat::Gray, 1),
+        (2 | 10, 24, 0) => (PixelFormat::Rgb, 3),
+        (2 | 10, 32, 0 | 8) => (PixelFormat::Rgba, 4),
+        _ => {
+            return Err(TpcError(
+                "expected an 8-bit grayscale or 24/32-bit true-color TGA",
+            ))
+        }
     };
     let width = u16::from_le_bytes(header[12..14].try_into().unwrap());
     let height = u16::from_le_bytes(header[14..16].try_into().unwrap());
     let size = format.level_size(width, height)?;
-    let pixels = bytes
+    let image_data = bytes
         .get(TGA_HEADER_SIZE + usize::from(header[0])..)
-        .and_then(|data| data.get(..size))
         .ok_or(TpcError("truncated TGA image data"))?;
+    let decoded;
+    let pixels = if matches!(header[2], 10 | 11) {
+        decoded = decode_tga_rle(image_data, size, stride)?;
+        decoded.as_slice()
+    } else {
+        image_data
+            .get(..size)
+            .ok_or(TpcError("truncated TGA image data"))?
+    };
     let row_size = usize::from(width) * stride;
     let flipped_y = header[17] & 0x20 != 0;
     let flipped_x = header[17] & 0x10 != 0;
-    let mut normalized = Vec::with_capacity(size);
+    let mut normalized = Vec::new();
+    normalized
+        .try_reserve_exact(size)
+        .map_err(|_| TpcError("TGA pixel buffer is too large"))?;
     for row in 0..usize::from(height) {
         let input_y = if flipped_y {
             usize::from(height) - 1 - row
@@ -130,6 +161,37 @@ pub fn from_tga(bytes: &[u8]) -> Result<Texture, TpcError> {
         }
     }
     Ok(Texture::new(width, height, format, normalized))
+}
+
+fn decode_tga_rle(mut source: &[u8], size: usize, stride: usize) -> Result<Vec<u8>, TpcError> {
+    let mut pixels = Vec::new();
+    while pixels.len() < size {
+        let (&header, rest) = source
+            .split_first()
+            .ok_or(TpcError("truncated TGA packet header"))?;
+        let count = usize::from(header & 0x7f) + 1;
+        let decoded_len = count * stride;
+        if decoded_len > size - pixels.len() {
+            return Err(TpcError("TGA packet exceeds the declared image dimensions"));
+        }
+        let is_run = header & 0x80 != 0;
+        let packet_len = if is_run { stride } else { decoded_len };
+        let packet = rest
+            .get(..packet_len)
+            .ok_or(TpcError("truncated TGA packet pixels"))?;
+        pixels
+            .try_reserve(decoded_len)
+            .map_err(|_| TpcError("TGA pixel buffer is too large"))?;
+        if is_run {
+            for _ in 0..count {
+                pixels.extend_from_slice(packet);
+            }
+        } else {
+            pixels.extend_from_slice(packet);
+        }
+        source = &rest[packet_len..];
+    }
+    Ok(pixels)
 }
 
 /// Encode TGA artwork as BC1 or BC3 in native TPC row order.
@@ -297,4 +359,37 @@ fn tga_header(
     bytes[16] = (stride * 8) as u8;
     bytes[17] = alpha | (u8::from(top_left) << 5);
     Ok((bytes, stride))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rle_tga_packets_use_the_same_origin_and_alpha_as_raw_pixels() {
+        let (mut raw, _) = tga_header(3, 2, PixelFormat::Rgba, true).unwrap();
+        raw[17] |= 0x10;
+        let mut encoded = raw.clone();
+        encoded[2] = 10;
+        let blue = [255, 0, 0, 128];
+        let red = [0, 0, 255, 255];
+        let green = [0, 255, 0, 0];
+        for pixel in [blue, blue, red, red, green, green] {
+            raw.extend(pixel);
+        }
+        encoded.extend([0x81, 255, 0, 0, 128, 1, 0, 0, 255, 255, 0, 0, 255, 255]);
+        encoded.extend([0x81, 0, 255, 0, 0]);
+        assert_eq!(from_tga(&encoded).unwrap(), from_tga(&raw).unwrap());
+    }
+
+    #[test]
+    fn rle_tga_rejects_incomplete_or_excess_pixels() {
+        let (mut header, _) = tga_header(3, 2, PixelFormat::Gray, false).unwrap();
+        header[2] = 11;
+        for packet in [&[0x86, 42][..], &[0x85], &[5, 0, 1], &[0x84, 3]] {
+            let mut encoded = header.clone();
+            encoded.extend_from_slice(packet);
+            assert!(from_tga(&encoded).is_err());
+        }
+    }
 }

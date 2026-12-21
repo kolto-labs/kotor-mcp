@@ -33,6 +33,60 @@ fn call(id: u64, name: &str, arguments: Value) -> Value {
 }
 
 #[test]
+fn typed_json_and_mcp_preserve_gff_double_bits() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let blank = root.join("blank.uti");
+    let source = root.join("precision.uti");
+    let decimal = "0.18103699386119843";
+    let kq = env!("CARGO_BIN_EXE_kq");
+    let created = Command::new(kq)
+        .args(["new", "uti", "blank", "--output"])
+        .arg(&blank)
+        .output()
+        .unwrap();
+    assert!(created.status.success(), "{created:?}");
+    let edited = Command::new(kq)
+        .arg("set")
+        .arg(&blank)
+        .args(["Precision", decimal, "--type", "Double", "--output"])
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(edited.status.success(), "{edited:?}");
+
+    let replies = session(&root, &[call(1, "kq_cat", json!({"resref": &source}))]);
+    assert_eq!(replies[0]["result"]["isError"], false);
+    let value = replies[0]["result"]["structuredContent"]["content"]["Precision"]
+        .as_f64()
+        .unwrap();
+    assert_eq!(value.to_bits(), 0x3fc7_2c38_6000_0000);
+
+    let typed = root.join("precision.json");
+    let rebuilt = root.join("rebuilt.uti");
+    let exported = Command::new(kq)
+        .arg("export")
+        .arg(&source)
+        .arg("--output")
+        .arg(&typed)
+        .output()
+        .unwrap();
+    assert!(exported.status.success(), "{exported:?}");
+    let imported = Command::new(kq)
+        .arg("import")
+        .arg(&typed)
+        .arg("--output")
+        .arg(&rebuilt)
+        .output()
+        .unwrap();
+    assert!(imported.status.success(), "{imported:?}");
+    assert_eq!(
+        std::fs::read(source).unwrap(),
+        std::fs::read(rebuilt).unwrap()
+    );
+}
+
+#[test]
 fn unpack_filter_previews_and_extracts_only_matching_members() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("input");
@@ -200,6 +254,81 @@ fn unpack_key_resolves_named_members_across_bifs() {
         b"void main() {}"
     );
     assert!(!scripts.join("example.txt").exists());
+}
+
+#[test]
+fn module_audio_audit_uses_positional_rows_and_the_matching_stream_bank() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("fixture");
+    let init = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["init-game", "--game", "k2", "--output"])
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(init.status.success(), "{:?}", init.stderr);
+    let module = root.join("modules/study.mod");
+    let music = dir.path().join("music.csv");
+    std::fs::write(&music, "row,resource\n40,****\n32,study_tone\n").unwrap();
+    let setup = session(
+        &root,
+        &[
+            call(
+                1,
+                "kq_import",
+                json!({"file":music, "as":"ambientmusic.2da"}),
+            ),
+            call(
+                2,
+                "kq_set",
+                json!({
+                    "target":"atrium.git", "path":"AreaProperties.MusicDay",
+                    "value":"1", "from":"study.mod", "to":"module:study"
+                }),
+            ),
+        ],
+    );
+    for response in setup {
+        assert_eq!(response["result"]["isError"], false, "{response}");
+    }
+
+    let wrong_bank = root.join("streamsounds");
+    std::fs::create_dir_all(&wrong_bank).unwrap();
+    std::fs::write(wrong_bank.join("study_tone.wav"), b"fixture bytes").unwrap();
+    let original = std::fs::read(&module).unwrap();
+    let audit = || {
+        session(
+            &root,
+            &[call(
+                3,
+                "kq_module_check",
+                json!({"module":"study","audio":true}),
+            )],
+        )
+    };
+    let replies = audit();
+    let report = &replies[0]["result"]["structuredContent"];
+    let day = &report["audio"][0];
+    assert_eq!(report["valid"], false);
+    assert_eq!(day["field"], "MusicDay");
+    assert_eq!(day["row"], 1);
+    assert_eq!(day["asset"], "study_tone");
+    assert_eq!(day["problem"], "referenced audio resource was not found");
+
+    let music_bank = root.join("streammusic");
+    std::fs::create_dir_all(&music_bank).unwrap();
+    std::fs::rename(
+        wrong_bank.join("study_tone.wav"),
+        music_bank.join("study_tone.wav"),
+    )
+    .unwrap();
+    let replies = audit();
+    let report = &replies[0]["result"]["structuredContent"];
+    assert_eq!(report["valid"], true);
+    assert!(report["audio"][0]["asset_source"]
+        .as_str()
+        .unwrap()
+        .contains("streammusic"));
+    assert_eq!(std::fs::read(module).unwrap(), original);
 }
 
 #[test]
@@ -4149,6 +4278,45 @@ fn mcp_texture_conversion_compresses_tga_with_odd_mip_dimensions() {
         assert!(mip.pixels.chunks_exact(4).all(|p| p == [255, 0, 0, 218]));
     }
     assert_eq!(std::fs::read(input).unwrap(), tga);
+}
+
+#[test]
+fn mcp_texture_convert_preserves_explicit_txi_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input.tga");
+    let sidecar = dir.path().join("input.txi");
+    let texture = dir.path().join("output.tpc");
+    let extracted = dir.path().join("output.txi");
+    let mut tga = [0; 18].to_vec();
+    tga[2] = 2;
+    tga[12] = 1;
+    tga[14] = 1;
+    tga[16] = 24;
+    tga.extend([10, 20, 30]);
+    std::fs::write(&input, tga).unwrap();
+    let txi = b"blending additive\r\nclamp 1\r\n\0\0";
+    std::fs::write(&sidecar, txi).unwrap();
+
+    let import = json!({"input":input,"txi":sidecar,"to":"tpc","output":texture});
+    let replies = session(dir.path(), &[call(1, "kq_texture_convert", import)]);
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["embedded_txi_bytes"],
+        txi.len()
+    );
+    assert!(std::fs::read(&texture).unwrap().ends_with(txi));
+
+    let mut export = json!({"input":texture,"to":"txi","output":extracted,"dry_run":true});
+    let replies = session(dir.path(), &[call(2, "kq_texture_convert", export.clone())]);
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["source_txi_bytes"],
+        txi.len()
+    );
+    assert!(!extracted.exists());
+
+    export["dry_run"] = json!(false);
+    let replies = session(dir.path(), &[call(3, "kq_texture_convert", export)]);
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(std::fs::read(extracted).unwrap(), txi);
 }
 
 #[test]

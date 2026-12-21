@@ -212,6 +212,10 @@ kq texture-convert texture.dds --to tpc -o texture.tpc
 kq texture-convert texture.tpc --to bioware-dds -o compact.dds
 ```
 
+KQ imports raw or RLE-compressed 8-bit grayscale and 24/32-bit true-color
+TGA. Both use the same origin and alpha handling, with no extra flags.
+TGA export writes uncompressed images.
+
 Use `--compression bc1` or `--compression bc3` to encode TGA artwork
 for TPC or either DDS output. Add `--mipmaps` for a complete chain down to
 1×1. KQ uses an alpha-weighted box filter and includes the edges of odd
@@ -221,6 +225,17 @@ Odyssey order.
 
 ```sh
 kq texture-convert artwork.tga --to tpc --compression bc3 --mipmaps -o artwork.tpc
+```
+
+Pass `--txi` to embed a sidecar in the TPC you build from TGA or DDS.
+Use `--to txi` to extract the embedded sidecar from a 2D texture, cubemap,
+or flipbook. These operations preserve the TXI bytes, including line endings
+and trailing NULs. Supply the sidecar explicitly. The MCP options are
+`txi` on import and `to: "txi"` on export.
+
+```sh
+kq texture-convert artwork.tga --txi artwork.txi --to tpc -o artwork.tpc
+kq texture-convert artwork.tpc --to txi -o extracted.txi
 ```
 
 For a native TPC cubemap, `--face` selects one face in file order (0 through
@@ -576,6 +591,12 @@ bone and weight pairs, such as `thigh 0.75 shin 0.25`. Weights must sum to 1.
 kq copies each row to any vertices split at UV seams and derives inverse
 bind poses from the bones' rest transforms. Use `cat --format mdl-ascii` for
 supported binary models whose weights and bind poses can be rebuilt exactly.
+
+For retail Lightsaber models, `cat --format json` and `kq_cat` expose the
+dedicated geometry under each node's `saber` field. Its `vertices` are in
+MDL storage order with normals and UVs, and its `triangles` index those
+vertices in draw order. The existing `mesh` field still describes the base
+mesh. This inspection also works when the model's companion MDX is absent.
 
 Use `animateuv 1` on a mesh with `uvdirectionx` and `uvdirectiony` for
 scrolling UVs. `uvjitter` and `uvjitterspeed` carry the additional native
@@ -1643,6 +1664,13 @@ After importing placed objects, run `kq -i ROOT module-check MODULE --all-areas 
 When a module also has event scripts, run `kq -i ROOT module-check MODULE --all-areas --blueprints --scripts` or add `scripts: true` to `kq_module_check`. This checks declared event bindings in the module IFO, area AREs, GIT placements and their resolved blueprints. The report identifies the owner, field and resolved compiled NCS. A loose NSS source alone won't satisfy an event binding. Blank event slots are skipped. Use `--blueprints` alongside `--scripts` to report missing blueprint files. Combine `--scripts` with `--dialogues` to check scripts in conversations reached through placements. Use `dialogue graph --scripts` to check a particular DLG. Calls made from inside bytecode are outside these checks.
 
 Run `kq -i ROOT module-check MODULE --all-areas --blueprints --dialogues` to check conversations named by placed creatures, doors and placeables. The read-only MCP argument is `dialogues: true`. Each finding gives the placement, the resource that supplied the conversation field, the resolved DLG source, and any missing dialogue or dangling links. An inline GIT conversation takes precedence over the blueprint. The check searches the named module and the installation’s shared resources, or only the supplied capsule when checking a standalone module.
+
+Run `kq -i ROOT module-check MODULE --all-areas --audio` after assigning area
+music or ambience. The read-only MCP option is `audio: true`. The report gives
+the GIT field, the zero-based row in `ambientmusic.2da` or `ambientsound.2da`,
+and where the track resolved. An explicit blank resource slot is valid.
+Default zero slots don't require a table in an otherwise silent starter
+template. Missing tracks or malformed references return exit 5.
 
 Add `--layout` (MCP `layout: true`) to include the same room and WOK checks as
 `layout-check --walkmeshes` for the selected areas. Each area reports where its
