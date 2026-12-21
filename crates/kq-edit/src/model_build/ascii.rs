@@ -154,6 +154,17 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
 pub(super) fn parse_model(
     text: &str,
 ) -> Result<(StaticMesh, Vec<super::animation::Clip>, TileSettings)> {
+    let (meshes, animations, settings) = parse_tile(text)?;
+    let [(_, mesh)] =
+        <[_; 1]>::try_from(meshes).map_err(|_| anyhow::anyhow!("expected exactly one mesh"))?;
+    Ok((mesh, animations, settings))
+}
+
+pub(super) type NamedMesh = (String, StaticMesh);
+
+pub(super) fn parse_tile(
+    text: &str,
+) -> Result<(Vec<NamedMesh>, Vec<super::animation::Clip>, TileSettings)> {
     let mut lines = text
         .trim_start_matches('\u{feff}')
         .lines()
@@ -167,6 +178,8 @@ pub(super) fn parse_model(
     let mut name = None;
     let mut root_seen = false;
     let mut mesh_name = None;
+    let mut meshes = Vec::new();
+    let mut inline_vertices = false;
     let mut animations = Vec::new();
     let mut settings = TileSettings::default();
     let mut section = Section::Header;
@@ -212,7 +225,7 @@ pub(super) fn parse_model(
                     section = Section::Root;
                 }
                 (Section::Geometry, "node", [kind, mesh])
-                    if kind.eq_ignore_ascii_case("trimesh") && root_seen && mesh_name.is_none() =>
+                    if kind.eq_ignore_ascii_case("trimesh") && root_seen =>
                 {
                     mesh_name = Some(*mesh);
                     seen.clear();
@@ -241,6 +254,13 @@ pub(super) fn parse_model(
                     if (key == "}") == braced_node =>
                 {
                     ensure!(seen.contains("parent"), "node needs a parent directive");
+                    if section == Section::Mesh {
+                        inline_vertices = geometry.inline_vertices.is_some();
+                        let mesh = mesh_name.take().context("missing mesh node name")?;
+                        let geometry = std::mem::take(&mut geometry)
+                            .into_mesh(name.context("missing model name")?)?;
+                        meshes.push((mesh.to_owned(), geometry));
+                    }
                     braced_node = false;
                     section = Section::Geometry;
                 }
@@ -319,12 +339,14 @@ pub(super) fn parse_model(
                 }
                 (Section::Mesh, "indices_offsets_count", ["1"]) if braced_node => {}
                 (Section::Geometry, "endmodelgeom", [model])
-                    if mesh_name.is_some() && name == Some(*model) =>
+                    if !meshes.is_empty() && name == Some(*model) =>
                 {
                     section = Section::EndGeometry;
                 }
                 (Section::EndGeometry, "newanim", [label, model]) if name == Some(*model) => {
-                    let mesh = mesh_name.context("animation needs a mesh node")?;
+                    let [(mesh, _)] = meshes.as_slice() else {
+                        bail!("animation authoring requires a single mesh node");
+                    };
                     let canonical = mesh_node_name(model);
                     ensure!(
                         mesh.eq_ignore_ascii_case(canonical),
@@ -335,7 +357,7 @@ pub(super) fn parse_model(
                         label,
                         model,
                         mesh,
-                        geometry.inline_vertices.is_some(),
+                        inline_vertices,
                     )?);
                 }
                 (Section::EndGeometry, "donemodel", [model]) if name == Some(*model) => {
@@ -351,8 +373,7 @@ pub(super) fn parse_model(
         parse_line().with_context(|| format!("ASCII MDL line {line}"))?;
     }
     ensure!(section == Section::Done, "incomplete static model geometry");
-    let mesh = geometry.into_mesh(name.context("missing model name")?)?;
-    Ok((mesh, animations, settings))
+    Ok((meshes, animations, settings))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -573,8 +594,27 @@ pub(super) fn export(
     let model = mdl::read_with_mdx(mdl, mdx, path)?;
     let game = kq_index::Game::parse(&model.game).context("unknown model edition")?;
     let root = model.root.as_deref().context("model has no root node")?;
+    let settings = TileSettings {
+        affected_by_fog: model.ignorefog == 0,
+        animation_scale: model.animation_scale,
+    };
     let [node] = root.children.as_slice() else {
-        bail!("static ASCII export requires exactly one mesh");
+        ensure!(
+            root.kind == NodeKind::Dummy && root.children.len() > 1,
+            "tile ASCII export requires a dummy root and at least one trimesh"
+        );
+        ensure!(
+            model.animations.is_empty(),
+            "multi-mesh ASCII export requires a static tile"
+        );
+        let text = project_static_tile(&model.name, &root.children, settings)?;
+        let (meshes, _, settings) = parse_tile(&text)?;
+        let compiled = super::encode_static_meshes(game, &model.name, &meshes, settings)?;
+        ensure!(
+            compiled.mdl == mdl && compiled.mdx == mdx,
+            "this MDL/MDX pair cannot round-trip through the tile ASCII compiler"
+        );
+        return Ok(text);
     };
     ensure!(
         root.kind == NodeKind::Dummy && node.kind == NodeKind::Trimesh,
@@ -597,10 +637,6 @@ pub(super) fn export(
 
     let positions: Vec<_> = mesh.verts.iter().map(|v| v.position).collect();
     let indices: Vec<_> = (0..positions.len()).collect();
-    let settings = TileSettings {
-        affected_by_fog: model.ignorefog == 0,
-        animation_scale: model.animation_scale,
-    };
     let project =
         |positions, indices| project(&model.name, mesh, positions, indices, &animations, settings);
     let matches_input = |text: &str| -> Result<bool> {
@@ -658,14 +694,68 @@ fn project(
 ) -> Result<String> {
     use std::fmt::Write;
 
-    let lightmapped = !mesh.tverts1.is_empty();
-    let mesh_name = mesh_node_name(name);
-    let mut text = format!(
-        "newmodel {name}\nsetsupermodel {name} NULL\nclassification Tile\nignorefog {}\nsetanimationscale {}\nbeginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\nnode trimesh {mesh_name}\n  parent {name}\n  bitmap {}\n",
+    let mut text = tile_header(name, settings);
+    write_flat_mesh(
+        &mut text,
+        name,
+        mesh_node_name(name),
+        mesh,
+        positions,
+        indices,
+    )?;
+    writeln!(text, "endmodelgeom {name}")?;
+    text.push_str(animations);
+    writeln!(text, "donemodel {name}")?;
+    Ok(text)
+}
+
+fn tile_header(name: &str, settings: TileSettings) -> String {
+    format!(
+        "newmodel {name}\nsetsupermodel {name} NULL\nclassification Tile\nignorefog {}\nsetanimationscale {}\nbeginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\n",
         u8::from(!settings.affected_by_fog),
-        settings.animation_scale,
+        settings.animation_scale
+    )
+}
+
+fn project_static_tile(
+    name: &str,
+    nodes: &[kq_format::mdl::Node],
+    settings: TileSettings,
+) -> Result<String> {
+    use kq_format::mdl::NodeKind;
+    use std::fmt::Write;
+
+    let mut text = tile_header(name, settings);
+    for node in nodes {
+        ensure!(
+            node.kind == NodeKind::Trimesh && node.children.is_empty(),
+            "multi-mesh tile export requires direct trimesh children"
+        );
+        let mesh = node.mesh.as_ref().context("model has no mesh geometry")?;
+        let positions: Vec<_> = mesh.verts.iter().map(|v| v.position).collect();
+        let indices: Vec<_> = (0..positions.len()).collect();
+        write_flat_mesh(&mut text, name, &node.name, mesh, &positions, &indices)?;
+    }
+    writeln!(text, "endmodelgeom {name}\ndonemodel {name}")?;
+    Ok(text)
+}
+
+fn write_flat_mesh(
+    text: &mut String,
+    name: &str,
+    mesh_name: &str,
+    mesh: &kq_format::mdl::Mesh,
+    positions: &[kq_format::mdl::Vec3],
+    indices: &[usize],
+) -> Result<()> {
+    use std::fmt::Write;
+
+    let lightmapped = !mesh.tverts1.is_empty();
+    writeln!(
+        text,
+        "node trimesh {mesh_name}\n  parent {name}\n  bitmap {}",
         mesh.bitmap
-    );
+    )?;
     if lightmapped {
         writeln!(text, "  lightmap {}", mesh.lightmap)?;
         writeln!(text, "  lightmapped 1")?;
@@ -707,11 +797,8 @@ fn project(
             face.material
         )?;
     }
-    writeln!(text, "endnode\nendmodelgeom {name}")?;
-    text.push_str(animations);
-    writeln!(text, "donemodel {name}")?;
-
-    Ok(text)
+    writeln!(text, "endnode")?;
+    Ok(())
 }
 
 #[cfg(test)]

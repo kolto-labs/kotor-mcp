@@ -354,16 +354,17 @@ For a flat ASCII MDL, select the ASCII input format explicitly:
 kq model-build --game k2 --input floor-ascii.mdl --input-format ascii --output floor-assets --dry-run
 ```
 
-The ASCII importer accepts a dummy root named after the model and one
-untransformed, textured tile mesh. It splits UV seams and hard edges and
+The ASCII importer accepts a dummy root named after the model and one or
+more untransformed, textured meshes directly below it. It splits UV seams and hard edges and
 computes area-weighted normals within each smoothing group. It accepts
 single-bit smoothing groups and material 1. To include a lightmap, give
 its texture with `lightmap` and its UVs with `tverts1`. The importer also
 accepts `bitmap2` in existing files. Use
 `texindices1` for a separate UV index triplet per face. Without that table,
-both UV channels use the indices in `faces`. The generated pair uses the
-standard mesh node name. Pass `"input_format": "ascii"` for the same behavior
-through MCP.
+both UV channels use the indices in `faces`. Static tiles with multiple
+meshes keep their individual mesh names and materials. Single-mesh tiles use
+the standard mesh node name. Pass `"input_format": "ascii"` for the same
+behavior through MCP.
 
 Use `ignorefog 1` for a tile that should ignore fog, or `ignorefog 0` for
 one that should receive it. `setanimationscale` sets the scale in the model
@@ -371,7 +372,8 @@ header. Omit the directives for the defaults of `ignorefog 0` and
 `setanimationscale 1`. ASCII export writes both values so another editor
 can preserve them.
 
-To add clips, place `newanim` blocks between `endmodelgeom` and `donemodel`.
+For a tile with one mesh, place `newanim` blocks between `endmodelgeom` and
+`donemodel` to add clips.
 Give each clip a length in seconds. You can add timed events, a transition time,
 and linear `positionkey`, `orientationkey`, and `scalekey` tracks. For
 `positionbezierkey` and `scalebezierkey`, each row gives the time, the value,
