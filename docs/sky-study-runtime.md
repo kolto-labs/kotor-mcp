@@ -183,7 +183,8 @@ The template supplies its own small `nwscript.nss` interface. It declares
 `PrintString`, `GetGlobalBoolean`, and `SetGlobalBoolean` at their shared
 Odyssey action indices. Reserved declarations occupy the unused indices.
 Use the three declared study functions when authoring against this fixture.
-A script that uses other engine functions needs a matching interface.
+If code calls a reserved slot, kq reports the name and stops before writing an
+NCS. A script that uses other engine functions needs a matching interface.
 
 Install `odynsscomp` from the pinned compiler source, extract the original
 study source, then compile it against the generated root:
