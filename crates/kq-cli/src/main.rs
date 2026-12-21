@@ -53,6 +53,7 @@ mod cmd {
     mod kit_output;
     pub mod layout_build;
     pub mod layout_check;
+    pub mod layout_edit;
     pub mod ls;
     pub mod ltr_edit;
     pub mod merge;
@@ -62,6 +63,7 @@ mod cmd {
     pub mod module_check;
     pub mod module_diff;
     pub mod module_entry;
+    mod native_edit;
     pub mod new;
     pub mod pack;
     pub mod patch;
@@ -250,6 +252,8 @@ enum Command {
     KitBuild(cmd::kit_build::Args),
     /// Build native layout and directed visibility resources from JSON.
     LayoutBuild(cmd::layout_build::Args),
+    /// Edit a position in an existing Odyssey LYT.
+    LayoutPositionSet(cmd::layout_edit::Args),
     /// Edit KotOR LTR name-generation probabilities from JSON.
     LtrEdit(cmd::ltr_edit::Args),
     /// Change the area, position, or facing at a module's entry point.
@@ -376,6 +380,7 @@ fn main() -> ExitCode {
         Command::KitExport(a) => cmd::kit_export::run(&ctx, a),
         Command::KitBuild(a) => cmd::kit_build::run(&ctx, a),
         Command::LayoutBuild(a) => cmd::layout_build::run(&ctx, a),
+        Command::LayoutPositionSet(a) => cmd::layout_edit::run(&ctx, a),
         Command::LtrEdit(a) => cmd::ltr_edit::run(&ctx, a),
         Command::ModuleEntry(a) => cmd::module_entry::run(&ctx, a),
         Command::PathBuild(a) => cmd::path_build::run(&ctx, a),
