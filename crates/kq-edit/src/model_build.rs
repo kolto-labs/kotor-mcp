@@ -9,8 +9,8 @@ mod light;
 use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
-    encode_animated_tile_hierarchy_with_dangly, encode_static_mesh,
-    encode_static_mesh_with_lightmap, DanglyMesh, Edition, Lightmap, ModelBytes, StaticTileMesh,
+    encode_animated_tile_hierarchy_with_skin, encode_static_mesh, encode_static_mesh_with_lightmap,
+    DanglyMesh, Edition, Lightmap, ModelBytes, SkinInfluence, SkinMesh, StaticTileMesh,
     TileAnimationNode, TileHierarchy, TileHierarchyAnimation, TileParent, Vertex,
 };
 use serde::{Deserialize, Serialize};
@@ -257,7 +257,38 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
             constraints: &deformation.constraints,
         })
         .collect();
-    let pair = encode_animated_tile_hierarchy_with_dangly(
+    let influences: Vec<Vec<Vec<_>>> = tile
+        .skins
+        .iter()
+        .map(|(_, weights)| {
+            weights
+                .iter()
+                .map(|row| {
+                    row.influences
+                        .iter()
+                        .map(|(bone, weight)| SkinInfluence {
+                            bone,
+                            weight: *weight,
+                        })
+                        .collect()
+                })
+                .collect()
+        })
+        .collect();
+    let rows: Vec<Vec<_>> = influences
+        .iter()
+        .map(|weights| weights.iter().map(Vec::as_slice).collect())
+        .collect();
+    let skins: Vec<_> = tile
+        .skins
+        .iter()
+        .zip(&rows)
+        .map(|((mesh_index, _), weights)| SkinMesh {
+            mesh_index: *mesh_index,
+            weights,
+        })
+        .collect();
+    let pair = encode_animated_tile_hierarchy_with_skin(
         edition(game),
         &tile.name,
         &nodes,
@@ -270,6 +301,7 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
         },
         &clips,
         &dangly,
+        &skins,
     );
     pair.and_then(|pair| pair.with_tile_settings(tile.header.settings))
         .and_then(|pair| pair.with_classification(tile.header.class, tile.header.subclass))
