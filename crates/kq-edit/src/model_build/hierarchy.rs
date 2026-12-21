@@ -1,8 +1,9 @@
+use super::animation::{key_values, orientation_key, read_keys};
 use super::ascii::numbers;
 use anyhow::{bail, ensure, Context, Result};
 use kq_format::mdl::{Node, Quat};
 use odyssey_formats::mdl::TileGroup;
-use std::{collections::HashSet, fmt::Write};
+use std::{collections::HashSet, fmt::Write, iter::Peekable};
 
 pub(super) struct Group {
     name: String,
@@ -24,14 +25,16 @@ impl Group {
 
 pub(super) fn read<'a>(
     name: &str,
-    lines: &mut impl Iterator<Item = (usize, Vec<&'a str>)>,
+    lines: &mut Peekable<impl Iterator<Item = (usize, Vec<&'a str>)>>,
 ) -> Result<Group> {
     let mut parent = None;
     let mut position = [0.; 3];
     let mut orientation = [0., 0., 0., 1.];
     let mut braced = false;
+    let mut position_key = None;
+    let mut echoed_orientation = None;
     let mut seen = HashSet::new();
-    for (line, fields) in lines {
+    while let Some((line, fields)) = lines.next() {
         let result = (|| -> Result<bool> {
             let key = fields[0].to_ascii_lowercase();
             ensure!(seen.insert(key.clone()), "duplicate dummy directive {key}");
@@ -48,12 +51,49 @@ pub(super) fn read<'a>(
                         [q.x, q.y, q.z, q.w]
                     };
                 }
+                // PyKotor also serializes the static transform as time-zero keys.
+                ("positionkey", count) if braced => {
+                    let keys = read_keys(lines, count, key_values::<3>)?;
+                    let [key] = keys.as_slice() else {
+                        bail!("static dummy position needs one time-zero key");
+                    };
+                    ensure!(
+                        key.time == 0.,
+                        "static dummy position needs a time-zero key"
+                    );
+                    position_key = Some(key.value);
+                }
+                ("orientationkey", count) if braced => {
+                    let keys = read_keys(lines, count, orientation_key)?;
+                    let [key] = keys.as_slice() else {
+                        bail!("static dummy orientation needs one time-zero key");
+                    };
+                    ensure!(
+                        key.time == 0.,
+                        "static dummy orientation needs a time-zero key"
+                    );
+                    echoed_orientation = Some(key.value);
+                }
                 ("endnode" | "}", []) if (key == "}") == braced => return Ok(true),
                 _ => bail!("unsupported dummy directive {key}"),
             }
             Ok(false)
         })();
         if result.with_context(|| format!("ASCII MDL line {line}"))? {
+            ensure!(
+                position_key.is_none_or(|key| key == position),
+                "static dummy position and its time-zero key disagree"
+            );
+            ensure!(
+                echoed_orientation.is_none_or(|key| {
+                    [1., -1.].into_iter().any(|sign| {
+                        key.iter()
+                            .zip(orientation)
+                            .all(|(a, b)| (a - sign * b).abs() <= 0.000002)
+                    })
+                }),
+                "static dummy orientation and its time-zero key disagree"
+            );
             return Ok(Group {
                 name: name.into(),
                 parent: parent.context("dummy needs a parent")?,

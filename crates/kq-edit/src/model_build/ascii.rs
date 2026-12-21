@@ -423,20 +423,37 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                             .find(|(node, _)| node.eq_ignore_ascii_case(name))
                             .map_or(*model, |(_, parent)| parent.as_str())
                     };
-                    let geometry: Vec<_> = std::iter::once((*model, "NULL"))
-                        .chain(groups.iter().map(|group| {
-                            let group = group.as_wire();
-                            (group.name, group.parent)
-                        }))
-                        .chain(
-                            meshes
-                                .iter()
-                                .map(|(name, _)| name.as_str())
-                                .chain(lights.iter().map(|node| node.name.as_str()))
-                                .chain(emitters.iter().map(|node| node.name.as_str()))
-                                .map(|name| (name, leaf_parent(name))),
-                        )
-                        .collect();
+                    use super::animation::AnimationTarget;
+                    let geometry: Vec<_> = std::iter::once(AnimationTarget {
+                        name: model,
+                        parent: "NULL",
+                        render_mesh: false,
+                    })
+                    .chain(groups.iter().map(|group| {
+                        let group = group.as_wire();
+                        AnimationTarget {
+                            name: group.name,
+                            parent: group.parent,
+                            render_mesh: false,
+                        }
+                    }))
+                    .chain(meshes.iter().map(|(name, _)| AnimationTarget {
+                        name,
+                        parent: leaf_parent(name),
+                        render_mesh: true,
+                    }))
+                    .chain(
+                        lights
+                            .iter()
+                            .map(|node| node.name.as_str())
+                            .chain(emitters.iter().map(|node| node.name.as_str()))
+                            .map(|name| AnimationTarget {
+                                name,
+                                parent: leaf_parent(name),
+                                render_mesh: false,
+                            }),
+                    )
+                    .collect();
                     animations.push(super::animation::read_clip(
                         &mut lines,
                         label,
@@ -1131,6 +1148,15 @@ donemodel sample
             let rebuilt = super::super::encode_tile(game, &parse_tile(&text).unwrap()).unwrap();
             assert_eq!(pair.mdl, rebuilt.mdl);
             assert_eq!(pair.mdx, rebuilt.mdx);
+            let echoed = text.replace(
+                "  position 4 2 1\n",
+                "  position 4 2 1\n  positionkey\n    0 4 2 1\n  endlist\n  orientationkey\n    0 0 0 1 1.5707963267948968\n  endlist\n",
+            );
+            assert_ne!(echoed, text);
+            let rebuilt = super::super::encode_tile(game, &parse_tile(&echoed).unwrap()).unwrap();
+            assert_eq!(pair.mdl, rebuilt.mdl);
+            let contradictory = echoed.replace("    0 4 2 1", "    0 6 2 1");
+            assert!(parse_tile(&contradictory).is_err());
             let invalid = source.replace("parent room\nposition", "parent bracket\nposition");
             assert!(super::super::encode_tile(game, &parse_tile(&invalid).unwrap()).is_err());
         }
@@ -1252,6 +1278,28 @@ donemodel room"#;
             let rebuilt = super::super::encode_tile(game, &parse_tile(&text).unwrap()).unwrap();
             assert_eq!(pair.mdl, rebuilt.mdl);
             assert_eq!(pair.mdx, rebuilt.mdx);
+            let mut pykotor =
+                text.replace("selfillumcolorbezierkey", "verticaldisplacementbezierkey");
+            let mesh = pykotor.find("node trimesh panel").unwrap();
+            let mesh_end = pykotor.find("endmodelgeom").unwrap();
+            pykotor.replace_range(
+                mesh..mesh_end,
+                "node trimesh panel\n{\n  parent room\n  bitmap stone\n  verts 3\n\
+                 0 0 0 0 0 0 1 0 0\n  1 1 0 0 0 0 1 1 0\n  2 0 1 0 0 0 1 0 1\n\
+                 faces 1\n  0 1 2 0 -1 -1 -1 1\n}\n",
+            );
+            let rebuilt = super::super::encode_tile(game, &parse_tile(&pykotor).unwrap()).unwrap();
+            assert_eq!(pair.mdl, rebuilt.mdl);
+            assert_eq!(pair.mdx, rebuilt.mdx);
+            let flat_alias =
+                text.replace("selfillumcolorbezierkey", "verticaldisplacementbezierkey");
+            assert!(parse_tile(&flat_alias).is_err());
+            let wrong_alias = pykotor.replace(
+                "node dummy room\n    parent NULL\n  endnode\n  node dummy panel\n    parent room",
+                "node dummy room\n    parent NULL",
+            );
+            assert_ne!(pykotor, wrong_alias);
+            assert!(parse_tile(&wrong_alias).is_err());
             let error = super::super::encode_tile(game, &wrong_target)
                 .err()
                 .unwrap();
