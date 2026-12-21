@@ -34,7 +34,6 @@ mod cmd {
     pub mod encounter_build;
     pub mod export;
     pub mod faction;
-    pub mod flipbook_build;
     pub mod generate_patch;
     pub mod get;
     pub mod graph;
@@ -80,6 +79,7 @@ mod cmd {
     pub mod sound_convert;
     pub mod store_add;
     pub mod store_build;
+    pub mod texture_build;
     pub mod texture_convert;
     pub mod trigger_add;
     pub mod trigger_build;
@@ -278,7 +278,9 @@ enum Command {
     /// Convert a loose or indexed Odyssey texture between TGA, TPC and DDS
     TextureConvert(cmd::texture_convert::Args),
     /// Build a native TPC flipbook from ordered compressed DDS frames.
-    FlipbookBuild(cmd::flipbook_build::Args),
+    FlipbookBuild(cmd::texture_build::FlipbookArgs),
+    /// Build a native TPC cubemap from six ordered DDS faces.
+    CubemapBuild(cmd::texture_build::CubemapArgs),
     /// Resize an Odyssey GUI layout and its nested controls.
     GuiResize(cmd::gui_resize::Args),
     /// Resize multiple Odyssey GUI layouts to one or more resolutions.
@@ -417,7 +419,8 @@ fn main() -> ExitCode {
         Command::LayoutCheck(a) => cmd::layout_check::run(&ctx, a),
         Command::ModuleCheck(a) => cmd::module_check::run(&ctx, a),
         Command::TextureConvert(a) => cmd::texture_convert::run(&ctx, a),
-        Command::FlipbookBuild(a) => cmd::flipbook_build::run(&ctx, a),
+        Command::FlipbookBuild(a) => cmd::texture_build::flipbook(&ctx, a),
+        Command::CubemapBuild(a) => cmd::texture_build::cubemap(&ctx, a),
         Command::GuiResize(a) => cmd::gui_resize::run(&ctx, a),
         Command::GuiResizeBatch(a) => cmd::gui_resize_batch::run(&ctx, a),
         Command::Info(a) => cmd::info::run(&ctx, a),

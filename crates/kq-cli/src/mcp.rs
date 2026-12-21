@@ -1650,6 +1650,21 @@ same ResRef across installs (`other`).",
             &["frames", "columns", "rows", "fps", "output"],
         ),
         tool(
+            "kq_cubemap_build",
+            "Build an Odyssey TPC cubemap",
+            ToolKind::Write,
+            "Build a native TPC cubemap from six compressed DDS faces in Odyssey file order, and pass dry_run first to preview.",
+            json!({
+                "faces": { "type": "array", "items": { "type": "string" }, "minItems": 6, "maxItems": 6, "description": "DDS face paths in native file order." },
+                "alpha_test": { "type": "number", "description": "Optional common alpha-test value." },
+                "txi": { "type": "string", "description": "Optional TXI sidecar for other texture settings." },
+                "output": { "type": "string", "description": "Destination .tpc file." },
+                "dry_run": { "type": "boolean", "description": "Preview without writing." },
+                "no_backup": { "type": "boolean", "description": "Skip backing up existing output." }
+            }),
+            &["faces", "output"],
+        ),
+        tool(
             "kq_texture_convert",
             "Convert a texture",
             ToolKind::Write,
@@ -1837,6 +1852,20 @@ pub fn build_argv(
             argv.push(format!("--{flag}"));
         }
     };
+    let texture_build_options =
+        |argv: &mut Vec<String>, args: &ToolArgs<'_>| -> Result<(), String> {
+            if let Some(value) = args.map.get("alpha_test").filter(|value| !value.is_null()) {
+                let value = value
+                    .as_f64()
+                    .ok_or_else(|| "`alpha_test` must be a number".to_string())?;
+                argv.push(format!("--alpha-test={value}"));
+            }
+            opt(argv, "txi", args.str("txi")?);
+            opt(argv, "output", args.str("output")?);
+            flag(argv, "dry-run", args.bool("dry_run")?);
+            flag(argv, "no-backup", args.bool("no_backup")?);
+            Ok(())
+        };
     let mut positionals: Vec<String> = Vec::new();
 
     match name {
@@ -2506,6 +2535,11 @@ pub fn build_argv(
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             positionals.extend(file.map(str::to_string));
         }
+        "kq_cubemap_build" => {
+            argv.push("cubemap-build".into());
+            texture_build_options(&mut argv, &a)?;
+            positionals.extend(a.strs("faces")?.into_iter().map(str::to_string));
+        }
         "kq_flipbook_build" => {
             argv.push("flipbook-build".into());
             for key in ["columns", "rows"] {
@@ -2513,18 +2547,13 @@ pub fn build_argv(
                     argv.push(format!("--{key}={value}"));
                 }
             }
-            for (key, option) in [("fps", "fps"), ("alpha_test", "alpha-test")] {
-                if let Some(value) = args.get(key).filter(|value| !value.is_null()) {
-                    let value = value
-                        .as_f64()
-                        .ok_or_else(|| format!("`{key}` must be a number"))?;
-                    argv.push(format!("--{option}={value}"));
-                }
+            if let Some(value) = args.get("fps").filter(|value| !value.is_null()) {
+                let value = value
+                    .as_f64()
+                    .ok_or_else(|| "`fps` must be a number".to_string())?;
+                argv.push(format!("--fps={value}"));
             }
-            opt(&mut argv, "txi", a.str("txi")?);
-            opt(&mut argv, "output", a.str("output")?);
-            flag(&mut argv, "dry-run", a.bool("dry_run")?);
-            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            texture_build_options(&mut argv, &a)?;
             positionals.extend(a.strs("frames")?.into_iter().map(str::to_string));
         }
         "kq_texture_convert" => {
@@ -2940,6 +2969,7 @@ mod tests {
             "kq_walkmesh_build",
             "kq_texture_convert",
             "kq_flipbook_build",
+            "kq_cubemap_build",
             "kq_import",
             "kq_pack",
             "kq_unpack",
