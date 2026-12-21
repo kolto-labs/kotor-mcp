@@ -3286,6 +3286,111 @@ def place_before(body, moves):
     return re.sub(r"\n(?:[ \t]*\n)+", "\n\n", "\n".join(lines) + "\n")
 
 
+def tomb_scenes(s, folder, reference):
+    """Restore the order of the Tulak Hord gas trap, rescue and fight."""
+    if s.count("void main()") != 1:
+        return
+    body = s[s.index("void main()") :]
+    if '"kor38b_jorakuln"' in body and "int GetFlag()" in s:
+        if not (folder / "k_inc_kor38b.nss").is_file():
+            return
+        if "location lPC_WP =" in body:
+            moves = [("location lPC_WP =", "effect eVFX =")]
+        else:
+            moves = [
+                ("object oWP_PM1 =", "object oPM2 ="),
+                ("location lWP_PM1 =", "object oPM2 ="),
+                ("object oMekel =", "AssignCommand(oMekel,"),
+            ]
+        body = body.replace(
+            "UT_SetPlotBooleanFlag(OBJECT_SELF, SW_PLOT_BOOLEAN_01, TRUE);",
+            "SetFlag(TRUE);",
+        ).replace("PlayAnimation(116,", "PlayAnimation(ANIMATION_LOOPING_CHOKE,")
+        header = '#include "k_inc_kor38b"'
+    elif '"KOR_JORAK_MEET"' in body and "UT_SetTalkedToBooleanFlag(" in body:
+        if not (folder / "k_inc_kor38b.nss").is_file():
+            return
+        header = '#include "k_inc_kor38b"'
+        # The leader jumps before the instructor teleports. Gas clouds are
+        # looked up only after both delayed party teleports have been queued.
+        moves = [
+            (prefix, "AssignCommand(oPC, ClearAllActions")
+            for prefix in (
+                "SetGlobalFadeOut(",
+                "object oPC =",
+                "object oPM1 =",
+                "object oWP_PM1 =",
+                "location lWP_PM1 =",
+                "object oPM2 =",
+                "object oWP_PM2 =",
+                "location lWP_PM2 =",
+                "object oWP_PC =",
+                "object oWP_Jorak =",
+                "location lWP_PC =",
+                "location lWP_Jorak =",
+                "object oJorak =",
+            )
+        ]
+        moves.extend(
+            [
+                ("ClearAllActions();", "AssignCommand(oPM1, ClearAllEffects"),
+                (
+                    "UT_TeleportPartyMember(oJorak,",
+                    "AssignCommand(oPM1, ClearAllEffects",
+                ),
+                ("SetTalkedTo(TRUE);", "SetGlobalBoolean("),
+            ]
+        )
+        moves.extend((f"object oGas{i} =", "DestroyObject(oGas1)") for i in range(1, 5))
+        body = body.replace(
+            "UT_SetTalkedToBooleanFlag(OBJECT_SELF, TRUE);", "SetTalkedTo(TRUE);"
+        )
+    elif (
+        '"k38b_door_jorak"' in body
+        and "void ToggleAI(" in s
+        and b"Sword valid" in reference
+        and b"Sword not valid" in reference
+    ):
+        if not (folder / "k_inc_generic_v1.nss").is_file():
+            return
+        header = '#include "k_inc_generic_v1"\n#include "k_inc_debug"'
+        moves = [("object oSaber =", "if (GetIsObjectValid(oSaber))")]
+        body = body.replace("ToggleAI(", "GN_SetSpawnInCondition(")
+        equip = "ActionEquipItem(oSaber, INVENTORY_SLOT_RIGHTWEAPON);"
+        body = body.replace(
+            equip,
+            equip
+            + '\n\t\t\tDb_PostString("Sword valid", 10, 10, 4.0);\n\t\t}\n\telse\n\t\t{\n\t\t\tDb_PostString("Sword not valid", 10, 10, 4.0);',
+        )
+    elif (
+        "VFX_PRO_DROID_DISABLE" in body
+        and "ANIMATION_LOOPING_CHOKE" in body
+        and body.count("effect eVFX =") == 1
+    ):
+        decl = next(
+            (l for l in body.splitlines(True) if l.strip().startswith("effect eVFX =")),
+            None,
+        )
+        if (
+            not decl
+            or body.count("ApplyEffectToObject(DURATION_TYPE_INSTANT, eVFX,") != 2
+        ):
+            return
+        yield re.sub(
+            r"(?m)^(\t+)ApplyEffectToObject\(DURATION_TYPE_INSTANT, eVFX,",
+            lambda m: m[1] + decl.strip() + "\n" + m[0],
+            s.replace(decl, ""),
+        )
+        return
+    else:
+        return
+    candidate = place_before(body, moves)
+    if candidate:
+        yield header + "\n\n" + re.sub(r"(?m)^ +(?=})", "", candidate).replace(
+            "void main() {\n\n", "void main() {\n"
+        )
+
+
 def valley_scenes(s):
     if s.count("void main()") != 1:
         return
@@ -3321,7 +3426,7 @@ def valley_scenes(s):
         return
     candidate = place_before(body, moves)
     if candidate:
-        yield headers + "\n\n" + candidate
+        yield headers + "\n\n" + re.sub(r"(?m)^ +(?=})", "", candidate)
 
 
 def academy_events(s, reference):
@@ -3823,6 +3928,8 @@ def proposals(path, folder, reference, profile="stock"):
     for candidate in repeated_tag_lookups(s, reference):
         yield encode_source(candidate)
     for candidate in missing_user_event(s, reference):
+        yield encode_source(candidate)
+    for candidate in tomb_scenes(s, folder, reference):
         yield encode_source(candidate)
     for candidate in valley_scenes(s):
         yield encode_source(candidate)
