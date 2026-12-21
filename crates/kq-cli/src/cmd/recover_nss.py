@@ -22,6 +22,36 @@ def replace(s, names):
 
 def area_plot_name(path, body, signature):
     """Resolve repeated flag slots using the owners documented in k_inc_tat."""
+    if path.parent.name.lower().endswith("tat_m17ad"):
+        flag = re.search(r"\(OBJECT_SELF, intGLOB_([123])\b", body)
+        if not flag:
+            return
+        stem = path.stem.lower().removeprefix("k_ptat_")
+        owners = {
+            ("grkname", "1"): "GurkeNamed",
+            ("kom_mad", "2"): "KomadMad",
+            ("koname", "1"): "KomadName",
+            ("tan_mar", "2"): "QuestionTanisAboutWife",
+            ("fazzkorri", "3"): "FazzaSaidKorriban",
+            ("fazzswoop", "2"): "FazzaSaidSwoop",
+            ("fazzpaz", "1"): "FazzaPazzakPlayed",
+            ("fazzpaz", "3"): "ToldOfFazzaPazzak",
+            ("game_", "2"): "FazzaLostLastGame",
+            ("played_", "2"): "FazzaLostLastGame",
+            ("paz_rese", "1"): "FazzaPazzakPlayed",
+            ("paz_rese", "2"): "FazzaLostLastGame",
+        }
+        owner = next(
+            (
+                name
+                for (prefix, slot), name in owners.items()
+                if stem.startswith(prefix) and slot == flag[1]
+            ),
+            None,
+        )
+        if owner:
+            return ("Get" if signature[0] == "int" else "Set") + owner + "Local"
+        return
     if not path.parent.name.lower().endswith("tat_m17ae"):
         return
     flag = re.search(r"\((GetArea\(OBJECT_SELF\)|OBJECT_SELF), intGLOB_([123])\b", body)
