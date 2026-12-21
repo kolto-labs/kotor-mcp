@@ -1667,6 +1667,11 @@ and where the track resolved. An explicit blank resource slot is valid.
 Default zero slots don't require a table in an otherwise silent starter
 template. Missing tracks or malformed references return exit 5.
 
+Use `module-check --sound-emitters` or the read-only MCP option
+`sound_emitters: true` to check audio clips on placed sound emitters. The
+report names the GIT or UTS that supplied each clip and the resolved resource.
+Missing templates, missing clips and malformed references return exit 5.
+
 Add `--layout` (MCP `layout: true`) to include the same room and WOK checks as
 `layout-check --walkmeshes` for the selected areas. Each area reports where its
 LYT and VIS resolved, missing room references and any out-of-range WOK
