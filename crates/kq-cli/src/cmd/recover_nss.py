@@ -2568,16 +2568,73 @@ def recover_tsl_scene_helpers(s, path, folder):
         return generic + detonate + "\n\n" + main + "\n"
 
 
+def restore_manaan_worker_route(s, path, folder):
+    """Restore the repeated waypoint getters used by the two kolto work crews."""
+    source_name = re.fullmatch(r"k_pman_(kolr|kols)_d[12]", path.stem)
+    if "#include" in s or not source_name or not path.parent.name.startswith("M26AC_"):
+        return
+    crew = source_name[1]
+    include = f"k_inc_{crew}"
+    if not (folder / f"{include}.nss").is_file():
+        return
+    waypoint = "wp_repkol_" if crew == "kolr" else "wp_sithkol_"
+    if not all(f'GetObjectByTag("{waypoint}{suffix}", 0)' in s for suffix in ("start", "end")):
+        return
+    entry = s.find("void main() {")
+    if entry < 0 or "GetUserDefinedEventNumber() == 100" not in s[entry:]:
+        return
+    main = replace(s[entry:], {"sub1": "GetKoltoStart", "sub2": "GetKoltoEnd"})
+    return f'#include "{include}"\n\n' + main
+
+
+def restore_manaan_calo_encounter(s, path, folder):
+    """Preserve the local Calo and Bandon templates after the earlier Manaan include."""
+    if (
+        path.stem != "k_pman_enemy01" or not path.parent.name.startswith("M28AA_")
+        or "#include" in s or 'intGLOB_152 = 3012;' not in s
+        or 'stringGLOB_4 = "n_calonord";' not in s or 'stringGLOB_5 = "g_bandon";' not in s
+        or not (folder / "k_inc_man_early.nss").is_file()
+    ):
+        return
+    s = re.sub(r"(?m)^ ", "", s)
+    start = s.find("void sub2(string stringParam1) {")
+    if start < 0:
+        return
+    scene = replace(s[start:], {
+        "sub1": "OpenEncounterDoor", "sub2": "SpawnEncounterAllies",
+        "stringParam1": "sAttackerTemplate", "string1": "sFirstAllyTemplate",
+        "string2": "sSecondAllyTemplate", "oMan28aa_door02": "oDoor",
+        "stringGLOB_4": "CALO_TEMPLATE", "nGlobal": "nEncounterStage", "object1": "oCalo",
+    })
+    return (
+        '#include "k_inc_man_early"\n\n'
+        'string CALO_TEMPLATE = "n_calonord";\n'
+        'string BANDON_TEMPLATE = "g_bandon";\n\n'
+        + scene
+    )
+
+
 def restore_manaan_encounters(s, path, folder):
     """Restore calls sharing the earlier Manaan declaration block."""
+    include = "k_inc_man_old" if path.stem in {"k_pman_persua_s2", "k_pman_swoop_y_1"} else "k_inc_man_early"
+    race_time = 2382 if include == "k_inc_man_old" else 3012
     if (
-        "#include" in s or 'intGLOB_152 = 3012;' not in s
+        "#include" in s or f"intGLOB_152 = {race_time};" not in s
         or '"man27_visstm0"' not in s or '"man26_repdip"' not in s
-        or not (folder / "k_inc_man_early.nss").is_file()
+        or not (folder / f"{include}.nss").is_file()
     ):
         return
     plot_getter = "GetManaanMainPlotVariable"
     configs = {
+        "k_pman_persua_s2": ({
+            "sub1": "SetPlayerPersuadedOnceLocal", "sub2": "UT_SetPlotBooleanFlag",
+            "intParam1": "bValue",
+        }, ("sub1",)),
+        "k_pman_swoop_y_1": ({
+            "sub1": "GetManaanRaceStateGlobal", "sub2": "GetPlayerPersuadedOnceLocal",
+            "sub3": "UT_GetPlotBooleanFlag", "sub4": "SetPlayerPersuadedOnceLocal",
+            "sub5": "UT_SetPlotBooleanFlag", "intParam1": "bValue",
+        }, ("sub2", "sub4")),
         "k_pman_kolto03": ({"sub1": plot_getter}, ("sub1",)),
         "k_pman_kolto04": ({"sub1": plot_getter}, ("sub1",)),
         "k_pman_28b_area": ({"sub1": plot_getter}, ("sub1",)),
@@ -2616,7 +2673,7 @@ def restore_manaan_encounters(s, path, folder):
     })
     if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(body)):
         return
-    return '#include "k_inc_man_early"\n\n' + body + "\n"
+    return f'#include "{include}"\n\n' + body + "\n"
 
 
 def restore_k1_dantooine_revision(s, path, folder):
@@ -7987,6 +8044,8 @@ def proposals(path, folder, reference, profile="stock"):
         yield encode_source(tomb_actor)
     scene = (
         recover_tsl_scene_helpers(s, path, folder)
+        or restore_manaan_worker_route(s, path, folder)
+        or restore_manaan_calo_encounter(s, path, folder)
         or restore_manaan_encounters(s, path, folder)
         or restore_k1_dantooine_revision(s, path, folder)
         or restore_dantooine_scene(s, path, folder)
