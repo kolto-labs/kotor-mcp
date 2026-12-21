@@ -279,6 +279,13 @@ impl Doc {
             });
         }
 
+        if erf.resource_exists(file_name, false)? {
+            return Err(EditError::InvalidPath {
+                path: file_name.to_string(),
+                message: "archive member name normalizes to an existing member".into(),
+            });
+        }
+
         let tmp = tempfile::tempdir()?;
         let staged = tmp.path().join(file_name);
         std::fs::write(&staged, bytes)?;

@@ -110,14 +110,18 @@ pub fn to_typed_json(doc: &Doc) -> Value {
                 .iter()
                 .map(|r| {
                     let ext = odyssey_formats::erf::res_type_to_extension(r.res_type);
-                    json!({
+                    let mut resource = json!({
                         "resref": r.resref,
                         "res_type": r.res_type,
                         "ext": ext,
                         "reserved_erf": r.reserved_erf,
                         "reserved_rim": r.reserved_rim,
                         "data_base64": BASE64.encode(&r.data),
-                    })
+                    });
+                    if odyssey_formats::text::string_to_resref(&r.resref) != r.resref {
+                        resource["resref_exact"] = Value::Bool(true);
+                    }
+                    resource
                 })
                 .collect();
             json!({
@@ -727,7 +731,7 @@ fn archive_from_json(obj: &Map<String, Value>) -> Result<Doc> {
                 let Doc::Archive(erf) = &mut doc else {
                     unreachable!()
                 };
-                erf.upsert_exact_resource(ErfResource {
+                let resource = ErfResource {
                     resref: resref.to_string(),
                     res_type,
                     reserved_erf: r_obj
@@ -739,7 +743,16 @@ fn archive_from_json(obj: &Map<String, Value>) -> Result<Doc> {
                         .and_then(Value::as_u64)
                         .unwrap_or(0) as u16,
                     data: bytes,
-                })?;
+                };
+                match r_obj.get("resref_exact") {
+                    Some(Value::Bool(true)) => erf.upsert_exact_resource(resource)?,
+                    None | Some(Value::Bool(false)) => erf.upsert_resource(resource)?,
+                    Some(_) => {
+                        return Err(EditError::Schema(format!(
+                            "archive resource {idx} resref_exact must be a boolean"
+                        )));
+                    }
+                }
             } else {
                 let ext = r_obj
                     .get("ext")
