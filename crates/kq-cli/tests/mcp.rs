@@ -2183,6 +2183,73 @@ fn mcp_txi_set_previews_and_preserves_other_directives() {
 }
 
 #[test]
+fn layout_model_audit_reports_missing_lightmaps_and_short_vertex_buffers() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("game");
+    let init = session(
+        temp.path(),
+        &[call(1, "kq_init_game", json!({"game":"k1","output":root}))],
+    );
+    assert_eq!(init[0]["result"]["isError"], false, "{init:?}");
+    let module = root.join("modules/study.mod");
+    let original = std::fs::read(&module).unwrap();
+    let lightmap = root.join("override/studylight.tga");
+    let saved = temp.path().join("studylight.tga");
+    let override_mdx = root.join("override/platform.mdx");
+
+    let requests = [
+        call(
+            2,
+            "kq_layout_check",
+            json!({"area":"atrium","module":"study","models":true}),
+        ),
+        call(
+            3,
+            "kq_module_check",
+            json!({"module":"study","layout":true,"layout_models":true}),
+        ),
+        call(
+            4,
+            "kq_layout_check",
+            json!({"area":"atrium","module":"study"}),
+        ),
+    ];
+    let clean = session(&root, &requests);
+    let layout = &clean[0]["result"]["structuredContent"];
+    assert_eq!(clean[1]["result"]["structuredContent"]["valid"], true);
+    let valid = layout["models"].as_array().unwrap();
+    assert!(valid
+        .iter()
+        .any(|row| row["source"] == "override/studylight.tga"));
+    assert!(clean[2]["result"]["structuredContent"]
+        .get("models")
+        .is_none());
+
+    std::fs::rename(lightmap, saved).unwrap();
+    std::fs::write(override_mdx, [0]).unwrap();
+    let broken = session(&root, &requests);
+    let layout = &broken[0]["result"]["structuredContent"];
+    let module_report = &broken[1]["result"]["structuredContent"];
+    assert_eq!(module_report["valid"], false);
+    assert_eq!(
+        module_report["layouts"][0]["checked"]["models"],
+        layout["models"]
+    );
+    let findings = layout["models"].as_array().unwrap();
+    assert!(findings.iter().any(|row| {
+        row["kind"] == "lightmap" && row["resource"] == "studylight" && row["source"].is_null()
+    }));
+    assert!(findings.iter().any(|row| {
+        row["kind"] == "vertex_buffer"
+            && row["source"] == "override/platform.mdx"
+            && row["problem"]
+                .as_str()
+                .is_some_and(|error| error.contains("only 1"))
+    }));
+    assert_eq!(std::fs::read(module).unwrap(), original);
+}
+
+#[test]
 fn module_layout_preflight_reuses_the_scoped_layout_report() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("game");

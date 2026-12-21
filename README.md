@@ -1747,6 +1747,12 @@ transitions. Missing or unreadable layout data and invalid references return
 exit 5. Rooms without WOK files and transitions without a matching reverse
 edge are also listed for inspection.
 
+Add `--layout-models` to `module-check --layout` (MCP `layout_models: true`)
+to check the MDL and MDX resources used by LYT rooms, tracks and obstacles.
+The audit also reports direct texture, lightmap and supermodel references and
+flags an MDX shorter than its MDL declares. To check one area on its own, use
+`layout-check --area AREA --models` or `kq_layout_check` with `models: true`.
+
 For stock layouts with text after `donelayout` or an inaccurate VIS observer
 count, add `--layout-compatible` to `module-check --layout`, or
 `--compatible` to `layout-check`. The corresponding MCP options are

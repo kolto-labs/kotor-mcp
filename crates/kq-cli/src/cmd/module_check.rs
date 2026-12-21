@@ -43,6 +43,9 @@ pub struct Args {
     /// Audit room placement, visibility, and walkmesh transitions.
     #[arg(long)]
     layout: bool,
+    /// With layout enabled, audit indexed model pairs and direct material dependencies.
+    #[arg(long, requires = "layout")]
+    layout_models: bool,
     /// Recover supported retail layout variants and include source diagnostics.
     #[arg(long, requires = "layout")]
     layout_compatible: bool,
@@ -93,6 +96,7 @@ impl AreaLayoutCheck {
         area: &str,
         module: Option<&str>,
         compatible: bool,
+        models: bool,
     ) -> Self {
         match check_indexed(
             index,
@@ -100,6 +104,7 @@ impl AreaLayoutCheck {
             module,
             LayoutOptions {
                 walkmeshes: true,
+                models,
                 compatible,
             },
         ) {
@@ -274,6 +279,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 &area,
                 args.module.as_deref(),
                 args.layout_compatible,
+                args.layout_models,
             ));
         }
         let (check, area_file) = inspect(&area, "are", "ARE")?;
