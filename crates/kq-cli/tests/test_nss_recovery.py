@@ -16,6 +16,7 @@ from recover_nss import (
     delay_precision,
     early_plot_sources,
     conversation_revisions,
+    early_waypoints,
     switch_variants,
     utility_initializers,
     scope_case_vectors,
@@ -183,6 +184,67 @@ class RecoveryTests(unittest.TestCase):
                         src.replace("intGLOB_4", "intGLOB_6"), root, ref, "stock"
                     )
                 )
+            )
+
+    def test_waypoint_layout_requires_the_object_slot_and_matching_variant(self):
+        import tempfile
+
+        before = [
+            3,
+            4,
+            5,
+            6,
+            *range(1, 30),
+            59,
+            0,
+            1,
+            2,
+            *range(34, 40),
+            41,
+            42,
+            46,
+            47,
+        ]
+        after = [
+            1,
+            2,
+            3,
+            *range(20, 34),
+            40,
+            43,
+            44,
+            45,
+            *range(48, 59),
+            *range(60, 64),
+            1,
+            2,
+            3,
+            4,
+        ]
+        decls = [f"int intGLOB_{i} = {v};" for i, v in enumerate(before, 1)]
+        decls += [f"int intGLOB_{i};" for i in range(48, 56)]
+        decls.insert(50, "object objectGLOB_1;")
+        decls += [f"int intGLOB_{i} = {v};" for i, v in enumerate(after, 56)]
+        s = (
+            "\n".join(decls)
+            + '\nvoid sub5() { PrintString("Move to Post Marked as "); PrintString("GEN_I_WAS_ATTACKED"); }\nvoid main() { sub5(); }'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "k_inc_gen_leh.nss").touch()
+            self.assertEqual(list(early_waypoints(s, folder)), [])
+            (folder / "k_inc_walk_box.nss").touch()
+            (result,) = early_waypoints(s, folder)
+            self.assertIn('#include "k_inc_walk_box"', result)
+            self.assertIn("GN_WalkWayPoints();", result)
+            self.assertEqual(list(early_waypoints(result, folder)), [])
+            self.assertEqual(
+                list(
+                    early_waypoints(
+                        s.replace("object objectGLOB", "int intGLOB"), folder
+                    )
+                ),
+                [],
             )
 
     def test_early_conversation_keeps_the_outer_scope(self):

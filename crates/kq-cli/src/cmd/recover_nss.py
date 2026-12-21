@@ -1570,6 +1570,90 @@ def order_scene_actions(s, reference):
         yield "\n".join(out) + "\n"
 
 
+def early_waypoints(s, folder):
+    """Recognize the pre-treasure generic globals and the nine-field tLastRound."""
+    if "intGLOB_95" not in s or not (folder / "k_inc_gen_leh.nss").is_file():
+        return
+    main = re.search(r"(?m)^void main\(\) \{", s)
+    if not main:
+        return
+    prefix, body = s[: main.start()], s[main.start() :]
+    layout = re.findall(r"(?m)^\s*(int|object) \w+GLOB_\d+(?: = (\d+))?;", mask(prefix))
+    slots = [3, 4, 5, 6, *range(1, 30), 59, 0, 1, 2, *range(34, 40), 41, 42, 46, 47]
+    flags = [
+        1,
+        2,
+        3,
+        *range(20, 34),
+        40,
+        43,
+        44,
+        45,
+        *range(48, 59),
+        *range(60, 64),
+        1,
+        2,
+        3,
+        4,
+    ]
+    expected = [("int", str(n)) for n in slots]
+    expected += [("int", "")] * 3 + [("object", "")] + [("int", "")] * 5
+    expected += [("int", str(n)) for n in flags]
+    utility = layout == expected + [("int", str(n)) for n in (*range(20), 1100)]
+    if layout != expected and not utility:
+        return
+    header, extra = "k_inc_gen_leh", "k_inc_util_old" if utility else None
+    if "GEN_I_WAS_ATTACKED" in prefix and "Move to Post Marked as " in prefix:
+        series = "GetDistanceBetween2D(" in mask(prefix)
+        header = "k_inc_walk_leh" if series else "k_inc_walk_box"
+        body = replace(
+            body,
+            {
+                "sub1": "GN_SetSpawnInCondition",
+                "sub2": (
+                    "GN_SetWalkWayPointsSeries" if series else "GN_SetDayNightPresence"
+                ),
+                "sub3": "GN_SetListeningPatterns",
+                "sub5": "GN_WalkWayPoints",
+                "intGLOB_38": "SW_FLAG_WAYPOINT_WALK_ONCE",
+                "intGLOB_39": "SW_FLAG_WAYPOINT_WALK_CIRCULAR",
+                "intGLOB_58": "AMBIENT_PRESENCE_ALWAYS_PRESENT",
+            },
+        )
+        body = re.sub(
+            r"(GN_SetSpawnInCondition\(SW_FLAG_WAYPOINT_WALK_\w+), 1\)", r"\1)", body
+        )
+        body = body.replace(
+            "ChangeToStandardFaction(OBJECT_SELF, 2)",
+            "ChangeToStandardFaction(OBJECT_SELF, STANDARD_FACTION_FRIENDLY_1)",
+        )
+    elif (
+        utility
+        and "sub2(GetLastSpell())" in mask(body)
+        and "AurPostString(" in mask(prefix)
+    ):
+        extra = "k_inc_util_leh"
+        body = replace(
+            body,
+            {"int1": "nUser", "sub1": "Db_PostString", "sub2": "UT_IsDarkSidePower"},
+        )
+        body = body.replace("oAreaObject, 5)", "oAreaObject, STANDARD_FACTION_NEUTRAL)")
+        body = body.replace(
+            'ActionStartConversation(GetFirstPC(), "", 0, 0, 0)',
+            'ActionStartConversation(GetFirstPC(), "", FALSE, CONVERSATION_TYPE_CINEMATIC, FALSE)',
+        )
+    elif utility and 'GetNearestObjectByTag("unk42_wpworship"' in body:
+        body = replace(body, {"oNearestUnk42_wpworship": "oWorship"})
+        body = body.replace(
+            "ActionPlayAnimation(4,", "ActionPlayAnimation(ANIMATION_LOOPING_WORSHIP,"
+        )
+    else:
+        return
+    includes = [header] + ([extra] if extra else [])
+    if all((folder / (name + ".nss")).is_file() for name in includes):
+        yield "".join(f'#include "{name}"\n' for name in includes) + "\n" + body
+
+
 def conversation_revisions(s, folder, reference, profile):
     """Try only source revisions supported by the conversation ACTION arity."""
     if profile == "conversation-5" and b"\x05\x00\x00\xcc\x05" in reference:
@@ -1758,6 +1842,8 @@ def proposals(path, folder, reference, profile="stock"):
     s = path.read_text("latin1")
     if "\x00" in s:
         raise ValueError("NSS input contains NUL")
+    for candidate in early_waypoints(s, folder):
+        yield encode_source(candidate)
     for candidate in conversation_revisions(s, folder, reference, profile):
         yield encode_source(candidate)
     for candidate in early_plot_sources(s, folder, reference, profile):
