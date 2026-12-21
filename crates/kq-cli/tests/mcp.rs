@@ -257,6 +257,108 @@ fn unpack_key_resolves_named_members_across_bifs() {
 }
 
 #[test]
+fn module_sound_emitter_audit_resolves_blueprint_and_inline_clips() {
+    use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("fixture");
+    let init = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["init-game", "--game", "k2", "--output"])
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(init.status.success(), "{:?}", init.stderr);
+
+    let setup = session(
+        &root,
+        &[
+            call(
+                1,
+                "kq_sound_build",
+                json!({
+                    "blueprint":{"resref":"study_tone","tag":"study_tone","sounds":["tone_a"],"volume":100,"priority":5},
+                    "to":"module:study"
+                }),
+            ),
+            call(
+                2,
+                "kq_sound_add",
+                json!({
+                    "target":"atrium.git","sound":{"template":"study_tone","position":[2,0,0]},
+                    "from":"study.mod","to":"module:study"
+                }),
+            ),
+        ],
+    );
+    for reply in setup {
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+    }
+
+    let module = root.join("modules/study.mod");
+    let extracted = dir.path().join("extracted");
+    std::fs::create_dir(&extracted).unwrap();
+    let unpack = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["unpack"])
+        .arg(&module)
+        .arg("--output")
+        .arg(&extracted)
+        .output()
+        .unwrap();
+    assert!(unpack.status.success(), "{:?}", unpack.stderr);
+    let native = std::fs::read(extracted.join("atrium.git")).unwrap();
+    let mut git = GffFile::parse(&native, "atrium.git").unwrap();
+    let FieldValue::List(placements) = &mut git.root.field_mut("SoundList").unwrap().value else {
+        panic!("missing SoundList");
+    };
+    let mut clip = GffStruct::new();
+    clip.add_field(GffField::new(
+        "Sound",
+        FieldValue::ResRef("inline_clip".into()),
+    ));
+    placements[0].add_field(GffField::new("Sounds", FieldValue::List(vec![clip])));
+    let path = dir.path().join("atrium.git");
+    std::fs::write(&path, git.to_bytes().unwrap()).unwrap();
+    let imported = session(
+        &root,
+        &[call(
+            3,
+            "kq_import",
+            json!({"file":path,"as":"atrium.git","to":"module:study"}),
+        )],
+    );
+    assert_eq!(imported[0]["result"]["isError"], false, "{imported:?}");
+    let bank = root.join("streamsounds");
+    std::fs::create_dir_all(&bank).unwrap();
+    std::fs::write(bank.join("tone_a.wav"), b"fixture").unwrap();
+
+    let audit = || {
+        session(
+            &root,
+            &[call(
+                3,
+                "kq_module_check",
+                json!({
+                    "module":"study","sound_emitters":true
+                }),
+            )],
+        )
+    };
+    let report = audit()[0]["result"]["structuredContent"].clone();
+    assert_eq!(report["valid"], false);
+    let checks = report["sound_emitters"].as_array().unwrap();
+    assert_eq!(checks.len(), 2);
+    assert_eq!(checks[0]["asset_source"], "streamsounds/tone_a.wav");
+    assert_eq!(checks[1]["field"], "SoundList[0].Sounds[0].Sound");
+    assert_eq!(checks[1]["problem"], "referenced sound clip was not found");
+
+    let before = std::fs::read(&module).unwrap();
+    std::fs::write(bank.join("inline_clip.wav"), b"fixture").unwrap();
+    let report = audit()[0]["result"]["structuredContent"].clone();
+    assert_eq!(report["valid"], true);
+    assert_eq!(std::fs::read(&module).unwrap(), before);
+}
+
+#[test]
 fn module_audio_audit_uses_positional_rows_and_the_matching_stream_bank() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("fixture");
@@ -4617,6 +4719,52 @@ fn mcp_flipbook_build_preserves_frame_sequence_and_mips() {
     let tpc = Flipbook::parse(&std::fs::read(&output).unwrap()).unwrap();
     assert_eq!(tpc.frames, vec![second_levels, first_levels]);
     assert_eq!(tpc.grid().unwrap().frames_per_second, 12.5);
+}
+
+#[test]
+fn mcp_flipbook_build_splits_tga_sheet_in_playback_order() {
+    use odyssey_formats::tpc::{Flipbook, PixelFormat};
+
+    let dir = tempfile::tempdir().unwrap();
+    let sheet = dir.path().join("sheet.tga");
+    let output = dir.path().join("effect.tpc");
+    let colors = [
+        [255, 0, 0, 64],
+        [0, 255, 0, 128],
+        [0, 0, 255, 192],
+        [255, 255, 0, 255],
+    ];
+    let mut tga = vec![0; 18];
+    tga[2] = 2;
+    tga[12] = 8;
+    tga[14] = 4;
+    tga[16] = 32;
+    tga[17] = 0x28;
+    for y in 0..4 {
+        for x in 0..8 {
+            let [r, g, b, a] = colors[(y / 2) * 2 + x / 4];
+            tga.extend_from_slice(&[b, g, r, a]);
+        }
+    }
+    std::fs::write(&sheet, tga).unwrap();
+    let mut args = json!({
+        "sheet":sheet,"columns":2,"rows":2,"fps":12.5,"output":output,"dry_run":true
+    });
+    let preview = session(dir.path(), &[call(1, "kq_flipbook_build", args.clone())]);
+    assert_eq!(preview[0]["result"]["structuredContent"]["mip_levels"], 2);
+    assert!(!output.exists());
+    args["dry_run"] = json!(false);
+    let replies = session(dir.path(), &[call(2, "kq_flipbook_build", args)]);
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    let tpc = Flipbook::parse(&std::fs::read(output).unwrap()).unwrap();
+    assert_eq!(
+        (tpc.frame_width, tpc.frame_height, tpc.format),
+        (4, 2, PixelFormat::Bc3)
+    );
+    for (frame, color) in colors.iter().enumerate() {
+        let mip = tpc.decode_frame_mip(frame, 1).unwrap();
+        assert!(mip.pixels.chunks_exact(4).all(|pixel| pixel == color));
+    }
 }
 
 #[test]

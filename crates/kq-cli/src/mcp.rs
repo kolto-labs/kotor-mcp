@@ -1026,6 +1026,7 @@ fn all_tool_definitions() -> Vec<Value> {
                 "links": {"type":"boolean", "description":"Audit linked destination modules and entry-area tags."},
                 "blueprints": {"type":"boolean", "description":"Check the native blueprints referenced by area placements."},
                 "audio": {"type":"boolean", "description":"Check area music and ambient-sound table rows and audio asset references."},
+                "sound_emitters": {"type":"boolean", "description":"Check clips referenced in placed sound emitters and UTS blueprints."},
                 "scripts": {"type":"boolean", "description":"Check compiled scripts bound to module, area and placed-object events. With dialogues enabled, also check scripts bound to referenced dialogue."},
                 "dialogues": {"type":"boolean", "description":"Check conversation references and link targets for placed creatures, doors and placeables."},
                 "layout": {"type":"boolean", "description":"Check room placement, visibility references and area walkmesh transitions."},
@@ -1786,9 +1787,11 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             "kq_flipbook_build",
             "Build an Odyssey TPC flipbook",
             ToolKind::Write,
-            "Build a native TPC flipbook from ordered compressed DDS frames with complete mip chains, and pass dry_run first to preview.",
+            "Build a native TPC flipbook from ordered DDS frames with complete mip chains or a TGA sprite sheet, and pass dry_run first to preview.",
             json!({
-                "frames": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "DDS frame paths in playback order." },
+                "frames": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "DDS frame paths in playback order. Supply frames or sheet." },
+                "sheet": { "type": "string", "description": "TGA sprite sheet path. Supply sheet or frames." },
+                "compression": { "type": "string", "enum": ["bc1", "bc3"], "description": "TGA sheet compression (default BC3)." },
                 "columns": { "type": "integer", "minimum": 1, "maximum": 65535 },
                 "rows": { "type": "integer", "minimum": 1, "maximum": 65535 },
                 "fps": { "type": "number", "exclusiveMinimum": 0 },
@@ -1799,7 +1802,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
                 "dry_run": { "type": "boolean", "description": "Preview without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up existing output." }
             }),
-            &["frames", "columns", "rows", "fps", "output"],
+            &["columns", "rows", "fps", "output"],
         ),
         tool(
             "kq_cubemap_build",
@@ -2034,6 +2037,7 @@ pub fn build_argv(
             flag(&mut argv, "links", a.bool("links")?);
             flag(&mut argv, "blueprints", a.bool("blueprints")?);
             flag(&mut argv, "audio", a.bool("audio")?);
+            flag(&mut argv, "sound-emitters", a.bool("sound_emitters")?);
             flag(&mut argv, "dialogues", a.bool("dialogues")?);
             flag(&mut argv, "layout", a.bool("layout")?);
             flag(&mut argv, "layout-compatible", a.bool("layout_compatible")?);
@@ -2782,6 +2786,8 @@ pub fn build_argv(
                     .ok_or_else(|| "`fps` must be a number".to_string())?;
                 argv.push(format!("--fps={value}"));
             }
+            opt(&mut argv, "sheet", a.str("sheet")?);
+            opt(&mut argv, "compression", a.str("compression")?);
             texture_build_options(&mut argv, &a)?;
             flag(&mut argv, "trim-mip-tail", a.bool("trim_mip_tail")?);
             positionals.extend(a.strs("frames")?.into_iter().map(str::to_string));
