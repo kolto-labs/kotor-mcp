@@ -261,7 +261,7 @@ fn static_model_ascii(index: &Index, mdl: &Resource, bytes: &[u8]) -> Result<Str
         .context("the selected model has no matching MDX in its source")?;
         read::read(index, companion)?
     };
-    Ok(kq_edit::model_build::static_ascii_from_pair(
+    Ok(kq_edit::model_build::ascii_from_pair(
         bytes,
         &mdx,
         Path::new(&mdl.filename()),

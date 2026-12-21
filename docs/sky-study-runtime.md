@@ -67,6 +67,24 @@ exercise lookup, export, and replacement of paired model files. They
 carry no retail geometry, animations, or collision. A half with no
 listed companion remains unsupported.
 
+When a patch expects a specific 2DA layout, add `bif_table_shapes`
+keyed by the 2DA filename already listed in `bif_members`. Each shape
+contains `columns` and `row_labels` arrays in their original order.
+For example, `"bif_table_shapes": {"example.2da": {"columns": ["label", "icon"], "row_labels": ["0", "3"]}}`
+creates a native table with empty cells at those coordinates. Use a
+names-only projection of the source table. To seed original data for a
+value-based selector or a cross-table reference, add a `cells` array
+to the table shape. Each entry has a zero-based `row`, a `column` name,
+and a string `value`. For example, `{"row": 1, "column": "label", "value": "fixture_item"}`
+sets the label cell on the second row. Other cells remain empty.
+
+The fixture also writes WOK area walkmeshes and DWK/PWK object
+walkmeshes using the same original triangle. WOK stands in for a
+walkable surface with no area transitions. DWK and PWK use a
+nonwalkable surface and neutral use hooks. These files exercise
+collision resource lookup and replacement. Geometry, transitions,
+and use positions for a specific room or object still need authoring.
+
 To populate a generated RIM or ERF-family archive, add a
 `capsule_members` object keyed by a path also present in `files`.
 For example, `"capsule_members": {"modules/example.rim": ["room.are", "room.git"]}`
