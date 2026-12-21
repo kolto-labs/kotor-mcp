@@ -861,11 +861,19 @@ kq import appearance.csv --as appearance.2da
 kq pack ./my_mod_dir -o modules/mymod.mod
 kq pack ./save_members --kind erf -o savegame.sav
 kq unpack modules/mymod.mod -o ./extracted
+kq pack ./extracted -o ./repacked.mod --preserve-names
 kq unpack modules/mymod.mod -o ./scripts --filter '*.nss' --dry-run
 kq unpack ./chitin.key -o ./scripts --filter '*.nss'
 kq unpack ./data/scripts.bif --key-file ./chitin.key -o ./scripts
 kq rm custom.utc --from override
 ```
+
+`pack` uses canonical resource names by default. If two filenames resolve
+to the same name and type, it reports the collision before writing the
+archive. Use `--preserve-names` or MCP `preserve_names: true` to keep
+the valid name stems from an extracted archive, including their capitalization
+and internal spaces. Archive lookup is case-insensitive, so two inputs
+with the same type and names differing only by case still collide.
 
 Pack infers the archive header from the output extension. Use `--kind erf`
 when a runtime requires an ERF header in a file named `savegame.sav`, as reone
