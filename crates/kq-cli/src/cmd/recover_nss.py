@@ -3852,11 +3852,85 @@ def early_box_scene(s, reference):
     yield '#include "k_inc_util_old"\n\n' + main
 
 
+def include_resource_source(path, s, folder, reference):
+    """Propose a separate executable for K1 NCS resources named like includes."""
+    stem = path.stem.lower()
+    if stem not in {
+        "k_inc_generic",
+        "k_inc_walkways",
+        "k_inc_gensupport",
+        "k_inc_switch",
+        "k_inc_unk",
+    } or re.search(r"\b(?:main|StartingConditional)\s*\(", mask(s)):
+        return
+
+    main = "void main() {\n}\n"
+    if stem in {"k_inc_gensupport", "k_inc_switch"}:
+        if reference == b"NCS V1.0B" + bytes.fromhex("00000017 1e0000000008 20002000"):
+            return main
+        return
+    if stem == "k_inc_unk":
+        if (folder / "k_inc_unk.nss").is_file():
+            return '#include "k_inc_unk"\n\n' + main
+        return
+
+    def declarations(text):
+        return [
+            (name, int(value))
+            for name, value in re.findall(
+                r"(?m)^int[ \t]+(\w+)[ \t]*=[ \t]*(\d+);", mask(text)
+            )
+        ]
+
+    positions = {0, 1, 2}
+    waypoint_flags = {34, 35, 36, 37, 38, 39, 41, 42, 46, 47}
+    if stem == "k_inc_walkways":
+        entries = [
+            (key, value)
+            for key, value in declarations(s)
+            if value in positions | waypoint_flags
+        ]
+        if [value for _, value in entries] != [
+            *sorted(positions),
+            *sorted(waypoint_flags),
+        ]:
+            return
+    else:
+        walkways = folder / "k_inc_walkways.nss"
+        if not walkways.is_file():
+            return
+        walking = declarations(walkways.read_text("latin1"))
+        generic = declarations(s)
+        ambient = [
+            (key, value)
+            for key, value in generic
+            if key.startswith("AMBIENT_PRESENCE_")
+        ]
+        talents = [
+            (key, value) for key, value in generic if key.startswith("GEN_TALENT_")
+        ]
+        flag_names = {
+            value: key
+            for key, value in [*walking, *generic]
+            if key.startswith("SW_FLAG_") and 20 <= value <= 58
+        }
+        if len(flag_names) != 39 or len(ambient) != 3 or len(talents) != 4:
+            return
+        entries = [(key, value) for key, value in walking if value in positions]
+        entries.extend(ambient)
+        entries.extend((flag_names[value], value) for value in range(20, 59))
+        entries.extend(talents)
+    return "".join(f"int {key} = {value};\n" for key, value in entries) + "\n" + main
+
+
 def proposals(path, folder, reference, profile="stock"):
     s = path.read_text("latin1")
     if "\x00" in s:
         raise ValueError("NSS input contains NUL")
     if profile == "stock":
+        executable = include_resource_source(path, s, folder, reference)
+        if executable:
+            yield encode_source(executable)
         for scene in location_scene(s, reference):
             yield encode_source(scene)
         if (folder / "k_inc_tres_702.nss").is_file():
