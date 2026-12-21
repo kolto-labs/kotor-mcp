@@ -22,6 +22,7 @@ from recover_nss import (
     order_scene_actions,
     short_circuit_variants,
     encounter_conditions,
+    missing_user_event,
     delay_precision,
     early_plot_sources,
     conversation_revisions,
@@ -327,6 +328,14 @@ void main() { sub1(intGLOB_3); }
         self.assertFalse(list(delay_precision(out, ref)))
         self.assertFalse(list(delay_precision(source, ref[:-1])))
         self.assertFalse(list(delay_precision(source.replace("0.9", "0.8"), ref)))
+
+    def test_event_before_custom_handler(self):
+        s = "int nUser = GetUserDefinedEventNumber();\nif (a) {} else if (nUser == 1010) // SPELL\n{} else if (nUser == 44) {} else if (nUser == HOSTILE_RETREAT) {}"
+        ref = bytes.fromhex("0403000003f3 0b20 1f000000000c 1d00")
+        [out] = missing_user_event(s, ref)
+        self.assertLess(out.index("1011"), out.index("44"))
+        self.assertFalse(list(missing_user_event(out, ref)))
+        self.assertFalse(list(missing_user_event(s, ref[:-1])))
 
     def test_multiline_encounter(self):
         raw = "// Byte code does not match\nif (a && IsNPCPartyMember(b) == TRUE\n || IsNPCPartyMember(c) == TRUE)"
@@ -701,6 +710,8 @@ void main() { sub1(); sub2(); }"""
             expected = "generic" if first else "utility"
             self.assertTrue(fixed.startswith('#include "k_inc_' + expected + '"'))
             self.assertEqual(list(ordered_globals(fixed, ref)), [])
+            v1 = fixed.replace("k_inc_generic", "k_inc_generic_v1")
+            self.assertEqual(list(ordered_globals(v1, ref)), [])
             self.assertEqual(list(ordered_globals("void main() {}", ref[:-1])), [])
 
     def test_generic_follows_initialized_object(self):
