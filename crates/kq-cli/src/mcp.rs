@@ -1527,7 +1527,7 @@ same ResRef across installs (`other`).",
             "kq_layout_position_set",
             "Edit an Odyssey layout position",
             ToolKind::Write,
-            "Change the XYZ position of a row in an existing LYT. Use preserve_source to keep all unrelated bytes and dry_run to preview. This edits the layout only.",
+            "Change the XYZ position of a row in an existing LYT. Use preserve_source to keep unrelated bytes. It edits only the LYT. To check the destination, pass dry_run first to preview.",
             json!({
                 "target": { "type":"string", "description":"LYT path or indexed resource name." },
                 "from": { "type":"string", "description":"Read from this archive or module." },
