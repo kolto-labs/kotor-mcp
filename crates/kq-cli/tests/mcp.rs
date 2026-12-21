@@ -2183,6 +2183,47 @@ fn mcp_txi_set_previews_and_preserves_other_directives() {
 }
 
 #[test]
+fn mcp_txi_set_embedded_keeps_the_native_texture_prefix() {
+    use odyssey_formats::tpc::{PixelFormat, Texture};
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("floor.tpc");
+    let output = dir.path().join("edited.tpc");
+    let mut prefix = Texture::new(2, 2, PixelFormat::Gray, vec![32, 64, 128, 255])
+        .to_bytes()
+        .unwrap();
+    prefix[42] = 0x99;
+    let original = [prefix.as_slice(), b"clamp 1\r\n\0\0"].concat();
+    std::fs::write(&source, &original).unwrap();
+    let mut args = json!({
+        "target":source,"embedded":true,"directive":"envmaptexture",
+        "value":"reflection","output":output,"dry_run":true
+    });
+    let reply = session(dir.path(), &[call(1, "kq_txi_set", args.clone())]);
+    assert_eq!(reply[0]["result"]["isError"], false);
+    assert!(!output.exists());
+    args["dry_run"] = json!(false);
+    let reply = session(dir.path(), &[call(2, "kq_txi_set", args.clone())]);
+    assert_eq!(reply[0]["result"]["isError"], false);
+    let edited = std::fs::read(&output).unwrap();
+    assert_eq!(
+        edited,
+        [
+            prefix.as_slice(),
+            b"clamp 1\r\nenvmaptexture reflection\r\n\0\0"
+        ]
+        .concat()
+    );
+    assert_eq!(std::fs::read(source).unwrap(), original);
+
+    args["directive"] = json!("numx");
+    args["value"] = json!("2");
+    let reply = session(dir.path(), &[call(3, "kq_txi_set", args)]);
+    assert_eq!(reply[0]["result"]["isError"], true);
+    assert_eq!(std::fs::read(output).unwrap(), edited);
+}
+
+#[test]
 fn layout_model_audit_reports_missing_lightmaps_and_short_vertex_buffers() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("game");
