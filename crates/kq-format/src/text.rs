@@ -202,6 +202,21 @@ pub fn tpc_to_json(t: &Tpc) -> J {
     m.insert("mipmaps".into(), json!(t.mipmaps));
     m.insert("alpha_test".into(), json!(t.alpha_test));
     m.insert("cube_map".into(), json!(t.cube_map));
+    if let Some(flipbook) = t.flipbook {
+        m.insert(
+            "flipbook".into(),
+            json!({
+                "frame_width": flipbook.width,
+                "frame_height": flipbook.height,
+                "mipmaps_per_frame": flipbook.mipmaps,
+                "frame_count": flipbook.frame_count,
+                "columns": flipbook.grid.columns,
+                "rows": flipbook.grid.rows,
+                "frames_per_second": flipbook.grid.frames_per_second,
+                "uses_legacy_rate": flipbook.grid.uses_legacy_rate,
+            }),
+        );
+    }
     if !t.txi.is_empty() {
         m.insert("txi".into(), json!(t.txi));
     }

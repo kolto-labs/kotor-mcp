@@ -7,6 +7,8 @@
 
 use std::path::Path;
 
+use odyssey_formats::tpc::{Flipbook, FrameGrid};
+
 use crate::error::Result;
 use crate::reader::Reader;
 
@@ -53,6 +55,17 @@ impl TpcFormat {
     }
 }
 
+/// Native flipbook dimensions and playback settings. Header dimensions still
+/// describe the full sheet.
+#[derive(Clone, Copy, Debug)]
+pub struct TpcFlipbook {
+    pub width: u16,
+    pub height: u16,
+    pub mipmaps: usize,
+    pub frame_count: usize,
+    pub grid: FrameGrid,
+}
+
 #[derive(Clone, Debug)]
 pub struct Tpc {
     pub width: u16,
@@ -61,6 +74,7 @@ pub struct Tpc {
     pub mipmaps: u8,
     pub alpha_test: f32,
     pub cube_map: bool,
+    pub flipbook: Option<TpcFlipbook>,
     /// Trailing TXI text, empty when the file has none.
     pub txi: String,
 }
@@ -114,8 +128,14 @@ pub fn read(data: &[u8], path: &Path) -> Result<Tpc> {
 
     let mut complete = image_bytes;
     for level in 1..mipmaps {
-        let w = (width as u32 >> level).max(1);
-        let h = (height as u32 >> level).max(1);
+        let w = u32::from(width)
+            .checked_shr(level.into())
+            .unwrap_or(0)
+            .max(1);
+        let h = u32::from(height)
+            .checked_shr(level.into())
+            .unwrap_or(0)
+            .max(1);
         complete += format.size(w, h);
     }
     complete *= layer_count as usize;
@@ -129,6 +149,33 @@ pub fn read(data: &[u8], path: &Path) -> Result<Tpc> {
         String::new()
     };
 
+    // The legacy metadata path also accepts desktop formats outside the
+    // native codec's scope. Only invoke the frame reader for cycle candidates.
+    let flipbook = if compressed
+        && mipmaps == 1
+        && !cube_map
+        && txi.lines().any(|line| {
+            let mut words = line.split_ascii_whitespace();
+            words
+                .next()
+                .is_some_and(|key| key.eq_ignore_ascii_case("proceduretype"))
+                && words
+                    .next()
+                    .is_some_and(|value| value.eq_ignore_ascii_case("cycle"))
+        }) {
+        Flipbook::parse_compatible(data).ok().and_then(|texture| {
+            Some(TpcFlipbook {
+                width: texture.frame_width,
+                height: texture.frame_height,
+                mipmaps: texture.frames.first()?.len(),
+                frame_count: texture.frames.len(),
+                grid: texture.grid().ok()?,
+            })
+        })
+    } else {
+        None
+    };
+
     Ok(Tpc {
         width,
         height,
@@ -136,6 +183,7 @@ pub fn read(data: &[u8], path: &Path) -> Result<Tpc> {
         mipmaps,
         alpha_test,
         cube_map,
+        flipbook,
         txi,
     })
 }
@@ -169,5 +217,36 @@ mod tests {
         assert_eq!(t.height, 1);
         assert_eq!(t.format, TpcFormat::Greyscale);
         assert!(t.txi.contains("clamp"));
+    }
+
+    #[test]
+    fn flipbook_metadata_keeps_the_sheet_header_and_reports_legacy_rate() {
+        use odyssey_formats::tpc::PixelFormat;
+
+        let native = Flipbook::new(
+            8,
+            4,
+            PixelFormat::Bc1,
+            vec![vec![vec![0; 16], vec![0; 8], vec![0; 8]]; 4],
+            b"proceduretype cycle\r\nnumx 2\r\nnumy 2\r\nfps 12.5\r\n".to_vec(),
+        );
+        let mut wire = native.to_bytes().unwrap();
+        let fps = wire.len() - b"fps 12.5\r\n".len();
+        wire.remove(fps + 2);
+
+        let texture = read(&wire, Path::new("legacy.tpc")).unwrap();
+        let content = crate::text::tpc_to_json(&texture);
+        assert_eq!(content["width"], 16);
+        assert_eq!(content["height"], 8);
+        assert_eq!(content["mipmaps"], 1);
+        assert_eq!(
+            content["flipbook"],
+            serde_json::json!({
+                "frame_width": 8, "frame_height": 4, "mipmaps_per_frame": 3,
+                "frame_count": 4, "columns": 2, "rows": 2,
+                "frames_per_second": 12.5, "uses_legacy_rate": true,
+            })
+        );
+        assert!(texture.txi.contains("fp 12.5"));
     }
 }

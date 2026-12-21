@@ -3544,6 +3544,65 @@ fn mcp_import_and_export_odyssey_lip() {
 }
 
 #[test]
+fn mcp_save_rename_previews_and_preserves_unnamed_autosave_metadata() {
+    use odyssey_formats::gff::{FieldValue, GffField, GffFile};
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("SAVENFO.RES");
+    let output = dir.path().join("renamed.res");
+    let mut table = GffFile::new_file("NFO ", "savenfo.res");
+    for (name, value) in [
+        ("AREANAME", FieldValue::ExoString("Sky Study".into())),
+        ("LASTMODULE", FieldValue::ExoString("study".into())),
+        ("TIMEPLAYED", FieldValue::Dword(123)),
+        ("PCAUTOSAVE", FieldValue::Byte(1)),
+    ] {
+        table.root.add_field(GffField::new(name, value));
+    }
+    let original = table.to_bytes().unwrap();
+    std::fs::write(&input, &original).unwrap();
+
+    let title = "Étude at dusk";
+    let request = |id, dry_run| {
+        call(
+            id,
+            "kq_save_rename",
+            json!({"target": dir.path(), "title": title, "output": output, "dry_run": dry_run}),
+        )
+    };
+    let replies = session(
+        dir.path(),
+        &[
+            call(1, "kq_save_metadata", json!({"target": dir.path()})),
+            request(2, true),
+        ],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false);
+    let before = &replies[0]["result"]["structuredContent"]["metadata"];
+    assert_eq!(before["title"], Value::Null);
+    assert_eq!(before["area_name"], "Sky Study");
+    assert_eq!(before["last_module"], "study");
+    assert_eq!(before["time_played"], 123);
+    assert_eq!(replies[1]["result"]["structuredContent"]["changes"], 1);
+    assert!(!output.exists());
+
+    let applied = session(dir.path(), &[request(3, false)]);
+    assert_eq!(applied[0]["result"]["isError"], false);
+    let copy = GffFile::parse(&std::fs::read(output).unwrap(), "renamed.res").unwrap();
+    assert_eq!(
+        copy.root.field("SAVEGAMENAME").unwrap().value,
+        FieldValue::ExoString(title.into())
+    );
+    for name in ["AREANAME", "LASTMODULE", "TIMEPLAYED", "PCAUTOSAVE"] {
+        assert_eq!(
+            copy.root.field(name).unwrap().value,
+            table.root.field(name).unwrap().value
+        );
+    }
+    assert_eq!(std::fs::read(input).unwrap(), original);
+}
+
+#[test]
 fn mcp_save_globals_previews_and_updates_a_named_boolean() {
     use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
 
