@@ -257,6 +257,108 @@ fn unpack_key_resolves_named_members_across_bifs() {
 }
 
 #[test]
+fn module_sound_emitter_audit_resolves_blueprint_and_inline_clips() {
+    use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("fixture");
+    let init = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["init-game", "--game", "k2", "--output"])
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(init.status.success(), "{:?}", init.stderr);
+
+    let setup = session(
+        &root,
+        &[
+            call(
+                1,
+                "kq_sound_build",
+                json!({
+                    "blueprint":{"resref":"study_tone","tag":"study_tone","sounds":["tone_a"],"volume":100,"priority":5},
+                    "to":"module:study"
+                }),
+            ),
+            call(
+                2,
+                "kq_sound_add",
+                json!({
+                    "target":"atrium.git","sound":{"template":"study_tone","position":[2,0,0]},
+                    "from":"study.mod","to":"module:study"
+                }),
+            ),
+        ],
+    );
+    for reply in setup {
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+    }
+
+    let module = root.join("modules/study.mod");
+    let extracted = dir.path().join("extracted");
+    std::fs::create_dir(&extracted).unwrap();
+    let unpack = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["unpack"])
+        .arg(&module)
+        .arg("--output")
+        .arg(&extracted)
+        .output()
+        .unwrap();
+    assert!(unpack.status.success(), "{:?}", unpack.stderr);
+    let native = std::fs::read(extracted.join("atrium.git")).unwrap();
+    let mut git = GffFile::parse(&native, "atrium.git").unwrap();
+    let FieldValue::List(placements) = &mut git.root.field_mut("SoundList").unwrap().value else {
+        panic!("missing SoundList");
+    };
+    let mut clip = GffStruct::new();
+    clip.add_field(GffField::new(
+        "Sound",
+        FieldValue::ResRef("inline_clip".into()),
+    ));
+    placements[0].add_field(GffField::new("Sounds", FieldValue::List(vec![clip])));
+    let path = dir.path().join("atrium.git");
+    std::fs::write(&path, git.to_bytes().unwrap()).unwrap();
+    let imported = session(
+        &root,
+        &[call(
+            3,
+            "kq_import",
+            json!({"file":path,"as":"atrium.git","to":"module:study"}),
+        )],
+    );
+    assert_eq!(imported[0]["result"]["isError"], false, "{imported:?}");
+    let bank = root.join("streamsounds");
+    std::fs::create_dir_all(&bank).unwrap();
+    std::fs::write(bank.join("tone_a.wav"), b"fixture").unwrap();
+
+    let audit = || {
+        session(
+            &root,
+            &[call(
+                3,
+                "kq_module_check",
+                json!({
+                    "module":"study","sound_emitters":true
+                }),
+            )],
+        )
+    };
+    let report = audit()[0]["result"]["structuredContent"].clone();
+    assert_eq!(report["valid"], false);
+    let checks = report["sound_emitters"].as_array().unwrap();
+    assert_eq!(checks.len(), 2);
+    assert_eq!(checks[0]["asset_source"], "streamsounds/tone_a.wav");
+    assert_eq!(checks[1]["field"], "SoundList[0].Sounds[0].Sound");
+    assert_eq!(checks[1]["problem"], "referenced sound clip was not found");
+
+    let before = std::fs::read(&module).unwrap();
+    std::fs::write(bank.join("inline_clip.wav"), b"fixture").unwrap();
+    let report = audit()[0]["result"]["structuredContent"].clone();
+    assert_eq!(report["valid"], true);
+    assert_eq!(std::fs::read(&module).unwrap(), before);
+}
+
+#[test]
 fn module_audio_audit_uses_positional_rows_and_the_matching_stream_bank() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("fixture");
