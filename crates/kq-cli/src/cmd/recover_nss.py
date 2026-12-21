@@ -171,6 +171,50 @@ def kashyyyk_plot_owner(path, slot, body):
         return ("Get" if re.search(r"\breturn\s+\w+\(", body) else "Set") + owner
 
 
+def taris_dance_caller(s, path, library):
+    """Keep the scene choreography and restore its shipped utility dependency."""
+    if not (
+        path.parent.name.lower().endswith("tar_m03ae")
+        and path.stem.startswith("k_ptar_dance")
+        and '"TAR_DANCEGOOD"' in s
+        and "k_inc_utility" in library.files
+    ):
+        return
+    code = mask(s)
+    if "#include" in code:
+        return
+    definitions = list(functions(code))
+    if len(definitions) not in (2, 3):
+        return
+    dance, main = definitions[-2:]
+    if (
+        not re.fullmatch(r"sub\d+", dance[0])
+        or dance[1] != ("void", ())
+        or main[:2] != ("main", ("void", ()))
+        or f"AssignCommand(GetFirstPC(), {dance[0]}())" not in main[2]
+    ):
+        return
+    globals = GLOBAL.findall(code[:definitions[0][3]])
+    if len(globals) != 27 or [value for _, value in globals] != [
+        value for _, value in GLOBAL.findall(library.files["k_inc_utility"])[:27]
+    ]:
+        return
+    names = {dance[0]: "PerformDanceStep", "object1": "oDancer"}
+    if len(definitions) == 3:
+        helper, sig, body, _ = definitions[0]
+        if (
+            not re.fullmatch(r"sub\d+", helper)
+            or sig != ("int", ("int", "int", "object"))
+            or ("k_inc_utility", "UT_AbilityCheck")
+            not in library.index[signature(sig, body, set())]
+        ):
+            return
+        names[helper] = "UT_AbilityCheck"
+    body = replace(s[dance[3]:].lstrip(), names)
+    body = re.sub(r"(UT_AbilityCheck\(\d+, )1(?=,)", r"\1ABILITY_DEXTERITY", body)
+    return '#include "k_inc_utility"\n\n' + body
+
+
 def scene_helpers(s, folder):
     """Keep scene-specific routines when extracting common party helpers."""
     if (
@@ -5624,6 +5668,9 @@ def proposals(path, folder, reference, profile="stock"):
     if tomb:
         yield encode_source(tomb)
     library = Library(folder)
+    dance = taris_dance_caller(s, path, library)
+    if dance:
+        yield encode_source(dance)
     mixed = mixed_combat(s, library)
     if mixed:
         yield encode_source(mixed)
