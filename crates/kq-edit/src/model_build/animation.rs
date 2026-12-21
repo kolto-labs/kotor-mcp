@@ -125,6 +125,7 @@ impl Clip {
 pub(super) struct AnimationTarget<'a> {
     pub name: &'a str,
     pub parent: &'a str,
+    pub kind: NodeKind,
     pub inline_render_mesh: bool,
 }
 
@@ -163,13 +164,7 @@ pub(super) fn read_clip<'a>(
                     ensure!(seen.insert(target.name), "duplicate animation node {name}");
                     nodes.push((
                         target.name.to_owned(),
-                        read_node(
-                            lines,
-                            target.parent,
-                            implicit_parents,
-                            compress_quaternions,
-                            target.inline_render_mesh,
-                        )?,
+                        read_node(lines, target, implicit_parents, compress_quaternions)?,
                     ));
                 }
                 ("doneanim", [end_label, end_model])
@@ -200,25 +195,27 @@ pub(super) fn read_clip<'a>(
 
 fn read_node<'a>(
     lines: &mut Peekable<impl Iterator<Item = Line<'a>>>,
-    parent: &str,
+    target: &AnimationTarget<'_>,
     implicit_parent: bool,
     compress_quaternions: bool,
-    pykotor_mesh: bool,
 ) -> Result<Tracks> {
     let mut tracks = Tracks::default();
     let mut parent_seen = false;
     while let Some((line, fields)) = lines.next() {
         let action = fields[0].to_ascii_lowercase();
-        // PyKotor writes controller 100 with its light-node name even on a render mesh.
-        let action = match (pykotor_mesh, action.as_str()) {
-            (true, "verticaldisplacementkey") => "selfillumcolorkey",
-            (true, "verticaldisplacementbezierkey") => "selfillumcolorbezierkey",
-            (_, action) => action,
+        // PyKotor can print the light-node spelling for an ID reused by another node type.
+        let action = match action.as_str() {
+            "verticaldisplacementkey" if target.inline_render_mesh => "selfillumcolorkey",
+            "verticaldisplacementbezierkey" if target.inline_render_mesh => {
+                "selfillumcolorbezierkey"
+            }
+            "radiuskey" if implicit_parent && target.kind == NodeKind::Emitter => "birthratekey",
+            action => action,
         };
         let args = &fields[1..];
         let mut read = || -> Result<bool> {
             match (action, args) {
-                ("parent", [name]) if !parent_seen && name.eq_ignore_ascii_case(parent) => {
+                ("parent", [name]) if !parent_seen && name.eq_ignore_ascii_case(target.parent) => {
                     parent_seen = true;
                 }
                 ("positionkey", count) if tracks.position.is_none() => {
