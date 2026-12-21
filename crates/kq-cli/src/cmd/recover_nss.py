@@ -2328,6 +2328,45 @@ def pillar_variants(s, folder, reference):
         yield out
 
 
+def hrakert_station(s, folder, reference):
+    """Recover the Manaan include and the party loop at the Hrakert airlock."""
+    if not (folder / "k_inc_man.nss").is_file():
+        return
+    if (
+        reference[3362:3375] != b"man27_visstm0"
+        or reference[3395:3407] != b"man26_repdip"
+    ):
+        return
+
+    include = '#include "k_inc_man"'
+    if include not in s:
+        if '#include "k_inc_utility"' in s and re.fullmatch(
+            r'\s*#include "k_inc_utility"\s+void main\(\)\s*\{\s*UT_RestoreParty\(\);\s*\}\s*',
+            s,
+        ):
+            yield s.replace('#include "k_inc_utility"', include)
+        elif (
+            "NoClicksFor(0.8);" in s
+            and "SetPartyLeader(NPC_PLAYER);" in s
+            and "GetPartyMemberByIndex(0) == GetFirstPC()" in s
+            and s.count("ActionStartConversation(GetFirstPC()") == 2
+        ):
+            yield include + "\n\n" + s
+        return
+
+    if "DonSuits();" not in s or '"manm28ad"' not in s:
+        return
+    old = "while (nIndex < 3)"
+    if s.count(old) != 1 or s.count("\t\t\tnIndex++;") != 1:
+        return
+    out = s.replace(old, "for (nIndex; nIndex < 3; nIndex++)")
+    out = out.replace("\t\t\tnIndex++;\n", "").replace("\t//nIndex;\n", "")
+    out = out.replace("int int2;", "int nReserved;").replace(
+        "nIdx != NPC_PLAYER", "nIdx != -1"
+    )
+    yield re.sub(r"\n(?:[ \t]*\n)+", "\n\n", out)
+
+
 def module_variants(s, folder, reference):
     """Use only helper definitions and historical headers present in the library."""
     if (
@@ -4115,6 +4154,8 @@ def proposals(path, folder, reference, profile="stock"):
     for variant in switch_variants(s, reference):
         yield encode_source(variant)
     for variant in pillar_variants(s, folder, reference):
+        yield encode_source(variant)
+    for variant in hrakert_station(s, folder, reference):
         yield encode_source(variant)
     for variant in module_variants(s, folder, reference):
         yield encode_source(variant)
