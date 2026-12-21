@@ -358,7 +358,8 @@ The ASCII importer accepts a dummy root named after the model and one
 untransformed, textured tile mesh. It splits UV seams and hard edges and
 computes area-weighted normals within each smoothing group. It accepts
 single-bit smoothing groups and material 1. To include a lightmap, give
-its texture with `bitmap2` or `lightmap` and its UVs with `tverts1`. Use
+its texture with `lightmap` and its UVs with `tverts1`. The importer also
+accepts `bitmap2` in existing files. Use
 `texindices1` for a separate UV index triplet per face. Without that table,
 both UV channels use the indices in `faces`. The generated pair uses the
 standard mesh node name. Pass `"input_format": "ascii"` for the same behavior

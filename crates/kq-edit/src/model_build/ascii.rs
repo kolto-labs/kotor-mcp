@@ -648,7 +648,7 @@ fn project(
         mesh.bitmap
     );
     if lightmapped {
-        writeln!(text, "  bitmap2 {}", mesh.lightmap)?;
+        writeln!(text, "  lightmap {}", mesh.lightmap)?;
         writeln!(text, "  lightmapped 1")?;
     }
     writeln!(text, "  verts {}", positions.len())?;
