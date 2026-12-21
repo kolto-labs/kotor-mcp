@@ -1838,17 +1838,18 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             "kq_cubemap_build",
             "Build an Odyssey TPC cubemap",
             ToolKind::Write,
-            "Build a native TPC cubemap from six DDS or TGA faces in Odyssey file order, and pass dry_run first to preview.",
+            "Build a native TPC cubemap from six DDS or TGA faces, or a TGA strip, in Odyssey file order, and pass dry_run first to preview.",
             json!({
                 "faces": { "type": "array", "items": { "type": "string" }, "minItems": 6, "maxItems": 6, "description": "Six DDS face paths, or six TGA face paths with compression, in native file order." },
-                "compression": { "type": "string", "enum": ["bc1", "bc3"], "description": "Compress TGA faces and generate their mip chains." },
+                "sheet": { "type": "string", "description": "TGA strip with six square faces in a row or column. Use instead of faces." },
+                "compression": { "type": "string", "enum": ["bc1", "bc3"], "description": "Compress TGA faces and generate their mip chains. Defaults to BC3 for a sheet." },
                 "alpha_test": { "type": "number", "description": "Optional common alpha-test value." },
                 "txi": { "type": "string", "description": "Optional TXI sidecar for other texture settings." },
                 "output": { "type": "string", "description": "Destination .tpc file." },
                 "dry_run": { "type": "boolean", "description": "Preview without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up existing output." }
             }),
-            &["faces", "output"],
+            &["output"],
         ),
         tool(
             "kq_texture_convert",
@@ -1865,6 +1866,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
                 "face": { "type": "integer", "minimum": 0, "maximum": 5, "description": "TPC cubemap face in native file order." },
                 "frame": { "type": "integer", "minimum": 0, "description": "TPC flipbook frame in native file order. Use this or face." },
                 "compatible": { "type": "boolean", "description": "For flipbooks, recover a missing fps value from legacy fp metadata." },
+                "cube_strip": { "type": "boolean", "description": "Export all six cubemap faces as a native-order vertical TGA strip." },
                 "sheet": { "type": "boolean", "description": "Export all flipbook frames to one TGA sheet. Use instead of frame or face." },
                 "compression": { "type": "string", "enum": ["bc1", "bc3"], "description": "Compress a TGA source for TPC or DDS output." },
                 "mipmaps": { "type": "boolean", "description": "Generate a full mip chain when compressing TGA artwork." },
@@ -2812,6 +2814,7 @@ pub fn build_argv(
         }
         "kq_cubemap_build" => {
             argv.push("cubemap-build".into());
+            opt(&mut argv, "sheet", a.str("sheet")?);
             opt(&mut argv, "compression", a.str("compression")?);
             texture_build_options(&mut argv, &a)?;
             positionals.extend(a.strs("faces")?.into_iter().map(str::to_string));
@@ -2852,6 +2855,7 @@ pub fn build_argv(
             }
             flag(&mut argv, "compatible", a.bool("compatible")?);
             flag(&mut argv, "sheet", a.bool("sheet")?);
+            flag(&mut argv, "cube-strip", a.bool("cube_strip")?);
             opt(&mut argv, "compression", a.str("compression")?);
             flag(&mut argv, "mipmaps", a.bool("mipmaps")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);

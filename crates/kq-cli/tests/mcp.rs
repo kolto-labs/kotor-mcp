@@ -5055,3 +5055,44 @@ fn mcp_cubemap_build_compresses_tga_faces_with_full_mips() {
         );
     }
 }
+
+#[test]
+fn mcp_cubemap_strip_preserves_native_face_order() {
+    use odyssey_formats::tpc::{Cubemap, PixelFormat};
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.tpc");
+    let strip = dir.path().join("faces.tga");
+    let rebuilt = dir.path().join("rebuilt.tpc");
+    let colors = [0xf800u16, 0x07e0, 0x001f, 0xffff, 0xffe0, 0xf81f];
+    let faces = colors.map(|color| {
+        let mut block = vec![0; 8];
+        block[..2].copy_from_slice(&color.to_le_bytes());
+        vec![block]
+    });
+    let mut original = Cubemap::new(4, PixelFormat::Bc1, faces);
+    original.txi = b"cube 1\r\n".to_vec();
+    std::fs::write(&source, original.to_bytes().unwrap()).unwrap();
+
+    let export = json!({"input":source,"output":strip,"to":"tga","cube_strip":true});
+    let replies = session(dir.path(), &[call(1, "kq_texture_convert", export)]);
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["exported_cube_strip"],
+        true
+    );
+    let tga = std::fs::read(&strip).unwrap();
+    assert_eq!(&tga[12..16], &[4, 0, 24, 0]);
+
+    let import = json!({"output":rebuilt,"sheet":strip,"compression":"bc1"});
+    let replies = session(dir.path(), &[call(2, "kq_cubemap_build", import)]);
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    let cube = Cubemap::parse(&std::fs::read(rebuilt).unwrap()).unwrap();
+    assert_eq!(cube.faces[0].len(), 3);
+    for face in 0..6 {
+        assert_eq!(
+            original.decode_face_mip(face, 0).unwrap().pixels,
+            cube.decode_face_mip(face, 0).unwrap().pixels
+        );
+    }
+}

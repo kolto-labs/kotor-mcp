@@ -46,10 +46,14 @@ pub struct FlipbookArgs {
 #[derive(clap::Args)]
 pub struct CubemapArgs {
     /// Six compressed DDS faces, or six TGA faces with --compression, in Odyssey file order.
-    #[arg(required = true, num_args = 6, value_name = "FACE")]
+    #[arg(required_unless_present = "sheet", num_args = 6, value_name = "FACE")]
     faces: Vec<PathBuf>,
 
-    /// Encode TGA faces as BC1 or BC3 and generate their mip chains.
+    /// Read six square TGA faces in a single horizontal or vertical strip.
+    #[arg(long, conflicts_with = "faces")]
+    sheet: Option<PathBuf>,
+
+    /// Encode TGA faces as BC1 or BC3 and generate their mip chains (sheet default: BC3).
     #[arg(long, value_enum)]
     compression: Option<Compression>,
 
@@ -177,6 +181,35 @@ fn flipbook_from_dds(
 
 pub fn cubemap(ctx: &Ctx, args: CubemapArgs) -> Result<i32> {
     args.build.validate_output()?;
+    let mut cubemap = if let Some(path) = &args.sheet {
+        let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        let mut cubemap = texture_convert::cubemap_from_tga_strip(
+            &bytes,
+            args.compression.unwrap_or(Compression::Bc3).into(),
+        )
+        .with_context(|| format!("encoding TGA strip {}", path.display()))?;
+        if let Some(alpha_test) = args.build.alpha_test {
+            cubemap.alpha_test = alpha_test;
+        }
+        cubemap
+    } else {
+        cubemap_from_faces(&args)?
+    };
+    cubemap.txi = args.build.txi_with(&[("cube", "1".to_owned())])?;
+    let bytes = cubemap
+        .to_bytes()
+        .context("encoding cubemap; all face mip chains must match")?;
+    args.build.report(
+        ctx,
+        &bytes,
+        "six cubemap faces",
+        json!({
+            "faces": 6, "side": cubemap.side, "mip_levels": cubemap.faces[0].len(),
+        }),
+    )
+}
+
+fn cubemap_from_faces(args: &CubemapArgs) -> Result<texture_convert::Cubemap> {
     let images = load_images(&args.faces, args.build.alpha_test, |path| {
         if let Some(compression) = args.compression {
             let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
@@ -196,18 +229,7 @@ pub fn cubemap(ctx: &Ctx, args: CubemapArgs) -> Result<i32> {
         .map_err(|_| anyhow::anyhow!("supply exactly six cubemap faces"))?;
     let mut cubemap = texture_convert::Cubemap::new(images.width, images.format, faces);
     cubemap.alpha_test = images.alpha_test;
-    cubemap.txi = args.build.txi_with(&[("cube", "1".to_owned())])?;
-    let bytes = cubemap
-        .to_bytes()
-        .context("encoding cubemap; all face mip chains must match")?;
-    args.build.report(
-        ctx,
-        &bytes,
-        "six cubemap faces",
-        json!({
-            "faces": 6, "side": cubemap.side, "mip_levels": cubemap.faces[0].len(),
-        }),
-    )
+    Ok(cubemap)
 }
 
 struct Images {
