@@ -605,11 +605,20 @@ impl<'a> Ctx<'a, '_> {
         let _counters2 = r.u32()?;
         r.take(12)?; // unknown {-1,-1,0}
         r.take(8)?; // saber unknowns
-        let _unknown2 = r.i32()?;
-        let _uv_dir_x = r.f32()?;
-        let _uv_dir_y = r.f32()?;
-        let _uv_jitter = r.f32()?;
-        let _uv_speed = r.f32()?;
+        let animate_uv = r.u32()?;
+        let direction = [r.f32()?, r.f32()?];
+        let jitter = r.f32()?;
+        let jitter_speed = r.f32()?;
+        let coefficients = [direction[0], direction[1], jitter, jitter_speed];
+        let uv_animation = (animate_uv <= 1
+            && coefficients.iter().all(|value| value.is_finite())
+            && (animate_uv == 1 || coefficients.iter().any(|value| value.to_bits() != 0)))
+        .then_some(UvAnimation {
+            enabled: animate_uv == 1,
+            direction,
+            jitter,
+            jitter_speed,
+        });
         let mdx_data_size = i32_as_u32(r.i32()?);
         let mdx_data_bitmap = i32_as_u32(r.i32()?);
         let mdx_vertex_off = i32_as_u32(r.i32()?);
@@ -661,6 +670,7 @@ impl<'a> Ctx<'a, '_> {
             transparencyhint,
             bitmap,
             lightmap,
+            uv_animation,
             mdx_data_size,
             mdx_data_bitmap,
             mdx_vertex_off,
@@ -865,6 +875,7 @@ impl<'a> Ctx<'a, '_> {
             backgroundgeometry: tm.backgroundgeometry,
             rotatetexture: tm.rotatetexture,
             lightmapped: tm.lightmapped,
+            uv_animation: tm.uv_animation,
             verts,
             faces,
             tverts,
@@ -1275,6 +1286,7 @@ struct TriMesh {
     transparencyhint: i32,
     bitmap: String,
     lightmap: String,
+    uv_animation: Option<UvAnimation>,
     mdx_data_size: u32,
     mdx_data_bitmap: u32,
     mdx_vertex_off: u32,
