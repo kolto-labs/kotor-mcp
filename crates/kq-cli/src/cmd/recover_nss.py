@@ -2634,6 +2634,16 @@ def proposals(path, folder, reference, profile="stock"):
     s = path.read_text("latin1")
     if "\x00" in s:
         raise ValueError("NSS input contains NUL")
+    if profile == "party-object":
+        # Only verify intact source. Never substitute the names of the
+        # unrelated retail actions at these positions.
+        if re.fullmatch(
+            r'\s*#include\s+"k_inc_debug"\s+void\s+main\(\)\s*\{\s*'
+            r'(?:Add|Remove)PartyMember\(GetObjectByTag\("[^"\n]+"\)\);\s*\}\s*',
+            LEX.sub(lambda m: "" if m[0].startswith("/") else m[0], s),
+        ):
+            yield path.read_bytes()
+        return
     if (folder / "k_inc_tar_cre.nss").is_file():
         creature = taris_creature(s)
         if creature and creature[0] == encode_source(
