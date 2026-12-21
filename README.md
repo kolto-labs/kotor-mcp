@@ -281,6 +281,13 @@ kq flipbook-build --columns 2 --rows 1 --fps 12.5 --txi effect.txi \
   -o effect.tpc frame-0.dds frame-1.dds
 ```
 
+Odyssey rectangular flipbook frames stop shrinking when either dimension
+would reach zero. For example, an 8×4 frame stores 8×4, 4×2 and 2×1.
+A full DDS chain also has a 1×1 mip. Use `--trim-mip-tail`
+(`trim_mip_tail: true` in MCP) to omit these extra levels. Preview with
+`--dry-run` to see the total omitted mip levels across all frames.
+All required native mips must still be present.
+
 The same two output choices are available in `kq_texture_convert`. Give an
 indexed DDS resource with its `.dds` extension. A compact DDS with opaque
 trailing bytes can be rewritten as compact DDS or viewed as TGA. Other

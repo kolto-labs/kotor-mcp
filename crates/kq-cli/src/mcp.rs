@@ -1641,6 +1641,7 @@ same ResRef across installs (`other`).",
                 "columns": { "type": "integer", "minimum": 1, "maximum": 65535 },
                 "rows": { "type": "integer", "minimum": 1, "maximum": 65535 },
                 "fps": { "type": "number", "exclusiveMinimum": 0 },
+                "trim_mip_tail": { "type": "boolean", "description": "Omit DDS tail mips that Odyssey cannot store in rectangular frames." },
                 "alpha_test": { "type": "number", "description": "Optional common alpha-test value." },
                 "txi": { "type": "string", "description": "Optional TXI sidecar for other texture settings." },
                 "output": { "type": "string", "description": "Destination .tpc file." },
@@ -2558,6 +2559,7 @@ pub fn build_argv(
                 argv.push(format!("--fps={value}"));
             }
             texture_build_options(&mut argv, &a)?;
+            flag(&mut argv, "trim-mip-tail", a.bool("trim_mip_tail")?);
             positionals.extend(a.strs("frames")?.into_iter().map(str::to_string));
         }
         "kq_texture_convert" => {

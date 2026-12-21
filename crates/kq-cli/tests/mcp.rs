@@ -4063,6 +4063,49 @@ fn mcp_flipbook_build_preserves_frame_sequence_and_mips() {
 }
 
 #[test]
+fn mcp_flipbook_build_trims_only_optional_rectangular_mips() {
+    use odyssey_formats::dds;
+    use odyssey_formats::tpc::{Flipbook, PixelFormat};
+
+    let dir = tempfile::tempdir().unwrap();
+    let frame = dir.path().join("frame.dds");
+    let output = dir.path().join("effect.tpc");
+    let levels = [vec![1; 16], vec![2; 8], vec![3; 8], vec![4; 8]];
+    let write_dds =
+        |mips| std::fs::write(&frame, dds::encode(8, 4, PixelFormat::Bc1, mips).unwrap()).unwrap();
+    write_dds(&levels);
+
+    let mut args = json!({
+        "frames":[frame],"columns":1,"rows":1,"fps":12.5,"output":output
+    });
+    let replies = session(dir.path(), &[call(1, "kq_flipbook_build", args.clone())]);
+    assert_eq!(replies[0]["result"]["isError"], true, "{replies:?}");
+    assert!(!output.exists());
+
+    args["trim_mip_tail"] = json!(true);
+    args["dry_run"] = json!(true);
+    let replies = session(dir.path(), &[call(2, "kq_flipbook_build", args.clone())]);
+    assert_eq!(replies[0]["result"]["structuredContent"]["mip_levels"], 3);
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["omitted_mip_levels"],
+        1
+    );
+    assert!(!output.exists());
+
+    args["dry_run"] = json!(false);
+    write_dds(&levels[..2]);
+    let replies = session(dir.path(), &[call(3, "kq_flipbook_build", args.clone())]);
+    assert_eq!(replies[0]["result"]["isError"], true, "{replies:?}");
+    assert!(!output.exists());
+
+    write_dds(&levels);
+    let replies = session(dir.path(), &[call(4, "kq_flipbook_build", args)]);
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    let texture = Flipbook::parse(&std::fs::read(output).unwrap()).unwrap();
+    assert_eq!(texture.frames, [levels[..3].to_vec()]);
+}
+
+#[test]
 fn mcp_cubemap_build_preserves_native_face_order() {
     use odyssey_formats::dds;
     use odyssey_formats::tpc::{Cubemap, PixelFormat};
