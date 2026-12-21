@@ -3962,6 +3962,94 @@ def include_resource_source(path, s, folder, reference):
     return "".join(f"int {key} = {value};\n" for key, value in entries) + "\n" + main
 
 
+def restore_duel_gender_check(s, reference):
+    """Remove a standalone read introduced by the decompiler."""
+    if (
+        b"TAR_DUELINPROGRESS" not in reference
+        or "int int1 = GetGender(GetPCSpeaker());" not in s
+        or s.count("\tint3;\n") != 1
+        or 'int3 && (!GetGlobalBoolean("TAR_DUELINPROGRESS"))' not in s
+    ):
+        return
+    out = s.removeprefix("// Byte code does not match\n\n").replace("\tint3;\n", "")
+    yield replace(out, {"int1": "nGender", "int3": "bMatchesGender"})
+
+
+def restore_scene_cues(s, reference):
+    """Restore the order and operands observed in several area scripts."""
+    fade = "SetGlobalFadeOut();"
+    delayed_fade = "DelayCommand(0.5, SetGlobalFadeIn(0.0, 0.5));"
+    teleport = 'UT_TeleportWholeParty(GetObjectByTag("wp_player", 0),'
+    if (
+        b"dan15_starmapobj" in reference
+        and teleport in s
+        and s.find(fade) >= 0
+        and s.find(fade) < s.find('AddJournalQuestEntry("dan_ruins", 20, 0);')
+        and s.find(delayed_fade) > s.find(teleport)
+    ):
+        out = place_before(s, [(fade, teleport), (delayed_fade, teleport)])
+        if out:
+            yield out
+    debug = 'Db_PostString("Bastila Talk Script Firing v4.0",'
+    bastila = 'int nBast = GetGlobalNumber("K_SWG_BASTILA");'
+    if (
+        b"Bastila Talk Script Firing v4.0" in reference
+        and "EBO_ShouldBastilaStartConversation()" in s
+        and 0 <= s.find(bastila) < s.find(debug)
+    ):
+        out = place_before(s, [(debug, bastila)])
+        if out:
+            yield replace(out, {"int5": "bTalkedTo"})
+    if (
+        '#include "k_inc_dan"' in s
+        and b"DAN_ROMANCE_PLOT" in reference
+        and 'GetGlobalNumber("DAN_ROMANCE_PLOT") == 4' in s
+    ):
+        yield s.replace(
+            'GetGlobalNumber("DAN_ROMANCE_PLOT") == 4',
+            'GetGlobalNumber("DAN_ROMANCE_PLOT") == ROMANCE_DONE',
+        )
+    if (
+        "eStuck = EffectParalyze();" in s
+        and "GetHasSpellEffect(124) && !GetHasSpellEffect(125)" in s
+        and b"\x05\x00\x02\xf3\x00" in reference
+    ):
+        yield s.replace(
+            "eStuck = EffectParalyze();", "eStuck = EffectCutSceneParalyze();"
+        ).replace(
+            "GetHasSpellEffect(124) && !GetHasSpellEffect(125)",
+            "GetHasSpellEffect(124, oTarget) && !GetHasSpellEffect(125, oTarget)",
+        )
+    first_waypoint = 'object oWP_NPC01 = GetWaypointByTag("kas22_wp_reb_01");'
+    guard_waypoint = 'object oWP_NPC16 = GetWaypointByTag("kas22_wookguard1");'
+    if (
+        b"kas22_wookguard1" in reference
+        and "void Spawn_LS_Ending_NPCs()" in s
+        and 0 <= s.find(first_waypoint) < s.find(guard_waypoint)
+    ):
+        first_spawn = 'CreateObject(OBJECT_TYPE_CREATURE, "kas22_rebczer_01",'
+        moves = [
+            (guard_waypoint, first_waypoint),
+            (
+                'object oWP_NPC17 = GetWaypointByTag("kas22_wookguard2");',
+                first_waypoint,
+            ),
+            ("location lNPC13 = GetLocation(oWP_NPC16);", "location lNPC01 ="),
+            ("location lNPC14 = GetLocation(oWP_NPC17);", "location lNPC01 ="),
+            (
+                'CreateObject(OBJECT_TYPE_CREATURE, "kas22_wookgrd_01", lNPC13,',
+                first_spawn,
+            ),
+            (
+                'CreateObject(OBJECT_TYPE_CREATURE, "kas22_wookgrd_01", lNPC14,',
+                first_spawn,
+            ),
+        ]
+        out = place_before(s, moves)
+        if out:
+            yield out
+
+
 def restore_area_order(s, reference):
     if (
         'GetObjectByTag("K_SWG_HELENA01", 0)' in s
@@ -4097,6 +4185,10 @@ def proposals(path, folder, reference, profile="stock"):
             yield encode_source(separated_dialog)
         yield encode_source(candidate)
     if profile == "stock":
+        for candidate in restore_duel_gender_check(s, reference):
+            yield encode_source(candidate)
+        for candidate in restore_scene_cues(s, reference):
+            yield encode_source(candidate)
         for candidate in restore_area_order(s, reference):
             yield encode_source(candidate)
         for candidate in grenade_check(s, reference):
