@@ -744,6 +744,17 @@ pub(super) fn export(
     allow_animations: bool,
     pykotor: bool,
 ) -> Result<String> {
+    export_with_supermodel(mdl, mdx, path, allow_animations, pykotor, None)
+}
+
+pub(super) fn export_with_supermodel(
+    mdl: &[u8],
+    mdx: &[u8],
+    path: &std::path::Path,
+    allow_animations: bool,
+    pykotor: bool,
+    parent: Option<&[u8]>,
+) -> Result<String> {
     use kq_format::mdl::{self, NodeKind};
     ensure!(mdl::sniff_binary(mdl), "expected a PC binary MDL");
     let (model, packed) = mdl::read_with_packed_orientations(mdl, mdx, path)?;
@@ -769,6 +780,23 @@ pub(super) fn export(
         allow_animations || model.animations.is_empty(),
         "static ASCII export requires an unanimated model"
     );
+    let supermodel = if model.supermodel.is_empty() || model.supermodel.eq_ignore_ascii_case("null")
+    {
+        ensure!(parent.is_none(), "the model does not name a supermodel");
+        "NULL"
+    } else {
+        ensure!(
+            parent.is_some(),
+            "supply the binary parent {}.mdl with --supermodel",
+            model.supermodel
+        );
+        &model.supermodel
+    };
+    let header_text = model_header(&model.name, supermodel, header);
+    let matches_input = |text: &str| -> Result<bool> {
+        let compiled = super::encode_tile_with_supermodel(game, &parse_tile(text)?, parent)?;
+        Ok(compiled.mdl == mdl && compiled.mdx == mdx)
+    };
     let animations = super::animation::project_clips(&model, &root.children, &packed)?;
     if !matches!(root.children.as_slice(), [node] if node.kind == NodeKind::Trimesh
         && node.name == mesh_node_name(&model.name))
@@ -777,11 +805,15 @@ pub(super) fn export(
             root.kind == NodeKind::Dummy && !root.children.is_empty(),
             "tile ASCII export requires a dummy root and at least one child"
         );
-        let text = project_flat_tile(&model.name, &root.children, &animations, header, pykotor)?;
-        let tile = parse_tile(&text)?;
-        let compiled = super::encode_tile(game, &tile)?;
+        let text = project_flat_tile(
+            &model.name,
+            &root.children,
+            &animations,
+            header_text,
+            pykotor,
+        )?;
         ensure!(
-            compiled.mdl == mdl && compiled.mdx == mdx,
+            matches_input(&text)?,
             "this MDL/MDX pair cannot round-trip through the tile ASCII compiler"
         );
         return Ok(text);
@@ -803,11 +835,15 @@ pub(super) fn export(
 
     let positions: Vec<_> = mesh.verts.iter().map(|v| v.position).collect();
     let indices: Vec<_> = (0..positions.len()).collect();
-    let project =
-        |positions, indices| project(&model.name, mesh, positions, indices, &animations, header);
-    let matches_input = |text: &str| -> Result<bool> {
-        let compiled = super::encode_tile(game, &parse_tile(text)?)?;
-        Ok(compiled.mdl == mdl && compiled.mdx == mdx)
+    let project = |positions, indices| {
+        project(
+            &model.name,
+            mesh,
+            positions,
+            indices,
+            &animations,
+            header_text.clone(),
+        )
     };
     let text = project(&positions, &indices)?;
     if matches_input(&text)? {
@@ -855,11 +891,9 @@ fn project(
     positions: &[kq_format::mdl::Vec3],
     indices: &[usize],
     animations: &str,
-    header: AsciiHeader,
+    mut text: String,
 ) -> Result<String> {
     use std::fmt::Write;
-
-    let mut text = model_header(name, header);
     write_flat_mesh(
         &mut text,
         name,
@@ -874,7 +908,7 @@ fn project(
     Ok(text)
 }
 
-fn model_header(name: &str, header: AsciiHeader) -> String {
+fn model_header(name: &str, supermodel: &str, header: AsciiHeader) -> String {
     let class = if header.class == ModelClassification::Tile {
         "Tile"
     } else {
@@ -886,7 +920,7 @@ fn model_header(name: &str, header: AsciiHeader) -> String {
         format!("classification_unk1 {}\n", header.subclass)
     };
     format!(
-        "newmodel {name}\nsetsupermodel {name} NULL\nclassification {class}\n{subclass}ignorefog {}\nsetanimationscale {}\nbeginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\n",
+        "newmodel {name}\nsetsupermodel {name} {supermodel}\nclassification {class}\n{subclass}ignorefog {}\nsetanimationscale {}\nbeginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\n",
         u8::from(!header.settings.affected_by_fog),
         header.settings.animation_scale
     )
@@ -896,13 +930,12 @@ fn project_flat_tile(
     name: &str,
     nodes: &[kq_format::mdl::Node],
     animations: &str,
-    header: AsciiHeader,
+    mut text: String,
     pykotor: bool,
 ) -> Result<String> {
     use kq_format::mdl::NodeKind;
     use std::fmt::Write;
 
-    let mut text = model_header(name, header);
     let ordered = super::hierarchy::ordered_nodes(name, nodes);
     for &(parent, node) in &ordered {
         if node.kind == NodeKind::Dummy {
@@ -1075,6 +1108,19 @@ donemodel sample
         let mdx = std::fs::read(output.join("sample.mdx")).unwrap();
         assert_eq!(&mdl[148..153], b"base\0");
         assert_eq!(mdx, parent.mdx);
+        let path = output.join("sample.mdl");
+        assert!(super::super::ascii_from_pair(&mdl, &mdx, &path).is_err());
+        for pykotor in [false, true] {
+            let text = super::super::ascii_from_pair_with_supermodel(
+                &mdl,
+                &mdx,
+                &path,
+                &parent.mdl,
+                pykotor,
+            )
+            .unwrap();
+            assert!(text.contains("setsupermodel sample base\n"));
+        }
     }
 
     #[test]

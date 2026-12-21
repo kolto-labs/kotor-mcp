@@ -431,6 +431,16 @@ kq model-build --game k2 --input child-ascii.mdl --input-format ascii \
 Pass `"supermodel": "base.mdl"` to `kq_model_build` for the same build.
 Models with `setsupermodel child NULL` can still be built by themselves.
 
+For a linked binary model, provide the same parent to `cat`:
+
+```sh
+kq cat ./child.mdl --format mdl-ascii --supermodel base.mdl > child-ascii.mdl
+```
+
+This also works with `mdl-ascii-pykotor` and the read-only MCP tool `kq_cat`.
+The export keeps `setsupermodel` and checks that rebuilding with the supplied
+parent reproduces both the MDL and MDX exactly.
+
 For static geometry, add named dummy nodes to group render meshes,
 lights, and emitters. Give each dummy a parent, local XYZ `position`, and
 `orientation`. The MDLOps form uses an axis followed by an angle in

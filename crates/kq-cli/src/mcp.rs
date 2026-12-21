@@ -969,6 +969,7 @@ TLK entries, NCS as decompiled NSS (or disassembly with `disasm`). Reads the loa
                     "enum": ["json", "gron", "outline", "mdl-ascii", "mdl-ascii-pykotor", "walkmesh-source", "walkmesh-ascii"],
                     "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported PC tile MDL/MDX pair. mdl-ascii-pykotor: use PyKotor's counted AABB header. walkmesh-source: editable JSON for walkmesh-build. walkmesh-ascii: MDLOps text for an area WOK or placeable PWK."
                 },
+                "supermodel": { "type": "string", "description": "Binary MDL parent for exact ASCII export of a linked model." },
                 "from": { "type": "string", "description": "Container label from kq_which, or a resource/archive file path." },
                 "module": { "type": "string", "description": "Read the highest-precedence copy from this module root." },
                 "tag": { "type": "string", "description": "Read a placed GIT object by Tag. Requires `module` and `type`." },
@@ -1861,6 +1862,7 @@ pub fn build_argv(
             argv.push("cat".into());
             opt(&mut argv, "type", a.str("type")?);
             opt(&mut argv, "format", a.str("format")?);
+            opt(&mut argv, "supermodel", a.str("supermodel")?);
             opt(&mut argv, "from", a.str("from")?);
             opt(&mut argv, "module", a.str("module")?);
             opt(&mut argv, "tag", a.str("tag")?);
