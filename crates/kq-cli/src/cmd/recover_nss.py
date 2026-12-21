@@ -518,10 +518,12 @@ def rename_locals(s):
 
 
 def scope_case_vectors(s):
-    """Try one flat switch case where a decompiler lost a vector's scope."""
+    """Restore the scope of facing vectors in flat switch cases."""
     if not s.startswith("// Byte code does not match") or "switch" not in s:
         return None
     code = mask(s)
+    if len(re.findall(r"\bvoid\s+main\s*\(", code)) != 1:
+        return None
     cases = re.finditer(
         r"(?m)^(\t*)case\s+\d+:\n((?:(?!\s*(?:case\b|default:|break;))[^{}\n]*\n)+?)\1\tbreak;",
         code,
@@ -543,12 +545,22 @@ def scope_case_vectors(s):
         )
         if "vFacingPoint" not in code:
             block = replace(block, {vector[1]: "vFacingPoint"})
-        found.append(
-            (s[: case.start(2)] + block + s[case.end(2) :])
-            .split("\n", 1)[1]
-            .lstrip("\n")
+        found.append((case.start(2), case.end(2), block))
+    if not found:
+        return None
+    for start, end, block in reversed(found):
+        s = s[:start] + block + s[end:]
+    return (
+        replace(
+            s.split("\n", 1)[1].lstrip("\n"),
+            {
+                "effect1": "eSlow",
+                "struct4": "vSionFacing",
+            },
         )
-    return found[0] if len(found) == 1 else None
+        if '"WP_sion_left"' in s
+        else s.split("\n", 1)[1].lstrip("\n")
+    )
 
 
 def repair_treasure(s):
@@ -919,10 +931,325 @@ def historical_sources(s, folder, reference, profile):
         yield implicit
 
 
+def droid_upgrades(s):
+    """Recover the two nested switches from the ordered award blocks."""
+    if not s.startswith("// Could not recompile") or '"800DRO_Upg_T3M4_01"' not in s:
+        return
+    start = s.find("int StartingConditional() {")
+    end = s.find("\t\tcase 1:", start)
+    if start < 0 or end < 0 or s.count("switch (nParam2)") != 2:
+        return
+    checks = re.findall(r"int (int\d+) = (\(IsNPCPartyMember\(\d+\) && .*?\));", s)
+    awards = re.findall(
+        r"(?m)((?:^\t+(?:ApplyEffectToObject|SetGlobalNumber)\(.*\);\n)+)\t+return 1;",
+        s,
+    )
+    if len(checks) != 6 or len(awards) != 12:
+        return
+    names = {
+        "nParam1": "nUpgrade",
+        "nParam2": "nSelection",
+        "efAbilityInc": "eDexterity",
+        "effect3": "eIntelligence",
+    }
+    text = s[start:end]
+    for group in range(2):
+        text += f"\t\tcase {group+1}: {{\n"
+        # Both sets read the first upgrade flags, even when granting the second.
+        flags = {}
+        for _, expression in checks[group * 3 : group * 3 + 3]:
+            match = re.search(r'"800DRO_Upg_(T3M4|G0T0|HK47)_01"', expression)
+            if not match:
+                return
+            flag = "b" + match[1]
+            flags[match[1]] = flag
+            text += f"\t\t\tint {flag} = {expression};\n"
+        if len(flags) != 3:
+            return
+        text += "\t\t\tswitch (nParam2) {\n"
+        for index, block in enumerate(awards[group * 6 : group * 6 + 6], 1):
+            tags = re.findall(r'GetObjectByTag\("(\w+)", 0\)', block)
+            if len(tags) not in (1, 2) or not set(tags) <= flags.keys():
+                return
+            if len(tags) == 1:
+                terms = [
+                    flag if tag in tags else "!" + flag for tag, flag in flags.items()
+                ]
+            else:
+                terms = [flags[tag] for tag in tags]
+            text += f"\t\t\t\tcase {index}:\n\t\t\t\t\tif ({' && '.join(terms)}) {{\n"
+            text += "".join(
+                "\t" * 6 + line.strip() + "\n" for line in block.splitlines()
+            )
+            text += "\t\t\t\t\t\treturn TRUE;\n\t\t\t\t\t}\n\t\t\t\t\treturn FALSE;\n"
+        text += "\t\t\t}\n\t\t\treturn FALSE;\n\t\t}\n"
+    return replace(text + "\t}\n\treturn FALSE;\n}\n", names)
+
+
+def scene_revisions(s, reference):
+    """Check scene order and direct faction calls against a sibling revision."""
+    first = '\t\tif ((GetGlobalNumber("000_Jedi_Found") == 4)) {'
+    last = '\t\t\t\telse {\n\t\t\t\t\tif ((GetGlobalNumber("000_atriscs3") == 2)) {'
+    if (
+        first in s
+        and last in s
+        and 0 <= reference.find(b"000_atriscs3") < reference.find(b"000_Jedi_Found")
+    ):
+        a, b = s.index(first), s.index(last)
+        c = s.find("\n\t\t\t\t}", b) + 1
+        if a < b < c:
+            branch = re.sub(r"(?m)^\t{3}", "", s[b + len("\t\t\t\telse {\n") : c])
+            rest = re.sub(r"(?m)^", "\t", s[a:b].rstrip("\n"))
+            yield replace(
+                s[:a] + branch + "\t\telse {\n" + rest + "\n" + s[c:],
+                {
+                    "sub1": "RemovePartyMembers",
+                    "int2": "nNPC",
+                    "object52": "oFirstSister",
+                    "object55": "oSecondSister",
+                    "object68": "oAtrisCut",
+                    "object71": "oFirstSister",
+                    "object74": "oSecondSister",
+                    "oP_kreia002": "oKreia",
+                },
+            )
+    if '"a_force_combat"' in s and '"TwinSun1"' in s and '"TwinSun2"' in s:
+        fixed, count = re.subn(
+            r"AssignCommand\((oTwinSun[12]), ActionDoCommand\((ChangeToStandardFaction\(\1, 1\))\)\);",
+            r"\2;",
+            s,
+        )
+        if count == 2:
+            yield replace(
+                fixed,
+                {
+                    "object13": "oMainHand1",
+                    "object15": "oOffHand1",
+                    "object17": "oMainHand2",
+                    "object19": "oOffHand2",
+                },
+            )
+
+
+def counterpart_source(path, other):
+    """Use a same-name source from another archive only as a compile candidate."""
+    if path.name.lower() != other.name.lower() or other.suffix.lower() != ".nss":
+        raise ValueError("counterpart must have the same NSS filename")
+    s = other.read_text("latin1")
+    if "\0" in s:
+        raise ValueError("NSS counterpart contains NUL")
+    if (
+        '"wp_kreia_reunion"' in s
+        and '"hk_random1"' in s
+        and "RemoveNPCFromPartyToBase(" in s
+    ):
+        s = replace(
+            s,
+            {
+                "sub1": "RemovePartyMembers",
+                "sub2": "StartReunion",
+                "sub3": "SpawnHKPatrol",
+                "int2": "nNPC",
+                "object1": "oKreia",
+                "oTo_402": "oTransition",
+                "object3": "oUnused1",
+                "object4": "oUnused2",
+            },
+        )
+    original = path.read_text("latin1")
+    if (
+        '"bp_facing"' in original
+        and '"bp_facing"' in s
+        and "int intGLOB_21 = 1100;" in s
+        and "intGLOB_22" not in s
+        and "intGLOB_" not in original
+    ):
+        if '#include "k_inc_util_old"' in original:
+            return
+        if "#include" not in original:
+            yield encode_source('#include "k_inc_util_old"\n\n' + original)
+    if '"711KOR_Party_Count"' in original and '"wp_hanharr"' in s and '"wp_hk47"' in s:
+        # The earlier scene has the original opening and the fuller party roster.
+        if original.count("case 4:") == s.count("case 4:") == 1:
+            scene = (
+                original.partition("case 4:")[0] + "case 4:" + s.partition("case 4:")[2]
+            )
+            scene = re.sub(r"(?m)^(.*wp_hanharr.*\n)(.*wp_hk47.*\n)", r"\2\1", scene)
+            for tag in ("G0T0", "HK47", "Hanharr"):
+                scene = scene.replace(
+                    'GetObjectByTag("' + tag + '"',
+                    'GetObjectByTag("' + tag.lower() + '"',
+                )
+            scene = re.sub(r"(?m)^\t{4}(oP_\w+ = CreateObject)", r"\t\t\t\t\t\1", scene)
+            if encode_source(scene) == encode_source(original):
+                return
+            yield encode_source(scene)
+    if encode_source(s) != encode_source(original):
+        yield encode_source(s)
+
+
+def dojo_caller(s, folder):
+    """Restore the combat and party calls in the Telos training scene."""
+    if not (folder / "k_inc_dojo.nss").is_file() or not all(
+        text in s
+        for text in (
+            '"262TEL_Echani_Fights"',
+            '"403DXN_Battle_CNPCs"',
+            "DelayCommand(0.6, sub4(OBJECT_INVALID));",
+            "sub2(intGLOB_114, 1);",
+            "void main() {",
+        )
+    ):
+        return
+    start = s.find("void sub3(object objectParam1) {")
+    end = s.find("void sub2(", start)
+    stop = s.find("void sub1() {", end)
+    if not 0 <= start < end < stop < s.find("void main() {"):
+        return
+    body = s[start:end] + s[stop:]
+    body = body.replace("void main() {", "void main() {\n\tRestoreDojoParty();", 1)
+    body = replace(
+        body,
+        {
+            "sub3": "StartDojoFight",
+            "sub2": "GN_SetSpawnInCondition",
+            "sub1": "StopDojoFight",
+            "sub4": "GN_TelosDetermineCombatRound",
+            "intGLOB_114": "SW_FLAG_AI_OFF",
+            "objectParam1": "oSister",
+            "object4": "oPartyMember",
+            "nGlobal": "nFights",
+            "nParam1": "nMode",
+            "int5": "nPartyIndex",
+            "int6": "nNPC",
+            "int7": "nSpawnIndex",
+            "int8": "nRemoveIndex",
+            "int10": "nRespawnIndex",
+            "int12": "nCleanupIndex",
+            "int17": "nOpponent",
+            "int18": "nSister",
+            "object13": "oNewSister",
+            "object29": "oOpponent",
+            "object36": "oFighter",
+            "oP_handmaiden010": "oSister",
+        },
+    )
+    return '#include "k_inc_dojo"\n#include "k_inc_utility"\n\n' + body
+
+
+def scene_scopes(s):
+    """Move case locals and loop cleanup back to their lexical scope."""
+    if "G_T_TRAP006" in s and "SetTrapDetectedBy(" in s and "intGLOB_" not in s:
+        # The trap object is popped before the for-loop increment.
+        pattern = (
+            r"(?ms)^(\t\tobject oG_T_TRAP006 = .*?^\t\treturn;\n)(?=\t\t\(int3\+\+\);)"
+        )
+        fix = re.sub(
+            pattern,
+            lambda m: "\t\t{\n"
+            + "".join("\t" + line for line in m[1].splitlines(True))
+            + "\t\t}\n",
+            s,
+        )
+        if fix != s:
+            yield replace(
+                fix, {"int3": "nIndex", "int4": "nMaxTraps", "oG_T_TRAP006": "oTrap"}
+            )
+    if s.startswith("// Byte code does not match\n"):
+        s = s.split("\n", 1)[1].lstrip("\n")
+    if (
+        "WP_BaoDur_Prison" in s
+        and "SetFacingPoint(vPosition)" in s
+        and "spawning pms in prison" in s
+        and "\n\t\t\t\t}\n\t\t\t\tobject oTO_" in s
+    ):
+        fix = re.sub(
+            r"(\t\t\tvector vPosition = .*?;)\n\t\t\t\{\n", r"\t\t\t{\n\t\1\n", s
+        )
+        if fix != s:
+            fix = replace(
+                fix,
+                {
+                    "object5": "oBaoDur",
+                    "object8": "oT3M4",
+                    "object32": "oKreia",
+                    "object34": "oAtton",
+                    "object36": "oPC",
+                },
+            )
+            # The first case also lost indentation inside the prison spawn check.
+            start = fix.index("\n", fix.index("spawning pms in prison")) + 1
+            end = fix.index("\n\t\t\t\t}\n\t\t\t\tobject oTO_", start)
+            lines = fix[start:end].splitlines()
+            depth = 5
+            for i, line in enumerate(lines):
+                if line.strip() == "}":
+                    depth -= 1
+                lines[i] = "\t" * depth + line.strip()
+                if line.endswith("{"):
+                    depth += 1
+            yield fix[:start] + "\n".join(lines) + fix[end:]
+    if "SetFacingPoint(struct2)" in s and "SetFacingPoint(struct6)" in s:
+        pattern = (
+            r"(?ms)^(\t\tcase \d+:\n)((?:\t\t\t(?!break;)[^{}\n]*\n)+?)(?=\t\t\tbreak;)"
+        )
+
+        def wrap(m):
+            if "vector struct" not in m[2]:
+                return m[0]
+            return (
+                m[1]
+                + "\t\t\t{\n"
+                + "".join("\t" + l for l in m[2].splitlines(True))
+                + "\t\t\t}\n"
+            )
+
+        fixed = re.sub(pattern, wrap, s)
+        if fixed != s:
+            yield replace(
+                fixed,
+                {
+                    "struct2": "vFacingPoint",
+                    "struct6": "vFacingPoint",
+                    "object7": "oTranthug2",
+                },
+            )
+    if "GN_OldDetermineCombatRound(" in s and "sp_traya" in s:
+        pattern = r"(?ms)^(\t\tcase \d+:\n)((?:\t\t\t[^{}\n]*\n)*?\t\t\teffect efDeath = [^{}\n]*\n(?:\t\t\t[^{}\n]*\n)*?\t\t\tbreak;\n)"
+        fix = re.sub(
+            pattern,
+            lambda m: m[1]
+            + "\t\t\t{\n"
+            + "".join("\t" + l for l in m[2].splitlines(True))
+            + "\t\t\t}\n",
+            s,
+        )
+        if fix != s:
+            yield replace(
+                fix, {"sub102": "SpawnTraya", "object22": "oSpawnedHandmaiden"}
+            )
+
+
 def delay_precision(s, reference):
     """Recover a rounded DelayCommand duration from the adjacent binary32 value."""
     import struct
 
+    # The first operand pushed for this ACTION is the duration, before
+    # the two local loads for the target and the effect.
+    for m in re.finditer(
+        r"ApplyEffectToObject\(\s*DURATION_TYPE_TEMPORARY,\s*\w+,\s*\w+,\s*(\d{1,6}\.\d{1,9})\s*\)",
+        mask(s),
+    ):
+        bits = int.from_bytes(struct.pack(">f", float(m[1])), "big")
+        for value in re.findall(
+            rb"\x04\x04(.{4})(?:\x03\x01.{6}){2}\x04\x03.{4}\x05\x00\x00\xdc\x04",
+            reference,
+            re.S,
+        ):
+            if abs(int.from_bytes(value, "big") - bits) == 1:
+                yield s[: m.start(1)] + format(
+                    struct.unpack(">f", value)[0], ".9g"
+                ) + s[m.end(1) :]
     suffix = bytes.fromhex("05 00 00 07 02")
     for m in re.finditer(r"\bDelayCommand\(\s*(\d{1,6}\.\d{1,9})(?=\s*,)", mask(s)):
         bits = int.from_bytes(struct.pack(">f", float(m[1])), "big")
@@ -2186,6 +2513,14 @@ def proposals(path, folder, reference, profile="stock"):
     s = path.read_text("latin1")
     if "\x00" in s:
         raise ValueError("NSS input contains NUL")
+    upgrades = droid_upgrades(s)
+    if upgrades:
+        yield encode_source(upgrades)
+    for revision in scene_revisions(s, reference):
+        yield encode_source(revision)
+    dojo = dojo_caller(s, folder)
+    if dojo:
+        yield encode_source(dojo)
     if "#include" in s and not re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(s)):
         renamed = caller_locals(s)
         if renamed != s:
@@ -2232,6 +2567,19 @@ def proposals(path, folder, reference, profile="stock"):
             yield encode_source(caller)
     for variant in early_combat(s, folder, reference):
         yield encode_source(variant)
+    for scoped in scene_scopes(s):
+        if '"WP_sion_left"' in scoped:
+            scoped = replace(
+                scoped,
+                {
+                    "struct4": "vSionFacing",
+                    "struct8": "vKreiaFacing",
+                    "struct10": "vSionRight",
+                    "struct12": "vDoor",
+                    "effect1": "eSlow",
+                },
+            )
+        yield encode_source(scoped)
     for precise in delay_precision(s, reference):
         yield encode_source(precise)
     for logic in short_circuit_variants(s):
@@ -2274,6 +2622,8 @@ def proposals(path, folder, reference, profile="stock"):
     if mixed:
         yield encode_source(mixed)
     for variant in combat_variants(s, library):
+        for scoped in scene_scopes(variant):
+            yield encode_source(scoped)
         yield encode_source(variant)
     out = library.candidate(repaired or s, path)
     if (
@@ -2287,6 +2637,8 @@ def proposals(path, folder, reference, profile="stock"):
         for candidate in historical_helpers(s, out, folder):
             yield encode_source(candidate)
         out = re.sub(r"(?m)^ +(?=\t)", "", out)
+        for scoped in scene_scopes(out):
+            yield encode_source(scoped)
         for candidate in animal_events(out, reference):
             yield encode_source(candidate)
         if (
@@ -2316,6 +2668,11 @@ def proposals(path, folder, reference, profile="stock"):
 if __name__ == "__main__":
     import sys
 
+    if len(sys.argv) == 7 and sys.argv[5] == "counterpart":
+        sys.stdout.buffer.write(
+            b"\0".join(counterpart_source(Path(sys.argv[1]), Path(sys.argv[6])))
+        )
+        sys.exit(0)
     if len(sys.argv) > 5:
         path, folder = Path(sys.argv[1]), Path(sys.argv[2])
         s = path.read_text("latin1")
