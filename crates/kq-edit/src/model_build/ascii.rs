@@ -18,6 +18,9 @@ struct Face {
 
 #[derive(Default)]
 struct Geometry {
+    position: [f32; 3],
+    orientation: Option<[f32; 4]>,
+    scale: Option<f32>,
     positions: Vec<Position>,
     inline_vertices: Option<Vec<InlineVertex>>,
     index_count: Option<usize>,
@@ -188,6 +191,7 @@ enum Section {
 pub(super) fn parse(text: &str) -> Result<StaticMesh> {
     let TileAscii {
         meshes,
+        mesh_transforms,
         dangly,
         skins,
         uv_animations,
@@ -219,7 +223,8 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
             && emitters.is_empty()
             && references.is_empty()
             && groups.is_empty()
-            && attachments.is_empty(),
+            && attachments.is_empty()
+            && mesh_transforms.is_empty(),
         "mesh-only ASCII import requires a single direct render mesh"
     );
     let [(_, mesh)] =
@@ -240,6 +245,7 @@ pub(super) struct TileAscii {
     pub name: String,
     pub supermodel: Option<String>,
     pub meshes: Vec<NamedMesh>,
+    pub mesh_transforms: Vec<odyssey_formats::mdl::TileMeshTransform>,
     pub dangly: Vec<(usize, Dangly)>,
     pub skins: Vec<(usize, Vec<kq_format::mdl::Weight>)>,
     pub lightsabers: Vec<(usize, Lightsaber)>,
@@ -296,7 +302,12 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         let args = &fields[1..];
         let mut parse_line = || -> Result<()> {
             if matches!(section, Section::Root | Section::Mesh) {
-                ensure!(seen.insert(key.clone()), "duplicate directive {key}");
+                let directive = if section == Section::Mesh && key == "orientationquat" {
+                    "orientation".to_owned()
+                } else {
+                    key.clone()
+                };
+                ensure!(seen.insert(directive), "duplicate directive {key}");
             }
             match (section, key.as_str(), args) {
                 (Section::Header, "newmodel", [value]) if name.is_none() => name = Some(*value),
@@ -411,19 +422,37 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 }
                 (Section::Root, "parent", [parent]) if parent.eq_ignore_ascii_case("null") => {}
                 (Section::Mesh, "parent", [parent]) => mesh_parent = Some(*parent),
-                (Section::Root | Section::Mesh, "position", values)
-                    if numbers::<3>(values)? == [0.; 3] => {}
-                (Section::Root | Section::Mesh, "orientation", values) => {
+                (Section::Root, "position", values) if numbers::<3>(values)? == [0.; 3] => {}
+                (Section::Mesh, "position", values) => geometry.position = numbers(values)?,
+                (Section::Mesh, "scale", values) => {
+                    let [scale] = numbers(values)?;
+                    geometry.scale = Some(scale);
+                }
+                (Section::Mesh, "orientationquat", values) => {
+                    geometry.orientation = Some(numbers(values)?);
+                }
+                (Section::Mesh, "orientation", values) => {
+                    let [x, y, z, w] = numbers(values)?;
+                    if braced_node {
+                        geometry.orientation = Some([x, y, z, w]);
+                    } else if w != 0. {
+                        let length = x.hypot(y).hypot(z);
+                        ensure!(
+                            length.is_finite() && length > 0.,
+                            "mesh rotation needs a finite, nonzero axis"
+                        );
+                        let q = kq_format::mdl::Quat::from_axis_angle([x, y, z], w);
+                        geometry.orientation = Some([q.x, q.y, q.z, q.w]);
+                    }
+                }
+                (Section::Root, "orientation", values) => {
                     let rotation = numbers::<4>(values)?;
                     let identity = if braced_node {
                         rotation == [0., 0., 0., 1.] || rotation == [0., 0., 0., -1.]
                     } else {
                         rotation[3] == 0.
                     };
-                    ensure!(
-                        identity,
-                        "tile geometry nodes must use identity orientation"
-                    );
+                    ensure!(identity, "tile root must use identity orientation");
                 }
                 (Section::Root | Section::Mesh, "endnode" | "}", [])
                     if (key == "}") == braced_node =>
@@ -680,6 +709,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     ensure!(section == Section::Done, "incomplete static model geometry");
     let name = name.context("missing model name")?;
     let mut encoded_meshes = Vec::with_capacity(meshes.len());
+    let mut mesh_transforms = Vec::new();
     let mut deformations = Vec::new();
     let mut skins = Vec::new();
     let mut lightsabers = Vec::new();
@@ -709,6 +739,15 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 },
             ));
         }
+        let orientation = geometry.orientation.unwrap_or([0., 0., 0., 1.]);
+        if geometry.scale.is_some() || has_mesh_transform(geometry.position, orientation) {
+            mesh_transforms.push(odyssey_formats::mdl::TileMeshTransform {
+                mesh_index: index,
+                position: geometry.position,
+                orientation,
+                scale: geometry.scale,
+            });
+        }
         let uv = geometry.uv_animation;
         if uv.enabled
             || [uv.direction[0], uv.direction[1], uv.jitter, uv.jitter_speed]
@@ -730,6 +769,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         name: name.into(),
         supermodel,
         meshes: encoded_meshes,
+        mesh_transforms,
         dangly: deformations,
         skins,
         lightsabers,
@@ -1109,11 +1149,12 @@ pub(super) fn export_with_supermodel(
     let project = |positions, indices| {
         project(
             &model.name,
-            mesh,
+            node,
             positions,
             indices,
             &animations,
             header_text.clone(),
+            pykotor,
         )
     };
     let text = project(&positions, &indices)?;
@@ -1158,21 +1199,22 @@ fn mesh_node_name(model: &str) -> &'static str {
 
 fn project(
     name: &str,
-    mesh: &kq_format::mdl::Mesh,
+    node: &kq_format::mdl::Node,
     positions: &[kq_format::mdl::Vec3],
     indices: &[usize],
     animations: &str,
     mut text: String,
+    pykotor: bool,
 ) -> Result<String> {
     use std::fmt::Write;
     write_flat_mesh(
         &mut text,
         name,
-        mesh_node_name(name),
-        mesh,
+        node,
         positions,
         indices,
         (MeshRows::Plain, &[]),
+        pykotor,
     )?;
     writeln!(text, "endmodelgeom {name}")?;
     text.push_str(animations);
@@ -1301,11 +1343,11 @@ fn project_tile(
         write_flat_mesh(
             &mut text,
             parent,
-            &node.name,
-            mesh,
+            node,
             &positions,
             &indices,
             (rows, &source_rows),
+            pykotor,
         )?;
     }
     writeln!(text, "endmodelgeom {name}")?;
@@ -1326,6 +1368,7 @@ fn write_lightsaber(text: &mut String, parent: &str, node: &kq_format::mdl::Node
         .context("Lightsaber sequence counters are missing")?;
     writeln!(text, "node lightsaber {}\n{{", node.name)?;
     writeln!(text, "  parent {parent}\n  bitmap {}", mesh.bitmap)?;
+    write_mesh_transform(text, node, false)?;
     writeln!(text, "  inv_count {first} {second}")?;
     writeln!(text, "  verts {}", mesh.verts.len())?;
     for (index, vertex) in mesh.verts.iter().enumerate() {
@@ -1395,17 +1438,70 @@ fn weld_vertices<T: Eq + std::hash::Hash>(
     (positions, indices, source_rows)
 }
 
-fn write_flat_mesh(
+fn has_mesh_transform(position: [f32; 3], orientation: [f32; 4]) -> bool {
+    position.map(f32::to_bits) != [0; 3]
+        || orientation.map(f32::to_bits) != [0, 0, 0, 1_f32.to_bits()]
+}
+
+fn write_mesh_transform(
     text: &mut String,
-    name: &str,
-    mesh_name: &str,
-    mesh: &kq_format::mdl::Mesh,
-    positions: &[kq_format::mdl::Vec3],
-    indices: &[usize],
-    (rows, source_rows): (MeshRows<'_>, &[usize]),
+    node: &kq_format::mdl::Node,
+    pykotor: bool,
 ) -> Result<()> {
     use std::fmt::Write;
 
+    let position = [node.position.x, node.position.y, node.position.z];
+    let q = node.orientation;
+    let scale = node
+        .controllers
+        .iter()
+        .find(|controller| controller.controller_type == 36)
+        .map(|controller| {
+            let [row] = controller.rows.as_slice() else {
+                bail!("mesh static scale requires one time-zero row");
+            };
+            let [scale] = row.data.as_slice() else {
+                bail!("mesh static scale requires one scalar");
+            };
+            ensure!(row.time == 0., "mesh static scale requires a time-zero row");
+            Ok(*scale)
+        })
+        .transpose()?;
+    if scale.is_none() && !has_mesh_transform(position, [q.x, q.y, q.z, q.w]) {
+        return Ok(());
+    }
+    let [x, y, z] = position;
+    writeln!(text, "  position {x} {y} {z}")?;
+    if pykotor {
+        let length = q.x.hypot(q.y).hypot(q.z);
+        let angle = 2. * length.atan2(q.w);
+        let [x, y, z] = if length == 0. {
+            [0., 0., 1.]
+        } else {
+            [q.x / length, q.y / length, q.z / length]
+        };
+        writeln!(text, "  orientation {x} {y} {z} {angle}")?;
+    } else {
+        writeln!(text, "  orientationquat {} {} {} {}", q.x, q.y, q.z, q.w)?;
+    }
+    if let Some(scale) = scale {
+        writeln!(text, "  scale {scale}")?;
+    }
+    Ok(())
+}
+
+fn write_flat_mesh(
+    text: &mut String,
+    name: &str,
+    node: &kq_format::mdl::Node,
+    positions: &[kq_format::mdl::Vec3],
+    indices: &[usize],
+    (rows, source_rows): (MeshRows<'_>, &[usize]),
+    pykotor: bool,
+) -> Result<()> {
+    use std::fmt::Write;
+
+    let mesh = node.mesh.as_ref().context("model has no mesh geometry")?;
     let lightmapped = !mesh.tverts1.is_empty();
     let kind = match rows {
         MeshRows::Plain => "trimesh",
@@ -1414,9 +1510,10 @@ fn write_flat_mesh(
     };
     writeln!(
         text,
-        "node {kind} {mesh_name}\n  parent {name}\n  bitmap {}",
-        mesh.bitmap
+        "node {kind} {}\n  parent {name}\n  bitmap {}",
+        node.name, mesh.bitmap
     )?;
+    write_mesh_transform(text, node, pykotor)?;
     if let Some(animation) = mesh.uv_animation {
         writeln!(text, "  animateuv {}", u8::from(animation.enabled))?;
         writeln!(text, "  uvdirectionx {}", animation.direction[0])?;
@@ -2003,6 +2100,47 @@ donemodel room
                 assert_eq!(pair.mdl, rebuilt.mdl);
                 assert_eq!(pair.mdx, rebuilt.mdx);
             }
+        }
+    }
+
+    #[test]
+    fn transformed_mesh_parents_keep_vertices_local_and_model_bounds_world_space() {
+        use super::super::{ascii_from_pair, encode_tile};
+        let shape = "parent sample\nbitmap stone\nverts 3\n0 0 0\n1 0 0\n0 1 0\n\
+                     tverts 3\n0 0\n1 0\n0 1\nfaces 1\n0 1 2 1 0 1 2 1\nendnode";
+        let source = format!(
+            "newmodel room\nbeginmodelgeom room\nnode dummy room\nparent NULL\nendnode\n\
+             node trimesh mesh\nposition 10 20 30\norientationquat 0.5 0.5 0.5 0.5\nscale 2\n{}\n\
+             node trimesh child\nposition 0 0 2\n{}\nendmodelgeom room\ndonemodel room",
+            shape.replace("parent sample", "parent room"),
+            shape.replace("parent sample", "parent mesh"),
+        );
+        let invalid = source.replace("0.5 0.5 0.5 0.5", "1 1 1 1");
+        let duplicate = source.replace("orientationquat", "orientation 0 0 1 0\norientationquat");
+        assert!(parse_tile(&duplicate).is_err());
+        let path = std::path::Path::new("room.mdl");
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            assert!(encode_tile(game, &parse_tile(&invalid).unwrap()).is_err());
+            let pair = encode_tile(game, &parse_tile(&source).unwrap()).unwrap();
+            let model = kq_format::mdl::read_with_mdx(&pair.mdl, &pair.mdx, path).unwrap();
+            let root = model.root.unwrap();
+            let parent = &root.children[0];
+            let child = &parent.children[0];
+            assert_eq!(parent.position.x, 10.);
+            assert_eq!(parent.orientation.w, 0.5);
+            assert_eq!(child.position.z, 2.);
+            assert_eq!(parent.controllers[0].rows[0].data, [10., 20., 30.]);
+            assert_eq!(parent.controllers[1].rows[0].data, [0.5; 4]);
+            assert_eq!(parent.controllers[2].controller_type, 36);
+            assert_eq!(parent.controllers[2].rows[0].data, [2.]);
+            assert_eq!(child.mesh.as_ref().unwrap().verts[0].position.z, 0.);
+            let bound = |at| f32::from_le_bytes(pair.mdl[at..at + 4].try_into().unwrap());
+            assert_eq!([bound(116), bound(120), bound(124)], [10., 20., 30.]);
+            assert_eq!([bound(128), bound(132), bound(136)], [14., 22., 32.]);
+            let text = ascii_from_pair(&pair.mdl, &pair.mdx, path).unwrap();
+            let rebuilt = encode_tile(game, &parse_tile(&text).unwrap()).unwrap();
+            assert_eq!(pair.mdl, rebuilt.mdl);
+            assert_eq!(pair.mdx, rebuilt.mdx);
         }
     }
 

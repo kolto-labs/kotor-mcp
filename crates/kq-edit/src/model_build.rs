@@ -9,7 +9,7 @@ mod light;
 use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
-    encode_animated_tile_hierarchy_with_lightsabers, encode_static_mesh,
+    encode_animated_tile_hierarchy_with_mesh_transforms, encode_static_mesh,
     encode_static_mesh_with_lightmap, set_pc_model_uv_animations, DanglyMesh, Edition, Lightmap,
     LightsaberMesh, ModelBytes, SkinInfluence, SkinMesh, StaticTileMesh, TileAnimationNode,
     TileHierarchy, TileHierarchyAnimation, TileParent, Vertex,
@@ -319,7 +319,7 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
             sequence_counters: blade.sequence_counters,
         })
         .collect();
-    let pair = encode_animated_tile_hierarchy_with_lightsabers(
+    let pair = encode_animated_tile_hierarchy_with_mesh_transforms(
         edition(game),
         &tile.name,
         &nodes,
@@ -335,6 +335,7 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
         &skins,
         &lightsabers,
         &references,
+        &tile.mesh_transforms,
     );
     pair.and_then(|pair| pair.with_tile_settings(tile.header.settings))
         .and_then(|pair| pair.with_classification(tile.header.class, tile.header.subclass))
