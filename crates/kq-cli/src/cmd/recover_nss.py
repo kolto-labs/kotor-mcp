@@ -3975,6 +3975,69 @@ def restore_duel_gender_check(s, reference):
     yield replace(out, {"int1": "nGender", "int3": "bMatchesGender"})
 
 
+def restore_utility_triggers(s, reference):
+    """Restore utility globals and the surviving bodies of three K1 triggers."""
+    if "#include" in s or not utility_prefix(reference):
+        return
+    header = '#include "k_inc_utility"\n\n'
+    stampede = "EventUserDefined(1100)"
+    if (
+        '"tar05_stampy"' in s
+        and s.count(stampede) == 1
+        and b"\x27\x01\xff\xff\xff\xe4\x00\x04" in reference
+    ):
+        yield header + s.replace(stampede, "EventUserDefined(HOSTILE_RETREAT)")
+    if all(tag in reference for tag in (b"kor33_lashowe", b"k33a_way_lashowe")):
+        out = place_before(s, [("object oLash =", "object oWP_Mook1 =")])
+        if out and 0 <= s.find("object oLash =") < s.find("object oWP_Lash ="):
+            yield header + out
+    if all(tag in reference for tag in (b"juhani", b"hk47", b"t3m4")):
+        guard = re.compile(r'(if )\((sPtyTag == "cand" [^\n]+ == "t3m4") &&')
+        out, count = guard.subn(r"\1((\2) &&", s)
+        if count == 1:
+            yield header + out
+
+
+def restore_galaxy_transit(s, folder, reference):
+    """Use the earlier transit functions shared by the BIF and RIM resources."""
+    header = '#include "k_inc_galaxmap_early"'
+    if (
+        not (folder / "k_inc_galaxmap_early.nss").is_file()
+        or header in s
+        or not all(marker in reference for marker in (b"ebo_m44aa", b"05_2a", b"05_2c"))
+        or s.count("void main()") != 1
+    ):
+        return
+    if (
+        '#include "k_inc_ebonhawk"' in s
+        and '#include "k_inc_stunt"' in s
+        and "ST_GetTakeOffRender()" in s
+        and "ST_GetLandingRender()" in s
+    ):
+        yield s.replace('#include "k_inc_ebonhawk"', header).replace(
+            '#include "k_inc_stunt"\n', ""
+        )
+    elif (
+        'StartNewModule("ebo_m44aa", "", "17"' in s
+        and 'StartNewModule("ebo_m12aa", sub4(), "8", sub3()' in s
+        and 'GetGlobalNumber("K_FUTURE_NUMBER")' in s
+    ):
+        main = replace(
+            s[s.index("void main()") :],
+            {
+                "sub1": "EBO_GetPlanetFrom2DA",
+                "sub2": "ST_PlayLevCaptureStunt",
+                "sub3": "ST_GetLandingRender",
+                "sub4": "ST_GetTakeOffRender",
+                "int1": "nSelected",
+                "nGlobal": "nCurrent",
+                "int6": "nStarMap",
+                "int8": "nLevCapture",
+            },
+        )
+        yield header + "\n\n" + main.rstrip() + "\n"
+
+
 def restore_early_triggers(s, folder, reference, profile):
     """Select the earlier includes for the surviving K1 trigger bytecode."""
     if profile == "conversation-5":
@@ -4504,6 +4567,10 @@ def proposals(path, folder, reference, profile="stock"):
             yield encode_source(separated_dialog)
         yield encode_source(candidate)
     if profile == "stock":
+        for candidate in restore_utility_triggers(s, reference):
+            yield encode_source(candidate)
+        for candidate in restore_galaxy_transit(s, folder, reference):
+            yield encode_source(candidate)
         for candidate in restore_early_spawn_utility(s, folder, reference):
             yield encode_source(candidate)
         for candidate in restore_computer_history(s, folder, reference):
@@ -4674,6 +4741,18 @@ def proposals(path, folder, reference, profile="stock"):
                 'PlayPazaak(1, "k_ptar_pazvulken", 5, FALSE);',
             )
         )
+    if (
+        profile == "stock"
+        and path.stem.startswith("k_ptat_")
+        and re.search(r"_tat_m[0-9]+[a-z]+$", path.parent.name.lower())
+        and (folder / "k_inc_tat.nss").is_file()
+        and not re.search(r"(?m)^\s*#include\b", mask(s))
+        and re.fullmatch(r"\s*void main\(\)\s*\{[^{}]*\}\s*", mask(s))
+    ):
+        # Tatooine module callers commonly import this header even when
+        # their main body only uses engine functions. Its globals survive.
+        body = re.sub(r"(?m)^ +(?=void main\(\)|\}\s*$)", "", s)
+        yield encode_source('#include "k_inc_tat"\n\n' + body)
     if (
         not re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(s))
         and set(re.findall(r'(?m)^\s*#include\s+"([^"]+)"', s)) <= {"k_inc_debug"}
