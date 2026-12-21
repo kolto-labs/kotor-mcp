@@ -259,6 +259,16 @@ kq cubemap-build -o reflection.tpc face-0.dds face-1.dds face-2.dds \
   face-3.dds face-4.dds face-5.dds
 ```
 
+To build directly from six square TGA faces, supply `--compression bc1`
+or `--compression bc3`. KQ generates each face's mip chain and keeps the
+same file order as DDS input. Use BC3 for graded alpha. In MCP, pass the
+same paths in `faces` and choose `compression`.
+
+```sh
+kq cubemap-build --compression bc3 -o reflection.tpc \
+  face-0.tga face-1.tga face-2.tga face-3.tga face-4.tga face-5.tga
+```
+
 For a native animated TPC, use `--frame N` to export a frame in file order,
 starting at zero. TGA exports one mip. Either DDS format exports the frame's
 full compressed mip chain as a 2D texture. `kq_texture_convert` accepts
