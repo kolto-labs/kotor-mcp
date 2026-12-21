@@ -286,6 +286,98 @@ def star_forge_party_scene(s, path, library):
     return "".join(f'#include "{inc}"\n' for inc in include_names) + "\n" + out + "\n"
 
 
+def star_forge_local_scene(s, path, library):
+    """Recover shipped dependencies while retaining each Deck 3 scene's actions."""
+    if not path.parent.name.lower().endswith("sta_m45ac") or "#include" in s:
+        return
+    if not re.search(r"\bsub\d+\(", s):
+        return
+    code = mask(s)
+    funcs = {f: s[pos:code.index("{", pos) + len(body) + 2].strip()
+             for f, _, body, pos in functions(code)}
+    if "main" not in funcs:
+        return
+    stem = path.stem
+    if stem == "k_sta_bastexe" and all(
+        token in s for token in ('"sta_temp_saber"', '"STUNT_50a"', "intGLOB_103")
+    ):
+        includes = ("k_inc_generic", "k_inc_utility")
+        kept = ("sub4", "sub3", "main")
+        names = {
+            "sub1": "UT_ActionPauseConversation", "sub2": "GN_SetSpawnInCondition",
+            "sub3": "RemoveTemporaryLightsaber", "sub4": "EndBastilaExecution",
+            "intGLOB_103": "SW_FLAG_AI_OFF", "object1": "oTemporaryLightsaber",
+            "int1": "nAttackAnimation", "float1": "fFadeDelay",
+        }
+    elif stem == "k_psta_startxxxx" and '"test_droid_spawn"' in s:
+        includes = ("k_inc_utility",)
+        kept = ("sub1", "main")
+        names = {
+            "sub1": "SpawnTestDroid", "locationParam1": "lSpawn",
+            "location1": "lSpawn", "oTest_droid": "oTestDroid",
+        }
+    elif stem == "k_psta_bastcombt" and "ActionCastSpellAtObject(sub1()" in s:
+        includes = ()
+        kept = ("sub1", "main")
+        names = {
+            "sub1": "RollControlPower", "int1": "nRoll", "int3": "nPower",
+            "oNPC": "oFirstPartyMember", "object5": "oSecondPartyMember", "object7": "oThirdPartyMember",
+        }
+    else:
+        return
+    if any(f not in funcs for f in kept) or any(inc not in library.files for inc in includes):
+        return
+    out = replace("\n\n".join(funcs[f] for f in kept), names)
+    if stem == "k_psta_bastcombt":
+        out = out.replace("nPower = 9;", "nPower = FORCE_POWER_CHOKE;")
+        out = out.replace("nPower = 29;", "nPower = FORCE_POWER_HOLD;")
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(out)):
+        return
+    prefix = "".join(f'#include "{inc}"\n' for inc in includes)
+    return (prefix + "\n" if prefix else "") + out + "\n"
+
+
+def star_forge_encounter(s, path, library):
+    """Restore the target selection routine shared by the encounter callers."""
+    if (
+        path.stem not in ("k_psta_ud_encoun", "k_psta_ud_encxxx")
+        or not path.parent.name.lower().endswith(("sta_m45ab", "sta_m45ac"))
+        or "#include" in s
+        or "k_inc_sta_target" not in library.files
+    ):
+        return
+    code = mask(s)
+    fs = {name: (sig, body, pos) for name, sig, body, pos in functions(code)}
+    if "main" not in fs or "sub1" not in fs:
+        return
+    sig, target, _ = fs["sub1"]
+    if (
+        sig != ("object", ("int",))
+        or "GetSoloMode()" not in target
+        or "GetPartyMemberByIndex(2)" not in target
+        or "d100(1)" not in target
+    ):
+        return
+    combat = "START DETERMINE COMBAT ROUND" in s
+    names = {
+        "sub1": "STA_GetEncounterTarget", "intGLOB_138": "HOSTILE_RETREAT",
+        "int1": "nEvent", "object1": "oTarget",
+    }
+    if combat:
+        names.update(sub2="GN_DetermineCombatRound", sub80="UT_ReturnToBase")
+    else:
+        names["sub2"] = "UT_ReturnToBase"
+    out = replace(s[fs["main"][2]:].strip(), names)
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(out)):
+        return
+    for ai in ("k_inc_generic", "k_inc_generic_v1") if combat else ("k_inc_generic",):
+        if ai in library.files and "k_inc_utility" in library.files:
+            yield (
+                f'#include "{ai}"\n#include "k_inc_utility"\n'
+                '#include "k_inc_sta_target"\n\n' + out + "\n"
+            )
+
+
 def scene_helpers(s, folder):
     """Keep scene-specific routines when extracting common party helpers."""
     if (
@@ -5868,6 +5960,11 @@ def proposals(path, folder, reference, profile="stock"):
     mixed = mixed_combat(s, library)
     if mixed:
         yield encode_source(mixed)
+    local_star_forge = star_forge_local_scene(s, path, library)
+    if local_star_forge:
+        yield encode_source(local_star_forge)
+    for encounter in star_forge_encounter(s, path, library):
+        yield encode_source(encounter)
     for combat_caller in early_generic_combat(s, library):
         yield encode_source(caller_locals(rename_locals(combat_caller)))
     for variant in combat_variants(s, library):
