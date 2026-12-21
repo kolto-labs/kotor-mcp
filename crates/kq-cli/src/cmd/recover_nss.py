@@ -4003,6 +4003,23 @@ def grenade_check(s, reference):
     )
 
 
+def dialog_scope(s, reference):
+    if b"GENERIC SHOUT DEBUG *************** Clear 2200" not in reference:
+        return
+    if "int int1;\n\t{\n\t\tint nStyle = GetPartyAIStyle();" in s:
+        yield s.replace(
+            "int int1;\n\t{\n\t\tint nStyle = GetPartyAIStyle();",
+            "{\n\t\tint int1;\n\t\tint nStyle = GetPartyAIStyle();",
+            1,
+        )
+    if "int int1;\n\t\t{\n\t\t\tint nStyle = GetPartyAIStyle();" in s:
+        yield s.replace(
+            "int int1;\n\t\t{\n\t\t\tint nStyle = GetPartyAIStyle();",
+            "{\n\t\t\tint int1;\n\t\t\tint nStyle = GetPartyAIStyle();",
+            1,
+        )
+
+
 def proposals(path, folder, reference, profile="stock"):
     s = path.read_text("latin1")
     if "\x00" in s:
@@ -4034,6 +4051,8 @@ def proposals(path, folder, reference, profile="stock"):
             body = s[s.index("void main()") :] if "void main()" in s else s
             yield encode_source(body.replace(old, 'StartCreditSequence(FALSE, "");'))
         return
+    for candidate in dialog_scope(s, reference):
+        yield encode_source(candidate)
     if profile == "stock":
         for candidate in restore_area_order(s, reference):
             yield encode_source(candidate)
