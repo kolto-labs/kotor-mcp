@@ -143,6 +143,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
         meshes,
         animations,
         header,
+        supermodel,
         collision,
         lights,
         emitters,
@@ -155,7 +156,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
         "static ASCII requires an unanimated model"
     );
     ensure!(
-        header == AsciiHeader::default(),
+        header == AsciiHeader::default() && supermodel.is_none(),
         "mesh-only ASCII import requires default model header settings"
     );
     ensure!(
@@ -182,6 +183,7 @@ pub(super) struct AsciiHeader {
 
 pub(super) struct TileAscii {
     pub name: String,
+    pub supermodel: Option<String>,
     pub meshes: Vec<NamedMesh>,
     pub collision: Option<super::collision::Collision>,
     pub lights: Vec<super::light::LightSource>,
@@ -204,6 +206,8 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         .peekable();
 
     let mut name = None;
+    let mut supermodel = None;
+    let mut supermodel_seen = false;
     let mut root_seen = false;
     let mut mesh_name = None;
     let mut mesh_parent = None;
@@ -236,8 +240,11 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
             match (section, key.as_str(), args) {
                 (Section::Header, "newmodel", [value]) if name.is_none() => name = Some(*value),
                 (Section::Header, "filedependancy" | "filedependency", [_, "NULL.mlk"]) => {}
-                (Section::Header, "setsupermodel", [model, supermodel])
-                    if name == Some(*model) && supermodel.eq_ignore_ascii_case("null") => {}
+                (Section::Header, "setsupermodel", [model, parent]) if name == Some(*model) => {
+                    ensure!(!supermodel_seen, "duplicate directive {key}");
+                    supermodel_seen = true;
+                    supermodel = (!parent.eq_ignore_ascii_case("null")).then(|| (*parent).into());
+                }
                 (Section::Header, "classification", [kind]) => {
                     ensure!(seen.insert(key.clone()), "duplicate directive {key}");
                     header.class = ModelClassification::parse(kind)
@@ -511,6 +518,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     header.subclass = subclass.unwrap_or_else(|| header.class.default_subclass());
     Ok(TileAscii {
         name: name.into(),
+        supermodel,
         meshes,
         collision,
         lights,
@@ -1030,6 +1038,44 @@ endnode
 endmodelgeom sample
 donemodel sample
 ";
+
+    #[test]
+    fn requires_the_named_binary_supermodel_before_writing() {
+        use super::super::{encode_tile, model_build_ascii, model_build_ascii_with_supermodel};
+        use kq_index::Game;
+
+        let parent = encode_tile(
+            Game::K1,
+            &parse_tile(&INPUT.replace("sample", "base")).unwrap(),
+        )
+        .unwrap();
+        let source = INPUT.replace(
+            "beginmodelgeom sample",
+            "setsupermodel sample base\nbeginmodelgeom sample",
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let output = tmp.path().join("child");
+        assert!(parse(&source).is_err());
+        assert!(model_build_ascii(Game::K1, &source, &output, false).is_err());
+        assert!(model_build_ascii_with_supermodel(
+            Game::K2,
+            &source,
+            Some(&parent.mdl),
+            &output,
+            false
+        )
+        .is_err());
+        assert!(!output.exists());
+        model_build_ascii_with_supermodel(Game::K1, &source, Some(&parent.mdl), &output, true)
+            .unwrap();
+        assert!(!output.exists());
+        model_build_ascii_with_supermodel(Game::K1, &source, Some(&parent.mdl), &output, false)
+            .unwrap();
+        let mdl = std::fs::read(output.join("sample.mdl")).unwrap();
+        let mdx = std::fs::read(output.join("sample.mdx")).unwrap();
+        assert_eq!(&mdl[148..153], b"base\0");
+        assert_eq!(mdx, parent.mdx);
+    }
 
     #[test]
     fn splits_uv_seams_without_splitting_smoothed_normals() {

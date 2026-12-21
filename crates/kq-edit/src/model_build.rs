@@ -99,11 +99,37 @@ pub fn model_build_ascii(
     output: &Path,
     dry_run: bool,
 ) -> Result<ModelReport> {
+    model_build_ascii_with_supermodel(game, source, None, output, dry_run)
+}
+
+/// Build an ASCII model with the binary parent named by its setsupermodel directive.
+pub fn model_build_ascii_with_supermodel(
+    game: Game,
+    source: &str,
+    parent: Option<&[u8]>,
+    output: &Path,
+    dry_run: bool,
+) -> Result<ModelReport> {
     let tile =
         ascii::parse_tile(source).map_err(|err| crate::EditError::Format(format!("{err:#}")))?;
     let name = &tile.name;
     let output = fresh_root::destination(output)?;
-    let pair = encode_tile(game, &tile)?;
+    let pair = match (tile.supermodel.as_deref(), parent) {
+        (Some(name), Some(parent)) => encode_tile(game, &tile)?
+            .with_supermodel(name, parent)
+            .map_err(|err| crate::EditError::Format(err.to_string()))?,
+        (Some(name), None) => {
+            return Err(crate::EditError::Format(format!(
+                "supply the binary parent {name}.mdl with --supermodel"
+            )));
+        }
+        (None, Some(_)) => {
+            return Err(crate::EditError::Format(
+                "the ASCII model does not name a supermodel".into(),
+            ));
+        }
+        (None, None) => encode_tile(game, &tile)?,
+    };
     let report = ModelReport {
         game,
         output,

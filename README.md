@@ -407,6 +407,19 @@ both UV channels use the indices in `faces`. Named ASCII meshes keep
 their individual names and materials. Pass `"input_format": "ascii"` for the same
 behavior through MCP.
 
+If the ASCII contains `setsupermodel child base`, supply the compiled
+`base.mdl` from the same KotOR edition. kq uses it to bind the geometry and
+animation nodes. Keep the parent in the game resources when you install the
+new child model.
+
+```sh
+kq model-build --game k2 --input child-ascii.mdl --input-format ascii \
+  --supermodel base.mdl --output child-assets --dry-run
+```
+
+Pass `"supermodel": "base.mdl"` to `kq_model_build` for the same build.
+Models with `setsupermodel child NULL` can still be built by themselves.
+
 For static geometry, add named dummy nodes to group render meshes,
 lights, and emitters. Give each dummy a parent, local XYZ `position`, and
 `orientation`. The MDLOps form uses an axis followed by an angle in
