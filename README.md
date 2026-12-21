@@ -928,8 +928,8 @@ Build a new DLG from a JSON blueprint. For example, save this as
 ```
 
 ```bash
-kq dialogue build study_chat.json --output ./study_chat.dlg --dry-run
-kq dialogue build study_chat.json --output ./study_chat.dlg
+kq dialogue build - --output ./study_chat.dlg --dry-run < study_chat.json
+kq dialogue build - --output ./study_chat.dlg < study_chat.json
 ```
 
 Use an entry ID for a start or reply link and a reply ID for an entry link.
