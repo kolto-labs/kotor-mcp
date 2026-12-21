@@ -322,6 +322,23 @@ In MCP, use `kq_waypoint_build` and pass the UTW path or resource name as
 `blueprint` to `kq_waypoint_add`.
 
 
+## Place an area camera
+
+```bash
+kq --install ./sky-study camera-add atrium.git \
+  '{"camera_id":7,"position":[3,1,0],"orientation":[0.7071068,0,0,-0.7071068],"field_of_view":55,"height":1.5,"pitch":85}' \
+  --from study.mod --to module:study --dry-run
+```
+
+Pick a camera ID that is unused in the area's `CameraList`. The position
+and orientation use native GFF component order (XYZ and XYZW respectively).
+Height, field of view, pitch, and optional `mic_range` are stored as supplied.
+Remove `--dry-run` to save with the usual backup. To use a camera in a
+conversation, reference its ID from the dialogue separately.
+
+Use `kq_camera_add` in MCP with the same camera fields under `camera`,
+the area GIT as `target`, and the usual write options.
+
 ## Place an area trigger
 
 ```bash
