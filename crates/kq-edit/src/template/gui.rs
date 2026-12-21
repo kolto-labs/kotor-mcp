@@ -103,6 +103,33 @@ pub(super) fn panel(widgets: &[(&str, i32)]) -> Result<Vec<u8>> {
     Ok(file.to_bytes()?)
 }
 
+/// Original dialogue layout for the starter area, using its generated font.
+pub(super) fn dialogue() -> Result<Vec<u8>> {
+    let mut file = GffFile::new_file("GUI ", "dialog.gui");
+    file.root = control(2, ROOT, [0, 450, 800, 150]);
+    file.root.type_id = u32::MAX;
+
+    let mut text = GffStruct::new();
+    text.add_field(GffField::new("FONT", F::ResRef("dialogfont16x16".into())));
+    text.add_field(GffField::new("STRREF", F::Int(-1)));
+    text.add_field(GffField::new("COLOR", F::Position([1.0; 3])));
+
+    let mut message = control(4, "LBL_MESSAGE", [32, 0, 736, 42]);
+    message.add_field(GffField::new("ID", F::Int(1)));
+    message.add_field(GffField::new("Obj_Parent", F::ExoString(ROOT.into())));
+    message.add_field(GffField::new("TEXT", F::Struct(text.clone())));
+
+    let mut replies = control(11, "LB_REPLIES", [32, 46, 736, 96]);
+    replies.add_field(GffField::new("ID", F::Int(2)));
+    replies.add_field(GffField::new("Obj_Parent", F::ExoString(ROOT.into())));
+    let mut item = control(6, "STUDY_REPLY", [0, 0, 736, 24]);
+    item.add_field(GffField::new("TEXT", F::Struct(text)));
+    replies.add_field(GffField::new("PROTOITEM", F::Struct(item)));
+    file.root
+        .add_field(GffField::new("CONTROLS", F::List(vec![message, replies])));
+    Ok(file.to_bytes()?)
+}
+
 pub(super) fn placeholder_panel() -> Result<Vec<u8>> {
     let mut file = GffFile::new_file("GUI ", "placeholder.gui");
     file.root = control(2, "KQ_FIXTURE_PLACEHOLDER", [0, 0, 800, 600]);

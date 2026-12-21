@@ -95,9 +95,17 @@ pub fn init_game_with_layout(
         Game::K1 => ("streamwaves", "swkotor.ini"),
         Game::K2 => ("streamvoice", "swkotor2.ini"),
     };
-    let (hud_path, bark_path) = match game {
-        Game::K1 => ("override/mipc28x6.gui", "override/barkbubble.gui"),
-        Game::K2 => ("override/mipc28x6_p.gui", "override/barkbubble_p.gui"),
+    let (hud_path, bark_path, dialogue_path) = match game {
+        Game::K1 => (
+            "override/mipc28x6.gui",
+            "override/barkbubble.gui",
+            "override/dialog.gui",
+        ),
+        Game::K2 => (
+            "override/mipc28x6_p.gui",
+            "override/barkbubble_p.gui",
+            "override/dialog_p.gui",
+        ),
     };
     let mut files = vec![
         "chitin.key",
@@ -106,6 +114,7 @@ pub fn init_game_with_layout(
         "modules/study.mod",
         "override/appearance.2da",
         "override/camerastyle.2da",
+        "override/blackfill.tga",
         "override/globalcat.2da",
         "override/dialogfont16x16.tga",
         "override/dialogfont16x16.txi",
@@ -115,6 +124,7 @@ pub fn init_game_with_layout(
         ini_name,
         hud_path,
         bark_path,
+        dialogue_path,
     ];
     // A layout can put the interface in its original BIF. Otherwise give
     // the starter project a loose header for the compiler to resolve.
@@ -304,6 +314,11 @@ pub fn init_game_with_layout(
     )?;
     fs::write(root.join(hud_path), gui::panel(gui::HUD)?)?;
     fs::write(root.join(bark_path), gui::panel(&[("LBL_BARKTEXT", 4)])?)?;
+    fs::write(root.join(dialogue_path), gui::dialogue()?)?;
+    fs::write(
+        root.join("override/blackfill.tga"),
+        scene::texture(2, |_, _| [0, 0, 0]),
+    )?;
     let (font_tga, font_txi) = font::assets();
     fs::write(root.join("override/dialogfont16x16.tga"), font_tga)?;
     fs::write(root.join("override/dialogfont16x16.txi"), font_txi)?;
