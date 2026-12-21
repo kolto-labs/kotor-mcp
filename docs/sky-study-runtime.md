@@ -50,6 +50,13 @@ exercise lookup, export, and replacement of paired model files. They
 carry no retail geometry, animations, or collision. A half with no
 listed companion remains unsupported.
 
+The fixture also writes WOK area walkmeshes and DWK/PWK object
+walkmeshes using the same original triangle. WOK stands in for a
+walkable surface with no area transitions. DWK and PWK use a
+nonwalkable surface and neutral use hooks. These files exercise
+collision resource lookup and replacement. Geometry, transitions,
+and use positions for a specific room or object still need authoring.
+
 To populate a generated RIM or ERF-family archive, add a
 `capsule_members` object keyed by a path also present in `files`.
 For example, `"capsule_members": {"modules/example.rim": ["room.are", "room.git"]}`
