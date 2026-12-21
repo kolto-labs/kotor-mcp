@@ -80,7 +80,10 @@ fn read_node<'a>(
     let mut seen = HashSet::new();
     while let Some((line, fields)) = lines.next() {
         let result = (|| -> Result<bool> {
-            let key = fields[0].to_ascii_lowercase();
+            let mut key = fields[0].to_ascii_lowercase();
+            if key == "model" && reference.is_some() {
+                key = "refmodel".into();
+            }
             ensure!(seen.insert(key.clone()), "duplicate node directive {key}");
             match (key.as_str(), &fields[1..]) {
                 ("{", []) if seen.len() == 1 => braced = true,
@@ -90,6 +93,13 @@ fn read_node<'a>(
                         .as_deref_mut()
                         .context("expected a reference node")?
                         .model = (*value).into();
+                }
+                ("refmodel", []) if reference.is_some() && braced => {}
+                ("reattachable", []) if reference.is_some() => {
+                    reference
+                        .as_deref_mut()
+                        .context("expected a reference node")?
+                        .reattachable = 1;
                 }
                 ("reattachable", [value]) if reference.is_some() => {
                     reference

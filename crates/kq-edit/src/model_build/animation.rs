@@ -341,7 +341,14 @@ fn read_node<'a>(
                     tracks.light_color =
                         Some(Curve::Bezier(read_keys(lines, count, key_values::<9>)?));
                 }
-                ("endnode", []) if parent_seen || implicit_parent => return Ok(true),
+                // PyKotor omits the parent directive on a root animation node.
+                ("endnode", [])
+                    if parent_seen
+                        || implicit_parent
+                        || target.parent.eq_ignore_ascii_case("NULL") =>
+                {
+                    return Ok(true);
+                }
                 _ => {
                     let Some((property, bezier)) = light_scalar_key(action) else {
                         bail!(

@@ -1731,6 +1731,23 @@ refmodel Accessory
 reattachable true
 endnode
 endmodelgeom room
+newanim open room
+length 1
+animroot room
+node dummy room
+parent NULL
+endnode
+node dummy pivot
+parent room
+endnode
+node dummy attachment
+parent pivot
+positionkey
+0 1 2 3
+1 4 5 6
+endlist
+endnode
+doneanim open room
 donemodel room
 "#;
         let path = std::path::Path::new("room.mdl");
@@ -1747,6 +1764,16 @@ donemodel room
             for project in [ascii_from_pair, pykotor_ascii_from_pair] {
                 let text = project(&pair.mdl, &pair.mdx, path).unwrap();
                 let rebuilt = encode_tile(game, &parse_tile(&text).unwrap()).unwrap();
+                let alternate = text
+                    .replace("refmodel Accessory", "model Accessory")
+                    .replace("reattachable 1", "reattachable")
+                    .replace(
+                        "  node dummy room\n    parent NULL\n  endnode",
+                        "  node dummy room\n  endnode",
+                    );
+                let rewritten = encode_tile(game, &parse_tile(&alternate).unwrap()).unwrap();
+                assert_eq!(pair.mdl, rewritten.mdl);
+                assert_eq!(pair.mdx, rewritten.mdx);
                 assert_eq!(pair.mdl, rebuilt.mdl);
                 assert_eq!(pair.mdx, rebuilt.mdx);
             }
