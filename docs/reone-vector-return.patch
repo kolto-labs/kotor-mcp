@@ -1,0 +1,14 @@
+--- a/src/libs/script/virtualmachine.cpp
++++ b/src/libs/script/virtualmachine.cpp
+@@ -416,9 +416,9 @@
+         break;
+     }
+     case VariableType::Vector: {
+-        _stack.push_back(Variable::ofFloat(retValue.vecValue.z));
+-        _stack.push_back(Variable::ofFloat(retValue.vecValue.y));
+         _stack.push_back(Variable::ofFloat(retValue.vecValue.x));
++        _stack.push_back(Variable::ofFloat(retValue.vecValue.y));
++        _stack.push_back(Variable::ofFloat(retValue.vecValue.z));
+         logResults(3);
+         break;
+     }
