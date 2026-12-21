@@ -85,11 +85,17 @@ impl Clip {
     }
 }
 
+pub(super) struct AnimationTarget<'a> {
+    pub name: &'a str,
+    pub parent: &'a str,
+    pub inline_render_mesh: bool,
+}
+
 pub(super) fn read_clip<'a>(
     lines: &mut Peekable<impl Iterator<Item = Line<'a>>>,
     label: &str,
     model: &str,
-    geometry: &[(&str, &str)],
+    geometry: &[AnimationTarget<'_>],
     implicit_parents: bool,
     compress_quaternions: bool,
 ) -> Result<Clip> {
@@ -111,16 +117,22 @@ pub(super) fn read_clip<'a>(
                 }
                 ("event", [time, name]) => events.push((number(time)?, (*name).into())),
                 ("node", [kind, name]) if kind.eq_ignore_ascii_case("dummy") => {
-                    let &(node, parent) = geometry
+                    let target = geometry
                         .iter()
-                        .find(|(node, _)| name.eq_ignore_ascii_case(node))
+                        .find(|target| name.eq_ignore_ascii_case(target.name))
                         .with_context(|| {
                             format!("animation node {name} is not an animatable tile node")
                         })?;
-                    ensure!(seen.insert(node), "duplicate animation node {name}");
+                    ensure!(seen.insert(target.name), "duplicate animation node {name}");
                     nodes.push((
-                        node.to_owned(),
-                        read_node(lines, parent, implicit_parents, compress_quaternions)?,
+                        target.name.to_owned(),
+                        read_node(
+                            lines,
+                            target.parent,
+                            implicit_parents,
+                            compress_quaternions,
+                            target.inline_render_mesh,
+                        )?,
                     ));
                 }
                 ("doneanim", [end_label, end_model])
@@ -154,14 +166,21 @@ fn read_node<'a>(
     parent: &str,
     implicit_parent: bool,
     compress_quaternions: bool,
+    pykotor_mesh: bool,
 ) -> Result<Tracks> {
     let mut tracks = Tracks::default();
     let mut parent_seen = false;
     while let Some((line, fields)) = lines.next() {
         let action = fields[0].to_ascii_lowercase();
+        // PyKotor writes controller 100 with its light-node name even on a render mesh.
+        let action = match (pykotor_mesh, action.as_str()) {
+            (true, "verticaldisplacementkey") => "selfillumcolorkey",
+            (true, "verticaldisplacementbezierkey") => "selfillumcolorbezierkey",
+            (_, action) => action,
+        };
         let args = &fields[1..];
         let mut read = || -> Result<bool> {
-            match (action.as_str(), args) {
+            match (action, args) {
                 ("parent", [name]) if !parent_seen && name.eq_ignore_ascii_case(parent) => {
                     parent_seen = true;
                 }
@@ -174,21 +193,7 @@ fn read_node<'a>(
                         Some(Curve::Bezier(read_keys(lines, count, key_values::<9>)?));
                 }
                 ("orientationkey", count) if tracks.orientation.is_none() => {
-                    let keys = read_keys(lines, count, |values| {
-                        let Keyframe {
-                            time,
-                            value: [x, y, z, angle],
-                        } = key_values::<4>(values)?;
-                        ensure!(
-                            angle == 0. || x != 0. || y != 0. || z != 0.,
-                            "nonzero orientation angle needs an axis"
-                        );
-                        let q = Quat::from_axis_angle([x, y, z], angle);
-                        Ok(Keyframe {
-                            time,
-                            value: [q.x, q.y, q.z, q.w],
-                        })
-                    })?;
+                    let keys = read_keys(lines, count, orientation_key)?;
                     tracks.orientation = Some(if compress_quaternions {
                         Orientations::Packed(
                             keys.into_iter()
@@ -254,7 +259,7 @@ fn read_node<'a>(
     bail!("animation node needs a parent and an endnode")
 }
 
-fn read_keys<'a, Key>(
+pub(super) fn read_keys<'a, Key>(
     lines: &mut Peekable<impl Iterator<Item = Line<'a>>>,
     count: &[&str],
     read_row: impl Fn(&[&str]) -> Result<Key>,
@@ -285,7 +290,7 @@ fn is_endlist(fields: &[&str]) -> bool {
     matches!(fields, [end] if end.eq_ignore_ascii_case("endlist"))
 }
 
-fn key_values<const N: usize>(fields: &[&str]) -> Result<Keyframe<N>> {
+pub(super) fn key_values<const N: usize>(fields: &[&str]) -> Result<Keyframe<N>> {
     let (time, fields) = fields.split_first().context("missing animation key time")?;
     ensure!(fields.len() == N, "expected {N} animation key components");
     let mut values = [0.; N];
@@ -295,6 +300,22 @@ fn key_values<const N: usize>(fields: &[&str]) -> Result<Keyframe<N>> {
     Ok(Keyframe {
         time: number(time)?,
         value: values,
+    })
+}
+
+pub(super) fn orientation_key(fields: &[&str]) -> Result<Keyframe<4>> {
+    let Keyframe {
+        time,
+        value: [x, y, z, angle],
+    } = key_values::<4>(fields)?;
+    ensure!(
+        angle == 0. || x != 0. || y != 0. || z != 0.,
+        "nonzero orientation angle needs an axis"
+    );
+    let q = Quat::from_axis_angle([x, y, z], angle);
+    Ok(Keyframe {
+        time,
+        value: [q.x, q.y, q.z, q.w],
     })
 }
 
