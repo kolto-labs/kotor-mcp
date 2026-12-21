@@ -1374,7 +1374,7 @@ same ResRef across installs (`other`).",
             "kq_model_header_set",
             "Edit a PC Odyssey model header",
             ToolKind::Write,
-            "Set fog or animation scale on an existing binary MDL while preserving its other bytes. Pass dry_run first to validate without writing.",
+            "Set fog or animation scale on an existing binary MDL while preserving its other bytes; pass dry_run first to preview.",
             json!({
                 "target": { "type": "string", "description": "Binary MDL path or indexed resource name." },
                 "from": { "type": "string", "description": "Read from this archive or module." },
