@@ -190,6 +190,14 @@ pub struct Weight {
     pub influences: Vec<(String, f32)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UvAnimation {
+    pub enabled: bool,
+    pub direction: [f32; 2],
+    pub jitter: f32,
+    pub jitter_speed: f32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Mesh {
     #[serde(default, skip_serializing_if = "skip_none")]
@@ -224,6 +232,8 @@ pub struct Mesh {
     pub rotatetexture: i32,
     #[serde(default)]
     pub lightmapped: i32,
+    #[serde(default, skip_serializing_if = "skip_none")]
+    pub uv_animation: Option<UvAnimation>,
     #[serde(default, skip_serializing_if = "skip_empty_vec")]
     pub verts: Vec<Vertex>,
     #[serde(default, skip_serializing_if = "skip_empty_vec")]

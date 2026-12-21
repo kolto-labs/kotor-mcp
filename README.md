@@ -577,6 +577,11 @@ kq copies each row to any vertices split at UV seams and derives inverse
 bind poses from the bones' rest transforms. Use `cat --format mdl-ascii` for
 supported binary models whose weights and bind poses can be rebuilt exactly.
 
+Use `animateuv 1` on a mesh with `uvdirectionx` and `uvdirectiony` for
+scrolling UVs. `uvjitter` and `uvjitterspeed` carry the additional native
+settings. Native ASCII export preserves them so the editable source can
+reproduce both files.
+
 Use `node emitter` directly under the root for a static particle emitter.
 The importer accepts MDLOps fields and PyKotor's brace-delimited nodes with
 single, time-zero controller rows. Use `m_sDepthTextureName` for the resource
