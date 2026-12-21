@@ -6,13 +6,22 @@ use kq_edit::{texture_convert, write_to_file};
 use odyssey_formats::txi::TxiFile;
 use serde_json::json;
 
+use super::texture_convert::Compression;
 use crate::{exit, Ctx};
 
 #[derive(clap::Args)]
 pub struct FlipbookArgs {
     /// Compressed DDS frames in playback order, with complete mip chains.
-    #[arg(required = true, value_name = "DDS")]
+    #[arg(required_unless_present = "sheet", value_name = "DDS")]
     frames: Vec<PathBuf>,
+
+    /// Read frames from a TGA sheet, starting at the top left.
+    #[arg(long, conflicts_with_all = ["frames", "trim_mip_tail"])]
+    sheet: Option<PathBuf>,
+
+    /// Compress TGA sheet frames as BC1 or BC3 (default: BC3).
+    #[arg(long, value_enum, requires = "sheet")]
+    compression: Option<Compression>,
 
     /// Number of frame columns in the animation grid.
     #[arg(long)]
@@ -75,15 +84,63 @@ pub fn flipbook(ctx: &Ctx, args: FlipbookArgs) -> Result<i32> {
     );
     let frame_count = usize::from(args.columns) * usize::from(args.rows);
     ensure!(
+        args.fps.is_finite() && args.fps > 0.0,
+        "frame rate must be finite and positive"
+    );
+    let txi = args.build.txi_with(&[
+        ("proceduretype", "cycle".to_owned()),
+        ("numx", args.columns.to_string()),
+        ("numy", args.rows.to_string()),
+        ("fps", args.fps.to_string()),
+    ])?;
+    let (flipbook, omitted_mip_levels) = if let Some(path) = &args.sheet {
+        let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        let mut flipbook = texture_convert::flipbook_from_tga_sheet(
+            &bytes,
+            args.columns,
+            args.rows,
+            args.compression.unwrap_or(Compression::Bc3).into(),
+            txi,
+        )
+        .with_context(|| format!("encoding TGA sheet {}", path.display()))?;
+        if let Some(alpha_test) = args.build.alpha_test {
+            flipbook.alpha_test = alpha_test;
+        }
+        (flipbook, 0)
+    } else {
+        flipbook_from_dds(&args, txi, frame_count)?
+    };
+    let mip_count =
+        texture_convert::Flipbook::frame_mip_count(flipbook.frame_width, flipbook.frame_height);
+    let bytes = flipbook
+        .to_bytes()
+        .context("encoding flipbook; every frame must contain a complete native mip chain")?;
+    let mut label = format!("{frame_count} frames at {} fps", args.fps);
+    let mut details = json!({
+        "frames": frame_count,
+        "frame_grid": { "columns": args.columns, "rows": args.rows, "frames_per_second": args.fps },
+        "mip_levels": mip_count,
+    });
+    if args.trim_mip_tail {
+        details["omitted_mip_levels"] = json!(omitted_mip_levels);
+    }
+    if omitted_mip_levels > 0 {
+        label.push_str(&format!(" (omitting {omitted_mip_levels} DDS tail levels)"));
+    }
+    args.build.report(ctx, &bytes, &label, details)
+}
+
+fn flipbook_from_dds(
+    args: &FlipbookArgs,
+    txi: Vec<u8>,
+    frame_count: usize,
+) -> Result<(texture_convert::Flipbook, usize)> {
+    ensure!(
         args.frames.len() == frame_count,
         "expected {frame_count} DDS frames for a {} by {} grid, got {}",
         args.columns,
         args.rows,
         args.frames.len()
-    );
-    ensure!(
-        args.fps.is_finite() && args.fps > 0.0,
-        "frame rate must be finite and positive"
     );
     let mut images = load_images(&args.frames, args.build.alpha_test)?;
     let mip_count = texture_convert::Flipbook::frame_mip_count(images.width, images.height);
@@ -103,13 +160,6 @@ pub fn flipbook(ctx: &Ctx, args: FlipbookArgs) -> Result<i32> {
         omitted_mip_levels += count - mip_count;
         levels.truncate(mip_count);
     }
-
-    let txi = args.build.txi_with(&[
-        ("proceduretype", "cycle".to_owned()),
-        ("numx", args.columns.to_string()),
-        ("numy", args.rows.to_string()),
-        ("fps", args.fps.to_string()),
-    ])?;
     let mut flipbook = texture_convert::Flipbook::new(
         images.width,
         images.height,
@@ -118,22 +168,7 @@ pub fn flipbook(ctx: &Ctx, args: FlipbookArgs) -> Result<i32> {
         txi,
     );
     flipbook.alpha_test = images.alpha_test;
-    let bytes = flipbook
-        .to_bytes()
-        .context("encoding flipbook; every frame must contain a complete native mip chain")?;
-    let mut label = format!("{frame_count} frames at {} fps", args.fps);
-    let mut details = json!({
-        "frames": frame_count,
-        "frame_grid": { "columns": args.columns, "rows": args.rows, "frames_per_second": args.fps },
-        "mip_levels": mip_count,
-    });
-    if args.trim_mip_tail {
-        details["omitted_mip_levels"] = json!(omitted_mip_levels);
-    }
-    if omitted_mip_levels > 0 {
-        label.push_str(&format!(" (omitting {omitted_mip_levels} DDS tail levels)"));
-    }
-    args.build.report(ctx, &bytes, &label, details)
+    Ok((flipbook, omitted_mip_levels))
 }
 
 pub fn cubemap(ctx: &Ctx, args: CubemapArgs) -> Result<i32> {
