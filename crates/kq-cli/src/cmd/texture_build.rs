@@ -1,0 +1,250 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{ensure, Context, Result};
+use kq_edit::{texture_convert, write_to_file};
+use odyssey_formats::txi::TxiFile;
+use serde_json::json;
+
+use crate::{exit, Ctx};
+
+#[derive(clap::Args)]
+pub struct FlipbookArgs {
+    /// Compressed DDS frames in playback order, with complete mip chains.
+    #[arg(required = true, value_name = "DDS")]
+    frames: Vec<PathBuf>,
+
+    /// Number of frame columns in the animation grid.
+    #[arg(long)]
+    columns: u16,
+
+    /// Number of frame rows in the animation grid.
+    #[arg(long)]
+    rows: u16,
+
+    /// Frames per second.
+    #[arg(long)]
+    fps: f32,
+
+    #[command(flatten)]
+    build: BuildOptions,
+}
+
+#[derive(clap::Args)]
+pub struct CubemapArgs {
+    /// Compressed DDS faces in Odyssey file order.
+    #[arg(required = true, num_args = 6, value_name = "DDS")]
+    faces: Vec<PathBuf>,
+
+    #[command(flatten)]
+    build: BuildOptions,
+}
+
+#[derive(clap::Args)]
+struct BuildOptions {
+    /// Override the DDS alpha-test values.
+    #[arg(long, allow_negative_numbers = true)]
+    alpha_test: Option<f32>,
+
+    /// Optional TXI sidecar for other texture settings.
+    #[arg(long)]
+    txi: Option<PathBuf>,
+
+    /// Destination TPC file.
+    #[arg(short = 'o', long)]
+    output: PathBuf,
+
+    /// Preview without writing.
+    #[arg(long)]
+    dry_run: bool,
+
+    /// Skip backing up an existing destination.
+    #[arg(long)]
+    no_backup: bool,
+}
+
+pub fn flipbook(ctx: &Ctx, args: FlipbookArgs) -> Result<i32> {
+    args.build.validate_output()?;
+    ensure!(
+        args.columns > 0 && args.rows > 0,
+        "grid dimensions must be positive"
+    );
+    let frame_count = usize::from(args.columns) * usize::from(args.rows);
+    ensure!(
+        args.frames.len() == frame_count,
+        "expected {frame_count} DDS frames for a {} by {} grid, got {}",
+        args.columns,
+        args.rows,
+        args.frames.len()
+    );
+    ensure!(
+        args.fps.is_finite() && args.fps > 0.0,
+        "frame rate must be finite and positive"
+    );
+    let images = load_images(&args.frames, args.build.alpha_test)?;
+    let txi = args.build.txi_with(&[
+        ("proceduretype", "cycle".to_owned()),
+        ("numx", args.columns.to_string()),
+        ("numy", args.rows.to_string()),
+        ("fps", args.fps.to_string()),
+    ])?;
+    let mut flipbook = texture_convert::Flipbook::new(
+        images.width,
+        images.height,
+        images.format,
+        images.levels,
+        txi,
+    );
+    flipbook.alpha_test = images.alpha_test;
+    let bytes = flipbook
+        .to_bytes()
+        .context("encoding flipbook; every frame must contain a complete native mip chain")?;
+    args.build.report(
+        ctx,
+        &bytes,
+        &format!("{frame_count} frames at {} fps", args.fps),
+        json!({
+            "frames": frame_count,
+            "frame_grid": { "columns": args.columns, "rows": args.rows, "frames_per_second": args.fps },
+            "mip_levels": flipbook.frames[0].len(),
+        }),
+    )
+}
+
+pub fn cubemap(ctx: &Ctx, args: CubemapArgs) -> Result<i32> {
+    args.build.validate_output()?;
+    let images = load_images(&args.faces, args.build.alpha_test)?;
+    ensure!(
+        images.width == images.height,
+        "cubemap faces must be square"
+    );
+    let faces = images
+        .levels
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("supply exactly six DDS faces"))?;
+    let mut cubemap = texture_convert::Cubemap::new(images.width, images.format, faces);
+    cubemap.alpha_test = images.alpha_test;
+    cubemap.txi = args.build.txi_with(&[("cube", "1".to_owned())])?;
+    let bytes = cubemap
+        .to_bytes()
+        .context("encoding cubemap; all face mip chains must match")?;
+    args.build.report(
+        ctx,
+        &bytes,
+        "six cubemap faces",
+        json!({
+            "faces": 6, "side": cubemap.side, "mip_levels": cubemap.faces[0].len(),
+        }),
+    )
+}
+
+struct DdsImages {
+    width: u16,
+    height: u16,
+    format: texture_convert::PixelFormat,
+    alpha_test: f32,
+    levels: Vec<Vec<Vec<u8>>>,
+}
+
+fn load_images(paths: &[PathBuf], override_alpha: Option<f32>) -> Result<DdsImages> {
+    let mut inputs = paths.iter();
+    let first = load_frame(inputs.next().context("supply at least one DDS image")?)?;
+    let (width, height, format) = (first.width, first.height, first.format);
+    let alpha_test = override_alpha.unwrap_or(first.alpha_test);
+    let mut frames = Vec::with_capacity(paths.len());
+    frames.push(first.levels);
+    for path in inputs {
+        let frame = load_frame(path)?;
+        ensure!(
+            (frame.width, frame.height, frame.format) == (width, height, format),
+            "{} does not match the first image's size and compression",
+            path.display()
+        );
+        ensure!(
+            override_alpha.is_some() || frame.alpha_test.to_bits() == alpha_test.to_bits(),
+            "{} has a different alpha-test value; supply --alpha-test to choose one value",
+            path.display()
+        );
+        frames.push(frame.levels);
+    }
+
+    Ok(DdsImages {
+        width,
+        height,
+        format,
+        alpha_test,
+        levels: frames,
+    })
+}
+
+fn load_frame(path: &Path) -> Result<texture_convert::Texture> {
+    let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let (frame, trailing) = texture_convert::from_dds(&bytes)
+        .with_context(|| format!("reading compressed DDS image {}", path.display()))?;
+    ensure!(
+        trailing.is_empty(),
+        "{} has trailing data that cannot be stored in a TPC image",
+        path.display()
+    );
+    Ok(frame)
+}
+
+impl BuildOptions {
+    fn validate_output(&self) -> Result<()> {
+        ensure!(
+            self.output
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("tpc")),
+            "texture output must have a .tpc extension"
+        );
+        Ok(())
+    }
+
+    fn report(
+        &self,
+        ctx: &Ctx,
+        bytes: &[u8],
+        label: &str,
+        mut details: serde_json::Value,
+    ) -> Result<i32> {
+        let backup = if self.dry_run {
+            None
+        } else {
+            write_to_file(&self.output, bytes, self.no_backup)?.backup
+        };
+        if ctx.out.text {
+            let action = if self.dry_run { "Would write" } else { "Wrote" };
+            println!("{action} {label} to {}", self.output.display());
+            if let Some(backup) = backup {
+                println!("Backup at {}", backup.display());
+            }
+        } else {
+            details["output"] = json!(self.output);
+            details["backup"] = json!(backup);
+            details["dry_run"] = json!(self.dry_run);
+            details["bytes"] = json!(bytes.len());
+            ctx.out.json_value(&details)?;
+        }
+        Ok(exit::OK)
+    }
+
+    fn txi_with(&self, settings: &[(&str, String)]) -> Result<Vec<u8>> {
+        let source = self
+            .txi
+            .as_ref()
+            .map(|path| fs::read(path).with_context(|| format!("reading {}", path.display())))
+            .transpose()?
+            .unwrap_or_default();
+        let len = source
+            .iter()
+            .rposition(|&byte| byte != 0)
+            .map_or(0, |pos| pos + 1);
+        let mut txi = TxiFile::parse(&source[..len])?;
+        for (key, value) in settings {
+            txi.set_scalar(key, value)?;
+        }
+        let mut bytes = txi.to_bytes();
+        bytes.extend_from_slice(&source[len..]);
+        Ok(bytes)
+    }
+}
