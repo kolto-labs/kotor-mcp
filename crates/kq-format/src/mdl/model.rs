@@ -300,7 +300,6 @@ pub struct Light {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Emitter {
     /// Wire byte after the fixed-width depth texture name.
-    #[serde(skip)]
     pub reserved_byte: u8,
     #[serde(default, skip_serializing_if = "skip_empty_map")]
     pub fields: BTreeMap<String, Property>,
@@ -634,5 +633,22 @@ pub(super) fn bind_dummy_animation_controllers(
                 visit(node, &kinds, &mut resolve);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod emitter_json_tests {
+    use super::Emitter;
+
+    #[test]
+    fn serializes_reserved_emitter_byte_for_lossless_json() {
+        let source = Emitter {
+            reserved_byte: 63,
+            fields: Default::default(),
+        };
+        let json = serde_json::to_value(&source).unwrap();
+        assert_eq!(json["reserved_byte"], 63);
+        let decoded: Emitter = serde_json::from_value(json).unwrap();
+        assert_eq!(decoded, source);
     }
 }
