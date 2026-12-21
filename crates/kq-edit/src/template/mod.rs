@@ -9,7 +9,8 @@ pub use inventory::{
 mod menu;
 mod retail_layout;
 pub use retail_layout::{
-    RetailLayout, RetailLayoutReport, TableCell, TableShape, TalkTableShape, TalkTableText,
+    GitInstances, RetailLayout, RetailLayoutReport, TableCell, TableShape, TalkTableShape,
+    TalkTableText,
 };
 mod scene;
 
