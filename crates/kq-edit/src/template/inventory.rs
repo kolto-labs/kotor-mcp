@@ -121,6 +121,7 @@ pub fn capture_indexed_layout_with_table_shapes(index: &Index) -> Result<Indexed
             row_labels: (0..table.row_count())
                 .map(|i| table.row_label(i).map(str::to_owned))
                 .collect::<std::result::Result<_, _>>()?,
+            cells: Vec::new(),
         };
         shape.validate(&locator)?;
         if layout.bif_table_shapes.insert(name, shape).is_some() {

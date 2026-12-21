@@ -8,7 +8,7 @@ pub use inventory::{
 };
 mod menu;
 mod retail_layout;
-pub use retail_layout::{RetailLayout, RetailLayoutReport};
+pub use retail_layout::{RetailLayout, RetailLayoutReport, TableCell, TableShape};
 mod scene;
 
 use std::fs;
