@@ -17,6 +17,9 @@ pub struct Args {
     /// Print the reconstructed K1 or TSL treasure include after verifying its caller.
     #[arg(long)]
     emit_treasure_include: bool,
+    /// Print the module's K1 Taris creature include after verifying its caller.
+    #[arg(long, conflicts_with_all = ["emit_treasure_include", "counterpart"])]
+    emit_creature_include: bool,
     /// Test a same-name NSS from another archive against the original reference.
     #[arg(long, conflicts_with = "emit_treasure_include")]
     counterpart: Option<PathBuf>,
@@ -95,14 +98,22 @@ fn declarations(game: &str, profile: &str, mut bytes: Vec<u8>) -> anyhow::Result
 }
 
 pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
-    if a.emit_treasure_include {
+    let include = if a.emit_creature_include {
+        ensure!(a.game == "1", "Taris creature recovery requires K1");
+        Some("k_inc_tar_cre.nss")
+    } else if a.emit_treasure_include {
+        Some("k_inc_tres_old.nss")
+    } else {
+        None
+    };
+    if let Some(name) = include {
         ensure!(
             a.profile == "stock",
-            "treasure recovery requires stock declarations"
+            "include recovery requires stock declarations"
         );
         ensure!(
-            !a.includes.join("k_inc_tres_old.nss").exists(),
-            "use an include directory without k_inc_tres_old.nss to verify the generated header"
+            !a.includes.join(name).exists(),
+            "use an include directory without {name} to verify the generated header"
         );
     }
     let reference = fs::read(&a.reference)?;
@@ -137,6 +148,7 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
         .arg(&a.profile)
         .args(a.counterpart.as_ref().map(|_| "counterpart"))
         .args(&a.counterpart)
+        .args(a.emit_creature_include.then_some("creature"))
         .args(a.emit_treasure_include.then_some(if a.game == "2" {
             "treasure2"
         } else {
@@ -157,11 +169,11 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
     let mut failure = None;
     let mut compiled_any = false;
     let mut candidates = proposal.stdout.split(|b| *b == 0);
-    let header = if a.emit_treasure_include {
-        let header = candidates.next().context("missing treasure include")?;
+    let header = if include.is_some() {
+        let header = candidates.next().context("missing generated include")?;
         ensure!(
             !header.is_empty() && candidates.clone().count() == 1,
-            "invalid treasure recovery result"
+            "invalid include recovery result"
         );
         Some(header)
     } else {
@@ -171,8 +183,8 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
         let dir = tempfile::tempdir()?;
         let source = dir.path().join("candidate.nss");
         let compiled = dir.path().join("candidate.ncs");
-        if let Some(bytes) = header {
-            fs::write(dir.path().join("k_inc_tres_old.nss"), bytes)?;
+        if let (Some(bytes), Some(name)) = (header, include) {
+            fs::write(dir.path().join(name), bytes)?;
         }
         fs::write(&source, candidate)?;
         let result = Command::new(&a.compiler)

@@ -2542,10 +2542,104 @@ def utility_layouts(s, reference):
         ) + out
 
 
+def taris_creature(s):
+    """Extract a Taris pack AI revision from its recursive four-way dispatcher."""
+    if "#include" in s or '"tar04_alphaghoul"' not in s or "\0" in s:
+        return
+    code = mask(s)
+    dispatch = re.findall(r"ActionDoCommand\((sub\d+)\(intParam1\)\);", code)
+    if len(dispatch) != 1 or "void main() {" not in code:
+        return
+    root = dispatch[0]
+    # Combat scripts in the Lower City put the role table before generic AI.
+    layout = {
+        "sub1": (4, 1, ["tar_cre"]),
+        "sub2": (121, 118, ["generic", "tar_cre"]),
+        "sub4": (148, 145, ["generic", "utility", "tar_cre"]),
+        "sub79": (121, 1, ["tar_cre", "gen_early"]),
+    }.get(root)
+    if not layout:
+        return
+    count, first, includes = layout
+    slots = dict(re.findall(r"\bint intGLOB_(\d+) = (\d+);", code))
+    if max(map(int, slots), default=0) != count or any(
+        slots.get(str(first + i)) != str(i) for i in range(4)
+    ):
+        return
+    roles = ("GAMORREAN_RAIDER", "GAMORREAN_LEADER", "RAKGHOUL", "ALPHA_RAKGHOUL")
+    globals_ = {f"intGLOB_{first+i}": "TAR_" + role for i, role in enumerate(roles)}
+    header = "".join(f"int {name} = {i};\n" for i, name in enumerate(globals_.values()))
+    bodies = {}
+    for name, sig, body, pos in functions(code):
+        if name.startswith("sub") and sig[0] == "void":
+            bodies[name] = s[pos : code.index("{", pos) + len(body) + 2].strip()
+    cases = re.findall(
+        r"case (\d+):\s*(sub\d+)\(\);\s*break;", mask(bodies.get(root, ""))
+    )
+    if [i for i, _ in cases] != list("0123") or len({f for _, f in cases}) != 4:
+        return
+    names = {
+        root: "TAR_CreatureActions",
+        "intParam1": "nCreature",
+        "struct4": "vDestination",
+        "float7": "fRadius",
+        "oNearestTar04_alphaghoul": "oAlpha",
+        "oNearestTar04_gamraidleader": "oLeader",
+        "oNearestTar04_vulkarenf": "oLeader",
+        "oNearestTar05_wploot": "oLoot",
+    }
+    actions = ("Raider", "RaiderLeader", "Rakghoul", "Alpha")
+    for (_, f), action in zip(cases, actions):
+        if f == root or f not in bodies:
+            return
+        names[f] = f"TAR_{action}Actions"
+    for f in [f for _, f in reversed(cases)] + [root]:
+        header += "\n" + replace(bodies[f], names) + "\n"
+    if '"tar04_alphaghoul"' not in header or not any(
+        tag in header for tag in ('"tar04_gamraidleader"', '"tar04_vulkarenf"')
+    ):
+        return
+    if root == "sub2":
+        names.update(
+            sub1="GN_SetSpawnInCondition",
+            sub7="GN_SetDayNightPresence",
+            sub8="GN_SetListeningPatterns",
+            sub17="GN_WalkWayPoints",
+            intGLOB_79="SW_FLAG_EVENT_ON_COMBAT_ROUND_END",
+            intGLOB_73="AMBIENT_PRESENCE_ALWAYS_PRESENT",
+        )
+    elif root == "sub4":
+        names.update(
+            sub1="GN_GetIsFighting",
+            sub9="UT_ReturnToBase",
+            int1="nEvent",
+            intGLOB_138="HOSTILE_RETREAT",
+        )
+    elif root == "sub79":
+        names["sub1"] = "GN_DetermineCombatRound"
+    main = s[code.index("void main() {") :]
+    if root not in CALL.findall(mask(main)):
+        return
+    caller = (
+        "".join(f'#include "k_inc_{inc}"\n' for inc in includes)
+        + "\n"
+        + replace(main, {**names, **globals_})
+    )
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(header + caller)):
+        return
+    return encode_source(header), caller
+
+
 def proposals(path, folder, reference, profile="stock"):
     s = path.read_text("latin1")
     if "\x00" in s:
         raise ValueError("NSS input contains NUL")
+    if (folder / "k_inc_tar_cre.nss").is_file():
+        creature = taris_creature(s)
+        if creature and creature[0] == encode_source(
+            (folder / "k_inc_tar_cre.nss").read_text("latin1")
+        ):
+            yield encode_source(creature[1])
     upgrades = droid_upgrades(s)
     if upgrades:
         yield encode_source(upgrades)
@@ -2709,7 +2803,9 @@ if __name__ == "__main__":
     if len(sys.argv) > 5:
         path, folder = Path(sys.argv[1]), Path(sys.argv[2])
         s = path.read_text("latin1")
-        if sys.argv[5] == "treasure2":
+        if sys.argv[5] == "creature":
+            header, caller = taris_creature(s) or (None, None)
+        elif sys.argv[5] == "treasure2":
             caller = tsl_treasure_caller(s)
             if not caller and "intGLOB_" in s:
                 out = Library(folder).candidate(s, path)
