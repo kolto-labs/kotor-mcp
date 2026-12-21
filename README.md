@@ -1062,6 +1062,17 @@ directory with the stock K1 files. For the six Dreshdae scripts, add
 updates that the other omits. The shared party recovery helper is
 `k_inc_revive.nss` in TSL's vanilla Scripts directory.
 
+The early Lehon and mystery box scripts share a nine-field combat record.
+Add `k_inc_gen_leh.nss`, `k_inc_util_leh.nss`, `k_inc_walk_leh.nss` and
+`k_inc_walk_box.nss` to the K1 includes. The two waypoint routines use
+different distance functions and print different messages. The recovery
+command checks the global declarations before choosing a routine.
+
+For the earlier Star Map and landing scripts, add `k_inc_map_old.nss` and
+`k_inc_land_old.nss`. The first keeps the shorter Star Map diagnostic. The
+second restores the landing movie for planet 45. Both use the shipped
+includes for the functions that stayed the same.
+
 For early Taris waypoint tests, include `k_inc_tar_early.nss` and
 `k_inc_flag_early.nss` in the include directory. The Ebon Hawk swoop scripts
 use the same eleven globals with a different getter. Add `k_inc_util_swp.nss`

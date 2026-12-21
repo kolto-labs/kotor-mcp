@@ -17,6 +17,8 @@ from recover_nss import (
     early_plot_sources,
     conversation_revisions,
     early_waypoints,
+    animal_events,
+    historical_helpers,
     switch_variants,
     utility_initializers,
     scope_case_vectors,
@@ -185,6 +187,50 @@ class RecoveryTests(unittest.TestCase):
                     )
                 )
             )
+
+    def test_landing_helper_in_stored_command(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "k_inc_land_old.nss").touch()
+            main = '#include "k_inc_stunt"\nvoid main() { DelayCommand(2.0, ST_PlayGenericLanding()); }'
+            self.assertEqual(
+                list(historical_helpers('return "LIVE_1a";', main, folder)), []
+            )
+            (result,) = historical_helpers('return "05_8a";', main, folder)
+            self.assertIn("DelayCommand(2.0, ST_PlayGenericLandingEarly());", result)
+
+    def test_recover_stacked_cases_with_empty_final_label(self):
+        import struct
+
+        s = """void main() {
+\tif ((nUser == 1001)) {
+\t\tswitch (nRandom) {
+\t\t\tcase 0:
+\t\t\t\tUT_ReturnToBase("wp");
+\t\t\t\tbreak;
+\t\t\t\tbreak;
+\t\t\t\treturn;
+\t\t\t\tif ((nUser == 1002)) {
+\t\t\t\t}
+\t\t\tcase 1:
+\t\t\tcase 2:
+\t\t}
+\t}
+}"""
+        ref = (
+            b"".join(
+                struct.pack(">HIHHI", 0x0403, i, 0x0B20, 0x2500, target - 14 * i - 8)
+                for i, target in enumerate([42, 42, 44])
+            )
+            + b"\x20\x00\x1b\x00"
+        )
+        (result,) = animal_events(s, ref)
+        self.assertIn("case 0:\n\t\t\tcase 1:", result)
+        self.assertIn("case 2:\n\t\t}", result)
+        self.assertEqual(list(animal_events(s, ref[:28])), [])
+        self.assertEqual(list(animal_events(result, ref)), [])
 
     def test_waypoint_layout_requires_the_object_slot_and_matching_variant(self):
         import tempfile

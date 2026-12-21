@@ -176,6 +176,8 @@ class Library:
                 "k_inc_tres_old",
                 "k_inc_tat_old",
                 "k_inc_man_old",
+                "k_inc_land_old",
+                "k_inc_map_old",
                 "k_inc_util_old",
                 "k_inc_plot_old",
             ):
@@ -1587,6 +1589,85 @@ def order_scene_actions(s, reference):
         yield "\n".join(out) + "\n"
 
 
+def historical_helpers(s, out, folder):
+    """Select earlier helpers by the literals retained in the flattened body."""
+    if not out:
+        return
+    if (
+        '"K_STAR_MAP Before = "' in s
+        and (folder / "k_inc_map_old.nss").is_file()
+        and "UT_StarMap" in out
+    ):
+        header = '#include "k_inc_map_old"'
+        if '#include "k_inc_utility"' in out:
+            out = out.replace('#include "k_inc_utility"', header)
+        else:
+            out = out.replace("\n\nvoid main()", "\n" + header + "\n\nvoid main()")
+        yield replace(
+            out,
+            {
+                "UT_StarMap1VariableSet": "UT_StarMap1VariableSetEarly",
+                "UT_StarMap4RunStarMap": "UT_StarMap4RunStarMapEarly",
+            },
+        )
+    if (
+        'return "05_8a";' in s
+        and "ST_PlayGenericLanding()" in out
+        and (folder / "k_inc_land_old.nss").is_file()
+    ):
+        yield out.replace('"k_inc_stunt"', '"k_inc_land_old"').replace(
+            "ST_PlayGenericLanding()", "ST_PlayGenericLandingEarly()"
+        )
+    if (
+        "GetArea(objectParam1), intGLOB_1)" in mask(s)
+        and "GetTuskenContainerLocal(OBJECT_SELF)" in out
+    ):
+        helper = """int GetTuskenContainerLocalEarly(object oTarget = OBJECT_SELF) {
+\treturn UT_GetPlotBooleanFlag(GetArea(oTarget), SW_PLOT_BOOLEAN_01);
+}
+
+"""
+        yield out.replace(
+            "int StartingConditional()", helper + "int StartingConditional()"
+        ).replace(
+            "GetTuskenContainerLocal(OBJECT_SELF)", "GetTuskenContainerLocalEarly()"
+        )
+
+
+def caller_locals(s):
+    """Use a caller's initializer or its surviving debug text to name a local."""
+    names = {}
+    code = mask(s)
+    for var, tag in re.findall(
+        r'\bobject (object\d+) = GetObjectByTag\("kor37_bridge(\d+)"', s
+    ):
+        names[var] = "oBridge" + tag
+    if "XP to be granted = " in s and "GetRunScriptVar()" in code:
+        names.update(int1="nLevel", int3="nTargetXP", int4="nXPToGrant", int5="nIndex")
+    if "ST_GetCurrentStarmapVisionRender()" in code:
+        names["string1"] = "sRender"
+    if "GetKashyyykPazaakStateGlobal()" in code:
+        names.update(int1="bResult", int2="nPazaakState")
+    if "TAR_GetWearingSithArmor(" in code:
+        names["int1"] = "bHasAccess"
+    if "GetNearestObjectByTag(GetTag(OBJECT_SELF)" in code:
+        names["object7"] = "oNearest"
+    if '"sta_bastila"' in s and "object object9 = GetFirstPC()" in code:
+        names.update(object5="oBastila", object7="oPlayer", object9="oPlayerToMove")
+    for t, old in re.findall(r"\b(int|object) ((?:object|int)\d+);", code):
+        if len(re.findall(r"\b" + old + r"\b", code)) == 1:
+            names[old] = "nUnused" if t == "int" else "oUnused"
+    taken = set(re.findall(r"\b\w+\b", code))
+    return replace(
+        s,
+        {
+            k: v
+            for k, v in names.items()
+            if v not in taken and list(names.values()).count(v) == 1
+        },
+    )
+
+
 def animal_events(s, reference):
     """Reattach stacked case labels using the JNZ destinations in the dispatch."""
     if "switch (nRandom)" not in s or "UT_ReturnToBase(" not in s:
@@ -1938,6 +2019,10 @@ def proposals(path, folder, reference, profile="stock"):
     s = path.read_text("latin1")
     if "\x00" in s:
         raise ValueError("NSS input contains NUL")
+    if "#include" in s and not re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(s)):
+        renamed = caller_locals(s)
+        if renamed != s:
+            yield encode_source(renamed)
     for candidate in early_waypoints(s, folder):
         yield encode_source(candidate)
     if "intGLOB_" not in s or profile == "conversation-5":
@@ -2029,6 +2114,8 @@ def proposals(path, folder, reference, profile="stock"):
         out = rename_locals(repaired or s)
     if out:
         out = re.sub(r"(?m)^ +(?=}$)", "", out)
+        for candidate in historical_helpers(s, out, folder):
+            yield encode_source(candidate)
         for candidate in animal_events(out, reference):
             yield encode_source(candidate)
         if (
@@ -2043,7 +2130,7 @@ def proposals(path, folder, reference, profile="stock"):
     if out and len(list(HEADER.finditer(mask(out)))) == 1:
         out = rename_locals(out)
     if out and out != s:
-        yield encode_source(out)
+        yield encode_source(caller_locals(out))
     if repaired and repaired != out:
         if len(list(HEADER.finditer(mask(repaired)))) == 1:
             repaired = rename_locals(repaired)
