@@ -418,7 +418,7 @@ file you used when reporting a match.
 
 Use `--profile` to test a historical engine declaration. The default is
 `stock`. The read-only MCP call accepts the same values in `profile`. Each
-alternative changes one declaration in a temporary copy of the specified
+alternative changes declarations in a temporary copy of the specified
 `nwscript.nss`. kq rejects the wrong game or an unexpected signature.
 
 | Profile | Game | Declaration used for the comparison |
@@ -426,6 +426,7 @@ alternative changes one declaration in a temporary copy of the specified
 | `conversation` | K1 | ActionStartConversation without bUseLeader |
 | `conversation-5` | K1 | ActionStartConversation through bIgnoreStartRange, before the six ignored objects and bUseLeader |
 | `party-gui` | K1 | ShowPartySelectionGUI with the exit script only |
+| `party-object` | K1 | AddPartyMember and RemovePartyMember at actions 569 and 570, each taking one object |
 | `join` | K1 | AddPartyMember with one creature argument |
 | `module` | K1 | StartNewModule with a waypoint and two movie arguments |
 | `pazaak` | K1 | PlayPazaak without the opponent object |
@@ -434,8 +435,16 @@ alternative changes one declaration in a temporary copy of the specified
 
 Keep the profile with your results. A script verified with `join`, for
 example, may fail to compile with the current two-argument AddPartyMember.
-The command only emits a changed source candidate. It exits 3 on a clean
-second pass with no proposal.
+Recovery exits 3 when a clean second pass has no proposal.
+
+`party-object` verifies the original source unchanged. The shipped
+`k_act_bastadd` and nine companion removal scripts call GetObjectByTag and
+pass its result to a single party function. Their NCS files use slots 569
+and 570, which the retail table assigns to MusicBackgroundGetBattleTrack
+and GetHasInventory. This profile ends the temporary table after those two
+reconstructed party calls. It prints the input unchanged on an exact match.
+Use it for archival comparison only. The retail engine still uses its own
+action table.
 
 For the historical K1 layouts, copy `k_inc_plot_old.nss`, `k_inc_util_old.nss`
 `k_inc_tat_old.nss` and `k_inc_man_old.nss` from the scripts checkout into the working include

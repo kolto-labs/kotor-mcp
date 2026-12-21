@@ -12,7 +12,7 @@ pub struct Args {
     #[arg(long, default_value = "1", value_parser = ["1","2"])]
     game: String,
     /// Historical declaration to test in a temporary copy of nwscript.
-    #[arg(long, default_value = "stock", value_parser = ["stock","conversation","party-gui","join","bark","module","pazaak","conversation-5","alignment"])]
+    #[arg(long, default_value = "stock", value_parser = ["stock","conversation","party-gui","party-object","join","bark","module","pazaak","conversation-5","alignment"])]
     profile: String,
     /// Print the reconstructed K1 or TSL treasure include after verifying its caller.
     #[arg(long)]
@@ -36,9 +36,38 @@ pub struct Args {
     compiler: PathBuf,
 }
 
-/// Adjust only the requested declaration in a temporary copy. Keep non-UTF8
-/// comments and the exact position of each engine routine in the action table.
+/// Build a temporary declaration table. The early party profile has different
+/// action indices, so its table ends at the last reconstructed declaration.
 fn declarations(game: &str, profile: &str, mut bytes: Vec<u8>) -> anyhow::Result<Vec<u8>> {
+    if (game, profile) == ("1", "party-object") {
+        // The shipped k_act_* sources and their references agree on two
+        // adjacent one-object calls. No later action positions are assumed.
+        let start = b"int MusicBackgroundGetBattleTrack(object oArea);";
+        let mut hits = bytes
+            .windows(start.len())
+            .enumerate()
+            .filter(|(i, line)| *line == start && (*i == 0 || bytes[*i - 1] == b'\n'));
+        let (at, _) = hits
+            .next()
+            .context("expected K1 battle track declaration")?;
+        ensure!(
+            hits.next().is_none(),
+            "ambiguous K1 battle track declaration"
+        );
+        let rest = String::from_utf8_lossy(&bytes[at..]);
+        let mut lines = rest
+            .lines()
+            .filter(|s| !s.is_empty() && !s.starts_with("//"));
+        for expected in [
+            "int MusicBackgroundGetBattleTrack(object oArea);",
+            "int GetHasInventory(object oObject);",
+        ] {
+            ensure!(lines.next() == Some(expected), "unexpected K1 party table");
+        }
+        bytes.truncate(at);
+        bytes.extend_from_slice(b"int AddPartyMember(object oCreature);\r\nint RemovePartyMember(object oCreature);\r\n");
+        return Ok(bytes);
+    }
     let (prefix, suffix, replacement) = match (game, profile) {
         ("1", "conversation-5") => (
             "void ActionStartConversation(",
@@ -116,6 +145,10 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
             "use an include directory without {name} to verify the generated header"
         );
     }
+    ensure!(
+        a.profile != "party-object" || a.counterpart.is_none(),
+        "party-object verifies the original source only"
+    );
     let reference = fs::read(&a.reference)?;
     ensure!(
         reference.starts_with(b"NCS V1.0") && reference.len() >= 13,
@@ -226,6 +259,16 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::declarations;
+
+    #[test]
+    fn early_party_table_stops_after_the_two_observed_actions() {
+        let stock = b"// \xff\nint MusicBackgroundGetBattleTrack(object oArea);\r\n// 570\r\nint GetHasInventory(object oObject);\r\nvoid Later();\n";
+        assert_eq!(declarations("1", "party-object", stock.to_vec()).unwrap(),
+            b"// \xff\nint AddPartyMember(object oCreature);\r\nint RemovePartyMember(object oCreature);\r\n");
+        assert!(declarations("2", "party-object", stock.to_vec()).is_err());
+        assert!(declarations("1", "party-object", stock[..55].to_vec()).is_err());
+        assert!(declarations("1", "party-object", stock.repeat(2)).is_err());
+    }
 
     #[test]
     fn early_module_and_pazaak_profiles_only_remove_trailing_arguments() {
