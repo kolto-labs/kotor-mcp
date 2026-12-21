@@ -449,6 +449,20 @@ fn all_tool_definitions() -> Vec<Value> {
         "resref".into(),
         json!({ "type": "string", "description": "ResRef for the new DLG, without the extension." }),
     );
+    let mut journal_end = write_props(true);
+    journal_end.insert(
+        "target".into(),
+        json!({"type":"string","description":"JRL resource name or file path."}),
+    );
+    journal_end.insert(
+        "quest".into(),
+        json!({"type":"string","description":"Existing quest tag."}),
+    );
+    journal_end.insert("entry".into(), json!({"type":"integer","minimum":0,"maximum":u32::MAX,"description":"Existing entry state ID."}));
+    journal_end.insert(
+        "state".into(),
+        json!({"type":"string","enum":["active","completed"]}),
+    );
     let mut dialogue_redirect = dialogue_write;
     dialogue_redirect.insert(
         "link".into(),
@@ -1358,6 +1372,25 @@ same ResRef across installs (`other`).",
             Value::Object(add_p),
             &["target", "path", "json"],
         ),
+        tool(
+            "kq_journal_show",
+            "Inspect a module journal",
+            ToolKind::Read,
+            "List quest categories, entry states, localized text and Odyssey plot metadata.",
+            json!({
+                "target": { "type": "string", "description": "JRL resource name or file path." },
+                "from": { "type": "string", "description": "Container to read the resource from." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_journal_set_end",
+            "Set journal entry completion",
+            ToolKind::Write,
+            &format!("Set the completion flag on an existing quest entry.{WRITE_SUFFIX}"),
+            Value::Object(journal_end),
+            &["target", "quest", "entry", "state"],
+        ),
         tool("kq_faction_show", "Read saved faction reputations", ToolKind::Read, "Read faction slots and directional reputation records from a save folder, SAVEGAME.sav or loose FAC.", json!({"target":{"type":"string"}}), &["target"]),
         tool("kq_faction_set_reputation", "Edit a saved faction reputation", ToolKind::Write, "Update how one faction perceives another in a save capsule or loose FAC; pass dry_run first to preview.", Value::Object(faction_write), &["target","observer","subject","value"]),
         tool("kq_area_map_set", "Calibrate an area automap", ToolKind::Write, "Write native ARE map and world anchors, north axis, resolution and zoom; pass dry_run first to preview.", Value::Object(area_map_p), &["target","calibration"]),
@@ -2065,6 +2098,20 @@ pub fn build_argv(
             positionals.extend(a.str("path")?.map(str::to_string));
             positionals.extend(a.str("json")?.map(str::to_string));
         }
+        "kq_journal_show" => {
+            argv.extend(["journal".into(), "show".into()]);
+            opt(&mut argv, "from", a.str("from")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_journal_set_end" => {
+            argv.extend(["journal".into(), "set-end".into()]);
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.extend(a.str("quest")?.map(str::to_string));
+            positionals.extend(a.uint("entry")?.map(|id| id.to_string()));
+            positionals.extend(a.str("state")?.map(str::to_string));
+        }
         "kq_faction_show" => {
             argv.extend(["faction".into(), "show".into()]);
             positionals.extend(a.str("target")?.map(str::to_owned));
@@ -2698,6 +2745,7 @@ mod tests {
             "kq_new",
             "kq_init_game",
             "kq_install_layout",
+            "kq_journal_set_end",
             "kq_faction_set_reputation",
             "kq_area_map_set",
             "kq_waypoint_build",
@@ -2794,6 +2842,8 @@ mod tests {
     fn read_only_mode_hides_and_blocks_write_tools() {
         let ro_tools = tool_definitions_for(false);
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_layout_check"));
+        assert!(ro_tools.iter().any(|t| t["name"] == "kq_journal_show"));
+        assert!(!ro_tools.iter().any(|t| t["name"] == "kq_journal_set_end"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_save_inventory"));
         assert!(!ro_tools
             .iter()
