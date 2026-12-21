@@ -31,7 +31,19 @@ struct Geometry {
     uv_animation: MeshUvAnimation,
     dangly: Option<DanglyInput>,
     skin: bool,
+    lightsaber: Option<LightsaberInput>,
     weights: Option<Vec<kq_format::mdl::Weight>>,
+}
+
+#[derive(Default)]
+struct LightsaberInput {
+    vertices: Option<Vec<MeshVertex>>,
+    sequence_counters: Option<[u32; 2]>,
+}
+
+pub(super) struct Lightsaber {
+    pub(super) vertices: Vec<MeshVertex>,
+    pub(super) sequence_counters: [u32; 2],
 }
 
 #[derive(Default)]
@@ -230,6 +242,7 @@ pub(super) struct TileAscii {
     pub meshes: Vec<NamedMesh>,
     pub dangly: Vec<(usize, Dangly)>,
     pub skins: Vec<(usize, Vec<kq_format::mdl::Weight>)>,
+    pub lightsabers: Vec<(usize, Lightsaber)>,
     pub uv_animations: Vec<(usize, MeshUvAnimation)>,
     pub collision: Option<super::collision::Collision>,
     pub lights: Vec<super::light::LightSource>,
@@ -339,10 +352,14 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     if root_seen
                         && (kind.eq_ignore_ascii_case("trimesh")
                             || kind.eq_ignore_ascii_case("danglymesh")
-                            || kind.eq_ignore_ascii_case("skin")) =>
+                            || kind.eq_ignore_ascii_case("skin")
+                            || kind.eq_ignore_ascii_case("lightsaber")) =>
                 {
                     mesh_name = Some(*mesh);
                     geometry.skin = kind.eq_ignore_ascii_case("skin");
+                    if kind.eq_ignore_ascii_case("lightsaber") {
+                        geometry.lightsaber = Some(LightsaberInput::default());
+                    }
                     if kind.eq_ignore_ascii_case("danglymesh") {
                         geometry.dangly = Some(DanglyInput::default());
                     }
@@ -433,7 +450,33 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 (Section::Mesh, "ambient" | "diffuse" | "wirecolor", values)
                     if numbers::<3>(values)? == [1.; 3] => {}
                 (Section::Mesh, "specular", values) if numbers::<3>(values)? == [0.; 3] => {}
-                (Section::Mesh, "render", ["1"]) | (Section::Mesh, "inv_count", ["98"]) => {}
+                (Section::Mesh, "render", ["1"]) => {}
+                (Section::Mesh, "inv_count", ["98"]) if geometry.lightsaber.is_none() => {}
+                (Section::Mesh, "inv_count", [first, second]) => {
+                    let blade = geometry
+                        .lightsaber
+                        .as_mut()
+                        .context("two inv_count values require a lightsaber node")?;
+                    blade.sequence_counters = Some([first.parse()?, second.parse()?]);
+                }
+                (Section::Mesh, "saber_verts", [count]) => {
+                    let blade = geometry
+                        .lightsaber
+                        .as_mut()
+                        .context("saber_verts requires a lightsaber node")?;
+                    ensure!(
+                        count.parse::<usize>()? == odyssey_formats::mdl::LIGHTSABER_VERTEX_COUNT,
+                        "expected 176 dedicated blade vertices"
+                    );
+                    blade.vertices = Some(rows(&mut lines, count, |fields| {
+                        let [x, y, z, nx, ny, nz, u, v] = numbers(fields)?;
+                        Ok(MeshVertex {
+                            position: [x, y, z],
+                            normal: [nx, ny, nz],
+                            uv: [u, v],
+                        })
+                    })?);
+                }
                 (
                     Section::Mesh,
                     "shadow"
@@ -639,8 +682,33 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let mut encoded_meshes = Vec::with_capacity(meshes.len());
     let mut deformations = Vec::new();
     let mut skins = Vec::new();
+    let mut lightsabers = Vec::new();
     let mut uv_animations = Vec::new();
-    for (index, (node, geometry)) in meshes.into_iter().enumerate() {
+    for (index, (node, mut geometry)) in meshes.into_iter().enumerate() {
+        if let Some(blade) = geometry.lightsaber.take() {
+            ensure!(
+                geometry.inline_vertices.as_ref().is_some_and(|vertices| {
+                    vertices.len() == odyssey_formats::mdl::LIGHTSABER_VERTEX_COUNT
+                        && vertices.iter().all(|vertex| vertex.normal.is_some())
+                }),
+                "lightsaber base mesh needs 176 inline vertices with normals"
+            );
+            ensure!(
+                header.class == ModelClassification::Lightsaber,
+                "lightsaber nodes require classification Lightsaber"
+            );
+            lightsabers.push((
+                index,
+                Lightsaber {
+                    vertices: blade
+                        .vertices
+                        .context("lightsaber needs a saber_verts table")?,
+                    sequence_counters: blade
+                        .sequence_counters
+                        .context("lightsaber needs two inv_count values")?,
+                },
+            ));
+        }
         let uv = geometry.uv_animation;
         if uv.enabled
             || [uv.direction[0], uv.direction[1], uv.jitter, uv.jitter_speed]
@@ -664,6 +732,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         meshes: encoded_meshes,
         dangly: deformations,
         skins,
+        lightsabers,
         uv_animations,
         collision,
         lights,
@@ -1176,6 +1245,11 @@ fn project_flat_tile(
             super::collision::write(&mut text, parent, node, pykotor)?;
             continue;
         }
+        if node.kind == NodeKind::Lightsaber {
+            ensure!(!pykotor, "Lightsaber blade arrays require native mdl-ascii");
+            write_lightsaber(&mut text, parent, node)?;
+            continue;
+        }
         ensure!(
             matches!(
                 node.kind,
@@ -1238,6 +1312,46 @@ fn project_flat_tile(
     text.push_str(animations);
     writeln!(text, "donemodel {name}")?;
     Ok(text)
+}
+
+fn write_lightsaber(text: &mut String, parent: &str, node: &kq_format::mdl::Node) -> Result<()> {
+    use std::fmt::Write;
+    ensure!(node.children.is_empty(), "Lightsaber mesh must be a leaf");
+    let mesh = node.mesh.as_ref().context("Lightsaber has no base mesh")?;
+    let blade = node
+        .saber
+        .as_ref()
+        .context("Lightsaber has no dedicated blade arrays")?;
+    let [first, second] = blade
+        .sequence_counters
+        .context("Lightsaber sequence counters are missing")?;
+    writeln!(text, "node lightsaber {}\n{{", node.name)?;
+    writeln!(text, "  parent {parent}\n  bitmap {}", mesh.bitmap)?;
+    writeln!(text, "  inv_count {first} {second}")?;
+    writeln!(text, "  verts {}", mesh.verts.len())?;
+    for (index, vertex) in mesh.verts.iter().enumerate() {
+        let p = vertex.position;
+        // Native blade nodes do not store base normals or UVs in an MDX.
+        writeln!(text, "    {index} {} {} {} 0 0 1 0 0", p.x, p.y, p.z)?;
+    }
+    writeln!(text, "  faces {}", mesh.faces.len())?;
+    for face in &mesh.faces {
+        let (a, b, c) = (face.v1, face.v2, face.v3);
+        writeln!(text, "    {a} {b} {c} 1 {a} {b} {c} 1")?;
+    }
+    writeln!(text, "  saber_verts {}", blade.vertices.len())?;
+    for vertex in &blade.vertices {
+        let p = vertex.position;
+        let n = vertex.normal.context("blade normal is missing")?;
+        let uv = vertex.uv.context("blade UV is missing")?;
+        writeln!(
+            text,
+            "    {} {} {} {} {} {} {} {}",
+            p.x, p.y, p.z, n.x, n.y, n.z, uv.x, uv.y
+        )?;
+    }
+    writeln!(text, "}}")?;
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -1602,6 +1716,40 @@ donemodel sample
         )
         .unwrap_err();
         assert!(error.to_string().contains("cannot round-trip"));
+    }
+
+    #[test]
+    fn round_trips_native_lightsaber_arrays_in_both_editions() {
+        use std::fmt::Write;
+        let mut source = String::from(
+            "newmodel saber\nclassification Lightsaber\nbeginmodelgeom saber\nnode dummy saber\nparent NULL\nendnode\nnode lightsaber blade\n{\nparent saber\nbitmap blade_tex\ninv_count 97 94\nverts 176\n",
+        );
+        for i in 0..176 {
+            let (x, y) = match i {
+                1 => (1, 0),
+                2 => (0, 1),
+                _ => (0, 0),
+            };
+            writeln!(source, "{i} {x} {y} 0 0 0 1 0 0").unwrap();
+        }
+        source.push_str("faces 1\n0 1 2 1 0 1 2 1\nsaber_verts 176\n");
+        for i in 0..176 {
+            writeln!(source, "{i} 2 3 -0 1 0 0.25 0.75").unwrap();
+        }
+        source.push_str("}\nendmodelgeom saber\ndonemodel saber\n");
+        let path = std::path::Path::new("saber.mdl");
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let pair = super::super::encode_tile(game, &parse_tile(&source).unwrap()).unwrap();
+            assert!(pair.mdx.is_empty());
+            let ascii = super::super::ascii_from_pair(&pair.mdl, &pair.mdx, path).unwrap();
+            assert!(ascii.contains("inv_count 97 94"));
+            assert!(ascii.contains("0 2 3 -0 1 0 0.25 0.75"));
+            let rebuilt = super::super::encode_tile(game, &parse_tile(&ascii).unwrap()).unwrap();
+            assert_eq!(pair.mdl, rebuilt.mdl);
+            assert_eq!(pair.mdx, rebuilt.mdx);
+        }
+        assert!(parse_tile(&source.replace("inv_count 97 94\n", "")).is_err());
+        assert!(parse_tile(&source.replace("saber_verts 176", "saber_verts 175")).is_err());
     }
 
     #[test]

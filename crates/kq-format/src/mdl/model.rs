@@ -168,6 +168,10 @@ pub struct Vertex {
 /// Render geometry stored in an Odyssey Lightsaber node's dedicated arrays.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LightsaberMesh {
+    /// The two inverted mesh counters stored after the array offsets.
+    /// Older JSON exports omit them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence_counters: Option<[u32; 2]>,
     /// Position, normal, and first UV channel in MDL storage order.
     pub vertices: Vec<Vertex>,
     /// Draw triangles indexed into the stored vertices.

@@ -665,8 +665,19 @@ supported binary models whose weights and bind poses can be rebuilt exactly.
 For retail Lightsaber models, `cat --format json` and `kq_cat` expose the
 dedicated geometry under each node's `saber` field. Its `vertices` are in
 MDL storage order with normals and UVs, and its `triangles` index those
-vertices in draw order. The existing `mesh` field still describes the base
+vertices in draw order. `sequence_counters` preserves the two native header
+values that MDLOps ASCII calls `inv_count`. The `mesh` field describes the base
 mesh. This inspection also works when the model's companion MDX is absent.
+
+To author that node with `model-build --input-format ascii` or
+`kq_model_build`, use `classification Lightsaber` and a braced
+`node lightsaber NAME` block. Give it the base mesh's 176 indexed `verts`
+with normals, its `faces`, and two unsigned integers on `inv_count`. The
+separate `saber_verts 176` table contains one row of `x y z nx ny nz u v`
+per vertex in native storage order. This keeps the stored normals and UVs
+separate from the base mesh. Use `cat --format mdl-ascii` to recover that
+source from a supported pair. KQ checks the rebuilt MDL and MDX for exact
+equality before returning editable ASCII.
 
 Use `animateuv 1` on a mesh with `uvdirectionx` and `uvdirectiony` for
 scrolling UVs. `uvjitter` and `uvjitterspeed` carry the additional native
