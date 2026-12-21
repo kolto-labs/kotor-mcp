@@ -435,6 +435,20 @@ kq -i ~/kotor model-material-set room.mdl old_wall new_wall --slot diffuse --out
 Select `--slot lightmap` to update only lightmaps. MCP exposes
 `kq_model_material_set`.
 
+To change the existing resource in a module, select the source and destination
+explicitly. Both model editors accept `--to module:NAME` and `--to override`.
+The MDL keeps its resource name and the write leaves its MDX companion alone.
+
+```sh
+kq -i ~/kotor model-material-set room.mdl old_wall new_wall --slot diffuse \
+  --from study.mod --to module:study --dry-run
+```
+
+Remove `--dry-run` to apply the edit. kq backs up the module before replacing
+it. MCP accepts the same install destinations in the `to` argument. When
+writing a module copy, check `shadowed_by` in the result if you also have a
+copy in Override.
+
 ## Build KEY/BIF archives
 
 Put each archive's resources directly under its own directory. For example,
