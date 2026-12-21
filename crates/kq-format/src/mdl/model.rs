@@ -39,6 +39,23 @@ pub struct Quat {
     pub w: f32,
 }
 
+impl Quat {
+    /// Convert a flat Odyssey orientation axis and angle in radians.
+    pub fn from_axis_angle([x, y, z]: [f32; 3], angle: f32) -> Self {
+        let length = x.hypot(y).hypot(z);
+        if length == 0. {
+            return Self::default();
+        }
+        let (sin, cos) = (angle * 0.5).sin_cos();
+        Self {
+            x: x / length * sin,
+            y: y / length * sin,
+            z: z / length * sin,
+            w: cos,
+        }
+    }
+}
+
 impl Default for Quat {
     fn default() -> Self {
         Self {
