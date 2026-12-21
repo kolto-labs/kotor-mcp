@@ -148,13 +148,12 @@ impl ConversationCheck {
     }
 
     pub(super) fn print(&self) {
-        let state = self.target.problem.as_deref().unwrap_or_else(|| {
-            if self.target.dangling_links.is_empty() {
-                "valid"
-            } else {
-                "dangling dialogue links"
-            }
-        });
+        let link_state = if self.target.dangling_links.is_empty() {
+            "valid"
+        } else {
+            "dangling dialogue links"
+        };
+        let state = self.target.problem.as_deref().unwrap_or(link_state);
         let position = self.index.map_or_else(
             || self.list.to_owned(),
             |index| format!("{}[{index}]", self.list),
