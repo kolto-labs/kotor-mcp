@@ -270,6 +270,8 @@ kq --install ./sky-study cat module.ifo --module study
 
 Use `--game k2` for The Sith Lords. The root contains native KEY/BIF resources, a talk table, editable 2DA tables and the `study` module. The edition-specific INI records the edition and entry module under `[Sky Study]`. To play the scene, [build and launch the tested reone runtime](docs/sky-study-runtime.md).
 
+The starter root also includes an original dialogue panel for its edition. It uses the generated font for dialogue text and replies.
+
 Add `--menu` to include the original Sky Study title screen with Start and Exit. Use a [runtime with project menu support](docs/sky-study-runtime.md#start-from-the-title-screen) to enter `study` from that screen.
 
 See [Odyssey authoring and validation references](docs/odyssey-sdk-references.md)
