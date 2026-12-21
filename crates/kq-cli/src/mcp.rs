@@ -1695,7 +1695,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             "kq_model_build",
             "Build an Odyssey model",
             ToolKind::Write,
-            "Encode a supported PC Odyssey model in a fresh directory. Use ascii or model-json for supported grouped geometry and animation, or json for a single Tile mesh. Model JSON rebuilds through the PC model writer and may regenerate binary metadata. Pass dry_run to preview.",
+            "Encode a supported PC Odyssey model in a fresh directory. Use ascii or model-json for supported grouped geometry and animation, or json for a single Tile mesh. Model JSON rebuilds through the PC model writer and may regenerate binary metadata; pass dry_run first to preview.",
             json!({
                 "game": { "type": "string", "enum": ["k1", "k2"] },
                 "input": { "type": "string", "description": "Path to a mesh JSON, decoded MDL JSON or ASCII MDL." },
