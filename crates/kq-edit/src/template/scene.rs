@@ -133,12 +133,27 @@ fn ifo() -> Result<Vec<u8>> {
     Ok(file.to_bytes()?)
 }
 
-pub(super) fn are(game: Game, path: &str, name: &str) -> Result<Vec<u8>> {
+pub(super) fn are(game: Game, path: &str, name: &str, room_names: &[String]) -> Result<Vec<u8>> {
     let mut file = GffFile::new_file("ARE ", path);
     let root = &mut file.root;
     fields(root, &["Name"], localized(name)?);
     fields(root, &["Tag", "Comments"], F::ExoString(String::new()));
-    fields(root, &["Rooms", "Expansion_List"], F::List(vec![]));
+    let rooms = room_names
+        .iter()
+        .map(|name| {
+            let mut room = GffStruct::new();
+            fields(&mut room, &["RoomName"], F::ExoString(name.clone()));
+            fields(&mut room, &["EnvAudio"], F::Int(0));
+            fields(&mut room, &["AmbientScale"], F::Float(1.0));
+            if game == Game::K2 {
+                fields(&mut room, &["DisableWeather"], F::Byte(0));
+                fields(&mut room, &["ForceRating"], F::Int(0));
+            }
+            room
+        })
+        .collect();
+    fields(root, &["Rooms"], F::List(rooms));
+    fields(root, &["Expansion_List"], F::List(vec![]));
     fields(
         root,
         &[
@@ -524,7 +539,7 @@ pub(super) fn module(game: Game, scratch: &Path) -> Result<Vec<u8>> {
     .to_bytes()?;
     let members: &[(&str, &[u8])] = &[
         ("module.ifo", &ifo()?),
-        ("atrium.are", &are(game, "atrium.are", "Sky Study")?),
+        ("atrium.are", &are(game, "atrium.are", "Sky Study", &[])?),
         ("atrium.git", &git()?),
         ("study_gate.utt", &trigger_template()?),
         ("study_cross.ncs", &super::encounter::bytecode()),
