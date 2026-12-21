@@ -1106,6 +1106,66 @@ def match_call_graph(source, target, root, symbol):
     return forward
 
 
+def early_generic_combat(s, library):
+    """Recognize the earlier combat graph and restore its shared include."""
+    include = "k_inc_generic_v1"
+    if "#include" in s or include not in library.defs or "START DETERMINE COMBAT ROUND" not in s:
+        return
+    code = mask(s)
+    funcs = {f: (sig, body, pos) for f, sig, body, pos in functions(code)}
+    if "main" not in funcs:
+        return
+    entry_pos = funcs["main"][2]
+    main = s[entry_pos:].strip()
+    source = {f: body for f, (_, body, _) in funcs.items()}
+    target = {
+        f: body
+        for inc in ("k_inc_debug", "k_inc_drop", include, "k_inc_gensupport", "k_inc_walkways")
+        for f, _, body, _ in library.defs.get(inc, [])
+        if f not in ("if", "while", "return", "for", "switch")
+    }
+    anchor = "GN_DetermineCombatRound"
+    for root in dict.fromkeys(CALL.findall(funcs["main"][1])):
+        if root not in funcs or not re.fullmatch(r"sub\d+", root):
+            continue
+        _, body, pos = funcs[root]
+        end = code.index("{", pos) + len(body) + 2
+        if "START DETERMINE COMBAT ROUND" not in s[pos:end]:
+            continue
+        mapped = match_call_graph(source, target, root, anchor)
+        if not mapped:
+            continue
+        names = {root: anchor}
+        includes = [include]
+        for call in dict.fromkeys(CALL.findall(funcs["main"][1])):
+            if call == root or call not in funcs or not re.fullmatch(r"sub\d+", call):
+                continue
+            sig, body, _ = funcs[call]
+            hits = library.index[signature(sig, body, funcs)]
+            if ("k_inc_debug", "Db_PostString") in hits:
+                names[call] = "Db_PostString"
+                if "k_inc_debug" not in includes:
+                    includes.append("k_inc_debug")
+        out = replace(main, names)
+        if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(out)):
+            continue
+        globals = [
+            (name, value) for name, value in GLOBAL.findall(code[:entry_pos])
+            if re.fullmatch(r"intGLOB_\d+", name)
+        ]
+        if len(globals) == 135:
+            utility = "k_inc_utility"
+            if utility not in library.files:
+                continue
+            if globals[0][1] == "0":
+                includes.insert(0, utility)
+            else:
+                includes.insert(1, utility)
+        elif len(globals) != 108:
+            continue
+        yield "".join(f'#include "{inc}"\n' for inc in includes) + "\n" + out + "\n"
+
+
 def combat_variants(s, library):
     """Match the reachable combat functions and keep unrelated local definitions."""
     if "#include" in s or "START DETERMINE COMBAT ROUND" not in s:
@@ -5808,6 +5868,8 @@ def proposals(path, folder, reference, profile="stock"):
     mixed = mixed_combat(s, library)
     if mixed:
         yield encode_source(mixed)
+    for combat_caller in early_generic_combat(s, library):
+        yield encode_source(caller_locals(rename_locals(combat_caller)))
     for variant in combat_variants(s, library):
         for scoped in scene_scopes(variant):
             yield encode_source(scoped)
