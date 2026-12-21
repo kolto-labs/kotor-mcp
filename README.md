@@ -365,6 +365,12 @@ both UV channels use the indices in `faces`. The generated pair uses the
 standard mesh node name. Pass `"input_format": "ascii"` for the same behavior
 through MCP.
 
+Use `ignorefog 1` for a tile that should ignore fog, or `ignorefog 0` for
+one that should receive it. `setanimationscale` sets the scale in the model
+header. Omit the directives for the defaults of `ignorefog 0` and
+`setanimationscale 1`. ASCII export writes both values so another editor
+can preserve them.
+
 To add clips, place `newanim` blocks between `endmodelgeom` and `donemodel`.
 Give each clip a length in seconds. You can add timed events, a transition time,
 and linear `positionkey`, `orientationkey`, and `scalekey` tracks. For

@@ -5,7 +5,7 @@ mod ascii;
 use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
-    encode_animated_mesh, Animation, Edition, Lightmap, ModelBytes, Vertex,
+    encode_animated_mesh, Animation, Edition, Lightmap, ModelBytes, TileSettings, Vertex,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -60,7 +60,7 @@ pub fn model_build(
     output: &Path,
     dry_run: bool,
 ) -> Result<ModelReport> {
-    publish_model(game, mesh, &[], output, dry_run)
+    publish_model(game, mesh, &[], TileSettings::default(), output, dry_run)
 }
 
 /// Build flat ASCII tile geometry and optional root and mesh animation tracks.
@@ -70,12 +70,17 @@ pub fn model_build_ascii(
     output: &Path,
     dry_run: bool,
 ) -> Result<ModelReport> {
-    let (mesh, clips) =
+    let (mesh, clips, settings) =
         ascii::parse_model(source).map_err(|err| crate::EditError::Format(format!("{err:#}")))?;
-    publish_model(game, &mesh, &clips, output, dry_run)
+    publish_model(game, &mesh, &clips, settings, output, dry_run)
 }
 
-fn encode_clips(game: Game, mesh: &StaticMesh, clips: &[animation::Clip]) -> Result<ModelBytes> {
+fn encode_clips(
+    game: Game,
+    mesh: &StaticMesh,
+    clips: &[animation::Clip],
+    settings: TileSettings,
+) -> Result<ModelBytes> {
     let prepared: Vec<_> = clips
         .iter()
         .map(|clip| (clip.root.as_tracks(), clip.mesh.as_tracks(), clip.events()))
@@ -92,18 +97,21 @@ fn encode_clips(game: Game, mesh: &StaticMesh, clips: &[animation::Clip]) -> Res
             mesh_tracks,
         })
         .collect::<Vec<_>>();
-    encode_model_with_animations(game, mesh, &animations)
+    encode_model_with_animations(game, mesh, &animations)?
+        .with_tile_settings(settings)
+        .map_err(|err| crate::EditError::Format(err.to_string()))
 }
 
 fn publish_model(
     game: Game,
     mesh: &StaticMesh,
     clips: &[animation::Clip],
+    settings: TileSettings,
     output: &Path,
     dry_run: bool,
 ) -> Result<ModelReport> {
     let output = fresh_root::destination(output)?;
-    let pair = encode_clips(game, mesh, clips)?;
+    let pair = encode_clips(game, mesh, clips, settings)?;
     let report = ModelReport {
         game,
         output,
