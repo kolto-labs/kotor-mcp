@@ -2476,7 +2476,10 @@ def restore_flattened_utility(s, folder, reference):
     if "#include" in s or not utility_prefix(reference) or not library.is_file():
         return
     code = mask(s)
-    globals_ = list(GLOBAL.finditer(code))
+    first_function = next(functions(code), None)
+    if not first_function:
+        return
+    globals_ = list(GLOBAL.finditer(code[:first_function[3]]))
     names = list(GLOBAL.finditer(mask(library.read_text("latin1"))))[:27]
     if len(globals_) != len(names) or len(names) != 27:
         return
@@ -2491,6 +2494,113 @@ def restore_flattened_utility(s, folder, reference):
     if re.search(r"\b\w+GLOB_\d+\b", mask(body)):
         return
     return '#include "k_inc_utility"\n\n' + body
+
+
+def restore_early_droid_panel(s, path, folder):
+    """Restore the earlier generic combat dispatch used by droid activation panels."""
+    if (
+        path.stem != "k_pman_droid03" or "#include" in s
+        or not (folder / "k_inc_gen_early.nss").is_file()
+    ):
+        return
+    start = s.rfind("void main()")
+    if start < 0:
+        return
+    main = s[start:]
+    if not all(call in main for call in (
+        "sub1(10, 0)", "sub2(int1)", "sub3(OBJECT_SELF, 5, 1)",
+        'sub4("man28_pdroid")', 'sub5("man28_turret01")', "sub6(OBJECT_INVALID)",
+    )):
+        return
+    main = replace(main, {
+        "sub1": "UT_DeterminesItemCost", "sub2": "UT_RemoveComputerSpikes",
+        "sub3": "UT_SetPlotBooleanFlag", "sub4": "UT_MakeFriendly1",
+        "sub5": "UT_MakeFriendly2", "sub6": "GN_DetermineCombatRound",
+        "int1": "nSpikeCost", "int3": "nIndex", "oNearestMan28_turret01": "oDroid",
+    })
+    return '#include "k_inc_utility"\n#include "k_inc_gen_early"\n\n' + main
+
+
+def restore_k1_panel_calls(s, folder):
+    """Restore shipped utility calls in flattened computer panel scripts."""
+    utility = '#include "k_inc_utility"'
+    if utility not in s or not any(token in s for token in ('"K_COMPUTER_SPIKE"', "EffectDroidStun(")):
+        return
+    if not (folder / "k_inc_utility.nss").is_file():
+        return
+
+    code = mask(s)
+    names = {}
+    spans = []
+    for name, sig, body, start in functions(code):
+        if not re.fullmatch(r"sub\d+", name):
+            continue
+        begin = code.index("{", start) + 1
+        raw = s[begin:begin + len(body)]
+        calls = set(CALL.findall(body)) - {"if", "return"}
+        replacement = None
+        if sig == ("int", ("int", "int")) and calls == {
+            "FloatToInt", "GetPartyMemberByIndex", "GetSkillRank", "IntToFloat",
+        } and all(token in body for token in ("/ 4.0", "<= (-3)")):
+            replacement = "UT_DeterminesItemCost"
+        elif sig == ("void", ("int",)) and '"K_COMPUTER_SPIKE"' in raw and calls == {
+            "DestroyObject", "GetFirstPC", "GetIsObjectValid", "GetItemPossessedBy",
+            "GetItemStackSize", "SetItemStackSize",
+        }:
+            replacement = "UT_RemoveComputerSpikes"
+        elif sig == ("void", ("object", "int", "int")) and calls == {
+            "GetFirstPC", "GetHitDice", "GetIsObjectValid", "GiveXPToCreature", "SetLocalBoolean",
+        } and "SW_PLOT_COMPUTER_OPEN_DOORS" in body:
+            replacement = "UT_SetPlotBooleanFlag"
+        elif sig == ("void", ("object", "int")) and calls == {
+            "GetIsObjectValid", "SetLocalBoolean",
+        } and "SW_PLOT_HAS_TALKED_TO" in body:
+            replacement = "UT_SetTalkedToBooleanFlag"
+        elif sig == ("void", ("string",)) and calls == {
+            "ApplyEffectToObject", "EffectDroidStun", "GetIsObjectValid",
+            "GetNearestObjectByTag", "while",
+        } and "ApplyEffectToObject(2, " in body:
+            replacement = "UT_MakeNeutral" if '"MAN_' in s else "UT_StunDroids"
+        elif sig == ("void", ("object",)) and calls == {
+            "AssignCommand", "ActionAttack", "GetNearestCreature",
+        } and "GetNearestCreature(3, 1," in body:
+            replacement = "UT_StartCombat"
+        elif sig == ("void", ("string",)) and "ChangeToStandardFaction(" in body:
+            if calls == {"GetIsObjectValid", "GetNearestObjectByTag", "while", "ChangeToStandardFaction"}:
+                if re.search(r"ChangeToStandardFaction\(\w+, 1\)", body):
+                    replacement = "UT_MakeHostile1"
+            elif re.search(r"ChangeToStandardFaction\(\w+, 6\)", body) and len(
+                re.findall(r"\bsub\d+\(", body)
+            ) == 1:
+                replacement = "UT_MakeInsane"
+        elif sig == ("void", ("string", "float", "int")) and all(
+            marker in body for marker in ("EffectBeam(2038,", "EffectVisualEffect(3011,", "+ 0.17", "EffectDamage(")
+        ):
+            replacement = "UT_OverloadConduit"
+        elif sig == ("void", ("string",)) and calls == {"ShipBuild", "PrintString"}:
+            if (folder / "k_inc_debug.nss").is_file():
+                replacement = "Db_MyPrintString"
+        if not replacement:
+            continue
+        names[name] = replacement
+        spans.append((start, begin + len(body) + 1))
+        prototype = re.search(rf"(?m)^\w+ {name}\([^\n]*\);[^\S\n]*\n", code)
+        if prototype:
+            spans.append(prototype.span())
+
+    if not set(names.values()) & {"UT_DeterminesItemCost", "UT_RemoveComputerSpikes", "UT_MakeNeutral", "UT_StunDroids"}:
+        return
+    for start, end in sorted(spans, reverse=True):
+        s = s[:start] + "\n" + s[end:]
+    if "Db_MyPrintString" in names.values() and '#include "k_inc_debug"' not in s:
+        s = s.replace(utility, '#include "k_inc_debug"\n' + utility, 1)
+    s = re.sub(r"(?m)^// Prototypes\s*\n(?=void \w+\([^\n]*\) \{)", "", s)
+    s = replace(re.sub(r"\n{3,}", "\n\n", s), names)
+    if len(list(HEADER.finditer(mask(s)))) == 1:
+        if "int int1 = UT_DeterminesItemCost(" in s:
+            s = replace(s, {"int1": "nSpikeCost"})
+        s = caller_locals(rename_locals(s))
+    return s
 
 
 def restore_shipped_utility_calls(s, path, folder):
@@ -7657,6 +7767,12 @@ def proposals(path, folder, reference, profile="stock"):
         for scoped in scene_scopes(variant):
             yield encode_source(scoped)
         yield encode_source(variant)
+    droid_panel = restore_early_droid_panel(s, path, folder)
+    if droid_panel:
+        yield encode_source(droid_panel)
+    panel = restore_k1_panel_calls(s, folder)
+    if panel:
+        yield encode_source(panel)
     stock_utility = restore_shipped_utility_calls(s, path, folder)
     if stock_utility:
         yield encode_source(stock_utility)
@@ -7698,6 +7814,9 @@ def proposals(path, folder, reference, profile="stock"):
                 yield encode_source(historical)
     utility = restore_flattened_utility(s, folder, reference)
     if utility:
+        panel = restore_k1_panel_calls(utility, folder)
+        if panel:
+            yield encode_source(panel)
         stock_utility = restore_shipped_utility_calls(utility, path, folder)
         if stock_utility:
             yield encode_source(stock_utility)
