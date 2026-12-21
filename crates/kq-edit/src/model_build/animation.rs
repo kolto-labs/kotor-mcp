@@ -25,8 +25,8 @@ pub(super) struct Tracks {
     orientation: Option<Orientations>,
     scale: Option<Curve<1, 3>>,
     birth_rate: Option<Vec<Keyframe<1>>>,
-    alpha: Option<Vec<Keyframe<1>>>,
-    self_illumination: Option<Vec<Keyframe<3>>>,
+    alpha: Option<Curve<1, 3>>,
+    self_illumination: Option<Curve<3, 9>>,
 }
 
 impl Tracks {
@@ -53,10 +53,14 @@ impl Tracks {
             self.birth_rate
                 .as_deref()
                 .map(TileNodeTrack::EmitterBirthRate),
-            self.alpha.as_deref().map(TileNodeTrack::MeshAlpha),
-            self.self_illumination
-                .as_deref()
-                .map(TileNodeTrack::MeshSelfIllumination),
+            self.alpha.as_ref().map(|curve| match curve {
+                Curve::Linear(keys) => TileNodeTrack::MeshAlpha(keys),
+                Curve::Bezier(keys) => TileNodeTrack::MeshAlphaBezier(keys),
+            }),
+            self.self_illumination.as_ref().map(|curve| match curve {
+                Curve::Linear(keys) => TileNodeTrack::MeshSelfIllumination(keys),
+                Curve::Bezier(keys) => TileNodeTrack::MeshSelfIlluminationBezier(keys),
+            }),
         ]
         .into_iter()
         .flatten()
@@ -222,10 +226,18 @@ fn read_node<'a>(
                     tracks.birth_rate = Some(read_keys(lines, count, key_values::<1>)?);
                 }
                 ("alphakey", count) if tracks.alpha.is_none() => {
-                    tracks.alpha = Some(read_keys(lines, count, key_values::<1>)?);
+                    tracks.alpha = Some(Curve::Linear(read_keys(lines, count, key_values::<1>)?));
+                }
+                ("alphabezierkey", count) if tracks.alpha.is_none() => {
+                    tracks.alpha = Some(Curve::Bezier(read_keys(lines, count, key_values::<3>)?));
                 }
                 ("selfillumcolorkey", count) if tracks.self_illumination.is_none() => {
-                    tracks.self_illumination = Some(read_keys(lines, count, key_values::<3>)?);
+                    tracks.self_illumination =
+                        Some(Curve::Linear(read_keys(lines, count, key_values::<3>)?));
+                }
+                ("selfillumcolorbezierkey", count) if tracks.self_illumination.is_none() => {
+                    tracks.self_illumination =
+                        Some(Curve::Bezier(read_keys(lines, count, key_values::<9>)?));
                 }
                 ("endnode", []) if parent_seen || implicit_parent => return Ok(true),
                 _ => bail!(
@@ -384,7 +396,9 @@ fn project_node(
             (36, true) => ("scalebezier", 3),
             (88, false) => ("birthrate", 1),
             (100, false) => ("selfillumcolor", 3),
+            (100, true) => ("selfillumcolorbezier", 9),
             (132, false) => ("alpha", 1),
+            (132, true) => ("alphabezier", 3),
             _ => bail!(
                 "unsupported tile animation controller {} or interpolation mode",
                 controller.controller_type

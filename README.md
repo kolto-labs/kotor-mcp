@@ -469,7 +469,9 @@ name of its geometry node and the same parent. An unkeyed dummy group
 stays in the animation tree when its descendant has keys. Emitters
 also accept linear `birthratekey` rows with a time and non-negative
 particles-per-second value. Render mesh nodes accept linear `alphakey`
-rows with an opacity and `selfillumcolorkey` rows with RGB values.
+rows with an opacity and `selfillumcolorkey` rows with RGB values. Their
+`alphabezierkey` and `selfillumcolorbezierkey` forms store the key value
+followed by its two control handles in file order.
 AABB collision stays static.
 Set `compress_quaternions 1` to pack animation orientation keys in the
 native PC format. Omit the directive to keep full-precision keys. When

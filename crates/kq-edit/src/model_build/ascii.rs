@@ -1209,6 +1209,18 @@ donemodel room"#;
             "node dummy room\n    parent NULL",
         );
         let wrong_target = parse_tile(&wrong_target).unwrap();
+        let curves = source
+            .replace("alphakey 2\n      0 1\n      1 0.25", "alphabezierkey 2\n      0 1 0.75 0.5\n      1 0.25 0.5 0.75")
+            .replace(
+                "selfillumcolorkey 2\n      0 0 0 0\n      1 0.125 0.5 0.875",
+                "selfillumcolorbezierkey 2\n      0 0 0 0 0.125 0.25 0.375 0.25 0.375 0.5\n      1 0.125 0.5 0.875 0.25 0.5 0.75 0.375 0.625 0.875",
+            );
+        assert!(parse_tile(&curves.replace(
+            "alphabezierkey 2",
+            "alphakey 1\n      0 1\n    alphabezierkey 2",
+        ))
+        .is_err());
+        let curves = parse_tile(&curves).unwrap();
         let source = parse_tile(source).unwrap();
         let path = std::path::Path::new("room.mdl");
         for game in [kq_index::Game::K1, kq_index::Game::K2] {
@@ -1219,6 +1231,23 @@ donemodel room"#;
             assert_eq!(controllers[0].rows[1].data, [0.125, 0.5, 0.875]);
             assert_eq!(controllers[1].controller_type, 132);
             assert_eq!(controllers[1].rows[1].data, [0.25]);
+            let text = super::super::ascii_from_pair(&pair.mdl, &pair.mdx, path).unwrap();
+            let rebuilt = super::super::encode_tile(game, &parse_tile(&text).unwrap()).unwrap();
+            assert_eq!(pair.mdl, rebuilt.mdl);
+            assert_eq!(pair.mdx, rebuilt.mdx);
+
+            let pair = super::super::encode_tile(game, &curves).unwrap();
+            let model = kq_format::mdl::read_with_mdx(&pair.mdl, &pair.mdx, path).unwrap();
+            let controllers = &model.animations[0].nodes[0].children[0].controllers;
+            assert_eq!(controllers[0].controller_type, 100);
+            assert!(controllers[0].bezier);
+            assert_eq!(
+                controllers[0].rows[1].data,
+                [0.125, 0.5, 0.875, 0.25, 0.5, 0.75, 0.375, 0.625, 0.875],
+            );
+            assert_eq!(controllers[1].controller_type, 132);
+            assert!(controllers[1].bezier);
+            assert_eq!(controllers[1].rows[1].data, [0.25, 0.5, 0.75]);
             let text = super::super::ascii_from_pair(&pair.mdl, &pair.mdx, path).unwrap();
             let rebuilt = super::super::encode_tile(game, &parse_tile(&text).unwrap()).unwrap();
             assert_eq!(pair.mdl, rebuilt.mdl);
