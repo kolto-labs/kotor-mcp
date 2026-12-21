@@ -40,8 +40,12 @@ pub struct Args {
     #[arg(long, conflicts_with = "face")]
     frame: Option<usize>,
 
+    /// Export every flipbook frame as a top-origin TGA sheet.
+    #[arg(long, conflicts_with_all = ["frame", "face"])]
+    sheet: bool,
+
     /// Recover a missing fps value from the legacy TXI spelling fp.
-    #[arg(long, requires = "frame")]
+    #[arg(long)]
     compatible: bool,
 
     /// Source mip level to export as TGA, numbered from zero.
@@ -58,8 +62,28 @@ pub struct Args {
 }
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
+    ensure!(
+        !args.compatible || args.frame.is_some() || args.sheet,
+        "--compatible applies only to flipbook frame and sheet exports"
+    );
     let (input, is_dds) = load(ctx, &args)?;
     let microsoft_dds = input.starts_with(b"DDS ");
+    if args.sheet {
+        ensure!(
+            !is_dds && !microsoft_dds && matches!(args.to, OutputFormat::Tga),
+            "--sheet requires a native TPC flipbook source and a TGA destination"
+        );
+        let texture = read_flipbook(&input, args.compatible)?;
+        let level = args.level.unwrap_or(0);
+        let bytes = texture_convert::flipbook_sheet_to_tga(&texture, level)?;
+        let info = ConversionInfo {
+            level: Some(level),
+            mip_levels: texture.frames[0].len(),
+            txi_bytes: texture.txi.len(),
+            frame_grid: Some(texture.grid()?),
+        };
+        return write_conversion(ctx, args, bytes, info);
+    }
     let mut frame_grid = None;
     let (texture, trailing) = if args.face.is_some() || args.frame.is_some() {
         ensure!(
@@ -67,11 +91,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             "--face and --frame require a native TPC source and a TGA or DDS destination"
         );
         let (width, height, format, alpha_test, txi, levels) = if let Some(frame) = args.frame {
-            let texture = if args.compatible {
-                texture_convert::Flipbook::parse_compatible(&input)?
-            } else {
-                texture_convert::Flipbook::parse(&input)?
-            };
+            let texture = read_flipbook(&input, args.compatible)?;
             let grid = texture.grid()?;
             let count = texture.frames.len();
             let levels = texture.frames.into_iter().nth(frame).with_context(|| {
@@ -141,6 +161,31 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         OutputFormat::Dds => texture_convert::to_dds(&texture, trailing)?,
         OutputFormat::BiowareDds => texture_convert::to_bioware_dds(&texture, trailing)?,
     };
+    let info = ConversionInfo {
+        level,
+        mip_levels: texture.levels.len(),
+        txi_bytes: texture.txi.len(),
+        frame_grid,
+    };
+    write_conversion(ctx, args, bytes, info)
+}
+
+fn read_flipbook(input: &[u8], compatible: bool) -> Result<texture_convert::Flipbook> {
+    Ok(if compatible {
+        texture_convert::Flipbook::parse_compatible(input)?
+    } else {
+        texture_convert::Flipbook::parse(input)?
+    })
+}
+
+struct ConversionInfo {
+    level: Option<usize>,
+    mip_levels: usize,
+    txi_bytes: usize,
+    frame_grid: Option<texture_convert::FrameGrid>,
+}
+
+fn write_conversion(ctx: &Ctx, args: Args, bytes: Vec<u8>, info: ConversionInfo) -> Result<i32> {
     let backup = if args.dry_run {
         None
     } else {
@@ -159,20 +204,24 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         if let Some(face) = args.face {
             println!("Source cubemap face {face} in native file order.");
         }
-        if let (Some(frame), Some(grid)) = (args.frame, frame_grid) {
+        if let Some(grid) = info.frame_grid {
+            let output = match args.frame {
+                Some(frame) => format!("frame {frame}"),
+                None => "sheet".to_owned(),
+            };
             println!(
-                "Source flipbook frame {frame} in a {} by {} grid at {} frames per second.",
+                "Source flipbook {output} has a {} by {} grid at {} frames per second.",
                 grid.columns, grid.rows, grid.frames_per_second
             );
             if grid.uses_legacy_rate {
                 println!("Recovered the frame rate from the legacy TXI spelling fp.");
             }
         }
-        if let Some(level) = level {
+        if let Some(level) = info.level {
             println!(
                 "Source mip level {level}. The source contains {} levels and {} bytes of TXI metadata.",
-                texture.levels.len(),
-                texture.txi.len()
+                info.mip_levels,
+                info.txi_bytes
             );
         }
     } else {
@@ -181,15 +230,20 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             "output": args.output,
             "backup": backup,
             "bytes": bytes.len(),
-            "source_mip_levels": texture.levels.len(),
-            "source_txi_bytes": texture.txi.len(),
-            "exported_level": level
+            "source_mip_levels": info.mip_levels,
+            "source_txi_bytes": info.txi_bytes,
+            "exported_level": info.level
         });
         if let Some(face) = args.face {
             report["exported_face"] = face.into();
         }
-        if let (Some(frame), Some(grid)) = (args.frame, frame_grid) {
+        if let Some(frame) = args.frame {
             report["exported_frame"] = frame.into();
+        }
+        if args.sheet {
+            report["exported_sheet"] = true.into();
+        }
+        if let Some(grid) = info.frame_grid {
             report["source_frame_grid"] = serde_json::json!({
                 "columns": grid.columns,
                 "rows": grid.rows,

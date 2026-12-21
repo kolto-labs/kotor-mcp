@@ -3,7 +3,7 @@
 use anyhow::{ensure, Context, Result as AnyResult};
 use odyssey_formats::{bioware_dds, bioware_dds::BlockCompression, dds};
 
-pub use odyssey_formats::tpc::{Cubemap, Flipbook, PixelFormat, Texture, TpcError};
+pub use odyssey_formats::tpc::{Cubemap, Flipbook, FrameGrid, PixelFormat, Texture, TpcError};
 
 /// Read a legacy DDS container without decoding or reordering its blocks.
 pub fn from_dds(bytes: &[u8]) -> AnyResult<(Texture, &[u8])> {
@@ -144,18 +144,7 @@ pub fn to_tga_with_origin(
     top_left: bool,
 ) -> Result<Vec<u8>, TpcError> {
     let mip = texture.decode_mip(level)?;
-    let (data_type, stride, alpha) = match mip.format {
-        PixelFormat::Gray => (3, 1, 0),
-        PixelFormat::Rgb => (2, 3, 0),
-        PixelFormat::Rgba => (2, 4, 8),
-        _ => return Err(TpcError("TPC mip did not decode to pixels")),
-    };
-    let mut bytes = vec![0; TGA_HEADER_SIZE];
-    bytes[2] = data_type;
-    bytes[12..14].copy_from_slice(&mip.width.to_le_bytes());
-    bytes[14..16].copy_from_slice(&mip.height.to_le_bytes());
-    bytes[16] = (stride * 8) as u8;
-    bytes[17] = alpha | (u8::from(top_left) << 5);
+    let (mut bytes, stride) = tga_header(mip.width, mip.height, mip.format, top_left)?;
     bytes.extend_from_slice(&mip.pixels);
     if stride > 1 {
         for pixel in bytes[TGA_HEADER_SIZE..].chunks_exact_mut(stride) {
@@ -163,4 +152,74 @@ pub fn to_tga_with_origin(
         }
     }
     Ok(bytes)
+}
+
+/// Write a top-origin TGA sheet with frame zero at the upper left.
+/// Each tile has the same display orientation as a standalone frame export.
+pub fn flipbook_sheet_to_tga(flipbook: &Flipbook, level: usize) -> Result<Vec<u8>, TpcError> {
+    let grid = flipbook.grid()?;
+    if flipbook.frames.len() != usize::from(grid.columns) * usize::from(grid.rows) {
+        return Err(TpcError("flipbook frame count does not match sheet grid"));
+    }
+    let initial = flipbook.decode_frame_mip(0, level)?;
+    if initial.format != PixelFormat::Rgba {
+        return Err(TpcError("flipbook sheet requires decoded RGBA frames"));
+    }
+    let (tile_width, tile_height) = (initial.width, initial.height);
+    let sheet_axis = |frame: u16, tiles: u16| {
+        frame
+            .checked_mul(tiles)
+            .ok_or(TpcError("flipbook sheet dimensions exceed TGA range"))
+    };
+    let width = sheet_axis(tile_width, grid.columns)?;
+    let height = sheet_axis(tile_height, grid.rows)?;
+    let (mut bytes, _) = tga_header(width, height, PixelFormat::Rgba, true)?;
+    let image_bytes = PixelFormat::Rgba.level_size(width, height)?;
+    let total = TGA_HEADER_SIZE
+        .checked_add(image_bytes)
+        .ok_or(TpcError("flipbook sheet size exceeds addressable memory"))?;
+    bytes
+        .try_reserve_exact(image_bytes)
+        .map_err(|_| TpcError("could not allocate flipbook sheet"))?;
+    bytes.resize(total, 0);
+    let tile_stride = usize::from(tile_width) * 4;
+    let tile_height = usize::from(tile_height);
+    let sheet_stride = usize::from(width) * 4;
+    let columns = usize::from(grid.columns);
+    let tiles = std::iter::once(Ok(initial))
+        .chain((1..flipbook.frames.len()).map(|frame| flipbook.decode_frame_mip(frame, level)));
+    for (frame, mip) in tiles.enumerate() {
+        let mip = mip?;
+        let column = frame % columns;
+        let top = (frame / columns) * tile_height;
+        for (row, source) in mip.pixels.chunks_exact(tile_stride).rev().enumerate() {
+            let start = TGA_HEADER_SIZE + (top + row) * sheet_stride + column * tile_stride;
+            let target = &mut bytes[start..start + tile_stride];
+            for (src, dst) in source.chunks_exact(4).zip(target.chunks_exact_mut(4)) {
+                dst.copy_from_slice(&[src[2], src[1], src[0], src[3]]);
+            }
+        }
+    }
+    Ok(bytes)
+}
+
+fn tga_header(
+    width: u16,
+    height: u16,
+    format: PixelFormat,
+    top_left: bool,
+) -> Result<(Vec<u8>, usize), TpcError> {
+    let (data_type, stride, alpha) = match format {
+        PixelFormat::Gray => (3, 1, 0),
+        PixelFormat::Rgb => (2, 3, 0),
+        PixelFormat::Rgba => (2, 4, 8),
+        _ => return Err(TpcError("TPC mip did not decode to pixels")),
+    };
+    let mut bytes = vec![0; TGA_HEADER_SIZE];
+    bytes[2] = data_type;
+    bytes[12..14].copy_from_slice(&width.to_le_bytes());
+    bytes[14..16].copy_from_slice(&height.to_le_bytes());
+    bytes[16] = (stride * 8) as u8;
+    bytes[17] = alpha | (u8::from(top_left) << 5);
+    Ok((bytes, stride))
 }
