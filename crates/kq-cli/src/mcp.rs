@@ -1524,6 +1524,26 @@ same ResRef across installs (`other`).",
             &["game", "input", "output"],
         ),
         tool(
+            "kq_layout_position_set",
+            "Edit an Odyssey layout position",
+            ToolKind::Write,
+            "Change the XYZ position of a row in an existing LYT. Use preserve_source to keep unrelated bytes. It edits only the LYT. To check the destination, pass dry_run first to preview.",
+            json!({
+                "target": { "type":"string", "description":"LYT path or indexed resource name." },
+                "from": { "type":"string", "description":"Read from this archive or module." },
+                "section": { "type":"string", "enum":["room","track","obstacle","door-hook"] },
+                "index": { "type":"integer", "minimum":0, "description":"Zero-based placement index." },
+                "position": { "type":"array", "items":{"type":"number"}, "minItems":3, "maxItems":3 },
+                "compatible": { "type":"boolean", "description":"Accept stock LYT containing text after donelayout." },
+                "preserve_source": { "type":"boolean", "description":"Replace changed coordinate tokens only." },
+                "output": { "type":"string", "description":"Destination .lyt file." },
+                "to": { "type":"string", "description":"Install destination override or module:<name>. Use this or output." },
+                "dry_run": { "type":"boolean" },
+                "no_backup": { "type":"boolean" }
+            }),
+            &["target","section","index","position"],
+        ),
+        tool(
             "kq_model_header_set",
             "Edit a PC Odyssey model header",
             ToolKind::Write,
@@ -2360,6 +2380,35 @@ pub fn build_argv(
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
+        "kq_layout_position_set" => {
+            argv.push("layout-position-set".into());
+            for key in ["from", "output", "to", "section"] {
+                opt(&mut argv, key, a.str(key)?);
+            }
+            if let Some(index) = a.uint("index")? {
+                argv.push(format!("--index={index}"));
+            }
+            let position = args
+                .get("position")
+                .and_then(Value::as_array)
+                .filter(|position| position.len() == 3)
+                .ok_or_else(|| "`position` must be an array of three numbers".to_string())?;
+            let values = position
+                .iter()
+                .map(|value| {
+                    value
+                        .as_f64()
+                        .map(|coordinate| coordinate.to_string())
+                        .ok_or_else(|| "`position` must be an array of three numbers".to_string())
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            argv.push(format!("--position={}", values.join(",")));
+            flag(&mut argv, "compatible", a.bool("compatible")?);
+            flag(&mut argv, "preserve-source", a.bool("preserve_source")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
         "kq_model_header_set" => {
             argv.push("model-header-set".into());
             opt(&mut argv, "from", a.str("from")?);
@@ -2834,6 +2883,7 @@ mod tests {
             "kq_ltr_edit",
             "kq_path_build",
             "kq_model_build",
+            "kq_layout_position_set",
             "kq_model_header_set",
             "kq_model_material_set",
             "kq_walkmesh_build",

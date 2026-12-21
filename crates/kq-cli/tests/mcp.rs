@@ -2896,6 +2896,34 @@ fn mcp_generate_patch_keeps_same_named_new_module_resources_separate() {
 }
 
 #[test]
+fn layout_position_set_previews_and_preserves_compatible_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("atrium.lyt");
+    let output = dir.path().join("moved.lyt");
+    let original = b"beginlayout\r\nroomcount 1\r\n  floor  0\t2 3\r\ntrackcount 0\r\nobstaclecount 0\r\ndoorhookcount 0\r\ndonelayout\r\nlegacy\r\n";
+    std::fs::write(&source, original).unwrap();
+    let edit = |id, dry_run| {
+        call(
+            id,
+            "kq_layout_position_set",
+            json!({
+                "target": source, "section": "room", "index": 0, "position": [-2.5, 2, 3],
+                "output": output, "compatible": true, "preserve_source": true, "dry_run": dry_run
+            }),
+        )
+    };
+    let preview = session(dir.path(), &[edit(1, true)]);
+    assert_eq!(preview[0]["result"]["structuredContent"]["dry_run"], true);
+    assert!(!output.exists());
+
+    let applied = session(dir.path(), &[edit(2, false)]);
+    assert_eq!(applied[0]["result"]["isError"], false, "{applied:?}");
+    let expected = b"beginlayout\r\nroomcount 1\r\n  floor  -2.5\t2 3\r\ntrackcount 0\r\nobstaclecount 0\r\ndoorhookcount 0\r\ndonelayout\r\nlegacy\r\n";
+    assert_eq!(std::fs::read(output).unwrap(), expected);
+    assert_eq!(std::fs::read(source).unwrap(), original);
+}
+
+#[test]
 fn mcp_layout_build_previews_publishes_and_rejects_existing_or_invalid_output() {
     let dir = tempfile::tempdir().unwrap();
     let output = dir.path().join("layout");

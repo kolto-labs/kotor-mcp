@@ -885,6 +885,21 @@ printf '%s\n' '{"points":[{"position":[0,0],"destinations":[1]},{"position":[4,0
 Use `--dry-run` to check indices and preview the output. The same format is
 accepted by `kq_path_build` through MCP.
 
+### Edit a position in an existing layout
+
+Use `layout-position-set` or the MCP tool `kq_layout_position_set` for a
+zero-based room, track, obstacle or door-hook row. Canonical LYT output is the
+default. Add `--preserve-source` to change only the selected coordinate tokens,
+and `--compatible` when the input has retail text after `donelayout`.
+
+```bash
+kq -i ROOT layout-position-set area.lyt --from area.mod --section door-hook \
+  --index 0 --position=1.5,-2,0 --preserve-source --to module:area --dry-run
+```
+
+Inspect the destination and position in the preview before applying the edit.
+Changing a LYT position leaves associated WOK and other resources in place.
+
 ### Project and scene workflow
 
 If you use Unity, Unreal, Godot, or Roblox Studio, think of a KotOR
