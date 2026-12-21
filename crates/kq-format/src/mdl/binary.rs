@@ -888,6 +888,7 @@ impl<'a> Ctx<'a> {
     }
 
     fn read_light(&self, r: &mut Reader<'_>) -> Result<Light> {
+        let flareradius = r.f32()?;
         let _unk_off = r.u32()?;
         let _unk_n = r.u32()?;
         let _unk_n2 = r.u32()?;
@@ -903,7 +904,6 @@ impl<'a> Ctx<'a> {
         let tex_off = r.u32()? as usize;
         let tex_n = sane(r.u32()?, 64);
         let _t2 = r.u32()?;
-        let flareradius = r.f32()?;
         let lightpriority = r.u32()? as i32;
         let ambientonly = r.u32()? as i32;
         let ndynamictype = r.u32()? as i32;
