@@ -7,19 +7,30 @@ use std::iter::Peekable;
 
 type Line<'a> = (usize, Vec<&'a str>);
 
+enum Curve<const N: usize, const B: usize> {
+    Linear(Vec<Keyframe<N>>),
+    Bezier(Vec<Keyframe<B>>),
+}
+
 #[derive(Default)]
 pub(super) struct Tracks {
-    position: Option<Vec<Keyframe<3>>>,
+    position: Option<Curve<3, 9>>,
     orientation: Option<Vec<Keyframe<4>>>,
-    scale: Option<Vec<Keyframe<1>>>,
+    scale: Option<Curve<1, 3>>,
 }
 
 impl Tracks {
     pub(super) fn as_tracks(&self) -> Vec<AnimationTrack<'_>> {
         [
-            self.position.as_deref().map(AnimationTrack::Position),
+            self.position.as_ref().map(|curve| match curve {
+                Curve::Linear(keys) => AnimationTrack::Position(keys),
+                Curve::Bezier(keys) => AnimationTrack::PositionBezier(keys),
+            }),
             self.orientation.as_deref().map(AnimationTrack::Orientation),
-            self.scale.as_deref().map(AnimationTrack::Scale),
+            self.scale.as_ref().map(|curve| match curve {
+                Curve::Linear(keys) => AnimationTrack::Scale(keys),
+                Curve::Bezier(keys) => AnimationTrack::ScaleBezier(keys),
+            }),
         ]
         .into_iter()
         .flatten()
@@ -124,7 +135,12 @@ fn read_node<'a>(
                     parent_seen = true;
                 }
                 ("positionkey", count) if tracks.position.is_none() => {
-                    tracks.position = Some(read_keys(lines, count, key_values::<3>)?);
+                    tracks.position =
+                        Some(Curve::Linear(read_keys(lines, count, key_values::<3>)?));
+                }
+                ("positionbezierkey", count) if tracks.position.is_none() => {
+                    tracks.position =
+                        Some(Curve::Bezier(read_keys(lines, count, key_values::<9>)?));
                 }
                 ("orientationkey", count) if tracks.orientation.is_none() => {
                     tracks.orientation = Some(read_keys(lines, count, |values| {
@@ -138,7 +154,10 @@ fn read_node<'a>(
                     })?);
                 }
                 ("scalekey", count) if tracks.scale.is_none() => {
-                    tracks.scale = Some(read_keys(lines, count, key_values::<1>)?);
+                    tracks.scale = Some(Curve::Linear(read_keys(lines, count, key_values::<1>)?));
+                }
+                ("scalebezierkey", count) if tracks.scale.is_none() => {
+                    tracks.scale = Some(Curve::Bezier(read_keys(lines, count, key_values::<3>)?));
                 }
                 ("endnode", []) if parent_seen || implicit_parent => return Ok(true),
                 _ => bail!(
@@ -244,16 +263,14 @@ fn project_node(text: &mut String, node: &kq_format::mdl::Node, parent: &str) ->
     writeln!(text, "  node dummy {}", node.name)?;
     writeln!(text, "    parent {parent}")?;
     for controller in &node.controllers {
-        ensure!(
-            !controller.bezier,
-            "tile ASCII does not encode Bezier tracks"
-        );
-        let name = match controller.controller_type {
-            8 => "position",
-            20 => "orientation",
-            36 => "scale",
+        let (name, width) = match (controller.controller_type, controller.bezier) {
+            (8, false) => ("position", 3),
+            (8, true) => ("positionbezier", 9),
+            (20, false) => ("orientation", 4),
+            (36, false) => ("scale", 1),
+            (36, true) => ("scalebezier", 3),
             _ => bail!(
-                "unsupported tile animation controller {}",
+                "unsupported tile animation controller {} or interpolation mode",
                 controller.controller_type
             ),
         };
@@ -261,8 +278,6 @@ fn project_node(text: &mut String, node: &kq_format::mdl::Node, parent: &str) ->
         for row in &controller.rows {
             write!(text, "      {}", row.time)?;
             match (name, row.data.as_slice()) {
-                ("position", [x, y, z]) => write!(text, " {x} {y} {z}")?,
-                ("scale", [scale]) => write!(text, " {scale}")?,
                 ("orientation", [x, y, z, w]) => {
                     let length = x.hypot(*y).hypot(*z);
                     if length == 0. {
@@ -276,6 +291,12 @@ fn project_node(text: &mut String, node: &kq_format::mdl::Node, parent: &str) ->
                             y / length,
                             z / length
                         )?;
+                    }
+                }
+                ("orientation", _) => bail!("invalid width for {name} animation key"),
+                (_, values) if values.len() == width => {
+                    for value in values {
+                        write!(text, " {value}")?;
                     }
                 }
                 _ => bail!("invalid width for {name} animation key"),
