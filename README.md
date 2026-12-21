@@ -1116,6 +1116,13 @@ If the AI globals come first, the generated script includes the AI library
 first too. Some encounters need `k_inc_gen_early.nss`. Use the matching
 module NCS even when the script name starts with a different area prefix.
 
+For the Endar Spire, copy `k_inc_end_door.nss`, `k_inc_end_trask.nss`,
+`k_inc_gen_door.nss`, `k_inc_gen_trask.nss`, `k_inc_sup_end.nss` and
+`k_inc_util_old.nss` into the K1 include directory. The door script uses
+TRASK_DOOR_JAMMED at state 16. The later dialog script logs state changes.
+For numeric state checks and updates, recovery also tries the unique name
+for that value in the shipped `k_inc_end.nss`.
+
 For K1 Gamorrean and rakghoul scripts, use a separate include directory per
 Taris module. Start with the K1 includes and add `k_inc_gen_early.nss` for
 Lower City combat scripts. Run `recover-nss --emit-creature-include` with the
