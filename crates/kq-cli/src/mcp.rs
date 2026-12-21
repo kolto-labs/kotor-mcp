@@ -1675,7 +1675,7 @@ same ResRef across installs (`other`).",
             "kq_flipbook_build",
             "Build an Odyssey TPC flipbook",
             ToolKind::Write,
-            "Build a native TPC flipbook from ordered DDS frames with complete mip chains or a TGA sprite sheet. Pass dry_run first to preview.",
+            "Build a native TPC flipbook from ordered DDS frames with complete mip chains or a TGA sprite sheet, and pass dry_run first to preview.",
             json!({
                 "frames": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "DDS frame paths in playback order. Supply frames or sheet." },
                 "sheet": { "type": "string", "description": "TGA sprite sheet path. Supply sheet or frames." },
