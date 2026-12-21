@@ -635,6 +635,9 @@ fn fixture_dialogue(game: Game, name: &str, shape: &DialogueShape) -> Result<Vec
 
 fn resource(path: &str) -> Result<Option<Vec<u8>>> {
     let filename = path.rsplit('/').next().unwrap_or(path);
+    if filename.eq_ignore_ascii_case("nwscript.nss") {
+        return Ok(Some(encounter::script_interface()));
+    }
     if filename.eq_ignore_ascii_case("saveload.gui")
         || filename.eq_ignore_ascii_case("saveload_p.gui")
     {
@@ -866,6 +869,7 @@ mod tests {
                     "data/templates.bif".into(),
                     vec![
                         "fixture.2da".into(),
+                        "nwscript.nss".into(),
                         "saveload.gui".into(),
                         "loadscreen.gui".into(),
                         "example.gui".into(),
@@ -928,6 +932,10 @@ mod tests {
         let bif = fs::read(root.join("data/templates.bif")).unwrap();
         assert_eq!(&bif[..8], b"BIFFV1  ");
         assert!(key.windows(b"fixture".len()).any(|w| w == b"fixture"));
+        assert!(!root.join("override/nwscript.nss").exists());
+        assert!(bif
+            .windows(b"int GetGlobalBoolean(".len())
+            .any(|w| w == b"int GetGlobalBoolean("));
         assert!(bif.windows(b"2DA V2.b".len()).any(|w| w == b"2DA V2.b"));
         assert_eq!(report.shaped_bif_tables, ["fixture.2da"]);
         assert_eq!(report.bif_room_layouts["sample"], ["example"]);
