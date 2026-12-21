@@ -3975,6 +3975,61 @@ def restore_duel_gender_check(s, reference):
     yield replace(out, {"int1": "nGender", "int3": "bMatchesGender"})
 
 
+def restore_transit_scene(s, folder, reference):
+    """Restore the return trigger, cell escape and earlier Manaan race state."""
+    if (
+        "if(nXor == 1)" in s
+        and b"K_XOR_AMBUSH_SPAWN" in reference
+        and bytes.fromhex("050002bb01") in reference
+    ):
+        yield s.replace(
+            "if(nXor == 1)", "if(nXor == 1 && IsNPCPartyMember(NPC_JUHANI))"
+        )
+    if (
+        'switch (GetGlobalNumber("lev_escape"))' in s
+        and "void SwitchPlayer(int nChar)" in s
+        and "DelayCommand(1.0, LEV_StripCharacter" not in s
+        and b"lev40_ptylocker" in reference
+        and s.count("LEV_StripCharacter(GetFirstPC()") == 2
+    ):
+        out = re.sub(r"(LEV_StripCharacter\([^\n]+\));", r"DelayCommand(1.0, \1);", s)
+        for note in ("Jail breaker is HK.", "Jail breaker is T3."):
+            out = re.sub(r"(// " + re.escape(note) + r"\n)\s*break;\n", r"\1", out)
+        out = re.sub(r"(?m)^[ \t]+return;\n", "", out, count=1)
+        out = re.sub(r"^// Byte code does not match[^\n]*\n\n", "", out)
+        yield re.sub(r"(?m)^ +(?=[\t}#]|void )", "", out)
+    utility = '#include "k_inc_man"'
+    if (
+        (folder / "k_inc_man_race.nss").is_file()
+        and utility in s
+        and "InitiateSitters();" in s
+        and b"MAN_BEST_MSEC" in reference
+        and all(
+            b"\x04\x03" + t.to_bytes(4, "big") in reference
+            for t in (2382, 2325, 2250, 2248)
+        )
+    ):
+        out = s.replace(utility, '#include "k_inc_man_race"')
+        out = out.removeprefix("// GetStringByStrRef hotfix\n\n")
+        out = replace(
+            out,
+            {
+                "2382": "QUEEDLE_TIME",
+                "2325": "CASSANDRA_TIME",
+                "2250": "JAX_TIME",
+                "2248": "CHAMP_TIME",
+            },
+        )
+        out = out.replace("GetStringByStrRef(32289)", "RACE_DEFAULT").replace(
+            "SetOpponent(0)", "SetOpponent(NONE)"
+        )
+        for i, entrant in enumerate(
+            ("QUEEDLE", "CASSANDRA", "JAX", "QUEEDLE_CHAMP"), 1
+        ):
+            out = out.replace(f"nOpponent == {i}", f"nOpponent == {entrant}")
+        yield out
+
+
 def restore_wookie_animation(s, reference):
     """Restore the friend-animation fallback and the final empty event."""
     if (
@@ -4320,6 +4375,8 @@ def proposals(path, folder, reference, profile="stock"):
             yield encode_source(separated_dialog)
         yield encode_source(candidate)
     if profile == "stock":
+        for candidate in restore_transit_scene(s, folder, reference):
+            yield encode_source(candidate)
         for candidate in restore_wookie_animation(s, reference):
             yield encode_source(candidate)
         for candidate in restore_dantooine_random(s, reference):
