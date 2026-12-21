@@ -12,13 +12,13 @@ repository = "https://github.com/kolto-labs/kotor-mcp"
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 memmap2 = "0.9"
 rayon = "1"
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 
-kotor-ncs-isa = { git = "https://github.com/kolto-labs/bioware-formats", rev = "373308455bc98f00a33a5a23421d22ed98ce83ce" }
-kotor-ncs = { git = "https://github.com/kolto-labs/bioware-formats", rev = "373308455bc98f00a33a5a23421d22ed98ce83ce" }
-aurora-formats = { git = "https://github.com/kolto-labs/bioware-formats", rev = "373308455bc98f00a33a5a23421d22ed98ce83ce" }
-odyssey-formats = { git = "https://github.com/kolto-labs/bioware-formats", rev = "373308455bc98f00a33a5a23421d22ed98ce83ce" }
-kotor-diff = { git = "https://github.com/kolto-labs/bioware-formats", rev = "373308455bc98f00a33a5a23421d22ed98ce83ce", features = ["json"] }
+kotor-ncs-isa = { git = "https://github.com/kolto-labs/bioware-formats", rev = "bea9886e9c76f546f9fd297725f5a6a1ad2c0f0d" }
+kotor-ncs = { git = "https://github.com/kolto-labs/bioware-formats", rev = "bea9886e9c76f546f9fd297725f5a6a1ad2c0f0d" }
+aurora-formats = { git = "https://github.com/kolto-labs/bioware-formats", rev = "bea9886e9c76f546f9fd297725f5a6a1ad2c0f0d" }
+odyssey-formats = { git = "https://github.com/kolto-labs/bioware-formats", rev = "bea9886e9c76f546f9fd297725f5a6a1ad2c0f0d" }
+kotor-diff = { git = "https://github.com/kolto-labs/bioware-formats", rev = "bea9886e9c76f546f9fd297725f5a6a1ad2c0f0d", features = ["json"] }

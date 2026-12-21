@@ -19,6 +19,8 @@ mod mcp_http;
 
 mod cmd {
     pub mod add;
+    pub mod area_audio_set;
+    pub mod area_lighting_set;
     pub mod area_map_set;
     pub mod cache;
     pub mod camera_add;
@@ -214,6 +216,11 @@ enum Command {
     CameraAdd(cmd::camera_add::Args),
     /// Build a reusable native waypoint template.
     WaypointBuild(cmd::waypoint_build::Args),
+    /// Set an area's native lighting and fog.
+    AreaLightingSet(cmd::area_lighting_set::Args),
+
+    /// Set an area's native audio properties.
+    AreaAudioSet(cmd::area_audio_set::Args),
     /// Calibrate the native automap for an area.
     AreaMapSet(cmd::area_map_set::Args),
     /// Inspect or edit directed faction reputations in a KotOR save.
@@ -398,6 +405,8 @@ fn main() -> ExitCode {
         Command::CameraAdd(a) => cmd::camera_add::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::WaypointBuild(a) => cmd::waypoint_build::run(&ctx, a),
+        Command::AreaLightingSet(a) => cmd::area_lighting_set::run(&ctx, a),
+        Command::AreaAudioSet(a) => cmd::area_audio_set::run(&ctx, a),
         Command::AreaMapSet(a) => cmd::area_map_set::run(&ctx, a),
         Command::Faction(a) => cmd::faction::run(&ctx, a),
         Command::Journal(a) => cmd::journal::run(&ctx, a),

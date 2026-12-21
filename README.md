@@ -285,6 +285,13 @@ kq flipbook-build --columns 2 --rows 1 --fps 12.5 --txi effect.txi \
   -o effect.tpc frame-0.dds frame-1.dds
 ```
 
+Odyssey rectangular flipbook frames stop shrinking when either dimension
+would reach zero. For example, an 8×4 frame stores 8×4, 4×2 and 2×1.
+A full DDS chain also has a 1×1 mip. Use `--trim-mip-tail`
+(`trim_mip_tail: true` in MCP) to omit these extra levels. Preview with
+`--dry-run` to see the total omitted mip levels across all frames.
+All required native mips must still be present.
+
 The same two output choices are available in `kq_texture_convert`. Give an
 indexed DDS resource with its `.dds` extension. A compact DDS with opaque
 trailing bytes can be rewritten as compact DDS or viewed as TGA. Other
@@ -368,6 +375,31 @@ for north. `resolution_x` sets the horizontal exploration grid.
 Set it to zero to disable the native area map. Supply the matching
 `lbl_map<module>` TGA or TPC separately. The MCP equivalent is
 `kq_area_map_set`, with the same `calibration` object.
+
+For lighting, pass the settings you want to change. Colors use three RGB
+channels from 0 to 255. If you include `sun_fog`, supply its toggle, distance
+pair and color together. Enabled fog needs a far distance greater than its
+near distance.
+
+```bash
+kq --install ./sky-study area-lighting-set atrium.are '{"sun_ambient":[40,64,96],"sun_fog":{"enabled":true,"near":5,"far":20,"color":[12,34,56]}}' --from study.mod --to module:study --dry-run
+```
+
+Remove `--dry-run` to save the ARE. In MCP, use `kq_area_lighting_set` and pass
+the same `lighting` object with the usual write options.
+
+The area's GIT holds music and ambient-audio settings. For example, to assign
+day and night music to different rows in `ambientmusic.2da`:
+
+```bash
+kq --install ./sky-study area-audio-set atrium.git '{"music_day":1,"music_night":2}' --from study.mod --to module:study --dry-run
+```
+
+Use rows that exist in the target installation and supply their audio assets
+before playing the area. You can also set `music_battle`, `music_delay`,
+`ambient_day`, `ambient_day_volume`, `ambient_night`, `ambient_night_volume`,
+or `environment`. Only supplied fields are edited. Remove `--dry-run` to
+write the GIT. MCP accepts the same `audio` object in `kq_area_audio_set`.
 
 ## Place an area waypoint
 
@@ -548,6 +580,12 @@ bone and weight pairs, such as `thigh 0.75 shin 0.25`. Weights must sum to 1.
 kq copies each row to any vertices split at UV seams and derives inverse
 bind poses from the bones' rest transforms. Use `cat --format mdl-ascii` for
 supported binary models whose weights and bind poses can be rebuilt exactly.
+
+For retail Lightsaber models, `cat --format json` and `kq_cat` expose the
+dedicated geometry under each node's `saber` field. Its `vertices` are in
+MDL storage order with normals and UVs, and its `triangles` index those
+vertices in draw order. The existing `mesh` field still describes the base
+mesh. This inspection also works when the model's companion MDX is absent.
 
 Use `node emitter` directly under the root for a static particle emitter.
 The importer accepts MDLOps fields and PyKotor's brace-delimited nodes with
@@ -1610,6 +1648,13 @@ After importing placed objects, run `kq -i ROOT module-check MODULE --all-areas 
 When a module also has event scripts, run `kq -i ROOT module-check MODULE --all-areas --blueprints --scripts` or add `scripts: true` to `kq_module_check`. This checks declared event bindings in the module IFO, area AREs, GIT placements and their resolved blueprints. The report identifies the owner, field and resolved compiled NCS. A loose NSS source alone won't satisfy an event binding. Blank event slots are skipped. Use `--blueprints` alongside `--scripts` to report missing blueprint files. Combine `--scripts` with `--dialogues` to check scripts in conversations reached through placements. Use `dialogue graph --scripts` to check a particular DLG. Calls made from inside bytecode are outside these checks.
 
 Run `kq -i ROOT module-check MODULE --all-areas --blueprints --dialogues` to check conversations named by placed creatures, doors and placeables. The read-only MCP argument is `dialogues: true`. Each finding gives the placement, the resource that supplied the conversation field, the resolved DLG source, and any missing dialogue or dangling links. An inline GIT conversation takes precedence over the blueprint. The check searches the named module and the installation’s shared resources, or only the supplied capsule when checking a standalone module.
+
+Run `kq -i ROOT module-check MODULE --all-areas --audio` after assigning area
+music or ambience. The read-only MCP option is `audio: true`. The report gives
+the GIT field, the zero-based row in `ambientmusic.2da` or `ambientsound.2da`,
+and where the track resolved. An explicit blank resource slot is valid.
+Default zero slots don't require a table in an otherwise silent starter
+template. Missing tracks or malformed references return exit 5.
 
 Add `--layout` (MCP `layout: true`) to include the same room and WOK checks as
 `layout-check --walkmeshes` for the selected areas. Each area reports where its

@@ -1,8 +1,10 @@
+mod audio;
 mod conversations;
 
 use super::layout_check::{check_indexed, IndexedReport, LayoutOptions};
 use super::script_audit::{ScriptAudit, ScriptCheck};
 use anyhow::{bail, Context, Result};
+use audio::{AudioAudit, AudioCheck};
 use conversations::{ConversationAudit, ConversationCheck, Placement};
 use kq_format::{ifo, ResType};
 use kq_index::{Resource, RootKind};
@@ -27,6 +29,9 @@ pub struct Args {
     /// Check compiled scripts bound to module, area and placed-object events.
     #[arg(long)]
     scripts: bool,
+    /// Check area music and ambient-sound table rows and audio assets.
+    #[arg(long)]
+    audio: bool,
     /// Audit conversation links on placed creatures, doors and placeables.
     #[arg(long)]
     dialogues: bool,
@@ -61,6 +66,8 @@ struct Report {
     dialogues: Option<Vec<ConversationCheck>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     layouts: Option<Vec<AreaLayoutCheck>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audio: Option<Vec<AudioCheck>>,
 }
 
 #[derive(Serialize)]
@@ -243,6 +250,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let mut links = Vec::new();
     let mut blueprints = Vec::new();
     let mut layouts = Vec::new();
+    let mut audio = args
+        .audio
+        .then(|| AudioAudit::new(&index, args.module.as_deref()));
     let mut conversations = args
         .dialogues
         .then(|| ConversationAudit::new(&index, args.module.as_deref()));
@@ -263,6 +273,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         resources.push(check);
         let (check, git) = inspect(&area, "git", "GIT")?;
         if let (Some(git), Some(source)) = (git, &check.source) {
+            if let Some(audit) = &mut audio {
+                audit.scan(&area, &git.root);
+            }
             if args.links {
                 audit_links(&index, &area, &git, &mut links)?;
             }
@@ -287,6 +300,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         && links.iter().all(|link| link.problem.is_none())
         && blueprints.iter().all(|check| check.problem.is_none())
         && layouts.iter().all(|layout| layout.valid)
+        && audio
+            .as_ref()
+            .is_none_or(|audit| audit.checks.iter().all(|check| check.problem.is_none()))
         && scripts
             .as_ref()
             .is_none_or(|audit| audit.checks.iter().all(ScriptCheck::valid))
@@ -303,6 +319,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         scripts: scripts.map(|audit| audit.checks),
         dialogues: conversations.map(|audit| audit.checks),
         layouts: args.layout.then_some(layouts),
+        audio: audio.map(|audit| audit.checks),
     };
     if ctx.out.text {
         println!("Module {}", report.module);
@@ -347,6 +364,11 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         if let Some(layouts) = &report.layouts {
             for layout in layouts {
                 layout.print();
+            }
+        }
+        if let Some(audio) = &report.audio {
+            for check in audio {
+                check.print();
             }
         }
         for result in &report.resources {
