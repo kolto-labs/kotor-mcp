@@ -10,8 +10,8 @@ use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
     encode_animated_tile_hierarchy_with_skin, encode_static_mesh, encode_static_mesh_with_lightmap,
-    DanglyMesh, Edition, Lightmap, ModelBytes, SkinInfluence, SkinMesh, StaticTileMesh,
-    TileAnimationNode, TileHierarchy, TileHierarchyAnimation, TileParent, Vertex,
+    set_pc_model_uv_animations, DanglyMesh, Edition, Lightmap, ModelBytes, SkinInfluence, SkinMesh,
+    StaticTileMesh, TileAnimationNode, TileHierarchy, TileHierarchyAnimation, TileParent, Vertex,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -305,6 +305,15 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
     );
     pair.and_then(|pair| pair.with_tile_settings(tile.header.settings))
         .and_then(|pair| pair.with_classification(tile.header.class, tile.header.subclass))
+        .and_then(|mut pair| {
+            let targets: Vec<_> = tile
+                .uv_animations
+                .iter()
+                .map(|(index, settings)| (tile.meshes[*index].0.as_str(), *settings))
+                .collect();
+            set_pc_model_uv_animations(&mut pair.mdl, &targets)?;
+            Ok(pair)
+        })
         .map_err(|err| crate::EditError::Format(err.to_string()))
 }
 
