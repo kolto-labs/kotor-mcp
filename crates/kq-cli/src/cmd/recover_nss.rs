@@ -115,11 +115,7 @@ fn declarations(game: &str, profile: &str, mut bytes: Vec<u8>) -> anyhow::Result
             "int strRef);",
             "object oTarget, int strRef);",
         ),
-        ("1", "endgame") => (
-            "void EndGame(",
-            " int nShowEndGameGui=TRUE );",
-            ");",
-        ),
+        ("1", "endgame") => ("void EndGame(", " int nShowEndGameGui=TRUE );", ");"),
         ("1", "nw-dialog") => (
             "int BeginConversation(",
             r#"int BeginConversation(string sResRef="", object oObjectToDialog=OBJECT_INVALID);"#,
@@ -231,16 +227,19 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
         )?;
         path
     };
+    // Keep the embedded recovery code out of platform command-line length limits.
+    let script = profile_dir.path().join("recover_nss.py");
+    fs::write(
+        &script,
+        concat!(
+            include_str!("nss_tokens.py"),
+            "\n",
+            include_str!("recover_nss.py")
+        ),
+    )?;
     let proposal = Command::new("python3")
-        .args([
-            "-I",
-            "-c",
-            concat!(
-                include_str!("nss_tokens.py"),
-                "\n",
-                include_str!("recover_nss.py")
-            ),
-        ])
+        .arg("-I")
+        .arg(&script)
         .arg(&a.source)
         .arg(&a.includes)
         .arg(&a.reference)

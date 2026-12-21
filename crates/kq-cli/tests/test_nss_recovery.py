@@ -29,6 +29,7 @@ from recover_nss import (
     animal_events,
     historical_helpers,
     switch_variants,
+    early_utility_scene,
     utility_initializers,
     scope_case_vectors,
     replace,
@@ -45,6 +46,20 @@ from recover_nss import (
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_early_utility_table(self):
+        ref = bytes(21) + utility_initializers()[:462] + bytes.fromhex("2a00")
+        table = "".join(
+            f"int intGLOB_{i} = {v};" for i, v in enumerate([*range(20), 1100], 1)
+        )
+        main = 'void main() { PrintString("sub1"); }'
+        result = list(early_utility_scene(table + main, ref))
+        self.assertEqual(result, ['#include "k_inc_util_old"\n\n' + main])
+        self.assertFalse(list(early_utility_scene(result[0], ref)))
+        self.assertFalse(list(early_utility_scene(table + main, ref[:-1])))
+        self.assertFalse(
+            list(early_utility_scene(table + "void sub1() {}" + main, ref))
+        )
+
     def test_repeated_lookups_require_matching_call_counts(self):
         source = 'void main() {\n object oGate = GetObjectByTag("gate", 0);\n Use(oGate); Use(oGate); // oGate\n}'
         call = (

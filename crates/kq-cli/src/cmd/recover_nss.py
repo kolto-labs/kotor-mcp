@@ -1089,6 +1089,24 @@ def counterpart_source(path, other):
                 "object4": "oUnused2",
             },
         )
+    if (
+        "int int2 = GetTrapBaseType(OBJECT_SELF);" in mask(s)
+        and "GetReflexAdjustedDamage(int9, oShapeObject, int1," in mask(s)
+        and "effect6 = EffectDamage(int14, 4096, 0);" in mask(s)
+    ):
+        # Each damage branch has its own scope and an unused integer slot.
+        s = replace(
+            s,
+            {
+                "int1": "nDC",
+                "int2": "nTrapType",
+                "int8": "nUnused",
+                "int9": "nDamage",
+                "int13": "nUnused",
+                "int14": "nDamage",
+                "effect6": "efDamage",
+            },
+        )
     original = path.read_text("latin1")
     if (
         '"bp_facing"' in original
@@ -2041,6 +2059,9 @@ def order_scene_actions(s, reference):
         "DelayCommand": (7, 2),
         "ActionMoveToObject": (22, 3),
         "GetArea": (24, 1),
+        "GetItemPossessedBy": (30, 2),
+        "EffectDeath": (133, 2),
+        "EffectVisualEffect": (180, 2),
         "EffectAssuredHit": (51, 0),
         "GetLocation": (213, 1),
         "TalentFeat": (302, 1),
@@ -2389,6 +2410,35 @@ def early_waypoints(s, folder):
 
 def conversation_revisions(s, folder, reference, profile):
     """Try only source revisions supported by the conversation ACTION arity."""
+    if profile == "conversation" and b"\x05\x00\x00\xcc\x0b" in reference:
+        # The two thugs must each be dead or absent before the Xor flag is read.
+        check = (
+            "!GetIsObjectValid(oThug01) || (GetIsDead(oThug01) && "
+            "!GetIsObjectValid(oThug02)) || (GetIsDead(oThug02) && "
+            'UT_GetTalkedToBooleanFlag(GetObjectByTag("kas_xor1", 0)))'
+        )
+        if (
+            check in s
+            and '#include "k_inc_kas"' in s
+            and b"\x04\x03\x00\x00\x03\xf3\x0b\x20" in reference
+            and "else if (nUser == HOSTILE_RETREAT)" in mask(s)
+        ):
+            body = s[s.index('#include "k_inc_kas"') :]
+            body = body.replace(
+                '#include "k_inc_kas"',
+                '#include "k_inc_generic"\n#include "k_inc_utility"',
+            )
+            body = body.replace(
+                check,
+                "(!GetIsObjectValid(oThug01) || GetIsDead(oThug01)) && "
+                "(!GetIsObjectValid(oThug02) || GetIsDead(oThug02)) && "
+                'UT_GetTalkedToBooleanFlag(GetObjectByTag("kas_xor1", 0))',
+            )
+            body = body.replace(
+                "else if (nUser == HOSTILE_RETREAT)",
+                "else if (nUser == 1011)\n\t\t{\n\t\t}\n\telse if (nUser == HOSTILE_RETREAT)",
+            )
+            yield re.sub(r"(?m)^ (?=\S|\t)", "", body)
     if profile == "conversation-5" and b"\x05\x00\x00\xcc\x05" in reference:
         if (
             "EffectResurrection(" in s
@@ -2778,6 +2828,21 @@ def ajunta_pall(s, folder, reference):
         return
     main = s[mask(s).index("void main()") :]
     if (
+        "int GrenadeCheck()" in mask(s)
+        and "object oInvItem = GetInventoryDisturbItem();" in mask(main)
+        and b"\x04\x05\x00\x0fG_W_FIREGREN001\x05\x00\x00\xc8\x02" in reference
+    ):
+        # The object lookup survives even though the grenade local is never read.
+        body = s[mask(s).index("int GrenadeCheck()") :]
+        body = re.sub(r"(?m)^ (?=\S|\t)", "", body)
+        body = body.replace(
+            "object oInvItem = GetInventoryDisturbItem();",
+            'object oGrenade = GetObjectByTag("G_W_FIREGREN001", 0);\n\tobject oInvItem = GetInventoryDisturbItem();',
+            1,
+        )
+        yield '#include "k_inc_kor37"\n\n' + body
+        return
+    if (
         '"kor37_bridge' in main
         and "ActionPlayAnimation(ANIMATION_LOOPING_PAUSE3," in main
     ):
@@ -2838,6 +2903,43 @@ def party_literals(s, reference):
     if utility_prefix(reference) and "#include" not in clean:
         yield '#include "k_inc_utility"\n\n' + literal
     yield from ordered_globals(literal, reference)
+
+
+def early_utility_scene(s, reference):
+    """Match the older utility table with an optional conversation pause helper."""
+    prefix = utility_initializers()[: 21 * 22] + b"\x2a\x00"
+    if not reference.startswith(prefix, 21):
+        return
+    code = mask(s)
+    start = code.find("void main()")
+    if start < 0:
+        return
+    table = "".join(
+        f"int intGLOB_{i} = {v};" for i, v in enumerate([*range(20), 1100], 1)
+    )
+    pause = (
+        "void sub1(float floatParam1);void sub1(float floatParam1) {"
+        "ActionPauseConversation();DelayCommand(floatParam1, ActionResumeConversation());}"
+    )
+    compact = re.sub(r"\s+", "", code[:start])
+    if compact not in (re.sub(r"\s+", "", table), re.sub(r"\s+", "", table + pause)):
+        return
+    names = {}
+    if "sub1" in compact:
+        names["sub1"] = "UT_ActionPauseConversation"
+    body = s[start:]
+    if 'GetNearestObjectByTag("prisoner",' in body:
+        names.update(
+            oNearestPrisoner="oPrisoner",
+            location1="lPC" if "location1 = GetLocation(oPC)" in code else "lPrisoner",
+            location3="lPrisoner",
+            location5="lJump",
+        )
+    if 'GetNearestObjectByTag("BP_JUMP0_WP",' in body:
+        names.update(oNearestBP_JUMP0_WP="oJump", oNPC="oPM0")
+    body = replace(body, names)
+    if not re.search(r"\b(?:intGLOB_|sub)\d+\b", mask(body)):
+        yield '#include "k_inc_util_old"\n\n' + body
 
 
 def early_box_scene(s, reference):
@@ -2935,6 +3037,9 @@ def proposals(path, folder, reference, profile="stock"):
             + "AssignCommand(oCalo, GN_SetSpawnInCondition(SW_FLAG_AI_OFF, TRUE));"
             + tail
         )
+    if profile == "stock" and (folder / "k_inc_util_old.nss").is_file():
+        for candidate in early_utility_scene(s, reference):
+            yield encode_source(candidate)
     for candidate in repeated_tag_lookups(s, reference):
         yield encode_source(candidate)
     for candidate in ajunta_pall(s, folder, reference):
