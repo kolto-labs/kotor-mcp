@@ -5,7 +5,8 @@ mod ascii;
 use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
-    encode_animated_mesh, Animation, Edition, Lightmap, ModelBytes, TileSettings, Vertex,
+    encode_animated_mesh, encode_static_tile, Animation, Edition, Lightmap, ModelBytes,
+    StaticTileMesh, TileSettings, Vertex,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -40,6 +41,16 @@ pub struct MeshVertex {
     pub uv: [f32; 2],
 }
 
+impl From<&MeshVertex> for Vertex {
+    fn from(vertex: &MeshVertex) -> Self {
+        Self {
+            position: vertex.position,
+            normal: vertex.normal,
+            uv: vertex.uv,
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct ModelReport {
     pub game: Game,
@@ -70,9 +81,52 @@ pub fn model_build_ascii(
     output: &Path,
     dry_run: bool,
 ) -> Result<ModelReport> {
-    let (mesh, clips, settings) =
-        ascii::parse_model(source).map_err(|err| crate::EditError::Format(format!("{err:#}")))?;
-    publish_model(game, &mesh, &clips, settings, output, dry_run)
+    let (meshes, clips, settings) =
+        ascii::parse_tile(source).map_err(|err| crate::EditError::Format(format!("{err:#}")))?;
+    if let [(_, mesh)] = meshes.as_slice() {
+        return publish_model(game, mesh, &clips, settings, output, dry_run);
+    }
+    let name = &meshes[0].1.name;
+    let output = fresh_root::destination(output)?;
+    let pair = encode_static_meshes(game, name, &meshes, settings)?;
+    let report = ModelReport {
+        game,
+        output,
+        mdl: format!("{name}.mdl"),
+        mdx: format!("{name}.mdx"),
+        mdl_bytes: pair.mdl.len(),
+        mdx_bytes: pair.mdx.len(),
+        vertices: meshes.iter().map(|(_, mesh)| mesh.vertices.len()).sum(),
+        triangles: meshes.iter().map(|(_, mesh)| mesh.triangles.len()).sum(),
+        dry_run,
+    };
+    publish_pair(report, pair)
+}
+
+fn encode_static_meshes(
+    game: Game,
+    name: &str,
+    meshes: &[ascii::NamedMesh],
+    settings: TileSettings,
+) -> Result<ModelBytes> {
+    let vertices: Vec<Vec<Vertex>> = meshes
+        .iter()
+        .map(|(_, mesh)| mesh.vertices.iter().map(Vertex::from).collect())
+        .collect();
+    let nodes: Vec<_> = meshes
+        .iter()
+        .zip(&vertices)
+        .map(|((node_name, mesh), vertices)| StaticTileMesh {
+            node_name,
+            texture: &mesh.texture,
+            vertices,
+            triangles: &mesh.triangles,
+            lightmap: mesh_lightmap(mesh),
+        })
+        .collect();
+    encode_static_tile(edition(game), name, &nodes)
+        .and_then(|pair| pair.with_tile_settings(settings))
+        .map_err(|err| crate::EditError::Format(err.to_string()))
 }
 
 fn encode_clips(
@@ -123,7 +177,11 @@ fn publish_model(
         triangles: mesh.triangles.len(),
         dry_run,
     };
-    if !dry_run {
+    publish_pair(report, pair)
+}
+
+fn publish_pair(report: ModelReport, pair: ModelBytes) -> Result<ModelReport> {
+    if !report.dry_run {
         let staging = tempfile::Builder::new()
             .prefix(".kq-model-")
             .tempdir_in(report.output.parent().unwrap())?;
@@ -151,33 +209,31 @@ fn encode_model_with_animations(
     mesh: &StaticMesh,
     animations: &[Animation<'_>],
 ) -> Result<ModelBytes> {
-    let edition = match game {
-        Game::K1 => Edition::K1,
-        Game::K2 => Edition::K2,
-    };
-    let vertices: Vec<_> = mesh
-        .vertices
-        .iter()
-        .map(|v| Vertex {
-            position: v.position,
-            normal: v.normal,
-            uv: v.uv,
-        })
-        .collect();
-    let lightmap = mesh.lightmap.as_ref().map(|map| Lightmap {
-        texture: &map.texture,
-        coordinates: &map.coordinates,
-    });
+    let vertices: Vec<_> = mesh.vertices.iter().map(Vertex::from).collect();
     encode_animated_mesh(
-        edition,
+        edition(game),
         &mesh.name,
         &mesh.texture,
         &vertices,
         &mesh.triangles,
-        lightmap,
+        mesh_lightmap(mesh),
         animations,
     )
     .map_err(|e| crate::EditError::Format(e.to_string()))
+}
+
+fn edition(game: Game) -> Edition {
+    match game {
+        Game::K1 => Edition::K1,
+        Game::K2 => Edition::K2,
+    }
+}
+
+fn mesh_lightmap(mesh: &StaticMesh) -> Option<Lightmap<'_>> {
+    mesh.lightmap.as_ref().map(|map| Lightmap {
+        texture: &map.texture,
+        coordinates: &map.coordinates,
+    })
 }
 
 /// Export a static tile only when the ASCII compiler can reproduce both input files.

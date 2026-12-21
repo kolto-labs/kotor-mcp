@@ -1359,7 +1359,7 @@ same ResRef across installs (`other`).",
             "kq_model_build",
             "Build an Odyssey tile model",
             ToolKind::Write,
-            "Encode a textured mesh from JSON or flat ASCII MDL to paired files in a fresh directory. ASCII supports root and mesh animation clips with linear keys and Bézier position or scale keys. To check output sizes, pass dry_run first to preview.",
+            "Encode paired PC tile model files in a fresh directory. Use JSON for a single mesh or flat ASCII MDL for named static meshes and supported single-mesh animation clips; pass dry_run first to preview.",
             json!({
                 "game": { "type": "string", "enum": ["k1", "k2"] },
                 "input": { "type": "string", "description": "Mesh JSON or flat ASCII MDL path." },
