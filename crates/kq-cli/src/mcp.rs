@@ -1211,13 +1211,14 @@ same ResRef across installs (`other`).",
             "kq_txi_set",
             "Edit TXI metadata",
             ToolKind::Write,
-            "Edit a scalar directive or coordinate block in a loose or indexed TXI and write a sidecar with an automatic backup on overwrite; pass dry_run first to preview.",
+            "Edit a scalar directive or coordinate block in a TXI sidecar or native TPC, with an automatic backup on overwrite; pass dry_run first to preview.",
             json!({
-                "target": { "type": "string", "description": "TXI resource name or file path." },
+                "target": { "type": "string", "description": "TXI resource name or file path, or a native TPC with embedded enabled." },
                 "directive": { "type": "string", "description": "Directive name, upperleftcoords, or lowerrightcoords." },
                 "value": { "type": "string", "description": "Scalar value or a JSON array of coordinate triples." },
                 "from": { "type": "string", "description": "Read from this container label or archive path." },
-                "output": { "type": "string", "description": "Output TXI path." },
+                "embedded": { "type": "boolean", "description": "Edit the embedded TXI of a native TPC without changing its header or pixel bytes." },
+                "output": { "type": "string", "description": "Output .txi or .tpc path." },
                 "dry_run": { "type": "boolean" },
                 "no_backup": { "type": "boolean" }
             }),
@@ -2112,6 +2113,7 @@ pub fn build_argv(
             argv.push("txi-set".into());
             opt(&mut argv, "from", a.str("from")?);
             opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "embedded", a.bool("embedded")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             for key in ["target", "directive", "value"] {

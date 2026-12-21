@@ -356,6 +356,17 @@ kq txi-set floor.txi mipmap 0 -o edited-floor.txi --dry-run
 kq txi-set font.txi upperleftcoords '[[0,0,0],[0.5,0,0]]' -o edited-font.txi
 ```
 
+Use `txi-set --embedded` to edit a native TPC's metadata in place or in a copy
+without recompressing the texture. It supports 2D textures, cubemaps and
+flipbooks. It preserves the header, all image blocks and trailing TXI NULs.
+Use the texture builders to change cube or animation layout directives.
+Use `--install` to find an indexed TPC and `--from` to select a specific
+source. In MCP, pass `embedded: true`.
+
+```sh
+kq txi-set --embedded floor.tpc envmaptexture reflection -o edited-floor.tpc
+```
+
 For an indexed TXI, pass the resource name and `--install`. Use `--from`
 to select a specific archive. The MCP equivalent is `kq_txi_set`.
 
