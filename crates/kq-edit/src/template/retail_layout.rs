@@ -5,7 +5,7 @@ use std::path::Path;
 
 use kq_format::ResType;
 use odyssey_formats::erf::{ErfFile, Resource};
-use odyssey_formats::twoda;
+use odyssey_formats::{text::string_to_resref, twoda};
 use serde::{Deserialize, Serialize};
 
 use super::{encounter, gui, menu, scene, Game};
@@ -25,17 +25,17 @@ pub struct RetailLayout {
     pub bif_table_shapes: BTreeMap<String, TableShape>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TableShape {
     pub columns: Vec<String>,
     pub row_labels: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cells: Vec<TableCell>,
 }
 
 /// One authored value at a zero-based row index and a named column.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TableCell {
     pub row: usize,
@@ -44,6 +44,21 @@ pub struct TableCell {
 }
 
 impl TableShape {
+    pub(super) fn validate(&self, name: &str) -> Result<()> {
+        if self.columns.is_empty()
+            || self.columns.iter().any(|column| {
+                column.is_empty() || column.bytes().any(|b| b.is_ascii_control() || b == b' ')
+            })
+            || self
+                .row_labels
+                .iter()
+                .any(|label| label.bytes().any(|b| b.is_ascii_control()))
+        {
+            return Err(invalid(name, "invalid 2DA column or row labels"));
+        }
+        Ok(())
+    }
+
     fn encode(&self, name: &str) -> Result<Vec<u8>> {
         let columns: Vec<_> = self.columns.iter().map(String::as_str).collect();
         let rows: Vec<_> = self
@@ -101,7 +116,7 @@ fn invalid(path: &str, message: &str) -> EditError {
     }
 }
 
-fn portable_segment(segment: &str) -> bool {
+pub(super) fn portable_segment(segment: &str) -> bool {
     let base = segment.split('.').next().unwrap_or("").to_ascii_uppercase();
     let reserved_device = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
         || (base.len() == 4
@@ -113,6 +128,15 @@ fn portable_segment(segment: &str) -> bool {
         && segment
             .bytes()
             .all(|b| (32..127).contains(&b) && !b"<>:\"\\|?*".contains(&b))
+}
+
+pub(super) fn portable_member(member: &str, resref: &str, is_bif: bool) -> bool {
+    portable_segment(member)
+        && !member.contains('/')
+        && member.trim() == member
+        && !resref.is_empty()
+        && resref.len() <= 16
+        && (!is_bif || string_to_resref(resref) == resref)
 }
 
 fn extension(path: &str) -> String {
@@ -198,6 +222,11 @@ pub(super) fn plan(
         .iter()
         .map(|path| (path.to_ascii_lowercase(), path))
         .collect();
+    let starters: BTreeMap<_, _> = report
+        .starter_files
+        .iter()
+        .map(|path| (path.to_ascii_lowercase(), path))
+        .collect();
     let mut seen_bif_members = BTreeSet::new();
     let mut bif_tables = BTreeSet::new();
     let bif_model_parts: BTreeSet<_> = layout
@@ -218,8 +247,10 @@ pub(super) fn plan(
                 .map(|(path, members)| (path, members, true)),
         );
     for (archive, members, is_bif) in archives {
-        let Some(path) = generated.get(&archive.to_ascii_lowercase()) else {
-            return Err(invalid(archive, "expected a generated archive in files"));
+        let key = archive.to_ascii_lowercase();
+        let starter = starters.get(&key);
+        let Some(path) = starter.or_else(|| generated.get(&key)) else {
+            return Err(invalid(archive, "expected an archive listed in files"));
         };
         let ext = extension(path);
         if is_bif && ext != "bif" {
@@ -234,13 +265,7 @@ pub(super) fn plan(
         for member in members {
             let name = member.to_ascii_lowercase();
             let (resref, ext) = crate::doc::split_resref_ext(&name)?;
-            if member.contains('/')
-                || !portable_segment(member)
-                || !resref
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_+-!".contains(&b))
-                || resref.len() > 16
-            {
+            if !portable_member(member, resref, is_bif) {
                 return Err(invalid(member, "expected a flat Odyssey resource name"));
             }
             let kind = ResType::from_extension(ext);
@@ -250,6 +275,15 @@ pub(super) fn plan(
                 kind.is_none().then_some(ext.to_string()),
             )) {
                 return Err(invalid(member, "duplicate archive resource"));
+            }
+            if starter.is_some() {
+                continue;
+            }
+            // Preserve names in the projection. The capsule writer would otherwise
+            // normalize a name like "inventory copy" into a different identity.
+            if string_to_resref(resref) != resref {
+                unsupported.push(name);
+                continue;
             }
             let companion = match ext {
                 "mdl" => Some("mdx"),
@@ -277,6 +311,9 @@ pub(super) fn plan(
                 unsupported.push(name);
             }
         }
+        if starter.is_some() {
+            continue;
+        }
         supported.sort();
         unsupported.sort();
         if report
@@ -297,17 +334,7 @@ pub(super) fn plan(
         if !bif_tables.contains(&normalized) {
             return Err(invalid(name, "expected a generated BIF 2DA resource"));
         }
-        if shape.columns.is_empty()
-            || shape.columns.iter().any(|column| {
-                column.is_empty() || column.bytes().any(|b| b.is_ascii_control() || b == b' ')
-            })
-            || shape
-                .row_labels
-                .iter()
-                .any(|label| label.bytes().any(|b| b.is_ascii_control()))
-        {
-            return Err(invalid(name, "invalid 2DA column or row labels"));
-        }
+        shape.validate(name)?;
         if !shape.cells.is_empty() {
             shape.encode(name)?;
         }
