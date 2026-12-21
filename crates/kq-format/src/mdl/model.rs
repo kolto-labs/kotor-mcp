@@ -425,16 +425,8 @@ fn collect_names(node: &Node, out: &mut Vec<String>) {
 }
 
 pub fn classification_from_byte(model_type: u8) -> &'static str {
-    match model_type {
-        0x00 => "other",
-        0x01 => "effect",
-        0x02 => "tile",
-        0x04 => "character",
-        0x08 => "door",
-        0x10 => "lightsaber",
-        0x20 => "placeable",
-        _ => "unknown",
-    }
+    odyssey_formats::mdl::ModelClassification::from_byte(model_type)
+        .map_or("unknown", odyssey_formats::mdl::ModelClassification::as_str)
 }
 
 const COMMON_CONTROLLERS: &[(u32, &str)] = &[

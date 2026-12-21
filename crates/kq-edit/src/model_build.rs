@@ -229,7 +229,8 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
         },
         &clips,
     );
-    pair.and_then(|pair| pair.with_tile_settings(tile.settings))
+    pair.and_then(|pair| pair.with_tile_settings(tile.header.settings))
+        .and_then(|pair| pair.with_classification(tile.header.class, tile.header.subclass))
         .map_err(|err| crate::EditError::Format(err.to_string()))
 }
 
