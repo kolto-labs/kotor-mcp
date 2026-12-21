@@ -14,6 +14,9 @@ pub struct Args {
     /// Historical declaration to test in a temporary copy of nwscript.
     #[arg(long, default_value = "stock", value_parser = ["stock","conversation","party-gui","join","bark"])]
     profile: String,
+    /// Print the reconstructed K1 treasure include after verifying its caller.
+    #[arg(long)]
+    emit_treasure_include: bool,
     /// Original NCS from the same archive.
     #[arg(long)]
     reference: PathBuf,
@@ -69,6 +72,16 @@ fn declarations(game: &str, profile: &str, mut bytes: Vec<u8>) -> anyhow::Result
 }
 
 pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
+    if a.emit_treasure_include {
+        ensure!(
+            a.game == "1" && a.profile == "stock",
+            "treasure recovery requires stock K1 declarations"
+        );
+        ensure!(
+            !a.includes.join("k_inc_tres_old.nss").exists(),
+            "use an include directory without k_inc_tres_old.nss to verify the generated header"
+        );
+    }
     let reference = fs::read(&a.reference)?;
     ensure!(
         reference.starts_with(b"NCS V1.0") && reference.len() >= 13,
@@ -99,6 +112,7 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
         .arg(&a.includes)
         .arg(&a.reference)
         .arg(&a.profile)
+        .args(a.emit_treasure_include.then_some("treasure"))
         .output()
         .context("running Python 3 for include recovery")?;
     ensure!(
@@ -113,10 +127,24 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
     // from an earlier attempt satisfying the byte check for the next source.
     let mut failure = None;
     let mut compiled_any = false;
-    for candidate in proposal.stdout.split(|b| *b == 0) {
+    let mut candidates = proposal.stdout.split(|b| *b == 0);
+    let header = if a.emit_treasure_include {
+        let header = candidates.next().context("missing treasure include")?;
+        ensure!(
+            !header.is_empty() && candidates.clone().count() == 1,
+            "invalid treasure recovery result"
+        );
+        Some(header)
+    } else {
+        None
+    };
+    for candidate in candidates {
         let dir = tempfile::tempdir()?;
         let source = dir.path().join("candidate.nss");
         let compiled = dir.path().join("candidate.ncs");
+        if let Some(bytes) = header {
+            fs::write(dir.path().join("k_inc_tres_old.nss"), bytes)?;
+        }
         fs::write(&source, candidate)?;
         let result = Command::new(&a.compiler)
             .arg("-c")
@@ -139,7 +167,9 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
         }
         compiled_any = true;
         if fs::read(compiled)? == reference {
-            std::io::stdout().lock().write_all(candidate)?;
+            std::io::stdout()
+                .lock()
+                .write_all(header.unwrap_or(candidate))?;
             return Ok(exit::OK);
         }
     }

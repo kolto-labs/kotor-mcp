@@ -1132,6 +1132,7 @@ same ResRef across installs (`other`).",
                 "includes": {"type":"string"},
                 "nwscript": {"type":"string"},
                 "game": {"type":"string","enum":["1","2"]},
+                "emit_treasure_include": {"type":"boolean"},
                 "profile": {"type":"string","enum":["stock","conversation","party-gui","join","bark"]},
             }),
             &["source", "reference", "includes", "nwscript", "game"],
@@ -1740,6 +1741,11 @@ pub fn build_argv(
         }
         "kq_recover_nss" => {
             argv.push("recover-nss".into());
+            flag(
+                &mut argv,
+                "emit-treasure-include",
+                a.bool("emit_treasure_include")?,
+            );
             for key in ["game", "reference", "includes", "nwscript", "profile"] {
                 opt(&mut argv, key, a.str(key)?);
             }

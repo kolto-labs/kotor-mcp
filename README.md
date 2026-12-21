@@ -1059,6 +1059,16 @@ directory with the stock K1 files. For the six Dreshdae scripts, add
 updates that the other omits. The shared party recovery helper is
 `k_inc_revive.nss` in TSL's vanilla Scripts directory.
 
+For K1 treasure containers, put the stock treasure include and the reconstructed
+`k_inc_util_old.nss` in a working directory. Run the original caller through
+`recover-nss` with `--emit-treasure-include` to print the earlier loot table.
+The MCP equivalent is `emit_treasure_include: true`. The command checks every
+item name in order, recovers the roll ranges and compiles the caller with
+the generated include. Save successful output as `k_inc_tres_old.nss` in
+that directory, then rerun without the flag to recover the caller. Redirect
+the first output outside the include directory to avoid creating an empty
+file there before verification.
+
 For earlier K1 combat scripts, add `k_inc_gen_base.nss`, `k_inc_gen_early.nss` and the corresponding
 `k_inc_end_early.nss`, `k_inc_man_early.nss` and `k_inc_unk_early.nss` files.
 These versions omit seven diagnostic calls. They also differ in how they

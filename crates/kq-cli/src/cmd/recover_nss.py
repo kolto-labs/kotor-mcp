@@ -173,6 +173,7 @@ class Library:
         for inc, fs in self.defs.items():
             if inc.endswith(("_early", "_mid")) or inc in (
                 "k_inc_gen_base",
+                "k_inc_tres_old",
                 "k_inc_tat_old",
                 "k_inc_man_old",
                 "k_inc_util_old",
@@ -832,6 +833,68 @@ def switch_variants(s):
             yield replace(out, {"int3": "nAnimation", "oPC": "oMechanic"})
 
 
+def treasure_header(folder, reference):
+    """Reconstruct the pre-March 15 treasure table from K1 roll comparisons."""
+    stock = folder / "k_inc_treasure.nss"
+    if not stock.is_file():
+        return
+    source = stock.read_text("latin1")
+    if "removed parts and spikes from tables" not in source or "\0" in source:
+        return
+    # CONST string, CPDOWNSP, MOVSP, RSADDI, CONST upper, CONST lower.
+    pattern = re.compile(
+        rb"\x04\x05\x00(.) (\w+) \x01\x01.{6} \x1b\x00.{4} "
+        rb"\x02\x03\x04\x03(.{4})\x04\x03(.{4})",
+        re.S | re.X,
+    )
+    rolls = []
+    for size, item, upper, lower in pattern.findall(reference):
+        lo, hi = int.from_bytes(lower, "big"), int.from_bytes(upper, "big")
+        if size[0] != len(item) or not 0 <= lo <= hi < 100:
+            return
+        rolls.append((item.decode("ascii"), lo, hi))
+    if not rolls:
+        return
+
+    def restore(match):
+        block = match[0][2:-2]
+        if '"g_i_parts01"' not in block:
+            return match[0]
+        # The civilian block also contains unused clothing entries.
+        if "G_A_CLOTHES" in block:
+            start = block.find('sTemplate = "g_i_progspike01"')
+            if start < 0:
+                return match[0]
+            block = block[start:]
+        return block.strip()
+
+    source = re.sub(r"/\*.*?\*/", restore, source, flags=re.S)
+    entries = list(
+        re.finditer(
+            r'sTemplate\s*=\s*"(\w+)";\s*if\(SWTR_InRange\(iRoll,\s*(\d+,\s*\d+)\)',
+            source,
+        )
+    )
+    if [entry[1] for entry in entries] != [item for item, _, _ in rolls]:
+        return
+    for entry, (_, lo, hi) in reversed(list(zip(entries, rolls))):
+        source = source[: entry.start(2)] + f"{lo},{hi}" + source[entry.end(2) :]
+    source = re.sub(r'(?m)^[ \t]*sTemplate = "', '      sTemplate = "', source)
+    source = source.replace(
+        "//  March 15, 2003  J.B.\n//      removed parts and spikes from tables",
+        "// Reconstructed before the March 15, 2003 removal of parts and spikes.",
+    )
+    return encode_source(source)
+
+
+def treasure_caller(s):
+    if "SWTR_PopulateTreasure(" not in mask(s) or '#include "k_inc_treasure"' not in s:
+        return
+    return s.replace('#include "k_inc_utility"', '#include "k_inc_util_old"').replace(
+        '#include "k_inc_treasure"', '#include "k_inc_tres_old"'
+    )
+
+
 def early_combat(s, folder, reference):
     """Use diagnostic strings to distinguish two K1 combat revisions."""
     if (
@@ -875,6 +938,31 @@ def early_combat(s, folder, reference):
     ).removeprefix("// Byte code does not match\n")
     out = re.sub(r"(?m)^[ \t]+$", "", out).lstrip("\n")
     yield out
+    # Other Star Forge phase scripts retain the drain guard and alternate
+    # between the two invisible speakers. Test each binding against NCS.
+    if '"STA_MALAK_DRAIN"' in out and '"sta_jedi_conv"' in out:
+        if "nDrain != FALSE" in mask(out):
+            yield out.replace("nDrain != FALSE", "nDrain != TRUE")
+        duplicate = 'object oInvis1 = GetObjectByTag("sta_invis_conv_2", 0);'
+        if duplicate in out and "oInvis2" not in mask(out):
+            fixed = out.replace(duplicate, duplicate.replace("oInvis1", "oInvis2"))
+            calls = list(
+                re.finditer(
+                    r"AssignCommand\(oInvis1, ActionStartConversation\(oInvis1,",
+                    mask(fixed),
+                )
+            )
+            if 1 <= len(calls) <= 4:
+                for choice in range(1 << len(calls)):
+                    candidate = fixed
+                    for index, call in enumerate(calls):
+                        if choice & (1 << index):
+                            candidate = (
+                                candidate[: call.start()]
+                                + call[0].replace("oInvis1", "oInvis2")
+                                + candidate[call.end() :]
+                            )
+                    yield candidate
     if '#include "k_inc_gen_early"' in out and '#include "k_inc_utility"' not in out:
         for candidate in ordered_globals(
             s.replace('#include "k_inc_generic"\n', ""), reference
@@ -1048,6 +1136,10 @@ def proposals(path, folder, reference, profile="stock"):
         yield ('#include "k_inc_utility"\r\n\r\n' + s.replace("\n", "\r\n")).encode(
             "latin1"
         )
+    if (folder / "k_inc_tres_old.nss").is_file():
+        caller = treasure_caller(s)
+        if caller:
+            yield encode_source(caller)
     for variant in early_combat(s, folder, reference):
         yield encode_source(variant)
     for variant in switch_variants(s):
@@ -1104,6 +1196,13 @@ def proposals(path, folder, reference, profile="stock"):
 
 if __name__ == "__main__":
     import sys
+
+    if len(sys.argv) > 5:
+        caller = treasure_caller(Path(sys.argv[1]).read_text("latin1"))
+        header = treasure_header(Path(sys.argv[2]), Path(sys.argv[3]).read_bytes())
+        if caller and header and "\0" not in caller:
+            sys.stdout.buffer.write(header + b"\0" + encode_source(caller))
+        sys.exit(0)
 
     sys.stdout.buffer.write(
         b"\0".join(
