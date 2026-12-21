@@ -8,8 +8,8 @@ mod light;
 use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
-    encode_animated_mesh, encode_static_tile_with_emitters, Animation, Edition, Lightmap,
-    ModelBytes, StaticTileMesh, TileSettings, Vertex,
+    encode_animated_tile, encode_static_mesh, encode_static_mesh_with_lightmap, Edition, Lightmap,
+    ModelBytes, StaticTileMesh, TileAnimation, TileAnimationMesh, Vertex,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -74,10 +74,23 @@ pub fn model_build(
     output: &Path,
     dry_run: bool,
 ) -> Result<ModelReport> {
-    publish_model(game, mesh, &[], TileSettings::default(), output, dry_run)
+    let output = fresh_root::destination(output)?;
+    let pair = encode_model(game, mesh)?;
+    let report = ModelReport {
+        game,
+        output,
+        mdl: format!("{}.mdl", mesh.name),
+        mdx: format!("{}.mdx", mesh.name),
+        mdl_bytes: pair.mdl.len(),
+        mdx_bytes: pair.mdx.len(),
+        vertices: mesh.vertices.len(),
+        triangles: mesh.triangles.len(),
+        dry_run,
+    };
+    publish_pair(report, pair)
 }
 
-/// Build flat ASCII tile geometry and optional root and mesh animation tracks.
+/// Build flat ASCII tile geometry and optional root and render-mesh tracks.
 pub fn model_build_ascii(
     game: Game,
     source: &str,
@@ -86,17 +99,9 @@ pub fn model_build_ascii(
 ) -> Result<ModelReport> {
     let tile =
         ascii::parse_tile(source).map_err(|err| crate::EditError::Format(format!("{err:#}")))?;
-    if let ([(_, mesh)], None, [], []) = (
-        tile.meshes.as_slice(),
-        &tile.collision,
-        tile.lights.as_slice(),
-        tile.emitters.as_slice(),
-    ) {
-        return publish_model(game, mesh, &tile.animations, tile.settings, output, dry_run);
-    }
     let name = &tile.name;
     let output = fresh_root::destination(output)?;
-    let pair = encode_static_meshes(game, &tile)?;
+    let pair = encode_tile(game, &tile)?;
     let report = ModelReport {
         game,
         output,
@@ -127,7 +132,7 @@ pub fn model_build_ascii(
     publish_pair(report, pair)
 }
 
-fn encode_static_meshes(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
+fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
     let meshes = &tile.meshes;
     let vertices: Vec<Vec<Vertex>> = meshes
         .iter()
@@ -163,67 +168,62 @@ fn encode_static_meshes(game: Game, tile: &ascii::TileAscii) -> Result<ModelByte
         .map(|(emitter, rows)| emitter.as_emitter(rows))
         .collect();
     let collision = tile.collision.as_ref().map(collision::Collision::as_mesh);
-    let pair = encode_static_tile_with_emitters(
+    let root_tracks: Vec<_> = tile
+        .animations
+        .iter()
+        .map(|clip| clip.root.as_tracks())
+        .collect();
+    let events: Vec<_> = tile
+        .animations
+        .iter()
+        .map(animation::Clip::events)
+        .collect();
+    let mesh_tracks: Vec<Vec<_>> = tile
+        .animations
+        .iter()
+        .map(|clip| {
+            clip.meshes
+                .iter()
+                .map(|(name, tracks)| (name, tracks.as_tracks()))
+                .collect()
+        })
+        .collect();
+    let targets: Vec<Vec<_>> = mesh_tracks
+        .iter()
+        .map(|tracks| {
+            tracks
+                .iter()
+                .map(|(name, tracks)| TileAnimationMesh {
+                    node_name: name,
+                    tracks,
+                })
+                .collect()
+        })
+        .collect();
+    let clips: Vec<_> = tile
+        .animations
+        .iter()
+        .enumerate()
+        .map(|(index, clip)| TileAnimation {
+            name: &clip.name,
+            length: clip.length,
+            transition_time: clip.transition_time,
+            events: &events[index],
+            root_tracks: &root_tracks[index],
+            meshes: &targets[index],
+        })
+        .collect();
+    let pair = encode_animated_tile(
         edition(game),
         &tile.name,
         &nodes,
         collision.as_ref(),
         &lights,
         &emitters,
+        &clips,
     );
     pair.and_then(|pair| pair.with_tile_settings(tile.settings))
         .map_err(|err| crate::EditError::Format(err.to_string()))
-}
-
-fn encode_clips(
-    game: Game,
-    mesh: &StaticMesh,
-    clips: &[animation::Clip],
-    settings: TileSettings,
-) -> Result<ModelBytes> {
-    let prepared: Vec<_> = clips
-        .iter()
-        .map(|clip| (clip.root.as_tracks(), clip.mesh.as_tracks(), clip.events()))
-        .collect();
-    let animations = clips
-        .iter()
-        .zip(&prepared)
-        .map(|(clip, (root_tracks, mesh_tracks, events))| Animation {
-            name: &clip.name,
-            length: clip.length,
-            transition_time: clip.transition_time,
-            events,
-            root_tracks,
-            mesh_tracks,
-        })
-        .collect::<Vec<_>>();
-    encode_model_with_animations(game, mesh, &animations)?
-        .with_tile_settings(settings)
-        .map_err(|err| crate::EditError::Format(err.to_string()))
-}
-
-fn publish_model(
-    game: Game,
-    mesh: &StaticMesh,
-    clips: &[animation::Clip],
-    settings: TileSettings,
-    output: &Path,
-    dry_run: bool,
-) -> Result<ModelReport> {
-    let output = fresh_root::destination(output)?;
-    let pair = encode_clips(game, mesh, clips, settings)?;
-    let report = ModelReport {
-        game,
-        output,
-        mdl: format!("{}.mdl", mesh.name),
-        mdx: format!("{}.mdx", mesh.name),
-        mdl_bytes: pair.mdl.len(),
-        mdx_bytes: pair.mdx.len(),
-        vertices: mesh.vertices.len(),
-        triangles: mesh.triangles.len(),
-        dry_run,
-    };
-    publish_pair(report, pair)
 }
 
 fn publish_pair(report: ModelReport, pair: ModelBytes) -> Result<ModelReport> {
@@ -245,27 +245,27 @@ pub fn static_mesh_from_ascii(text: &str) -> Result<StaticMesh> {
     ascii::parse(text).map_err(|err| crate::EditError::Format(format!("{err:#}")))
 }
 
-#[cfg(test)]
 fn encode_model(game: Game, mesh: &StaticMesh) -> Result<ModelBytes> {
-    encode_model_with_animations(game, mesh, &[])
-}
-
-fn encode_model_with_animations(
-    game: Game,
-    mesh: &StaticMesh,
-    animations: &[Animation<'_>],
-) -> Result<ModelBytes> {
     let vertices: Vec<_> = mesh.vertices.iter().map(Vertex::from).collect();
-    encode_animated_mesh(
-        edition(game),
-        &mesh.name,
-        &mesh.texture,
-        &vertices,
-        &mesh.triangles,
-        mesh_lightmap(mesh),
-        animations,
-    )
-    .map_err(|e| crate::EditError::Format(e.to_string()))
+    let result = if let Some(lightmap) = mesh_lightmap(mesh) {
+        encode_static_mesh_with_lightmap(
+            edition(game),
+            &mesh.name,
+            &mesh.texture,
+            &vertices,
+            &mesh.triangles,
+            lightmap,
+        )
+    } else {
+        encode_static_mesh(
+            edition(game),
+            &mesh.name,
+            &mesh.texture,
+            &vertices,
+            &mesh.triangles,
+        )
+    };
+    result.map_err(|err| crate::EditError::Format(err.to_string()))
 }
 
 fn edition(game: Game) -> Edition {
