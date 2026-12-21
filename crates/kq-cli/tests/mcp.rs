@@ -33,6 +33,60 @@ fn call(id: u64, name: &str, arguments: Value) -> Value {
 }
 
 #[test]
+fn typed_json_and_mcp_preserve_gff_double_bits() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let blank = root.join("blank.uti");
+    let source = root.join("precision.uti");
+    let decimal = "0.18103699386119843";
+    let kq = env!("CARGO_BIN_EXE_kq");
+    let created = Command::new(kq)
+        .args(["new", "uti", "blank", "--output"])
+        .arg(&blank)
+        .output()
+        .unwrap();
+    assert!(created.status.success(), "{created:?}");
+    let edited = Command::new(kq)
+        .arg("set")
+        .arg(&blank)
+        .args(["Precision", decimal, "--type", "Double", "--output"])
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(edited.status.success(), "{edited:?}");
+
+    let replies = session(&root, &[call(1, "kq_cat", json!({"resref": &source}))]);
+    assert_eq!(replies[0]["result"]["isError"], false);
+    let value = replies[0]["result"]["structuredContent"]["content"]["Precision"]
+        .as_f64()
+        .unwrap();
+    assert_eq!(value.to_bits(), 0x3fc7_2c38_6000_0000);
+
+    let typed = root.join("precision.json");
+    let rebuilt = root.join("rebuilt.uti");
+    let exported = Command::new(kq)
+        .arg("export")
+        .arg(&source)
+        .arg("--output")
+        .arg(&typed)
+        .output()
+        .unwrap();
+    assert!(exported.status.success(), "{exported:?}");
+    let imported = Command::new(kq)
+        .arg("import")
+        .arg(&typed)
+        .arg("--output")
+        .arg(&rebuilt)
+        .output()
+        .unwrap();
+    assert!(imported.status.success(), "{imported:?}");
+    assert_eq!(
+        std::fs::read(source).unwrap(),
+        std::fs::read(rebuilt).unwrap()
+    );
+}
+
+#[test]
 fn unpack_filter_previews_and_extracts_only_matching_members() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("input");
