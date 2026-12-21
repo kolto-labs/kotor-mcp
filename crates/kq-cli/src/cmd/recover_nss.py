@@ -80,6 +80,50 @@ def area_plot_name(path, body, signature):
     return ("Get" if signature[0] == "int" else "Set") + name + "Local"
 
 
+def kashyyyk_plot_owner(path, slot, body):
+    """Resolve shared flag slots from shipped Kashyyyk header comments."""
+    area = path.parent.name.lower()
+    stem = path.stem.lower().removeprefix("k_pkas_")
+    if area.endswith("kas_m24aa"):
+        return {
+            ("didthreat", "SW_PLOT_BOOLEAN_01"): "GetPoacherThreatenLocal",
+            ("pthreaten", "SW_PLOT_BOOLEAN_01"): "SetPoacherThreatenLocal",
+            ("noalarm", "SW_PLOT_BOOLEAN_01"): "SetPoacherAlarmLocal",
+            ("emitting", "SW_PLOT_BOOLEAN_01"): "GetEmitterShutdown",
+            ("emitbroke", "SW_PLOT_BOOLEAN_02"): "GetEmitterDamagedLocal",
+            ("desert_y", "SW_PLOT_BOOLEAN_02"): "GetDesertLocal",
+            ("gaveberry", "SW_PLOT_BOOLEAN_01"): "GetUllerBerriesLocal",
+            ("keptberry", "SW_PLOT_BOOLEAN_01"): "GetUllerBerriesLocal",
+            ("takeberry", "SW_PLOT_BOOLEAN_01"): "SetUllerBerriesLocal",
+        }.get((stem, slot))
+    if not area.endswith("kas_m22aa"):
+        return
+    owners = {
+        ("aliepaz_", "SW_PLOT_BOOLEAN_01"): "KashyyykPazaakPlayedLocal",
+        ("aliepaz_", "SW_PLOT_BOOLEAN_03"): "ToldOfKashyyykPazaakLocal",
+        ("askslave", "SW_PLOT_BOOLEAN_03"): "PlayerAskedAboutSlavesLocal",
+        ("eli_kolto", "SW_PLOT_BOOLEAN_02"): "EliSaidKoltoLocal",
+        ("eli_korri", "SW_PLOT_BOOLEAN_03"): "EliSaidKorribanLocal",
+        ("eli_swoop", "SW_PLOT_BOOLEAN_04"): "EliSaidSwoopLocal",
+        ("endshop_y", "SW_PLOT_BOOLEAN_04"): "MattonLeaveShopLocal",
+        ("fodo03", "SW_PLOT_BOOLEAN_01"): "KashyyykPazaakPlayedLocal",
+        ("game_", "SW_PLOT_BOOLEAN_02"): "KashyyykLostLastGameLocal",
+        ("mattowner", "SW_PLOT_BOOLEAN_02"): "MattonShopLocal",
+        ("mattstore", "SW_PLOT_BOOLEAN_02"): "MattonShopLocal",
+        ("mattpaid", "SW_PLOT_BOOLEAN_03"): "MattonGaveReward",
+        ("paz_rese", "SW_PLOT_BOOLEAN_01"): "KashyyykPazaakPlayedLocal",
+        ("paz_rese", "SW_PLOT_BOOLEAN_02"): "KashyyykLostLastGameLocal",
+        ("played_", "SW_PLOT_BOOLEAN_02"): "KashyyykLostLastGameLocal",
+        ("scaresci", "SW_PLOT_BOOLEAN_01"): "ScientistThreatenedLocal",
+    }
+    owner = next(
+        (name for (prefix, flag), name in owners.items() if stem.startswith(prefix) and slot == flag),
+        None,
+    )
+    if owner:
+        return ("Get" if re.search(r"\breturn\s+\w+\(", body) else "Set") + owner
+
+
 def scene_helpers(s, folder):
     """Keep scene-specific routines when extracting common party helpers."""
     if (
@@ -261,6 +305,10 @@ class Library:
                 hits = matches
         if len(hits) < 2:
             return hits
+        if len(slots) == 1:
+            owner = kashyyyk_plot_owner(path, next(iter(slots)), body)
+            if ("k_inc_kas", owner) in hits:
+                return [("k_inc_kas", owner)]
         # A local boolean belongs to an area or to a particular object.
         if any(name.startswith("SW_PLOT_BOOLEAN_") for name in slots):
             target = "GetArea(" if "GetArea(" in body else "OBJECT_SELF"
@@ -419,6 +467,23 @@ class Library:
                 return
             sig, body, _ = fs[f]
             hits = self.index[signature(sig, body, fs)]
+            if n == 27 and path.parent.name.lower().endswith("korr_m33aa"):
+                owner = next(
+                    (
+                        name
+                        for prefix, name in (
+                            ("k_pkor_talkmech", "Mechanic"),
+                            ("k_pkor_talkport", "PortAuthority"),
+                        )
+                        if path.stem.lower().startswith(prefix)
+                    ),
+                    None,
+                )
+                if owner:
+                    preferred = "Get" if sig[0] == "int" else "Set"
+                    hit = ("k_inc_kor33", preferred + owner + "TalkedToLocal")
+                    if hit in hits:
+                        hits = [hit]
             if n == 151 and len(hits) > 1:
                 preferred = area_plot_name(path, body, sig)
                 if "intGLOB_26" in body and sig == ("void", ("object",)):
@@ -2742,6 +2807,15 @@ def caller_locals(s):
         names.update(int1="nLevel", int3="nTargetXP", int4="nXPToGrant", int5="nIndex")
     if "ST_GetCurrentStarmapVisionRender()" in code:
         names["string1"] = "sRender"
+    condition = re.search(
+        r"\bint StartingConditional\(\)\s*\{\s*int (int\d+)\s*=\s*([^;]+);"
+        r"\s*return \1;\s*\}",
+        code,
+    )
+    if condition and re.search(r" (?:==|!=|&&|\|\||[<>]=?) ", condition[2]):
+        names[condition[1]] = "bResult"
+    if "GetFreightRandomGlobal()" in code:
+        names["int1"] = "nFreightRoll"
     if "GetKashyyykPazaakStateGlobal()" in code:
         names.update(int1="bResult", int2="nPazaakState")
     if "TAR_GetWearingSithArmor(" in code:
