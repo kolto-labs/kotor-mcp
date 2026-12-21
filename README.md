@@ -899,7 +899,7 @@ By default, `unpack` uses lowercase names and `pack` canonicalizes them.
 When moving an ERF-family or RIM archive through a directory, pass
 `--preserve-names` to both commands, or set `preserve_names: true` in
 `kq_unpack` and `kq_pack`. This keeps the spelling of valid names,
-including capital letters and internal spaces. If two inputs still resolve to
+including capital letters and internal spaces. Unrecognized resource types keep their numeric IDs through the numeric type filenames produced by unpack. If two inputs still resolve to
 the same name and type, both modes of `pack` report the collision before
 writing the archive.
 

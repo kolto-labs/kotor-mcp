@@ -29,6 +29,18 @@ impl ResType {
         odyssey_formats::resource_type::from_extension(ext).map(ResType)
     }
 
+    /// Read a canonical or numeric archive filename extension.
+    pub fn from_archive_extension(ext: &str) -> Option<ResType> {
+        Self::from_extension(ext).or_else(|| {
+            let digits = ext.strip_prefix("type")?;
+            if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            let restype = Self(digits.parse().ok()?);
+            (!restype.is_known()).then_some(restype)
+        })
+    }
+
     pub fn is_known(self) -> bool {
         self.extension().is_some()
     }
