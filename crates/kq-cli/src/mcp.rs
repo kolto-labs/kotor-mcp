@@ -918,7 +918,7 @@ TLK entries, NCS as decompiled NSS (or disassembly with `disasm`). Reads the loa
                 "format": {
                     "type": "string",
                     "enum": ["json", "gron", "outline", "mdl-ascii", "walkmesh-source", "walkmesh-ascii"],
-                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported static MDL/MDX pair. walkmesh-source: editable JSON for walkmesh-build. walkmesh-ascii: MDLOps text for an area WOK."
+                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported PC tile MDL/MDX pair. walkmesh-source: editable JSON for walkmesh-build. walkmesh-ascii: MDLOps text for an area WOK or placeable PWK."
                 },
                 "from": { "type": "string", "description": "Container label from kq_which, or a resource/archive file path." },
                 "module": { "type": "string", "description": "Read the highest-precedence copy from this module root." },
@@ -987,6 +987,19 @@ same ResRef across installs (`other`).",
                 "other": { "type": "string", "description": "Look up `right` (or the same ResRef) in this other install." },
             }),
             &["left"],
+        ),
+        tool(
+            "kq_install_layout",
+            "Export indexed installation layout",
+            ToolKind::Write,
+            "Write a JSON layout usable by init-game. Captures physical archive member names and optional BIF 2DA labels. Resource payloads and table cells are excluded; pass dry_run first to preview.",
+            json!({
+                "output": {"type": "string", "description": "Destination layout JSON file."},
+                "table_shapes": {"type": "boolean", "description": "Include BIF 2DA column names and row labels."},
+                "dry_run": {"type": "boolean"},
+                "no_backup": {"type": "boolean"}
+            }),
+            &["output"],
         ),
         tool(
             "kq_install_diff",
@@ -1344,9 +1357,9 @@ same ResRef across installs (`other`).",
         ),
         tool(
             "kq_model_build",
-            "Build a static Odyssey model",
+            "Build an Odyssey tile model",
             ToolKind::Write,
-            "Encode a textured mesh from JSON or static ASCII MDL to paired MDL/MDX files in a fresh directory; pass dry_run first to preview.",
+            "Encode a textured mesh from JSON or flat ASCII MDL to paired files in a fresh directory. ASCII supports root and mesh animation clips with linear keys and Bézier position or scale keys. To check output sizes, pass dry_run first to preview.",
             json!({
                 "game": { "type": "string", "enum": ["k1", "k2"] },
                 "input": { "type": "string", "description": "Mesh JSON or flat ASCII MDL path." },
@@ -1356,6 +1369,41 @@ same ResRef across installs (`other`).",
                 "no_backup": { "type": "boolean", "description": "Compatibility flag for fresh output." }
             }),
             &["game", "input", "output"],
+        ),
+        tool(
+            "kq_model_header_set",
+            "Edit a PC Odyssey model header",
+            ToolKind::Write,
+            "Set fog or animation scale on an existing binary MDL while preserving its other bytes; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "Binary MDL path or indexed resource name." },
+                "from": { "type": "string", "description": "Read from this archive or module." },
+                "affected_by_fog": { "type": "boolean" },
+                "animation_scale": { "type": "number" },
+                "output": { "type": "string", "description": "Destination .mdl file." },
+                "to": { "type": "string", "description": "Install destination (override or module:<name>). Use this or output." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" }
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_model_material_set",
+            "Replace a PC Odyssey model texture",
+            ToolKind::Write,
+            "Replace a diffuse texture or lightmap reference in all matching meshes of an existing binary MDL; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "Binary MDL path or indexed resource name." },
+                "from": { "type": "string", "description": "Read from this archive or module." },
+                "slot": { "type": "string", "enum": ["diffuse", "lightmap"] },
+                "old": { "type": "string", "description": "Existing texture ResRef to match, ignoring case." },
+                "new": { "type": "string", "description": "Replacement texture ResRef." },
+                "output": { "type": "string", "description": "Destination .mdl file." },
+                "to": { "type": "string", "description": "Install destination (override or module:<name>). Use this or output." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" }
+            }),
+            &["target", "slot", "old", "new"],
         ),
         tool(
             "kq_ltr_edit",
@@ -1399,8 +1447,9 @@ same ResRef across installs (`other`).",
             ToolKind::Write,
             "Build a native .wok, .dwk, or .pwk from typed JSON; pass dry_run first to preview.",
             json!({
-                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position, or a supported ASCII WOK when input_format is ascii." },
-                "input_format": { "type": "string", "enum": ["json", "ascii"], "description": "Default json. Use ascii for a flat ASCII area walkmesh." },
+                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position, or an ASCII WOK, PWK, or combined MDLOps DWK." },
+                "input_format": { "type": "string", "enum": ["json", "ascii"], "description": "Default json. Use ascii for supported WOK, PWK and DWK text." },
+                "door_state": { "type": "string", "enum": ["closed", "open1", "open2"], "description": "Required for ASCII DWK output. Select one collision state from the combined file." },
                 "output": { "type": "string", "description": "Output area (.wok), door (.dwk), or placeable (.pwk) walkmesh path." },
                 "dry_run": { "type": "boolean", "description": "Validate and report the encoded size without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up an existing walkmesh." }
@@ -1690,6 +1739,13 @@ pub fn build_argv(
             flag(&mut argv, "shadow", a.bool("shadow")?);
             positionals.extend(a.str("left")?.map(str::to_string));
             positionals.extend(a.str("right")?.map(str::to_string));
+        }
+        "kq_install_layout" => {
+            argv.push("install-layout".into());
+            flag(&mut argv, "table-shapes", a.bool("table_shapes")?);
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
         "kq_install_diff" => {
             argv.push("install-diff".into());
@@ -2080,6 +2136,39 @@ pub fn build_argv(
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
+        "kq_model_header_set" => {
+            argv.push("model-header-set".into());
+            opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "output", a.str("output")?);
+            opt(&mut argv, "to", a.str("to")?);
+            if let Some(value) = args.get("affected_by_fog").filter(|value| !value.is_null()) {
+                let value = value
+                    .as_bool()
+                    .ok_or_else(|| "`affected_by_fog` must be a boolean".to_string())?;
+                argv.push(format!("--affected-by-fog={value}"));
+            }
+            if let Some(value) = args.get("animation_scale").filter(|value| !value.is_null()) {
+                let value = value
+                    .as_f64()
+                    .ok_or_else(|| "`animation_scale` must be a number".to_string())?;
+                argv.push(format!("--animation-scale={value}"));
+            }
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_model_material_set" => {
+            argv.push("model-material-set".into());
+            opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "output", a.str("output")?);
+            opt(&mut argv, "to", a.str("to")?);
+            opt(&mut argv, "slot", a.str("slot")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            for key in ["target", "old", "new"] {
+                positionals.extend(a.str(key)?.map(str::to_string));
+            }
+        }
         "kq_path_build" => {
             argv.push("path-build".into());
             let file = a.str("file")?;
@@ -2106,6 +2195,15 @@ pub fn build_argv(
                 }
             }
             opt(&mut argv, "input-format", input_format);
+            let door_state = a.str("door_state")?;
+            if let Some(state) = door_state {
+                if !matches!(state, "closed" | "open1" | "open2") {
+                    return Err(format!(
+                        "door_state must be closed, open1, or open2 (got {state})"
+                    ));
+                }
+            }
+            opt(&mut argv, "door-state", door_state);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
@@ -2481,6 +2579,7 @@ mod tests {
             "kq_add",
             "kq_new",
             "kq_init_game",
+            "kq_install_layout",
             "kq_faction_set_reputation",
             "kq_area_map_set",
             "kq_waypoint_build",
@@ -2506,6 +2605,8 @@ mod tests {
             "kq_ltr_edit",
             "kq_path_build",
             "kq_model_build",
+            "kq_model_header_set",
+            "kq_model_material_set",
             "kq_walkmesh_build",
             "kq_texture_convert",
             "kq_import",

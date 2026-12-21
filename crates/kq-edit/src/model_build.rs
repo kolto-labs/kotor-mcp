@@ -1,10 +1,11 @@
 //! Build and publish a matching PC Odyssey MDL/MDX pair from original geometry.
+mod animation;
 mod ascii;
 
 use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
-    encode_static_mesh, encode_static_mesh_with_lightmap, Edition, Lightmap, ModelBytes, Vertex,
+    encode_animated_mesh, Animation, Edition, Lightmap, ModelBytes, TileSettings, Vertex,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -59,8 +60,58 @@ pub fn model_build(
     output: &Path,
     dry_run: bool,
 ) -> Result<ModelReport> {
+    publish_model(game, mesh, &[], TileSettings::default(), output, dry_run)
+}
+
+/// Build flat ASCII tile geometry and optional root and mesh animation tracks.
+pub fn model_build_ascii(
+    game: Game,
+    source: &str,
+    output: &Path,
+    dry_run: bool,
+) -> Result<ModelReport> {
+    let (mesh, clips, settings) =
+        ascii::parse_model(source).map_err(|err| crate::EditError::Format(format!("{err:#}")))?;
+    publish_model(game, &mesh, &clips, settings, output, dry_run)
+}
+
+fn encode_clips(
+    game: Game,
+    mesh: &StaticMesh,
+    clips: &[animation::Clip],
+    settings: TileSettings,
+) -> Result<ModelBytes> {
+    let prepared: Vec<_> = clips
+        .iter()
+        .map(|clip| (clip.root.as_tracks(), clip.mesh.as_tracks(), clip.events()))
+        .collect();
+    let animations = clips
+        .iter()
+        .zip(&prepared)
+        .map(|(clip, (root_tracks, mesh_tracks, events))| Animation {
+            name: &clip.name,
+            length: clip.length,
+            transition_time: clip.transition_time,
+            events,
+            root_tracks,
+            mesh_tracks,
+        })
+        .collect::<Vec<_>>();
+    encode_model_with_animations(game, mesh, &animations)?
+        .with_tile_settings(settings)
+        .map_err(|err| crate::EditError::Format(err.to_string()))
+}
+
+fn publish_model(
+    game: Game,
+    mesh: &StaticMesh,
+    clips: &[animation::Clip],
+    settings: TileSettings,
+    output: &Path,
+    dry_run: bool,
+) -> Result<ModelReport> {
     let output = fresh_root::destination(output)?;
-    let pair = encode_model(game, mesh)?;
+    let pair = encode_clips(game, mesh, clips, settings)?;
     let report = ModelReport {
         game,
         output,
@@ -90,7 +141,16 @@ pub fn static_mesh_from_ascii(text: &str) -> Result<StaticMesh> {
     ascii::parse(text).map_err(|err| crate::EditError::Format(format!("{err:#}")))
 }
 
+#[cfg(test)]
 fn encode_model(game: Game, mesh: &StaticMesh) -> Result<ModelBytes> {
+    encode_model_with_animations(game, mesh, &[])
+}
+
+fn encode_model_with_animations(
+    game: Game,
+    mesh: &StaticMesh,
+    animations: &[Animation<'_>],
+) -> Result<ModelBytes> {
     let edition = match game {
         Game::K1 => Edition::K1,
         Game::K2 => Edition::K2,
@@ -104,30 +164,28 @@ fn encode_model(game: Game, mesh: &StaticMesh) -> Result<ModelBytes> {
             uv: v.uv,
         })
         .collect();
-    match &mesh.lightmap {
-        Some(map) => encode_static_mesh_with_lightmap(
-            edition,
-            &mesh.name,
-            &mesh.texture,
-            &vertices,
-            &mesh.triangles,
-            Lightmap {
-                texture: &map.texture,
-                coordinates: &map.coordinates,
-            },
-        ),
-        None => encode_static_mesh(
-            edition,
-            &mesh.name,
-            &mesh.texture,
-            &vertices,
-            &mesh.triangles,
-        ),
-    }
+    let lightmap = mesh.lightmap.as_ref().map(|map| Lightmap {
+        texture: &map.texture,
+        coordinates: &map.coordinates,
+    });
+    encode_animated_mesh(
+        edition,
+        &mesh.name,
+        &mesh.texture,
+        &vertices,
+        &mesh.triangles,
+        lightmap,
+        animations,
+    )
     .map_err(|e| crate::EditError::Format(e.to_string()))
 }
 
 /// Export a static tile only when the ASCII compiler can reproduce both input files.
 pub fn static_ascii_from_pair(mdl: &[u8], mdx: &[u8], path: &Path) -> Result<String> {
-    ascii::export(mdl, mdx, path).map_err(|err| crate::EditError::Format(format!("{err:#}")))
+    ascii::export(mdl, mdx, path, false).map_err(|err| crate::EditError::Format(format!("{err:#}")))
+}
+
+/// Export a PC tile and its supported clips only if the result recompiles exactly.
+pub fn ascii_from_pair(mdl: &[u8], mdx: &[u8], path: &Path) -> Result<String> {
+    ascii::export(mdl, mdx, path, true).map_err(|err| crate::EditError::Format(format!("{err:#}")))
 }

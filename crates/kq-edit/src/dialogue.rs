@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use crate::{item::valid_resref, EditError, Result};
+use kq_index::Game;
 use odyssey_formats::gff::{ExoLocString, FieldValue as F, GffField, GffFile, GffStruct};
 use serde::Deserialize;
 
@@ -77,6 +78,125 @@ pub struct Node {
     pub voice: Option<String>,
     #[serde(default)]
     pub delay: Option<u32>,
+}
+
+/// Only the ordered native entry/reply indices and child links.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DialogueShape {
+    pub starts: Vec<u32>,
+    pub entries: Vec<Vec<DialogueEdge>>,
+    pub replies: Vec<Vec<DialogueEdge>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DialogueEdge {
+    pub index: u32,
+    #[serde(default)]
+    pub is_child: bool,
+}
+
+impl DialogueShape {
+    pub(crate) fn fixture(&self, resref: &str, game: Game) -> Result<Vec<u8>> {
+        let placeholder_nodes = |nodes: &[Vec<DialogueEdge>], text: &str| {
+            nodes
+                .iter()
+                .enumerate()
+                .map(|(index, edges)| Node {
+                    id: index.to_string(),
+                    text: Text::English(text.into()),
+                    links: edges
+                        .iter()
+                        .map(|edge| Link {
+                            target: edge.index.to_string(),
+                            is_child: edge.is_child,
+                            condition: None,
+                            condition2: None,
+                        })
+                        .collect(),
+                    speaker: None,
+                    listener: None,
+                    script: None,
+                    script2: None,
+                    sound: None,
+                    voice: None,
+                    delay: None,
+                })
+                .collect()
+        };
+        let mut file = build_graph(
+            &Blueprint {
+                resref: resref.into(),
+                starts: self
+                    .starts
+                    .iter()
+                    .map(|index| Link {
+                        target: index.to_string(),
+                        condition: None,
+                        condition2: None,
+                        is_child: false,
+                    })
+                    .collect(),
+                entries: placeholder_nodes(&self.entries, "Original fixture line."),
+                replies: placeholder_nodes(&self.replies, "Continue."),
+                end_script: None,
+                abort_script: None,
+            },
+            false,
+        )?;
+        let root = &mut file.root;
+        put(
+            root,
+            [
+                ("EndConversation", F::ResRef(String::new())),
+                ("EndConverAbort", F::ResRef(String::new())),
+            ],
+        );
+        let conditions = |list: &mut [GffStruct]| {
+            for link in list {
+                put(link, [("Active", F::ResRef(String::new()))]);
+                if game == Game::K2 {
+                    put(link, [("Active2", F::ResRef(String::new()))]);
+                }
+            }
+        };
+        if let F::List(starts) = &mut root
+            .field_mut("StartingList")
+            .expect("dialogue start list")
+            .value
+        {
+            conditions(starts);
+        }
+        for (list, opposite) in [("EntryList", "RepliesList"), ("ReplyList", "EntriesList")] {
+            if let F::List(nodes) = &mut root.field_mut(list).expect("dialogue node list").value {
+                for node in nodes {
+                    put(
+                        node,
+                        [
+                            ("Listener", F::ExoString(String::new())),
+                            ("Script", F::ResRef(String::new())),
+                            ("Sound", F::ResRef(String::new())),
+                            ("SoundExists", F::Byte(0)),
+                            ("VO_ResRef", F::ResRef(String::new())),
+                        ],
+                    );
+                    if list == "EntryList" {
+                        put(node, [("Speaker", F::ExoString(String::new()))]);
+                    }
+                    if game == Game::K2 {
+                        put(node, [("Script2", F::ResRef(String::new()))]);
+                    }
+                    if let F::List(links) =
+                        &mut node.field_mut(opposite).expect("dialogue link list").value
+                    {
+                        conditions(links);
+                    }
+                }
+            }
+        }
+        Ok(file.to_bytes()?)
+    }
 }
 
 fn invalid(path: String, expected: impl Into<String>) -> EditError {
@@ -236,10 +356,14 @@ fn encode_nodes(
 
 /// Compile ordered entry/reply links into native GFF indices.
 pub fn build_blueprint(spec: &Blueprint) -> Result<GffFile> {
+    build_graph(spec, true)
+}
+
+fn build_graph(spec: &Blueprint, require_start: bool) -> Result<GffFile> {
     if !valid_resref(&spec.resref) {
         return Err(invalid("resref".into(), "a valid DLG ResRef"));
     }
-    if spec.starts.is_empty() {
+    if require_start && spec.starts.is_empty() {
         return Err(invalid("starts".into(), "at least one starting link"));
     }
     let entries = index_nodes(&spec.entries, "EntryList")?;

@@ -264,6 +264,9 @@ node trimesh fixture
   tverts 1
     0.25 0.75 0
 endnode
+node light lamp
+  parent fixture
+endnode
 radius 2
 endmodelgeom fixture
 newanim swing fixture
@@ -276,6 +279,13 @@ newanim swing fixture
     positionkey 1
       0.5 2 3 5
   endnode
+  node dummy lamp
+    parent fixture
+    radiuskey 1
+      0.5 5
+    controller_999key 1
+      0.5 9
+  endnode
 doneanim swing fixture
 donemodel fixture
 "#;
@@ -284,7 +294,14 @@ donemodel fixture
         assert_eq!(model.radius, 2.0);
         assert_eq!(root.mesh.unwrap().tverts, [Vec2 { x: 0.25, y: 0.75 }]);
         assert!((root.orientation.z - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
-        let keys = &model.animations[0].nodes[0].controllers;
+        let animated_root = &model.animations[0].nodes[0];
+        let keys = &animated_root.controllers;
+        assert_eq!(keys[0].controller_type, 20);
+        assert_eq!(keys[1].controller_type, 8);
+        let lamp = &animated_root.children[0];
+        assert_eq!(lamp.kind, NodeKind::Dummy);
+        assert_eq!(lamp.controllers[0].controller_type, 88);
+        assert_eq!(lamp.controllers[1].controller_type, 999);
         assert_eq!(keys.len(), 2);
         assert_eq!(keys[0].rows.len(), 2);
         assert_eq!(keys[0].rows[1].time, 1.0);

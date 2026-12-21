@@ -29,11 +29,11 @@ pub enum Format {
     Outline,
     /// The decoded value as JSON.
     Json,
-    /// Recompilable ASCII for a supported static MDL/MDX pair.
+    /// Recompilable ASCII for a supported static or animated MDL/MDX pair.
     MdlAscii,
     /// Editable input for walkmesh-build.
     WalkmeshSource,
-    /// MDLOps text for a rebuildable area walkmesh.
+    /// MDLOps text for a rebuildable area or placeable walkmesh.
     WalkmeshAscii,
     /// The resource's exact bytes.
     Raw,
@@ -232,7 +232,7 @@ pub fn render(decoded: &Decoded, format: Format, root: &str) -> Result<String> {
     use std::fmt::Write;
     let mut s = String::new();
     match (decoded, format) {
-        (_, Format::WalkmeshAscii) => anyhow::bail!("walkmesh-ascii requires a binary area WOK"),
+        (_, Format::WalkmeshAscii) => anyhow::bail!("walkmesh-ascii requires a binary WOK or PWK"),
         (_, Format::WalkmeshSource) => anyhow::bail!("walkmesh-source requires a binary walkmesh"),
         (_, Format::MdlAscii) => anyhow::bail!("mdl-ascii requires a matching binary MDL/MDX pair"),
         (Decoded::Value(value), Format::Gron) => text::gron(root, value, &mut s)?,

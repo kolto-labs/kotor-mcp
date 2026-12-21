@@ -4,7 +4,7 @@ Sky Study uses Odyssey data formats for both KotOR editions. Generate each game 
 
 ```sh
 cargo install --git https://github.com/kolto-labs/kotor-mcp \
-  --rev 75b185d0c7f853caa91c72990aef10f805ddb736 --locked kq-cli
+  --rev 46018b2a28939e70eaa23a53035911f6660a5684 --locked kq-cli
 kq init-game --game k1 --output "$PWD/sky-study-k1"
 kq init-game --game k2 --output "$PWD/sky-study-k2"
 ```
@@ -35,6 +35,26 @@ structures. The JSON report separates `starter_files`, `generated_files`,
 and `unsupported_files`. It leaves unsupported executable and codec
 paths absent. Paths shared with Sky Study use the starter's casing.
 
+To start from an existing install's indexed file and resource names, export
+the layout and use it as the input for a separate generated root.
+
+```sh
+kq -i /path/to/kotor install-layout --output k1-layout.json
+kq init-game --game k1 --layout k1-layout.json --output sky-study-k1 --menu
+```
+
+`kq_install_layout` accepts the same install and output paths. Use `dry_run`
+to preview counts and the destination. The layout preserves physical copies
+in different archives and includes root-level capsules such as `patch.erf`.
+It contains relative paths and resource names, with
+no source bytes or absolute paths. The generator keeps its original starter
+archives when their paths occur in the layout. Capsule member names keep
+their original case and embedded spaces. Pass `--table-shapes`,
+or `table_shapes: true` through MCP, to add the ordered column names and row
+labels from physical KEY/BIF tables. Override copies do not affect the captured
+shapes. The exported layout contains no table cells. Add unindexed paths and
+any original cell values, room layouts, or dialogue shapes explicitly.
+
 Use `bif_members` to populate a generated BIF listed in `files`.
 For example, `"bif_members": {"data/templates.bif": ["example.uti"]}`
 writes an original item record and adds its resource key to
@@ -42,6 +62,80 @@ writes an original item record and adds its resource key to
 BIF path when building this inventory. kq rejects duplicate resource
 keys across BIFs. The report lists supported and unsupported members
 for each archive.
+
+When the BIF inventory lists both halves of an MDL/MDX pair, kq builds
+edition-specific files from one original static triangle and uses the
+requested resource name. The pair can span BIFs. These stand-ins
+exercise lookup, export, and replacement of paired model files. They
+carry no retail geometry, animations, or collision. A half with no
+listed companion remains unsupported.
+
+When a patch expects a specific 2DA layout, add `bif_table_shapes`
+keyed by the 2DA filename already listed in `bif_members`. Each shape
+contains `columns` and `row_labels` arrays in their original order.
+For example, `"bif_table_shapes": {"example.2da": {"columns": ["label", "icon"], "row_labels": ["0", "3"]}}`
+creates a native table with empty cells at those coordinates. Use a
+names-only projection of the source table. To seed original data for a
+value-based selector or a cross-table reference, add a `cells` array
+to the table shape. Each entry has a zero-based `row`, a `column` name,
+and a string `value`. For example, `{"row": 1, "column": "label", "value": "fixture_item"}`
+sets the label cell on the second row. Other cells remain empty.
+
+The fixture also writes WOK area walkmeshes and DWK/PWK object
+walkmeshes using the same original triangle. WOK stands in for a
+walkable surface with no area transitions. DWK and PWK use a
+nonwalkable surface and neutral use hooks. These files exercise
+collision resource lookup and replacement. Geometry, transitions,
+and use positions for a specific room or object still need authoring.
+
+Listed LTR name tables use original cumulative letter probabilities that
+alternate consonants and vowels. The generated tables share this name
+pattern across resource names and game editions.
+
+Listed BMPs use an original uncompressed 24-bit pattern. Set
+`"bmp_sizes": {"launcher/example.bmp": [182, 52]}` to preserve the
+width and height for a listed path. BMPs without dimensions are 8×8.
+Listed PDF and RTF paths contain original fixture documentation.
+An app-ID `*_install.vdf` contains an empty Steam install script.
+The retail launcher, executables and native libraries stay outside
+the generated root.
+
+A listed loose `override/<resref>.mdl` uses the indexed fixture
+model when `bif_members` contains both the MDL and MDX for the same
+name. This retains an Override file at its original path while keeping
+its vertex data compatible with the MDX stored in the BIF. Loose MDLs
+without that pair remain unsupported.
+For `kq cat --format mdl-ascii`, select the BIF copy with `--from` so
+the exporter reads both model files from the same source.
+
+To generate a named BIF layout, list its `.lyt` in `bif_members` and add
+that layout's ordered room names under `bif_room_layouts`. For example,
+`"bif_room_layouts": {"sample": ["room_a", "room_b", "room_a"]}` preserves
+all three slots. An empty list writes a layout with zero rooms. kq places
+the rooms four units apart along the X axis.
+
+List each room's MDL, MDX, and WOK in `bif_members` to supply original
+models and walkmeshes. If the inventory itself lacks a dependency, list
+its exact resource name in `bif_missing_room_resources`, for example
+`"bif_missing_room_resources": ["room_b.wok"]`. kq preserves the room
+reference, leaves the dependency absent, and reports the gap.
+The literal `****` placeholder is kept as a slot without a model dependency.
+
+To generate a named visibility file, list its `.vis` in `bif_members`.
+`bif_visibility_rooms` can name the observers independently of the LYT.
+For example, `"bif_visibility_rooms": {"sample": ["room_a"]}` writes only
+that observer, with no edges. A VIS can have observers without a
+companion LYT. When no explicit list is supplied, a listed VIS uses the
+distinct room names from `bif_room_layouts`. Door hooks, room transitions,
+and retail area behavior require separate authoring.
+
+Set `dialog_tlk` to pad the root talk table to a specific entry count.
+For example, `"dialog_tlk": {"entry_count": 100, "entries": [{"strref": 42, "text": "Original caption"}]}`
+leaves entries 0 and 1 intact for the playable study and gives index 42
+original text. Other padded entries are blank. The first appended entry
+can then use index 100. Use only the entry count from a retail talk
+table and supply original text for any string references that the
+fixture's patch needs. Authored text uses non-NUL Latin-1.
 
 To populate a generated RIM or ERF-family archive, add a
 `capsule_members` object keyed by a path also present in `files`.
@@ -58,6 +152,47 @@ capsules with zero or multiple areas. Patches that
 modify a particular existing instance, table row, or script need
 authored fixtures for those targets. Starter archives keep their original
 contents.
+
+Generated capsule models use the same original triangle as the BIF models
+and keep each listed MDL or MDX in its own archive. This also covers layouts
+that store the two halves in different RIMs. Generated LIP tracks hold a
+neutral mouth shape for the duration of the fixture's silent WAV.
+
+Names ending in `.ncs` resolve to valid bytecode containing a single return
+instruction. Names ending in `.nss` resolve to a comment-only source
+placeholder. Use these entries to exercise script lookup and replacement.
+A mod that calls a retail script or compiles against its declarations
+needs an authored implementation. The playable study scripts keep their
+original behavior.
+
+Use `capsule_area_rooms` to populate the ordered `Rooms` list of an
+ARE. It is keyed by archive path and ARE filename, for example
+`"capsule_area_rooms": {"modules/example.rim": {"room.are": ["room_b", "room_a"]}}`.
+The ARE order is independent of the LYT order. Supply the order from
+the ARE inventory if a patch addresses a room by index. The generator
+preserves each room name and writes neutral ambient and audio defaults
+with the native field types for each edition. Room-specific audio and
+weather behavior need authored values.
+
+Use `capsule_git_instances` to supply the original template resource names
+at the indices a patch expects. For example,
+`"capsule_git_instances": {"modules/example.rim": {"room.git": {"placeables": ["crate_a", "crate_a"]}}}`
+adds two separate instance records. The supported lists are `creatures`,
+`doors`, and `placeables`. Each list preserves order and repeated template
+names, with neutral positions and no door destinations. A template
+reference does not create its target blueprint. Include that resource in
+the inventory if a patch needs to resolve it.
+
+Use `capsule_dialogues` to add original dialogue content at resource names
+that a patch targets. Key it by archive path and DLG filename. Each shape
+lists `starts` as entry indices and `entries` and `replies` as ordered lists
+of outgoing links. A link has an `index` in the opposite node list and an
+optional `is_child` flag. For example, a conversation with one entry and
+one terminal reply has `{"starts":[0],"entries":[[{"index":0}]],"replies":[[]]}`.
+Use the same shape in `bif_dialogues` keyed by the DLG filename for resources
+in `bif_members`. The original fixture lines and blank script references
+let a patch target the same nodes and links. Retail dialogue logic, speech,
+conditions, and actions need separate authoring.
 
 When building the module inventory, use
 `kq ls --install /path/to/retail --no-cache --source module-rim`. Group
@@ -79,6 +214,29 @@ The patch is available under reone's GPL-3.0-or-later terms.
 The Sky Study replay covers entering
 the scene and crossing its scripted threshold. Saving, loading, and
 stock campaign behavior need separate verification.
+
+## Compile the original study script
+
+The template supplies its own small `nwscript.nss` interface. It declares
+`PrintString`, `GetGlobalBoolean`, and `SetGlobalBoolean` at their shared
+Odyssey action indices. Reserved declarations occupy the unused indices.
+Use the three declared study functions when authoring against this fixture.
+If code calls a reserved slot, kq reports the name and stops before writing an
+NCS. A script that uses other engine functions needs a matching interface.
+
+Install `odynsscomp` from the pinned compiler source, extract the original
+study source, then compile it against the generated root:
+
+```sh
+cargo install --git https://github.com/kolto-labs/odynsscomp \
+  --rev d265fd68f0fbccbee241881ff9c8aa1841bf8d44 --locked odynsscomp-cli
+kq cat --from sky-study-k1/modules/study.mod --raw study_cross.nss > study_cross.nss
+kq --install sky-study-k1 compile study_cross.nss --output study_cross.ncs
+```
+
+The plain template supplies a loose header. If a names-only layout lists
+`nwscript.nss` in a BIF, kq writes the same interface there for indexed
+lookup and compilation.
 
 ## Build the runtime
 
@@ -140,6 +298,27 @@ rm -f "$commands"
 Hold **W** until you pass the threshold, then cross it again with **S**. The runtime log shows a first crossing and a repeat crossing. These messages are emitted by the compiled original script included in the module. This launch route covers movement, collision and an in-session global state change. It enters the room directly and does not exercise the retail menus or save/reload.
 
 [Public reone source](https://github.com/OpenKotOR/reone/tree/020b32fd9eee169c51fb9540a66ad2c1c96e44b7)
+
+## Replay both editions on Linux
+
+Build the patched runtime and place `shaderpack.erf` beside its `engine`
+binary. The replay script needs Xvfb with software EGL, xdotool, Python 3,
+libX11, and ffmpeg. Give it a fresh output directory. It copies the runtime
+into the output and uses a virtual display.
+
+```sh
+bash "$KQ_SOURCE/scripts/verify-sky-study.sh" \
+  "$(command -v kq)" "$PWD/sky-study-reone/build/bin/engine" \
+  "$PWD/sky-study-replay"
+```
+
+For each edition, the script checks that two generated roots have identical
+file hashes, clicks Start on the 800x600 title screen, enters `study`, crosses
+the threshold in both directions, and requests a normal exit. It checks the
+two script messages and compares the complete game file manifest before and
+after play. The output includes the input hashes, engine log, and a validated
+`gameplay.mp4` recording for each edition. The optional fourth and fifth
+arguments are names-only layout JSON files for expanded roots.
 
 ## Play authored sound emitters
 

@@ -9,7 +9,9 @@ use odyssey_formats::mdl::{
 use std::fs;
 use std::path::Path;
 
-use crate::walkmesh::{WalkmeshSource, WalkmeshTriangle};
+use crate::walkmesh::{
+    ObjectWalkmeshSource, ObjectWalkmeshTriangle, WalkmeshSource, WalkmeshTriangle,
+};
 use crate::{pack_directory, Result};
 
 fn fields(target: &mut GffStruct, labels: &[&str], value: F) {
@@ -113,7 +115,9 @@ fn module_header(path: &str, name: &str, areas: &[&str]) -> Result<GffFile> {
 }
 
 pub(super) fn fixture_ifo(path: &str, areas: &[&str]) -> Result<Vec<u8>> {
-    Ok(module_header(path, "Fixture module", areas)?.to_bytes()?)
+    let names: Vec<_> = areas.iter().map(|area| area.to_ascii_lowercase()).collect();
+    let references: Vec<_> = names.iter().map(String::as_str).collect();
+    Ok(module_header(path, "Fixture module", &references)?.to_bytes()?)
 }
 
 fn ifo() -> Result<Vec<u8>> {
@@ -131,12 +135,27 @@ fn ifo() -> Result<Vec<u8>> {
     Ok(file.to_bytes()?)
 }
 
-pub(super) fn are(game: Game, path: &str, name: &str) -> Result<Vec<u8>> {
+pub(super) fn are(game: Game, path: &str, name: &str, room_names: &[String]) -> Result<Vec<u8>> {
     let mut file = GffFile::new_file("ARE ", path);
     let root = &mut file.root;
     fields(root, &["Name"], localized(name)?);
     fields(root, &["Tag", "Comments"], F::ExoString(String::new()));
-    fields(root, &["Rooms", "Expansion_List"], F::List(vec![]));
+    let rooms = room_names
+        .iter()
+        .map(|name| {
+            let mut room = GffStruct::new();
+            fields(&mut room, &["RoomName"], F::ExoString(name.clone()));
+            fields(&mut room, &["EnvAudio"], F::Int(0));
+            fields(&mut room, &["AmbientScale"], F::Float(1.0));
+            if game == Game::K2 {
+                fields(&mut room, &["DisableWeather"], F::Byte(0));
+                fields(&mut room, &["ForceRating"], F::Int(0));
+            }
+            room
+        })
+        .collect();
+    fields(root, &["Rooms"], F::List(rooms));
+    fields(root, &["Expansion_List"], F::List(vec![]));
     fields(
         root,
         &[
@@ -304,8 +323,92 @@ fn area_instances(path: &str) -> GffFile {
     file
 }
 
-pub(super) fn fixture_git(path: &str) -> Result<Vec<u8>> {
+fn placed_creature(reference: &str) -> GffStruct {
+    let mut object = GffStruct::new();
+    object.type_id = 4;
+    fields(
+        &mut object,
+        &["TemplateResRef"],
+        F::ResRef(reference.into()),
+    );
+    fields(
+        &mut object,
+        &["XPosition", "YPosition", "ZPosition", "XOrientation"],
+        F::Float(0.0),
+    );
+    fields(&mut object, &["YOrientation"], F::Float(1.0));
+    object
+}
+
+fn placed_object(game: Game, reference: &str, door: bool) -> GffStruct {
+    let mut object = GffStruct::new();
+    object.type_id = if door { 8 } else { 9 };
+    fields(
+        &mut object,
+        &["TemplateResRef"],
+        F::ResRef(reference.into()),
+    );
+    fields(&mut object, &["X", "Y", "Z", "Bearing"], F::Float(0.0));
+    if door {
+        fields(
+            &mut object,
+            &["Tag", "LinkedTo"],
+            F::ExoString(String::new()),
+        );
+        fields(&mut object, &["LinkedToModule"], F::ResRef(String::new()));
+        fields(&mut object, &["LinkedToFlags"], F::Byte(0));
+        fields(
+            &mut object,
+            &["TransitionDestin"],
+            F::ExoLocString(ExoLocString::new(u32::MAX)),
+        );
+    }
+    if game == Game::K2 {
+        fields(&mut object, &["TweakColor"], F::Dword(0));
+        fields(&mut object, &["UseTweakColor"], F::Byte(0));
+    }
+    object
+}
+
+pub(super) fn fixture_git(
+    game: Game,
+    path: &str,
+    instances: Option<&super::GitInstances>,
+) -> Result<Vec<u8>> {
     let mut file = area_instances(path);
+    if let Some(instances) = instances {
+        for (label, list) in [
+            (
+                "Creature List",
+                instances
+                    .creatures
+                    .iter()
+                    .map(|name| placed_creature(name))
+                    .collect(),
+            ),
+            (
+                "Door List",
+                instances
+                    .doors
+                    .iter()
+                    .map(|name| placed_object(game, name, true))
+                    .collect(),
+            ),
+            (
+                "Placeable List",
+                instances
+                    .placeables
+                    .iter()
+                    .map(|name| placed_object(game, name, false))
+                    .collect(),
+            ),
+        ] {
+            file.root
+                .field_mut(label)
+                .expect("fixture GIT has a typed instance list")
+                .value = F::List(list);
+        }
+    }
     fields(&mut file.root, &["TriggerList"], F::List(vec![]));
     Ok(file.to_bytes()?)
 }
@@ -405,6 +508,67 @@ fn platform_walkmesh() -> Result<Vec<u8>> {
     .encode()
 }
 
+const FIXTURE_VERTICES: [[f32; 3]; 3] = [[-0.5, -0.5, 0.], [0.5, -0.5, 0.], [0., 0.5, 0.]];
+
+pub(super) fn fixture_area_walkmesh() -> Result<Vec<u8>> {
+    WalkmeshSource {
+        vertices: FIXTURE_VERTICES.to_vec(),
+        triangles: vec![WalkmeshTriangle {
+            vertices: [0, 1, 2],
+            material: 1,
+            walkable: Some(true),
+            transitions: [None; 3],
+        }],
+        position: [0.; 3],
+    }
+    .encode()
+}
+
+pub(super) fn fixture_object_walkmesh() -> Result<Vec<u8>> {
+    ObjectWalkmeshSource {
+        vertices: FIXTURE_VERTICES.to_vec(),
+        triangles: vec![ObjectWalkmeshTriangle {
+            vertices: [0, 1, 2],
+            material: 7,
+        }],
+        relative_hooks: [[0.; 3]; 2],
+        absolute_hooks: [[0.; 3]; 2],
+        position: [0.; 3],
+    }
+    .encode()
+}
+
+pub(super) fn fixture_model(game: Game, name: &str) -> Result<ModelBytes> {
+    let edition = match game {
+        Game::K1 => Edition::K1,
+        Game::K2 => Edition::K2,
+    };
+    let vertices = [
+        Vertex {
+            position: FIXTURE_VERTICES[0],
+            normal: [0., 0., 1.],
+            uv: [0., 0.],
+        },
+        Vertex {
+            position: FIXTURE_VERTICES[1],
+            normal: [0., 0., 1.],
+            uv: [1., 0.],
+        },
+        Vertex {
+            position: FIXTURE_VERTICES[2],
+            normal: [0., 0., 1.],
+            uv: [0.5, 1.],
+        },
+    ];
+    Ok(encode_static_mesh(
+        edition,
+        name,
+        "studytex",
+        &vertices,
+        &[[0, 1, 2]],
+    )?)
+}
+
 fn study_meshes(game: Game) -> Result<(ModelBytes, ModelBytes)> {
     let edition = match game {
         Game::K1 => Edition::K1,
@@ -461,7 +625,7 @@ pub(super) fn module(game: Game, scratch: &Path) -> Result<Vec<u8>> {
     .to_bytes()?;
     let members: &[(&str, &[u8])] = &[
         ("module.ifo", &ifo()?),
-        ("atrium.are", &are(game, "atrium.are", "Sky Study")?),
+        ("atrium.are", &are(game, "atrium.are", "Sky Study", &[])?),
         ("atrium.git", &git()?),
         ("study_gate.utt", &trigger_template()?),
         ("study_cross.ncs", &super::encounter::bytecode()),
@@ -483,8 +647,6 @@ pub(super) fn module(game: Game, scratch: &Path) -> Result<Vec<u8>> {
             "incomplete Sky Study module ({count} members): {warnings:?}"
         )));
     }
-    // The shared ERF writer stamps the current day. Set its two ERF V1.0
-    // build-date fields to zero so templates regenerate identically on any day.
-    bytes[32..40].fill(0);
+    super::clear_archive_build_date(&mut bytes, odyssey_formats::erf::ArchiveKind::Mod);
     Ok(bytes)
 }
