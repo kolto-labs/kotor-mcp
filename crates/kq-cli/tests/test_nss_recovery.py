@@ -10,6 +10,7 @@ from recover_nss import (
     scene_scopes,
     swoop_vectors,
     repair_treasure,
+    trask_sources,
     spells_section,
     taris_creature,
     treasure_header,
@@ -42,6 +43,22 @@ from recover_nss import (
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_trask_state_uses_only_unique_uncommented_globals(self):
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            table = folder / "k_inc_end.nss"
+            text = "int TRASK_TARGET_DONE = 2;\n// int TRASK_OTHER = 2;\n"
+            table.write_text(text)
+            source = '#include "k_inc_end"\nvoid main() { if (GetTraskState() < 2) SetTraskState(2); } // SetTraskState(2)'
+            (candidate,) = trask_sources(source, folder)
+            self.assertEqual(candidate.count("TRASK_TARGET_DONE"), 2)
+            self.assertTrue(candidate.endswith("// SetTraskState(2)"))
+            self.assertEqual(list(trask_sources(candidate, folder)), [])
+            table.write_text(text + "int TRASK_MORE = 2;\n")
+            self.assertEqual(list(trask_sources(source, folder)), [])
+
     def test_spells_banner_separates_only_the_marked_section(self):
         source = """// introductory note
 //::////////
@@ -84,8 +101,12 @@ void main() { sub1(intGLOB_3); }
         self.assertIn(b"case 1: TAR_RaiderLeaderActions();", header)
         self.assertIn("TAR_CreatureActions(TAR_RAKGHOUL)", caller)
         self.assertIsNone(taris_creature(caller))
-        self.assertIsNone(taris_creature(source.replace("case 3: sub5", "case 3: sub2")))
-        self.assertIsNone(taris_creature(source.replace("intGLOB_3 = 2", "intGLOB_3 = 1")))
+        self.assertIsNone(
+            taris_creature(source.replace("case 3: sub5", "case 3: sub2"))
+        )
+        self.assertIsNone(
+            taris_creature(source.replace("intGLOB_3 = 2", "intGLOB_3 = 1"))
+        )
 
     def test_same_name_counterpart_is_idempotent(self):
         import tempfile

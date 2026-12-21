@@ -2654,6 +2654,46 @@ def spells_section(s):
     )
 
 
+def trask_sources(s, folder):
+    """Use the Endar state table for both the guard and the state update."""
+    if '#include "k_inc_end"' not in s:
+        return
+    code = mask(s)
+    if "TRASK_DOOR_JAMMED" in code and (folder / "k_inc_end_door.nss").is_file():
+        yield s.replace('#include "k_inc_end"', '#include "k_inc_end_door"')
+    if "void main()" not in code:
+        return
+    main = s[code.index("void main()") :]
+    if "SetTraskStateAlt(" in mask(main) and (folder / "k_inc_end_trask.nss").is_file():
+        yield '#include "k_inc_end_trask"\n\n' + replace(
+            main, {"SetTraskStateAlt": "SetTraskState"}
+        )
+    stock = folder / "k_inc_end.nss"
+    if not stock.is_file():
+        return
+    states = defaultdict(list)
+    for symbol, value in GLOBAL.findall(mask(stock.read_text("latin1"))):
+        if symbol.startswith("TRASK_"):
+            states[value].append(symbol)
+    uses = list(
+        re.finditer(
+            r"\b(?:GetTraskState\(\)\s*(?:<|>|==|!=|<=|>=)\s*|SetTraskState\(\s*)(-?\d+)\b",
+            code,
+        )
+    )
+    for value in sorted({m[1] for m in uses}):
+        if len(states[value]) != 1:
+            continue
+        candidate = s
+        for m in reversed(uses):
+            if m[1] == value:
+                candidate = (
+                    candidate[: m.start(1)] + states[value][0] + candidate[m.end(1) :]
+                )
+        note = "// Bytecode match for main function, mismatch in include functions due to changes in k_inc_generic during development."
+        yield candidate.removeprefix(note).lstrip()
+
+
 def proposals(path, folder, reference, profile="stock"):
     s = path.read_text("latin1")
     if "\x00" in s:
@@ -2704,6 +2744,8 @@ def proposals(path, folder, reference, profile="stock"):
             + "AssignCommand(oCalo, GN_SetSpawnInCondition(SW_FLAG_AI_OFF, TRUE));"
             + tail
         )
+    for candidate in trask_sources(s, folder):
+        yield encode_source(candidate)
     upgrades = droid_upgrades(s)
     if upgrades:
         yield encode_source(upgrades)
@@ -2824,7 +2866,9 @@ def proposals(path, folder, reference, profile="stock"):
     ):
         out = rename_locals(repaired or s)
     if out:
-        out = re.sub(r"(?m)^ +(?=}$)", "", out)
+        # Keep indentation on nested braces in surviving space-indented code.
+        if out != s and "intGLOB_" in s:
+            out = re.sub(r"(?m)^ +(?=}$)", "", out)
         for candidate in historical_helpers(s, out, folder):
             yield encode_source(candidate)
         out = re.sub(r"(?m)^ +(?=\t)", "", out)
