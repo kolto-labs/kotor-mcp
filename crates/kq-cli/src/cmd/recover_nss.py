@@ -555,7 +555,9 @@ def ajunta_pall_sword(s, path, folder):
     body = s[entry[1]:].strip()
     if "StartingConditional" in defs:
         body = replace(body, {"int1": "bResult"})
-    if "SpawnTombCreature" in stems:
+    if "SpawnTombCreature" in stems and "void SpawnTombCreature(" not in (
+        folder / "k_inc_kor37.nss"
+    ).read_text("latin1"):
         local, start = defs["sub5"]
         end = code.index("{", start) + len(local) + 2
         local = replace(
@@ -585,6 +587,61 @@ def ajunta_pall_sword(s, path, folder):
         body = replace(body, {"int1": "nEvent"})
         prefix = '#include "k_inc_generic"\n'
     return prefix + '#include "k_inc_kor37"\n\n' + body + "\n"
+
+
+def ajunta_pall_actors(s, path, folder):
+    """Restore the tomb actors' shipped helpers and shared spawn routine."""
+    if (
+        not path.parent.name.lower().endswith("korr_m37aa")
+        or not (folder / "k_inc_kor37.nss").is_file()
+    ):
+        return
+    stem = path.stem
+    code = mask(s)
+    defs = {name: s[pos:code.index("{", pos) + len(body) + 2].strip()
+            for name, _, body, pos in functions(code)}
+    if "main" not in defs:
+        return
+    main = defs["main"]
+    prefix = '#include "k_inc_kor37"\n\n'
+    names = {}
+    retained = []
+    if stem == "k_pkor_spn_shaar" and '#include "k_inc_kor37"' in s:
+        header = (folder / "k_inc_kor37.nss").read_text("latin1")
+        if defs.get("SpawnTombCreature", "missing") not in header:
+            return
+    elif '#include' in code:
+        return
+    elif stem == "k37_plc_strtconv" and '"k37_trg_ajunta"' in main:
+        names = {
+            "sub1": "UT_GetPlotBooleanFlag", "sub2": "UT_GetTalkedToBooleanFlag",
+            "sub3": "UT_SetPlotBooleanFlag", "sub4": "UT_NPC_InitConversation",
+            "intGLOB_1": "SW_PLOT_BOOLEAN_01", "intGLOB_2": "SW_PLOT_BOOLEAN_02",
+            "object3": "oUser", "object9": "oFreedon",
+        }
+    elif stem == "k37_ud_shaardan" and '"KOR33_SHAARDAN"' in defs.get("sub1", ""):
+        names = {"sub1": "SetShaardanStateGlobal", "int1": "nEvent"}
+        retained.append(replace(defs["sub1"], {"intParam1": "nState"}))
+        prefix = '#include "k_inc_generic"\n' + prefix
+    elif stem == "k_pkor_diretuka" and '"k37_enc_dire"' in main and "CreateObject(" in defs.get("sub5", ""):
+        names = {
+            "sub1": "SpawnDireTukataEncounter", "sub2": "UT_GetPlotBooleanFlag",
+            "sub3": "UT_SetPlotBooleanFlag", "sub4": "Db_PostString",
+            "sub5": "SpawnTombCreature", "intGLOB_1": "SW_PLOT_BOOLEAN_01",
+        }
+        retained.append(replace(defs["sub1"], {
+            "stringParam1": "sCreature", "stringParam2": "sFirstWaypoint",
+            "stringParam3": "sSecondWaypoint", "object5": "oFirstWaypoint",
+            "object7": "oSecondWaypoint", "location1": "lFirstSpawn",
+            "location3": "lSecondSpawn",
+        }))
+        prefix = '#include "k_inc_debug"\n' + prefix
+    else:
+        return
+    body = caller_locals(rename_locals(replace("\n\n".join([*retained, main]), names)))
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(body)):
+        return
+    return prefix + body + "\n"
 
 
 def tomb_helpers(s, folder):
@@ -6161,6 +6218,9 @@ def proposals(path, folder, reference, profile="stock"):
     sword = ajunta_pall_sword(s, path, folder)
     if sword:
         yield encode_source(sword)
+    tomb_actor = ajunta_pall_actors(s, path, folder)
+    if tomb_actor:
+        yield encode_source(tomb_actor)
     tomb = tomb_helpers(s, folder)
     if tomb:
         yield encode_source(tomb)
