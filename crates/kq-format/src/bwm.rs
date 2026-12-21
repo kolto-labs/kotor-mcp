@@ -37,6 +37,7 @@ pub struct Face {
 #[derive(Clone, Debug)]
 pub struct Bwm {
     pub walkmesh_type: u32,
+    pub adjacency_count: usize,
     pub relative_hook1: Vec3,
     pub relative_hook2: Vec3,
     pub absolute_hook1: Vec3,
@@ -51,15 +52,28 @@ pub fn sniff(data: &[u8]) -> bool {
 }
 
 pub fn read(data: &[u8], path: &Path) -> Result<Bwm> {
-    read_mesh(data, path, false)
+    read_mesh(data, path, Validation::Geometry)
 }
 
 /// Read a WOK for validation, checking that each serialized transition identifies a unique edge.
 pub fn read_for_layout_audit(data: &[u8], path: &Path) -> Result<Bwm> {
-    read_mesh(data, path, true)
+    read_mesh(data, path, Validation::Transitions)
 }
 
-fn read_mesh(data: &[u8], path: &Path, strict_edges: bool) -> Result<Bwm> {
+/// Read rebuild input, validating the serialized walkability partition and transitions.
+pub fn read_for_rebuild(data: &[u8], path: &Path) -> Result<Bwm> {
+    read_mesh(data, path, Validation::Rebuild)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Validation {
+    Geometry,
+    Transitions,
+    Rebuild,
+}
+
+fn read_mesh(data: &[u8], path: &Path, validation: Validation) -> Result<Bwm> {
+    let strict_edges = validation != Validation::Geometry;
     let mut r = Reader::new(data, path);
     r.expect_signature("BWM V1.0")?;
     r.seek(8)?;
@@ -75,14 +89,33 @@ fn read_mesh(data: &[u8], path: &Path, strict_edges: bool) -> Result<Bwm> {
     let face_count = r.u32()? as usize;
     let indices_offset = r.u32()? as usize;
     let materials_offset = r.u32()? as usize;
-    for _ in 0..7 {
+    for _ in 0..5 {
         let _ = r.u32()?;
     }
+    let adjacency_count = r.u32()? as usize;
+    let adjacency_offset = r.u32()? as usize;
     let edges_count = r.u32()? as usize;
     let edges_offset = r.u32()? as usize;
     let _ = r.u32()?;
     let _ = r.u32()?;
 
+    if validation == Validation::Rebuild && walkmesh_type == 1 {
+        if adjacency_count > face_count {
+            return Err(FormatError::Malformed {
+                path: path.to_path_buf(),
+                message: "walkmesh has more adjacency rows than faces".into(),
+            });
+        }
+        if adjacency_count > 0 {
+            if adjacency_offset < 136 {
+                return Err(FormatError::Malformed {
+                    path: path.to_path_buf(),
+                    message: "walkmesh adjacency table starts inside the header".into(),
+                });
+            }
+            r.slice_at(adjacency_offset, adjacency_count.saturating_mul(12))?;
+        }
+    }
     r.slice_at(vertices_offset, vertices_count.saturating_mul(12))?;
     r.seek(vertices_offset)?;
     let mut vertices = Vec::with_capacity(vertices_count);
@@ -139,6 +172,7 @@ fn read_mesh(data: &[u8], path: &Path, strict_edges: bool) -> Result<Bwm> {
 
     Ok(Bwm {
         walkmesh_type,
+        adjacency_count,
         relative_hook1,
         relative_hook2,
         absolute_hook1,
