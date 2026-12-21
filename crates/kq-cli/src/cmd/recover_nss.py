@@ -3963,20 +3963,24 @@ def include_resource_source(path, s, folder, reference):
 
 
 def grenade_check(s, reference):
+    """Restore the inventory result slot and the observed no-fade argument."""
+    declaration = "\tint nGrenCheck;\n"
+    pile = '\tobject oPile = GetObjectByTag("tar05_corpsepile", 0);'
+    destroy = "DestroyObject(oInvItem);"
     if (
-        '"tar05_corpsepile"' not in s
-        or s.count("StartingConditional") != 1
+        s.count(declaration) != 1
+        or s.count(pile) != 1
+        or s.count(destroy) != 1
         or b"EATING - " not in reference
     ):
         return
-    out = s.replace("\tint nGrenCheck;\n", "").replace(
-        "\tint nInvNum;", "\tint nInvNum;"
+    out = s.replace(declaration, "").replace(pile, "\tint nGrenCheck;\n" + pile)
+    yield replace(
+        out.replace(destroy, "DestroyObject(oInvItem, 0.0, TRUE);"),
+        {
+            "nGrenCheck": "bHasGrenade",
+        },
     )
-    out = out.replace("\tobject oPile;", "\tint bHasGrenade;\n\tobject oPile;").replace(
-        "nGrenCheck", "bHasGrenade"
-    )
-    out = out.replace("DestroyObject(oInvItem);", "DestroyObject(oInvItem, 0.0, TRUE);")
-    yield out
 
 
 def proposals(path, folder, reference, profile="stock"):
@@ -4010,9 +4014,9 @@ def proposals(path, folder, reference, profile="stock"):
             body = s[s.index("void main()") :] if "void main()" in s else s
             yield encode_source(body.replace(old, 'StartCreditSequence(FALSE, "");'))
         return
-    for candidate in grenade_check(s, reference):
-        yield encode_source(candidate)
     if profile == "stock":
+        for candidate in grenade_check(s, reference):
+            yield encode_source(candidate)
         flag = "GetLocalBoolean(OBJECT_SELF, 10)"
         if (
             '"ebo_galcam"' in s
