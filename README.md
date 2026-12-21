@@ -679,6 +679,14 @@ separate from the base mesh. Use `cat --format mdl-ascii` to recover that
 source from a supported pair. KQ checks the rebuilt MDL and MDX for exact
 equality before returning editable ASCII.
 
+A render mesh can parent another render mesh, a dummy group, or an effect
+node. Its `position` and `orientation` are local to the named parent. Flat
+ASCII uses an axis and angle in radians for `orientation`. Native kq
+export uses `orientationquat x y z w` to keep the stored quaternion exactly.
+Use `scale` for a uniform local scale. The writer leaves the vertices in
+mesh space and computes model bounds from their positions in the full
+hierarchy.
+
 Use `animateuv 1` on a mesh with `uvdirectionx` and `uvdirectiony` for
 scrolling UVs. `uvjitter` and `uvjitterspeed` carry the additional native
 settings. Native ASCII export preserves them so the editable source can
