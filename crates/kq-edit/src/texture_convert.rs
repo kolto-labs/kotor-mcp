@@ -201,13 +201,65 @@ pub fn compress_tga(
     mipmaps: bool,
 ) -> AnyResult<Texture> {
     let image = from_tga(bytes)?;
-    let format = match compression {
-        BlockCompression::Bc1 => PixelFormat::Bc1,
-        BlockCompression::Bc3 => PixelFormat::Bc3,
+    let (width, height) = (image.width, image.height);
+    let mip_count = if mipmaps {
+        (u16::BITS - width.max(height).leading_zeros()) as usize
+    } else {
+        1
     };
-    let mut decoded = image.levels.into_iter();
-    let base = decoded.next().context("TGA has no pixels")?;
-    let mut pixels = match image.format {
+    compress_rgba(&into_rgba(image)?, width, height, compression, mip_count)
+}
+
+/// Encode a TGA sheet as Odyssey frame chains in left-to-right, top-to-bottom order.
+pub fn flipbook_from_tga_sheet(
+    bytes: &[u8],
+    columns: u16,
+    rows: u16,
+    compression: BlockCompression,
+    txi: Vec<u8>,
+) -> AnyResult<Flipbook> {
+    let sheet = from_tga(bytes)?;
+    ensure!(
+        columns > 0 && rows > 0 && sheet.width % columns == 0 && sheet.height % rows == 0,
+        "TGA sheet dimensions must be divisible by the positive grid dimensions"
+    );
+    let (width, height) = (sheet.width / columns, sheet.height / rows);
+    let sheet_stride = usize::from(sheet.width) * 4;
+    let tile_stride = usize::from(width) * 4;
+    let tile_height = usize::from(height);
+    let mip_count = Flipbook::frame_mip_count(width, height);
+    let pixels = into_rgba(sheet)?;
+    let mut frames = Vec::new();
+    let mut tile = Vec::with_capacity(tile_height * tile_stride);
+    // TGA decoding normalizes the entire image to bottom-origin rows.
+    // Walk the tiles from the top, keeping each tile's native row order.
+    for row in (0..usize::from(rows)).rev() {
+        for column in 0..usize::from(columns) {
+            tile.clear();
+            for y in 0..tile_height {
+                let offset = (row * tile_height + y) * sheet_stride + column * tile_stride;
+                tile.extend_from_slice(&pixels[offset..offset + tile_stride]);
+            }
+            let frame = compress_rgba(&tile, width, height, compression, mip_count)?;
+            frames.push(frame.levels);
+        }
+    }
+    Ok(Flipbook::new(
+        width,
+        height,
+        compressed_format(compression),
+        frames,
+        txi,
+    ))
+}
+
+fn into_rgba(image: Texture) -> AnyResult<Vec<u8>> {
+    let base = image
+        .levels
+        .into_iter()
+        .next()
+        .context("TGA has no pixels")?;
+    Ok(match image.format {
         PixelFormat::Gray => base.into_iter().flat_map(|v| [v, v, v, 255]).collect(),
         PixelFormat::Rgb => base
             .chunks_exact(3)
@@ -215,17 +267,38 @@ pub fn compress_tga(
             .collect(),
         PixelFormat::Rgba => base,
         _ => anyhow::bail!("TGA input must contain uncompressed pixels"),
-    };
-    let (mut width, mut height) = (image.width, image.height);
-    let base = compression.encode_rgba(&pixels, width.into(), height.into())?;
-    let mut texture = Texture::new(width, height, format, base);
-    while mipmaps && (width, height) != (1, 1) {
+    })
+}
+
+fn compressed_format(compression: BlockCompression) -> PixelFormat {
+    match compression {
+        BlockCompression::Bc1 => PixelFormat::Bc1,
+        BlockCompression::Bc3 => PixelFormat::Bc3,
+    }
+}
+
+fn compress_rgba(
+    pixels: &[u8],
+    mut width: u16,
+    mut height: u16,
+    compression: BlockCompression,
+    mip_count: usize,
+) -> AnyResult<Texture> {
+    let base = compression.encode_rgba(pixels, width.into(), height.into())?;
+    let mut texture = Texture::new(width, height, compressed_format(compression), base);
+    let mut mip: Option<Vec<u8>> = None;
+    for _ in 1..mip_count {
         let (next_width, next_height) = ((width / 2).max(1), (height / 2).max(1));
-        pixels = downsample_rgba(&pixels, (width, height), (next_width, next_height));
+        let next = downsample_rgba(
+            mip.as_deref().unwrap_or(pixels),
+            (width, height),
+            (next_width, next_height),
+        );
         (width, height) = (next_width, next_height);
         texture
             .levels
-            .push(compression.encode_rgba(&pixels, width.into(), height.into())?);
+            .push(compression.encode_rgba(&next, width.into(), height.into())?);
+        mip = Some(next);
     }
     Ok(texture)
 }

@@ -4461,6 +4461,52 @@ fn mcp_flipbook_build_preserves_frame_sequence_and_mips() {
 }
 
 #[test]
+fn mcp_flipbook_build_splits_tga_sheet_in_playback_order() {
+    use odyssey_formats::tpc::{Flipbook, PixelFormat};
+
+    let dir = tempfile::tempdir().unwrap();
+    let sheet = dir.path().join("sheet.tga");
+    let output = dir.path().join("effect.tpc");
+    let colors = [
+        [255, 0, 0, 64],
+        [0, 255, 0, 128],
+        [0, 0, 255, 192],
+        [255, 255, 0, 255],
+    ];
+    let mut tga = vec![0; 18];
+    tga[2] = 2;
+    tga[12] = 8;
+    tga[14] = 4;
+    tga[16] = 32;
+    tga[17] = 0x28;
+    for y in 0..4 {
+        for x in 0..8 {
+            let [r, g, b, a] = colors[(y / 2) * 2 + x / 4];
+            tga.extend_from_slice(&[b, g, r, a]);
+        }
+    }
+    std::fs::write(&sheet, tga).unwrap();
+    let mut args = json!({
+        "sheet":sheet,"columns":2,"rows":2,"fps":12.5,"output":output,"dry_run":true
+    });
+    let preview = session(dir.path(), &[call(1, "kq_flipbook_build", args.clone())]);
+    assert_eq!(preview[0]["result"]["structuredContent"]["mip_levels"], 2);
+    assert!(!output.exists());
+    args["dry_run"] = json!(false);
+    let replies = session(dir.path(), &[call(2, "kq_flipbook_build", args)]);
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    let tpc = Flipbook::parse(&std::fs::read(output).unwrap()).unwrap();
+    assert_eq!(
+        (tpc.frame_width, tpc.frame_height, tpc.format),
+        (4, 2, PixelFormat::Bc3)
+    );
+    for (frame, color) in colors.iter().enumerate() {
+        let mip = tpc.decode_frame_mip(frame, 1).unwrap();
+        assert!(mip.pixels.chunks_exact(4).all(|pixel| pixel == color));
+    }
+}
+
+#[test]
 fn mcp_flipbook_build_trims_only_optional_rectangular_mips() {
     use odyssey_formats::dds;
     use odyssey_formats::tpc::{Flipbook, PixelFormat};
