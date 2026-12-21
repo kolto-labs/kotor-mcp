@@ -3861,3 +3861,43 @@ fn mcp_texture_conversion_exports_one_compressed_mip() {
     assert_eq!(&data[18..], [0, 0, 255, 214].repeat(4));
     assert_eq!(std::fs::read(input).unwrap(), original);
 }
+
+#[test]
+fn mcp_texture_conversion_exports_one_flipbook_frame() {
+    use odyssey_formats::tpc::{Flipbook, PixelFormat};
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("cycle.tpc");
+    let output = dir.path().join("frame.tga");
+    let original = Flipbook::new(
+        2,
+        2,
+        PixelFormat::Bc1,
+        vec![
+            vec![vec![0; 8]; 2],
+            vec![vec![0xe0, 7, 0, 0, 0, 0, 0, 0]; 2],
+        ],
+        b"proceduretype cycle\r\nnumx 2\r\nnumy 1\r\nfps 10\r\n".to_vec(),
+    )
+    .to_bytes()
+    .unwrap();
+    std::fs::write(&input, &original).unwrap();
+    let args = json!({"input":input,"output":output,"to":"tga","frame":1,"level":1});
+    let mut preview = args.clone();
+    preview["dry_run"] = json!(true);
+    let replies = session(dir.path(), &[call(1, "kq_texture_convert", preview)]);
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["source_frame_grid"],
+        json!({
+            "columns":2,"rows":1,"frames_per_second":10.0
+        })
+    );
+    assert!(!output.exists());
+    let replies = session(dir.path(), &[call(2, "kq_texture_convert", args)]);
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["exported_frame"],
+        1
+    );
+    assert_eq!(&std::fs::read(&output).unwrap()[18..], &[0, 255, 0, 255]);
+    assert_eq!(std::fs::read(&input).unwrap(), original);
+}

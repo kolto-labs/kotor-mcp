@@ -3,7 +3,7 @@
 use anyhow::{ensure, Context, Result as AnyResult};
 use odyssey_formats::{bioware_dds, bioware_dds::BlockCompression, dds};
 
-pub use odyssey_formats::tpc::{Cubemap, PixelFormat, Texture, TpcError};
+pub use odyssey_formats::tpc::{Cubemap, Flipbook, PixelFormat, Texture, TpcError};
 
 /// Read a legacy DDS container without decoding or reordering its blocks.
 pub fn from_dds(bytes: &[u8]) -> AnyResult<(Texture, &[u8])> {
