@@ -306,6 +306,23 @@ class Library:
             i in roots for i in ("k_inc_tar", "k_inc_lev", "k_inc_kas", "k_inc_unk")
         ):
             roots.remove("k_inc_utility")
+        # Both area headers load utility before generic. A separate generic
+        # prefix reverses their globals, even when the NCS length is unchanged.
+        if (
+            n == 144
+            and globals[0][1] == "0"
+            and set(roots) & {"k_inc_kas", "k_inc_unk"}
+        ):
+            roots = [inc for inc in roots if inc != "k_inc_generic"]
+        if "k_inc_unk" in roots:
+            roots = [inc for inc in roots if inc != "k_inc_debug"]
+        if (
+            n == 158
+            and "k_inc_man_old" in self.files
+            and [dict(globals).get(f"intGLOB_{i}") for i in range(152, 156)]
+            == ["2382", "2325", "2250", "2248"]
+        ):
+            roots = ["k_inc_man_old" if inc == "k_inc_man" else inc for inc in roots]
         if not roots:
             return
         out = replace(s[entry[2] :].strip(), mapping)
@@ -474,9 +491,9 @@ def ordered_globals(s, reference):
             continue
         generic = '#include "k_inc_generic"\n'
         utility = '#include "k_inc_utility"\n'
-        # The shipped Kashyyyk include already brings in utility, then
+        # The Kashyyyk and Lehon headers already bring in utility, then
         # generic. Only an earlier generic directive can change that order.
-        if both and first == 0 and "k_inc_kas" in existing:
+        if both and first == 0 and existing & {"k_inc_kas", "k_inc_unk"}:
             return
         if directives and both and first == 0:
             end = directives[-1].end()
@@ -1570,6 +1587,85 @@ def order_scene_actions(s, reference):
         yield "\n".join(out) + "\n"
 
 
+def animal_events(s, reference):
+    """Reattach stacked case labels using the JNZ destinations in the dispatch."""
+    if "switch (nRandom)" not in s or "UT_ReturnToBase(" not in s:
+        return
+    lines = s.splitlines()
+    first = next((i for i, l in enumerate(lines) if l.strip() == "case 0:"), None)
+    if first is None or not any(l.strip() == "return;" for l in lines[first:]):
+        return
+    stop = next(i for i, l in enumerate(lines) if i > first and l.strip() == "return;")
+    if stop + 1 >= len(lines) or not lines[stop + 1].strip().startswith(
+        "if ((nUser == 1002))"
+    ):
+        return
+    labels = [i for i, l in enumerate(lines) if re.fullmatch(r"\s*case \d+:", l)]
+    orphan = [i for i in labels if i > stop]
+    if not orphan:
+        return
+    branches = list(
+        re.finditer(rb"\x04\x03(.{4})\x0b\x20\x25\x00(.{4})", reference, re.S)
+    )
+    if [int.from_bytes(m[1], "big") for m in branches] != list(range(len(labels))):
+        return
+    groups = defaultdict(list)
+    tab = lines[first].split("case")[0]
+    for i, m in enumerate(branches):
+        groups[m.start() + 8 + int.from_bytes(m[2], "big")].append(tab + f"case {i}:")
+    blocks = []
+    block = []
+    for l in lines[first:stop]:
+        if l.strip().startswith("case "):
+            continue
+        block.append(l)
+        if l.strip() == "break;":
+            blocks.append(block)
+            block = []
+    if len(blocks) < len(groups) or any(
+        l.strip() != "break;" for b in blocks[len(groups) :] for l in b
+    ):
+        return
+    body = lines[:first]
+    for cases, block in zip(groups.values(), blocks):
+        body.extend(cases)
+        if any("object object1 =" in l for l in block):
+            body.extend(
+                [
+                    tab + "{",
+                    *[replace(l, {"object1": "oNearest"}) for l in block],
+                    tab + "}",
+                ]
+            )
+        else:
+            body.extend(block)
+    body.extend(lines[orphan[-1] + 1 : -1])
+    body.append("\telse {")
+    body.extend(l[len(tab) - 1 :] for l in lines[stop + 1 : orphan[0]])
+    body.extend(["\t}", "}"])
+    # A label can point directly at the switch cleanup with no break.
+    if reference.startswith(b"\x1b\x00", max(groups)):
+        last = body.index(tab + f"case {len(labels)-1}:")
+        if body[last + 1].strip() == "break;":
+            del body[last + 1]
+    animations = {
+        1: "LOOPING_PAUSE2",
+        10: "LOOPING_GET_LOW",
+        11: "LOOPING_GET_MID",
+        100: "FIREFORGET_HEAD_TURN_LEFT",
+        101: "FIREFORGET_HEAD_TURN_RIGHT",
+        107: "FIREFORGET_TAUNT",
+        108: "FIREFORGET_VICTORY1",
+    }
+    for i, line in enumerate(body):
+        for n, name in animations.items():
+            line = line.replace(
+                f"ActionPlayAnimation({n},", f"ActionPlayAnimation(ANIMATION_{name},"
+            )
+        body[i] = line
+    yield "\n".join(body) + "\n"
+
+
 def early_waypoints(s, folder):
     """Recognize the pre-treasure generic globals and the nine-field tLastRound."""
     if "intGLOB_95" not in s or not (folder / "k_inc_gen_leh.nss").is_file():
@@ -1844,8 +1940,9 @@ def proposals(path, folder, reference, profile="stock"):
         raise ValueError("NSS input contains NUL")
     for candidate in early_waypoints(s, folder):
         yield encode_source(candidate)
-    for candidate in conversation_revisions(s, folder, reference, profile):
-        yield encode_source(candidate)
+    if "intGLOB_" not in s or profile == "conversation-5":
+        for candidate in conversation_revisions(s, folder, reference, profile):
+            yield encode_source(candidate)
     for candidate in early_plot_sources(s, folder, reference, profile):
         yield encode_source(candidate)
     for candidate in utility_layouts(s, reference):
@@ -1930,6 +2027,19 @@ def proposals(path, folder, reference, profile="stock"):
         and len(list(HEADER.finditer(mask(s)))) == 1
     ):
         out = rename_locals(repaired or s)
+    if out:
+        out = re.sub(r"(?m)^ +(?=}$)", "", out)
+        for candidate in animal_events(out, reference):
+            yield encode_source(candidate)
+        if (
+            '"ptar_sithpapers"' in out
+            and "\t(!int2);\n" in out
+            and "int2 || (!UT_GetTalkedToBooleanFlag" in out
+        ):
+            fixed = out.replace("\t(!int2);\n", "").replace("int2 ||", "(!int2) ||")
+            yield encode_source(
+                replace(fixed, {"int1": "bResult", "int2": "bHasPapersOrArmor"})
+            )
     if out and len(list(HEADER.finditer(mask(out)))) == 1:
         out = rename_locals(out)
     if out and out != s:
