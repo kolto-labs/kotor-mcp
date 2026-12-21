@@ -644,6 +644,107 @@ def ajunta_pall_actors(s, path, folder):
     return prefix + body + "\n"
 
 
+def academy_entrance(s, path, folder):
+    """Recover the shared Mekel and Belaya routines at the Academy entrance."""
+    if not path.parent.name.lower().endswith("korr_m33ab") or "#include" in s:
+        return
+    flags = ("GetMekelFightFailedLocal", "UT_GetPlotBooleanFlag")
+    belaya = (
+        "GetBelayaTriggerFiredLocal", "UT_GetPlotBooleanFlag",
+        "SetBelayaTriggerFiredLocal", "UT_SetPlotBooleanFlag",
+    )
+    maps = {
+        "k33_acg_mdlknwn": ("SetMedallionGlobal",),
+        "k_pkor_tdyuthura": ("SetKnowsYuthuraGlobal",),
+        "k33_mek_!tlkfght": ("GetMekelTalkedToLocal", "UT_GetTalkedToBooleanFlag"),
+        "k33_mekel_tlkclb": ("GetMekelTalkedToLocal", "UT_GetTalkedToBooleanFlag"),
+        "k33_mek_fghtfail": flags,
+        "k33_mek_setfail": ("SetMekelFightFailedLocal", "UT_SetPlotBooleanFlag"),
+        "k33_mek_talked": ("GetMekelRevealGlobal",),
+        "k33_mekel_reveal": ("SetMekelRevealGlobal",),
+        "k_pkor_doorstart": ("GetMekelRevealGlobal",),
+        "k33_mek_tlkfight": ("MarkMekelTalkedTo", "UT_SetTalkedToBooleanFlag"),
+        "k_pkor_init_bela": (
+            *belaya,
+            "UT_NPC_InitConversation", "UT_RestorePartyToOneHealth",
+        ),
+        "k_pkor_trgspnbly": (*belaya, "SpawnBelaya"),
+    }
+    names = maps.get(path.stem)
+    if names is None:
+        return
+    includes = {
+        "k33_acg_mdlknwn": ("k_inc_utility", "k_inc_kor33"),
+        "k_pkor_tdyuthura": ("k_inc_utility", "k_inc_kor33"),
+        "k33_mek_tlkfight": ("k_inc_utility",),
+    }.get(path.stem, ("k_inc_kor33b",))
+    if not all((folder / (inc + ".nss")).is_file() for inc in includes):
+        return
+    code = mask(s)
+    defs = {
+        name: s[start:code.index("{", start) + len(body) + 2].strip()
+        for name, _, body, start in functions(code)
+    }
+    entry = defs.get("main") or defs.get("StartingConditional")
+    numbered = {f"sub{i}": name for i, name in enumerate(names, 1)}
+    if not entry or set(defs) - {"main", "StartingConditional"} != numbered.keys():
+        return
+    local_helpers = {"k33_mek_tlkfight": "sub1", "k_pkor_trgspnbly": "sub5"}
+    local = local_helpers.get(path.stem)
+    retained = [defs[local]] if local else []
+    locals_ = {"int1": "bResult"} if "StartingConditional" in defs else {}
+    if path.stem == "k_pkor_trgspnbly":
+        locals_.update({
+            "location1": "lBelayaSpawn", "intParam1": "nObjectType",
+            "stringParam2": "sResRef", "locationParam3": "lSpawn",
+            "object1": "oBelaya",
+        })
+    if path.stem in ("k_pkor_trgspnbly", "k_pkor_init_bela"):
+        locals_["oNPC"] = "oLeader"
+    body = caller_locals(rename_locals(
+        replace("\n\n".join([*retained, entry]), numbered | locals_)
+    ))
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(body)):
+        return
+    return "".join(f'#include "{inc}"\n' for inc in includes) + "\n" + body + "\n"
+
+
+def academy_entrance_combat(s, path, folder):
+    """Restore the earlier combat include used when Mekel attacks the guard."""
+    includes = ("k_inc_debug", "k_inc_gen_early", "k_inc_utility")
+    if (
+        not path.parent.name.lower().endswith("korr_m33ab")
+        or path.stem != "k33_mek_attackgu"
+        or "#include" in s
+        or "int intGLOB_138 = 1100;" not in s
+        or not all((folder / (inc + ".nss")).is_file() for inc in includes)
+    ):
+        return
+    code = mask(s)
+    defs = {name: (body, start) for name, _, body, start in functions(code)}
+    if not {"main", "sub1", "sub2", "sub3"} <= defs.keys():
+        return
+    body, start = defs["main"]
+    main = s[start:code.index("{", start) + len(body) + 2].strip()
+    combat, start = defs["sub3"]
+    combat_source = s[start:code.index("{", start) + len(combat) + 2]
+    if '"k33_academyguard"' not in main or "START DETERMINE COMBAT ROUND" not in combat_source:
+        return
+    names = {
+        "sub1": "UT_SetPlotBooleanFlag", "sub2": "Db_PostString",
+        "sub3": "GN_DetermineCombatRound", "intGLOB_119": "SW_PLOT_BOOLEAN_02",
+        "oK33_academyguard": "oAcademyGuard", "object3": "oPistol",
+    }
+    main = replace(main, names)
+    main = main.replace("ChangeToStandardFaction(OBJECT_SELF, 2)",
+                        "ChangeToStandardFaction(OBJECT_SELF, STANDARD_FACTION_FRIENDLY_1)")
+    main = main.replace("ChangeToStandardFaction(oAcademyGuard, 4)",
+                        "ChangeToStandardFaction(oAcademyGuard, STANDARD_FACTION_FRIENDLY_2)")
+    main = main.replace("ActionEquipItem(oPistol, 4, 0)",
+                        "ActionEquipItem(oPistol, INVENTORY_SLOT_RIGHTWEAPON, 0)")
+    return "".join(f'#include "{inc}"\n' for inc in includes) + "\n" + main + "\n"
+
+
 def tomb_helpers(s, folder):
     """The tomb's debug strings preserve both names and the original library hint."""
     if not all(
@@ -6221,6 +6322,9 @@ def proposals(path, folder, reference, profile="stock"):
     tomb_actor = ajunta_pall_actors(s, path, folder)
     if tomb_actor:
         yield encode_source(tomb_actor)
+    entrance = academy_entrance(s, path, folder) or academy_entrance_combat(s, path, folder)
+    if entrance:
+        yield encode_source(entrance)
     tomb = tomb_helpers(s, folder)
     if tomb:
         yield encode_source(tomb)
