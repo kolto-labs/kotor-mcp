@@ -1644,6 +1644,7 @@ same ResRef across installs (`other`).",
                 "level": { "type": "integer", "minimum": 0, "description": "Source mip level to export as TGA, default 0." },
                 "face": { "type": "integer", "minimum": 0, "maximum": 5, "description": "TPC cubemap face in native file order." },
                 "frame": { "type": "integer", "minimum": 0, "description": "TPC flipbook frame in native file order. Use this or face." },
+                "compatible": { "type": "boolean", "description": "For flipbooks, recover a missing fps value from legacy fp metadata." },
                 "dry_run": { "type": "boolean", "description": "Preview without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up existing output." }
             }),
@@ -2502,6 +2503,7 @@ pub fn build_argv(
             if let Some(frame) = a.uint("frame")? {
                 argv.push(format!("--frame={frame}"));
             }
+            flag(&mut argv, "compatible", a.bool("compatible")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             positionals.extend(a.str("input")?.map(str::to_string));

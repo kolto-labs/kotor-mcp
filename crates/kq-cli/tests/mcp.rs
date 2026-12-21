@@ -3900,4 +3900,33 @@ fn mcp_texture_conversion_exports_one_flipbook_frame() {
     );
     assert_eq!(&std::fs::read(&output).unwrap()[18..], &[0, 255, 0, 255]);
     assert_eq!(std::fs::read(&input).unwrap(), original);
+
+    let mut legacy = original;
+    let rate = legacy
+        .windows(6)
+        .rposition(|part| part == b"fps 10")
+        .unwrap();
+    legacy.remove(rate + 2);
+    std::fs::write(&input, &legacy).unwrap();
+    let recovered_output = dir.path().join("legacy.tga");
+    let mut recovery =
+        json!({"input":input,"output":recovered_output,"to":"tga","frame":1,"level":1});
+    let strict = session(
+        dir.path(),
+        &[call(3, "kq_texture_convert", recovery.clone())],
+    );
+    assert_eq!(strict[0]["result"]["isError"], true);
+    assert!(!recovered_output.exists());
+
+    recovery["compatible"] = json!(true);
+    let compatible = session(dir.path(), &[call(4, "kq_texture_convert", recovery)]);
+    assert_eq!(
+        compatible[0]["result"]["structuredContent"]["source_frame_grid"]["uses_legacy_rate"],
+        true
+    );
+    assert_eq!(
+        std::fs::read(&recovered_output).unwrap(),
+        std::fs::read(&output).unwrap()
+    );
+    assert_eq!(std::fs::read(&input).unwrap(), legacy);
 }

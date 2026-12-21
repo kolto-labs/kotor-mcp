@@ -225,7 +225,10 @@ kq texture-convert reflection.tpc --face 0 --level 1 --to tga -o face-0.tga
 For a native animated TPC, use `--frame N` to export a frame in file order,
 starting at zero. TGA exports one mip. Either DDS format exports the frame's
 full compressed mip chain as a 2D texture. `kq_texture_convert` accepts
-`frame` and reports the source grid and playback rate.
+`frame` and reports the source grid and playback rate. If the source uses
+the stock KotOR II spelling `fp` in place of `fps`, pass `--compatible`
+(`compatible: true` in MCP) to recover the frame rate. KQ reports when the
+legacy value was used.
 
 ```sh
 kq texture-convert door_field.tpc --frame 2 --to tga -o frame-2.tga
