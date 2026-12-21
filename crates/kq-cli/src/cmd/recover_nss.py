@@ -4098,6 +4098,174 @@ def restore_tatooine_combat(s, folder, reference):
             yield header + "\n\n" + main
 
 
+def restore_qa_cases(s, reference):
+    """Restore the earlier QA console dispatch preserved in the BIF bytecode."""
+    if (
+        "void QA_AddPartyMember(" in s
+        or "int nQA = GetRunScriptVar();" not in s
+        or "case 1022:" in s
+        or "case 142:" not in s
+        or not all(
+            mark in reference
+            for mark in (
+                b"All NPCs Added",
+                b"K_COMPUTER_SPIKE",
+                b"K_REPAIR_PART",
+                b"Play Movie: 56B",
+            )
+        )
+    ):
+        return
+    out = s.replace(
+        "void main()", "void QA_AddPartyMember(int nNPC);\n\nvoid main()", 1
+    )
+    out = out.replace(
+        "int nQA = GetRunScriptVar();",
+        "int nQA = GetRunScriptVar();\n    Db_PostString(IntToString(nQA), 10, 10, 4.0);",
+        1,
+    )
+    out, removed = re.subn(
+        r'^.*oNPC = CreateObject\(OBJECT_TYPE_CREATURE, "g_(?:malare|jordo|xor|jagi|lena)"[^\n]*\n'
+        r"[^\n]*DelayCommand\(2\.0,[^\n]*\n",
+        "",
+        out,
+        flags=re.M,
+    )
+    if removed != 7:
+        return
+    for number, value in ((1004, "K_SWG_HELENA"), (1005, "KOR_DANEL")):
+        out = re.sub(
+            rf'(case {number}:.*?SetGlobalNumber\(")(?:KOR_DANEL|K_SWG_HELENA)(")',
+            lambda m: m[1] + value + m[2],
+            out,
+            count=1,
+            flags=re.S,
+        )
+    out = out.replace(
+        'SetGlobalNumber("G_CAND_PLOT", 0);',
+        'SetGlobalNumber("G_CAND_PLOT", 0);\n            SetGlobalBoolean("G_CAND_THING", TRUE);',
+        1,
+    )
+    out = out.replace("ALIGNMENT_LIGHT_SIDE, 100", "ALIGNMENT_LIGHT_SIDE, 10").replace(
+        "ALIGNMENT_DARK_SIDE, 100", "ALIGNMENT_DARK_SIDE, 10"
+    )
+    party = (
+        ("NPC_BASTILA", "p_bastilla"),
+        ("NPC_CANDEROUS", "p_cand"),
+        ("NPC_CARTH", "p_carth"),
+        ("NPC_HK_47", "p_hk47"),
+        ("NPC_JOLEE", "p_jolee"),
+        ("NPC_JUHANI", "p_juhani"),
+        ("NPC_MISSION", "p_mission"),
+        ("NPC_T3_M4", "p_t3m4"),
+        ("NPC_ZAALBAR", "p_zaalbar"),
+    )
+    extra = (
+        "        case 1022:\n        {\n"
+        '            Db_PostString("All NPCs Added", 10, 10, 4.0);\n'
+        + "".join(f"            QA_AddPartyMember({npc});\n" for npc, _ in party)
+        + """        }
+        break;
+
+        case 1023:
+        {
+            object oSpike = GetItemPossessedBy(GetFirstPC(), "K_COMPUTER_SPIKE");
+            object oPart = GetItemPossessedBy(GetFirstPC(), "K_REPAIR_PART");
+            if (GetIsObjectValid(oSpike))
+            {
+                SetItemStackSize(oSpike, 99);
+            }
+            if (GetIsObjectValid(oPart))
+            {
+                SetItemStackSize(oPart, 99);
+            }
+        }
+        break;
+
+        case 1024:
+        {
+            int nExperience;
+            int nIndex = 0;
+            object oMember;
+            for (nIndex; nIndex <= 2; nIndex++)
+            {
+                oMember = GetPartyMemberByIndex(nIndex);
+                if (GetIsObjectValid(oMember))
+                {
+                    nExperience = 190000 - GetXP(oMember);
+                    GiveXPToCreature(oMember, nExperience);
+                }
+            }
+        }
+        break;
+
+        case 1025:
+        {
+            int nExperience;
+            int nIndex = 0;
+            object oMember;
+            for (nIndex; nIndex <= 2; nIndex++)
+            {
+                oMember = GetPartyMemberByIndex(nIndex);
+                if (GetIsObjectValid(oMember))
+                {
+                    nExperience = 450000 - GetXP(oMember);
+                    if (nExperience > 0)
+                    {
+                        GiveXPToCreature(oMember, nExperience);
+                    }
+                }
+            }
+        }
+        break;
+
+"""
+    )
+    out = out.replace("        case 100:\n", extra + "        case 100:\n", 1)
+    out, movies = re.subn(
+        r'(?m)^(\s*)DelayCommand\(2.0, (PlayMovie\("[^"\n]*"\))\);\n        }',
+        r"\1\2;\n        }\n        break;",
+        out,
+    )
+    if movies != 43:
+        return
+    helper = "void QA_AddPartyMember(int nNPC)\n{\n"
+    for index, (npc, template) in enumerate(party):
+        test = "else if" if index else "if"
+        helper += (
+            f"    {test} (nNPC == {npc})\n    {{\n"
+            f'        AddAvailableNPCByTemplate({npc}, "{template}");\n    }}\n'
+        )
+    yield out.rstrip() + "\n\n" + helper + "}\n"
+
+
+def restore_kashyyyk_and_shaardan(s, folder, reference):
+    """Select the distinct early combat includes for the two module callers."""
+    generic = '#include "k_inc_generic"'
+    if generic not in s:
+        return
+    if (
+        all(mark in reference for mark in (b"kas22_kinrath_05", b"GEN_I_WAS_ATTACKED"))
+        and "GN_WalkWayPoints();" in s
+        and (folder / "k_inc_generic_v1.nss").is_file()
+    ):
+        yield s.replace(generic, '#include "k_inc_generic_v1"').replace(
+            "GN_WalkWayPoints();", "GN_SetListeningPatterns();"
+        )
+    if (
+        all(
+            mark in reference
+            for mark in (b"KOR33_SHAARDAN", b"Shaardan Hostile", b"Sword valid")
+        )
+        and '#include "k_inc_debug"' in s
+        and (folder / "k_inc_generic_valor.nss").is_file()
+        and (folder / "k_inc_kor37.nss").is_file()
+    ):
+        yield s.replace(
+            generic, '#include "k_inc_generic_valor"\n#include "k_inc_kor37"'
+        )
+
+
 def restore_ambient_spawn(s, folder, reference):
     """Recover one of two listening and waypoint layouts from the vanilla NCS."""
     generic = '#include "k_inc_generic"'
@@ -5008,6 +5176,10 @@ def proposals(path, folder, reference, profile="stock"):
             yield encode_source(
                 s.replace('#include "k_inc_force"', '#include "k_inc_force_early"')
             )
+        for candidate in restore_qa_cases(s, reference):
+            yield encode_source(candidate)
+        for candidate in restore_kashyyyk_and_shaardan(s, folder, reference):
+            yield encode_source(candidate)
         for candidate in restore_ambient_spawn(s, folder, reference):
             yield encode_source(candidate)
         for candidate in restore_lehon_combat(s, folder, reference):
