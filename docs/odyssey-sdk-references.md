@@ -33,6 +33,10 @@ Its vertex positions and ordered triangle indices matched MDLOps. This
 covers model loading and rendering. The standalone Sky Study root needs
 a separate gameplay check in the full K12 runtime.
 
+[kotor-recomp](https://github.com/sp00nznet/kotor-recomp) starts from the
+shipping K1 executable. Its input requirement puts it outside qualification
+for original K1 and K2 roots.
+
 ## Workflows that carry over from other editors
 
 | Reference | Corresponding Odyssey workflow |
