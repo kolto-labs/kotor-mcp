@@ -1,5 +1,6 @@
 //! Create the original Sky Study starter project in a fresh game root.
 mod encounter;
+pub use encounter::FIXTURE_RESERVED_ACTION_PREFIX;
 mod font;
 mod gui;
 mod inventory;
@@ -114,6 +115,18 @@ pub fn init_game_with_layout(
         hud_path,
         bark_path,
     ];
+    // A layout can put the interface in its original BIF. Otherwise give
+    // the starter project a loose header for the compiler to resolve.
+    let loose_script_interface = layout.is_none_or(|layout| {
+        !layout
+            .bif_members
+            .values()
+            .flatten()
+            .any(|name| name.eq_ignore_ascii_case("nwscript.nss"))
+    });
+    if loose_script_interface {
+        files.push("override/nwscript.nss");
+    }
     files.extend_from_slice(gui::RETICLES);
     if options.menu {
         files.push(menu::layout_path(game));
@@ -165,6 +178,12 @@ pub fn init_game_with_layout(
         game.as_str()
     );
     fs::write(root.join(ini_name), ini)?;
+    if loose_script_interface {
+        fs::write(
+            root.join("override/nwscript.nss"),
+            encounter::script_interface(),
+        )?;
+    }
     let extra_bifs: Vec<_> = report
         .retail_layout
         .iter()
