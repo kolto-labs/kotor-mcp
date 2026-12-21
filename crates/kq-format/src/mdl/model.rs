@@ -6,6 +6,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+fn is_zero_u8(value: &u8) -> bool { *value == 0 }
+
 fn skip_empty_map(m: &BTreeMap<String, Property>) -> bool {
     m.is_empty()
 }
@@ -300,7 +302,7 @@ pub struct Light {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Emitter {
     /// Wire byte after the fixed-width depth texture name.
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub reserved_byte: u8,
     #[serde(default, skip_serializing_if = "skip_empty_map")]
     pub fields: BTreeMap<String, Property>,
