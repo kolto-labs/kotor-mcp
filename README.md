@@ -222,6 +222,17 @@ orientation. Use the same options as `face` and `level` in
 kq texture-convert reflection.tpc --face 0 --level 1 --to tga -o face-0.tga
 ```
 
+Use `cubemap-build` or `kq_cubemap_build` to put six square BC1 or BC3 DDS
+faces into a native TPC cubemap. Pass the faces in Odyssey file order. The
+builder keeps the mip blocks and does not rotate or swap faces. DDS files
+exported with `texture-convert --face` already use that order. The optional
+TXI preserves other settings and the builder writes `cube 1`.
+
+```sh
+kq cubemap-build -o reflection.tpc face-0.dds face-1.dds face-2.dds \
+  face-3.dds face-4.dds face-5.dds
+```
+
 For a native animated TPC, use `--frame N` to export a frame in file order,
 starting at zero. TGA exports one mip. Either DDS format exports the frame's
 full compressed mip chain as a 2D texture. `kq_texture_convert` accepts
@@ -235,6 +246,20 @@ kq texture-convert door_field.tpc --frame 2 --to tga -o frame-2.tga
 ```
 
 
+
+Use `flipbook-build` or `kq_flipbook_build` to assemble a new TPC from
+ordered compressed DDS frames. Supply a complete mip chain in each frame,
+with matching dimensions and BC1 or BC3 compression. KQ keeps the supplied
+block order, so prepare each image in Odyssey row order. DDS frames exported
+by `texture-convert --frame` already use that order. The optional TXI supplies
+extra texture settings. The command writes `proceduretype`, `numx`, `numy`
+and `fps` from the requested grid and rate. It retains a shared alpha-test
+value, or you can choose one explicitly with `--alpha-test`.
+
+```sh
+kq flipbook-build --columns 2 --rows 1 --fps 12.5 --txi effect.txi \
+  -o effect.tpc frame-0.dds frame-1.dds
+```
 
 The same two output choices are available in `kq_texture_convert`. Give an
 indexed DDS resource with its `.dds` extension. A compact DDS with opaque
