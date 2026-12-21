@@ -354,16 +354,17 @@ For a flat ASCII MDL, select the ASCII input format explicitly:
 kq model-build --game k2 --input floor-ascii.mdl --input-format ascii --output floor-assets --dry-run
 ```
 
-The ASCII importer accepts a dummy root named after the model and one
-untransformed, textured tile mesh. It splits UV seams and hard edges and
+The ASCII importer accepts a dummy root named after the model and one or
+more untransformed, textured meshes directly below it. It splits UV seams and hard edges and
 computes area-weighted normals within each smoothing group. It accepts
 single-bit smoothing groups and material 1. To include a lightmap, give
 its texture with `lightmap` and its UVs with `tverts1`. The importer also
 accepts `bitmap2` in existing files. Use
 `texindices1` for a separate UV index triplet per face. Without that table,
-both UV channels use the indices in `faces`. The generated pair uses the
-standard mesh node name. Pass `"input_format": "ascii"` for the same behavior
-through MCP.
+both UV channels use the indices in `faces`. Static tiles with multiple
+meshes keep their individual mesh names and materials. Single-mesh tiles use
+the standard mesh node name. Pass `"input_format": "ascii"` for the same
+behavior through MCP.
 
 Use `ignorefog 1` for a tile that should ignore fog, or `ignorefog 0` for
 one that should receive it. `setanimationscale` sets the scale in the model
@@ -371,7 +372,8 @@ header. Omit the directives for the defaults of `ignorefog 0` and
 `setanimationscale 1`. ASCII export writes both values so another editor
 can preserve them.
 
-To add clips, place `newanim` blocks between `endmodelgeom` and `donemodel`.
+For a tile with one mesh, place `newanim` blocks between `endmodelgeom` and
+`donemodel` to add clips.
 Give each clip a length in seconds. You can add timed events, a transition time,
 and linear `positionkey`, `orientationkey`, and `scalekey` tracks. For
 `positionbezierkey` and `scalebezierkey`, each row gives the time, the value,
@@ -948,6 +950,49 @@ WAVE and MP3 requires FFmpeg on PATH or at the path in `KQ_FFMPEG`.
 Dry runs show whether conversion needs FFmpeg without invoking it.
 Output uses the normal backup and atomic write behavior. The equivalent
 `kq_sound_convert` MCP tool requires write access.
+
+### `kq save`
+
+List and edit named boolean, number, string, and location globals in a KotOR
+save. Pass a save folder, a loose `GLOBALVARS.res`, or a `SAVEGAME.sav` that
+contains that resource. A loose global variable table takes precedence when
+both files are present.
+
+```bash
+kq save globals ./saves/slot1
+kq save set-global ./saves/slot1 SAMPLE_FLAG true --dry-run
+kq save set-global ./saves/slot1 SAMPLE_FLAG true --in-place
+```
+
+The new value uses JSON. Quote strings and use an object with three-number
+`position` and `orientation` arrays for locations. For instance,
+`'{"position":[1,2,3],"orientation":[0,1,0]}'` describes one location.
+An edit writes to an explicit output file or updates the input atomically
+with an automatic backup. The MCP equivalents are `kq_save_globals` and
+`kq_save_set_global`.
+
+Use `kq save party` to inspect party credits, experience, roster, and
+companion slots in `PARTYTABLE.res`. KotOR II saves can also carry components,
+chemicals, and companion influence. Pass a save folder, a loose party table,
+or a capsule containing the table.
+
+```bash
+kq save party ./saves/slot1
+kq save set-party ./saves/slot1 credits 1200 --dry-run
+kq save set-party ./saves/slot1 influence 60 --npc-slot 2 --in-place
+```
+
+The MCP equivalents are `kq_save_party` and `kq_save_set_party`.
+
+```sh
+kq save inventory ./saves/slot1
+kq save set-inventory ./saves/slot1 2.0 stack-size 12 --dry-run
+kq save set-inventory ./saves/slot1 2.0 charges 4 --in-place
+```
+
+Item paths use zero-based indices. `2.0` selects the first item inside the third
+top-level item. The MCP equivalents are `kq_save_inventory` and
+`kq_save_set_inventory`.
 
 ### `kq generate-patch`
 

@@ -68,6 +68,7 @@ mod cmd {
     pub mod placeable_add;
     pub mod placeable_build;
     pub mod rm;
+    pub mod save;
     pub mod set;
     pub mod sound_add;
     pub mod sound_build;
@@ -286,6 +287,8 @@ enum Command {
     TxiSet(cmd::txi::SetArgs),
     /// Inspect or retarget links in a KotOR dialogue.
     Dialogue(cmd::dialogue::Args),
+    /// Inspect or edit a KotOR save.
+    Save(cmd::save::Args),
     /// Compile an NWScript resource with an installed odynsscomp.
     Compile(cmd::compile::Args),
     /// Compare two decoded resources.
@@ -410,6 +413,7 @@ fn main() -> ExitCode {
         Command::CheckTxi(a) => cmd::txi::check(&ctx, a),
         Command::TxiSet(a) => cmd::txi::set(&ctx, a),
         Command::Dialogue(a) => cmd::dialogue::run(&ctx, a),
+        Command::Save(a) => cmd::save::run(&ctx, a),
         Command::Compile(a) => cmd::compile::run(&ctx, a),
         Command::Delta(a) => cmd::delta::run(&ctx, a),
         Command::ModuleDiff(a) => cmd::module_diff::run(&ctx, a),

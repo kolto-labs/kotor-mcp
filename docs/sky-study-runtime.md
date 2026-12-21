@@ -4,7 +4,7 @@ Sky Study uses Odyssey data formats for both KotOR editions. Generate each game 
 
 ```sh
 cargo install --git https://github.com/kolto-labs/kotor-mcp \
-  --rev 75b185d0c7f853caa91c72990aef10f805ddb736 --locked kq-cli
+  --rev 46018b2a28939e70eaa23a53035911f6660a5684 --locked kq-cli
 kq init-game --game k1 --output "$PWD/sky-study-k1"
 kq init-game --game k2 --output "$PWD/sky-study-k2"
 ```
@@ -299,6 +299,27 @@ Hold **W** until you pass the threshold, then cross it again with **S**. The run
 
 [Public reone source](https://github.com/OpenKotOR/reone/tree/020b32fd9eee169c51fb9540a66ad2c1c96e44b7)
 
+## Replay both editions on Linux
+
+Build the patched runtime and place `shaderpack.erf` beside its `engine`
+binary. The replay script needs Xvfb with software EGL, xdotool, Python 3,
+libX11, and ffmpeg. Give it a fresh output directory. It copies the runtime
+into the output and uses a virtual display.
+
+```sh
+bash "$KQ_SOURCE/scripts/verify-sky-study.sh" \
+  "$(command -v kq)" "$PWD/sky-study-reone/build/bin/engine" \
+  "$PWD/sky-study-replay"
+```
+
+For each edition, the script checks that two generated roots have identical
+file hashes, clicks Start on the 800x600 title screen, enters `study`, crosses
+the threshold in both directions, and requests a normal exit. It checks the
+two script messages and compares the complete game file manifest before and
+after play. The output includes the input hashes, engine log, and a validated
+`gameplay.mp4` recording for each edition. The optional fourth and fifth
+arguments are names-only layout JSON files for expanded roots.
+
 ## Play authored sound emitters
 
 If you're testing an original sound emitter with several clips, apply the
@@ -318,6 +339,25 @@ sound authoring tools. Use `kq sound-add` to place it in the module. Supply
 its original audio files and the priority table row the blueprint references.
 Both game editions played a repeated two-tone list after applying this patch.
 [Sound authoring PR](https://github.com/kolto-labs/kotor-mcp/pull/82)
+
+## Read vector returns from NWScript
+
+If an authored script reads components from a vector returned by a native
+routine such as `GetPosition`, apply the [vector return patch](reone-vector-return.patch)
+to the reone checkout before rebuilding the engine.
+
+```sh
+git -C sky-study-reone apply "$KQ_SOURCE/docs/reone-vector-return.patch"
+cmake --build sky-study-reone/build --target engine create_shaderpack
+```
+
+The documented reone revision puts vector return values on the stack in Z, Y,
+X order, but its vector reader and the compiler use X, Y, Z order. A script
+reading `GetPosition(object).x` can pick up Z. The patch changes the return
+order. In both original editions, a script looked up two placeables with the
+same tag and checked their X and Y positions after a mod moved the
+second instance. Both checks passed in the patched runtime. This patch is available
+under reone's GPL-3.0-or-later terms.
 
 ## Inspect and edit the study module
 

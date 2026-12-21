@@ -298,6 +298,12 @@ fn tool(
             | "kq_path_build"
             | "kq_model_build"
             | "kq_walkmesh_build"
+            | "kq_save_globals"
+            | "kq_save_set_global"
+            | "kq_save_party"
+            | "kq_save_set_party"
+            | "kq_save_inventory"
+            | "kq_save_set_inventory"
             | "kq_texture_convert"
     ) {
         properties.insert("install".into(), install_prop());
@@ -442,20 +448,6 @@ fn all_tool_definitions() -> Vec<Value> {
     dialogue_import.insert(
         "resref".into(),
         json!({ "type": "string", "description": "ResRef for the new DLG, without the extension." }),
-    );
-    let mut journal_end = write_props(true);
-    journal_end.insert(
-        "target".into(),
-        json!({"type":"string","description":"JRL resource name or file path."}),
-    );
-    journal_end.insert(
-        "quest".into(),
-        json!({"type":"string","description":"Existing quest tag."}),
-    );
-    journal_end.insert("entry".into(), json!({"type":"integer","minimum":0,"maximum":u32::MAX,"description":"Existing entry state ID."}));
-    journal_end.insert(
-        "state".into(),
-        json!({"type":"string","enum":["active","completed"]}),
     );
     let mut dialogue_redirect = dialogue_write;
     dialogue_redirect.insert(
@@ -1203,6 +1195,86 @@ same ResRef across installs (`other`).",
             &["target", "link", "index"],
         ),
         tool(
+            "kq_save_globals",
+            "Inspect save globals",
+            ToolKind::Read,
+            "Read the named global variables in a KotOR save.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, GLOBALVARS.res, or SAVEGAME.sav path." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_save_set_global",
+            "Set a save global",
+            ToolKind::Write,
+            "Change an existing global variable in a KotOR save. Explicit output or in_place is required for writes; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, GLOBALVARS.res, or SAVEGAME.sav path." },
+                "name": { "type": "string", "description": "Existing global variable name." },
+                "value": { "description": "Boolean, integer from 0 to 255, string, or a location with position and orientation arrays of three numbers each." },
+                "output": { "type": "string", "description": "Output file path." },
+                "in_place": { "type": "boolean" },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" },
+            }),
+            &["target", "name", "value"],
+        ),
+        tool(
+            "kq_save_party",
+            "Inspect a saved party",
+            ToolKind::Read,
+            "Read the roster, credits, experience, and available companion state from a KotOR save.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, PARTYTABLE.res, or SAVEGAME.sav path." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_save_set_party",
+            "Set a saved party value",
+            ToolKind::Write,
+            "Edit credits, experience pool, components, chemicals, or companion influence. Use output or in_place to write; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, PARTYTABLE.res, or SAVEGAME.sav path." },
+                "field": { "type": "string", "enum": ["credits", "experience-pool", "components", "chemicals", "influence"] },
+                "value": { "type": "integer", "minimum": i32::MIN, "maximum": u32::MAX },
+                "npc_slot": { "type": "integer", "minimum": 0, "description": "Required only when changing companion influence." },
+                "output": { "type": "string", "description": "Output file path." },
+                "in_place": { "type": "boolean" },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" },
+            }),
+            &["target", "field", "value"],
+        ),
+        tool(
+            "kq_save_inventory",
+            "Inspect saved inventory",
+            ToolKind::Read,
+            "List saved inventory items and nested container contents in inventory order.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, INVENTORY.res, or SAVEGAME.sav path." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_save_set_inventory",
+            "Set a saved inventory value",
+            ToolKind::Write,
+            "Change an existing stack size or charge count. Use output or in_place to write; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, INVENTORY.res, or SAVEGAME.sav path." },
+                "item": { "type": "string", "description": "Zero-based item path separated by dots, e.g. 2.0." },
+                "field": { "type": "string", "enum": ["stack-size", "charges"] },
+                "value": { "type": "integer", "minimum": 0, "maximum": u16::MAX },
+                "output": { "type": "string", "description": "Output file path." },
+                "in_place": { "type": "boolean" },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" },
+            }),
+            &["target", "item", "field", "value"],
+        ),
+        tool(
             "kq_mod_install",
             "Install a KotOR mod",
             ToolKind::Write,
@@ -1285,25 +1357,6 @@ same ResRef across installs (`other`).",
             &add_desc,
             Value::Object(add_p),
             &["target", "path", "json"],
-        ),
-        tool(
-            "kq_journal_show",
-            "Inspect a module journal",
-            ToolKind::Read,
-            "List quest categories, entry states, localized text and Odyssey plot metadata.",
-            json!({
-                "target": { "type": "string", "description": "JRL resource name or file path." },
-                "from": { "type": "string", "description": "Container to read the resource from." },
-            }),
-            &["target"],
-        ),
-        tool(
-            "kq_journal_set_end",
-            "Set journal entry completion",
-            ToolKind::Write,
-            &format!("Set the completion flag on an existing quest entry.{WRITE_SUFFIX}"),
-            Value::Object(journal_end),
-            &["target", "quest", "entry", "state"],
         ),
         tool("kq_faction_show", "Read saved faction reputations", ToolKind::Read, "Read faction slots and directional reputation records from a save folder, SAVEGAME.sav or loose FAC.", json!({"target":{"type":"string"}}), &["target"]),
         tool("kq_faction_set_reputation", "Edit a saved faction reputation", ToolKind::Write, "Update how one faction perceives another in a save capsule or loose FAC; pass dry_run first to preview.", Value::Object(faction_write), &["target","observer","subject","value"]),
@@ -1392,7 +1445,7 @@ same ResRef across installs (`other`).",
             "kq_model_build",
             "Build an Odyssey tile model",
             ToolKind::Write,
-            "Encode a textured mesh from JSON or flat ASCII MDL to paired files in a fresh directory. ASCII supports root and mesh animation clips with linear keys and Bézier position or scale keys. To check output sizes, pass dry_run first to preview.",
+            "Encode paired PC tile model files in a fresh directory. Use JSON for a single mesh or flat ASCII MDL for named static meshes and supported single-mesh animation clips; pass dry_run first to preview.",
             json!({
                 "game": { "type": "string", "enum": ["k1", "k2"] },
                 "input": { "type": "string", "description": "Mesh JSON or flat ASCII MDL path." },
@@ -1909,6 +1962,38 @@ pub fn build_argv(
             positionals.extend(a.str("link")?.map(str::to_string));
             positionals.extend(a.uint("index")?.map(|index| index.to_string()));
         }
+        "kq_save_globals" | "kq_save_party" | "kq_save_inventory" => {
+            let action = match name {
+                "kq_save_globals" => "globals",
+                "kq_save_party" => "party",
+                _ => "inventory",
+            };
+            argv.extend(["save".into(), action.into()]);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_save_set_global" | "kq_save_set_party" => {
+            let global = name == "kq_save_set_global";
+            let action = if global { "set-global" } else { "set-party" };
+            argv.extend(["save".into(), action.into()]);
+            write_flags(&mut argv, &a)?;
+            if let Some(slot) = a.uint("npc_slot")? {
+                argv.push(format!("--npc-slot={slot}"));
+            }
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.extend(
+                a.str(if global { "name" } else { "field" })?
+                    .map(str::to_string),
+            );
+            positionals.extend(args.get("value").map(Value::to_string));
+        }
+        "kq_save_set_inventory" => {
+            argv.extend(["save".into(), "set-inventory".into()]);
+            write_flags(&mut argv, &a)?;
+            for key in ["target", "item", "field"] {
+                positionals.extend(a.str(key)?.map(str::to_string));
+            }
+            positionals.extend(a.uint("value")?.map(|value| value.to_string()));
+        }
         "kq_mod_install" => {
             argv.extend(["mod".into(), "install".into()]);
             if let Some(namespace) = a.uint("namespace")? {
@@ -1979,20 +2064,6 @@ pub fn build_argv(
             positionals.extend(a.str("target")?.map(str::to_string));
             positionals.extend(a.str("path")?.map(str::to_string));
             positionals.extend(a.str("json")?.map(str::to_string));
-        }
-        "kq_journal_show" => {
-            argv.extend(["journal".into(), "show".into()]);
-            opt(&mut argv, "from", a.str("from")?);
-            positionals.extend(a.str("target")?.map(str::to_string));
-        }
-        "kq_journal_set_end" => {
-            argv.extend(["journal".into(), "set-end".into()]);
-            opt(&mut argv, "from", a.str("from")?);
-            write_flags(&mut argv, &a)?;
-            positionals.extend(a.str("target")?.map(str::to_string));
-            positionals.extend(a.str("quest")?.map(str::to_string));
-            positionals.extend(a.uint("entry")?.map(|id| id.to_string()));
-            positionals.extend(a.str("state")?.map(str::to_string));
         }
         "kq_faction_show" => {
             argv.extend(["faction".into(), "show".into()]);
@@ -2627,7 +2698,6 @@ mod tests {
             "kq_new",
             "kq_init_game",
             "kq_install_layout",
-            "kq_journal_set_end",
             "kq_faction_set_reputation",
             "kq_area_map_set",
             "kq_waypoint_build",
@@ -2662,6 +2732,9 @@ mod tests {
             "kq_unpack",
             "kq_rm",
             "kq_sound_convert",
+            "kq_save_set_global",
+            "kq_save_set_party",
+            "kq_save_set_inventory",
             "kq_generate_patch",
         ];
         let tools = tool_definitions();
@@ -2702,6 +2775,12 @@ mod tests {
                         | "kq_path_build"
                         | "kq_model_build"
                         | "kq_walkmesh_build"
+                        | "kq_save_globals"
+                        | "kq_save_set_global"
+                        | "kq_save_party"
+                        | "kq_save_set_party"
+                        | "kq_save_inventory"
+                        | "kq_save_set_inventory"
                         | "kq_texture_convert"
                 )
             );
@@ -2715,8 +2794,14 @@ mod tests {
     fn read_only_mode_hides_and_blocks_write_tools() {
         let ro_tools = tool_definitions_for(false);
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_layout_check"));
-        assert!(ro_tools.iter().any(|t| t["name"] == "kq_journal_show"));
-        assert!(!ro_tools.iter().any(|t| t["name"] == "kq_journal_set_end"));
+        assert!(ro_tools.iter().any(|t| t["name"] == "kq_save_inventory"));
+        assert!(!ro_tools
+            .iter()
+            .any(|t| t["name"] == "kq_save_set_inventory"));
+        assert!(ro_tools.iter().any(|t| t["name"] == "kq_save_party"));
+        assert!(!ro_tools.iter().any(|t| t["name"] == "kq_save_set_party"));
+        assert!(ro_tools.iter().any(|t| t["name"] == "kq_save_globals"));
+        assert!(!ro_tools.iter().any(|t| t["name"] == "kq_save_set_global"));
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_set"));
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_walkmesh_build"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_get"));
