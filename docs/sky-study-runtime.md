@@ -145,6 +145,17 @@ names, with neutral positions and no door destinations. A template
 reference does not create its target blueprint. Include that resource in
 the inventory if a patch needs to resolve it.
 
+Use `capsule_dialogues` to add original dialogue content at resource names
+that a patch targets. Key it by archive path and DLG filename. Each shape
+lists `starts` as entry indices and `entries` and `replies` as ordered lists
+of outgoing links. A link has an `index` in the opposite node list and an
+optional `is_child` flag. For example, a conversation with one entry and
+one terminal reply has `{"starts":[0],"entries":[[{"index":0}]],"replies":[[]]}`.
+Use the same shape in `bif_dialogues` keyed by the DLG filename for resources
+in `bif_members`. The original fixture lines and blank script references
+let a patch target the same nodes and links. Retail dialogue logic, speech,
+conditions, and actions need separate authoring.
+
 When building the module inventory, use
 `kq ls --install /path/to/retail --no-cache --source module-rim`. Group
 the emitted member names by their root-relative archive paths. The
