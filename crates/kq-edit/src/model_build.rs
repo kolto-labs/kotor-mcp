@@ -2,12 +2,13 @@
 mod animation;
 mod ascii;
 mod collision;
+mod light;
 
 use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
-    encode_animated_mesh, encode_static_tile, encode_static_tile_with_aabb, Animation, Edition,
-    Lightmap, ModelBytes, StaticTileMesh, TileSettings, Vertex,
+    encode_animated_mesh, encode_static_tile_with_lights, Animation, Edition, Lightmap, ModelBytes,
+    StaticTileMesh, TileSettings, Vertex,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -84,7 +85,11 @@ pub fn model_build_ascii(
 ) -> Result<ModelReport> {
     let tile =
         ascii::parse_tile(source).map_err(|err| crate::EditError::Format(format!("{err:#}")))?;
-    if let ([(_, mesh)], None) = (tile.meshes.as_slice(), &tile.collision) {
+    if let ([(_, mesh)], None, []) = (
+        tile.meshes.as_slice(),
+        &tile.collision,
+        tile.lights.as_slice(),
+    ) {
         return publish_model(game, mesh, &tile.animations, tile.settings, output, dry_run);
     }
     let name = &tile.name;
@@ -137,12 +142,21 @@ fn encode_static_meshes(game: Game, tile: &ascii::TileAscii) -> Result<ModelByte
             lightmap: mesh_lightmap(mesh),
         })
         .collect();
-    let pair = match &tile.collision {
-        Some(mesh) => {
-            encode_static_tile_with_aabb(edition(game), &tile.name, &nodes, &mesh.as_mesh())
-        }
-        None => encode_static_tile(edition(game), &tile.name, &nodes),
-    };
+    let flares: Vec<_> = tile.lights.iter().map(light::LightSource::flares).collect();
+    let lights: Vec<_> = tile
+        .lights
+        .iter()
+        .zip(&flares)
+        .map(|(light, flares)| light.as_light(flares))
+        .collect();
+    let collision = tile.collision.as_ref().map(collision::Collision::as_mesh);
+    let pair = encode_static_tile_with_lights(
+        edition(game),
+        &tile.name,
+        &nodes,
+        collision.as_ref(),
+        &lights,
+    );
     pair.and_then(|pair| pair.with_tile_settings(tile.settings))
         .map_err(|err| crate::EditError::Format(err.to_string()))
 }

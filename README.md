@@ -400,6 +400,16 @@ For an exact rebuild, keep the original KQ export. PyKotor’s ASCII
 writer omits split-plane metadata. This node lives in the MDL. Area WOK files use the separate
 walkmesh commands.
 
+An unanimated tile can also include `node light` children directly under
+the root. Use `position`, `color`, `radius`, `shadowradius`,
+`verticaldisplacement`, or `multiplier` for static controllers. Flare
+textures, sizes, positions, and color shifts must have matching counts.
+Light nodes can appear alongside render and AABB meshes. A light-only tile
+has an empty MDX companion. KQ can import PyKotor's brace-delimited light
+nodes and single-row, time-zero controller keys. Keep the original KQ
+export for exact rebuilds: PyKotor can change the flare radius and omit
+dynamic-light fields when it rewrites ASCII.
+
 Use `ignorefog 1` for a tile that should ignore fog, or `ignorefog 0` for
 one that should receive it. `setanimationscale` sets the scale in the model
 header. Omit the directives for the defaults of `ignorefog 0` and
