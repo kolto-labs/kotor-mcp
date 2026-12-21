@@ -1189,10 +1189,12 @@ same ResRef across installs (`other`).",
             "kq_dialogue_graph",
             "Inspect dialogue links",
             ToolKind::Read,
-            "List the links in a KotOR dialogue and mark dangling targets.",
+            "List dialogue links, mark dangling targets, and optionally check static camera references against an area GIT.",
             json!({
                 "target": { "type": "string", "description": "DLG resource name or file path." },
                 "from": { "type": "string", "description": "Container to read the resource from." },
+                "camera_area": { "type": "string", "description": "Area GIT file or ResRef." },
+                "camera_from": { "type": "string", "description": "Container to read an indexed GIT from." },
             }),
             &["target"],
         ),
@@ -1991,6 +1993,8 @@ pub fn build_argv(
         "kq_dialogue_graph" => {
             argv.extend(["dialogue".into(), "graph".into()]);
             opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "camera-area", a.str("camera_area")?);
+            opt(&mut argv, "camera-from", a.str("camera_from")?);
             positionals.extend(a.str("target")?.map(str::to_string));
         }
         "kq_dialogue_twine_export" => {
