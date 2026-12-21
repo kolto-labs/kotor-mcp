@@ -337,6 +337,15 @@ class Library:
             and len(self.events) == n
             and [v for _, v in self.events] == [v for _, v in globals]
         )
+        # A 30-slot event table followed by the TSL combat globals has
+        # the same length as the K1 Manaan layout. Compare every event value.
+        event_prefix = (
+            n == 158
+            and len(self.events) == 30
+            and [v for _, v in globals[:30]] == [v for _, v in self.events]
+        )
+        if event_prefix:
+            roots = ["k_inc_switch", "k_inc_generic"]
         if events:
             roots = ["k_inc_switch"]
         if roots is None or any(root not in self.files for root in roots):
@@ -365,7 +374,9 @@ class Library:
                 names = util_names + [None] * (43 - len(util_names)) + generic_names
             if events:
                 names = [k for k, _ in self.events]
-            if n in (151, 156, 158, 175):
+            if event_prefix:
+                names = [k for k, _ in self.events] + generic_names
+            elif n in (151, 156, 158, 175):
                 names += [k for k, v in GLOBAL.findall(self.files[roots[0]])]
             for i, name in enumerate(names[:n], 1):
                 if name:
@@ -416,6 +427,12 @@ class Library:
         if "k_inc_generic" in covered:
             covered.update(["k_inc_gensupport", "k_inc_walkways", "k_inc_drop"])
         roots = roots + sorted(used - covered)
+        # A module helper can already import the immediately preceding
+        # header. Keep the initialization order when dropping that duplicate.
+        if len(roots) >= 2 and roots[-1] in used:
+            first_line = self.headers[roots[-1]].lstrip().splitlines()[0]
+            if first_line == f'#include "{roots[-2]}"':
+                del roots[-2]
         if "k_inc_utility" in roots and any(
             i in roots for i in ("k_inc_tar", "k_inc_lev", "k_inc_kas", "k_inc_unk")
         ):
@@ -460,6 +477,22 @@ class Library:
         ):
             roots = ["k_inc_tat_old" if inc == "k_inc_tat" else inc for inc in roots]
             out = re.sub(r"(?m)^ (?=\})", "", out)
+        if "k_inc_circle" in used:
+            if "CircleCommon(" in out:
+                out = replace(out, {"object3": "oOpponent"})
+            if "sith_ass_405" in out and "sith_ass_406" in out:
+                out = replace(
+                    out,
+                    {
+                        "int6": "nAssassins405",
+                        "int7": "nAssassins406",
+                        "string3": "sSpawn405",
+                        "string5": "sSpawn406",
+                        "float1": "fDelay",
+                    },
+                )
+            if "GetTag(OBJECT_SELF)" in out:
+                out = replace(out, {"string2": "sTag"})
         out = rename_locals(out)
         return "".join('#include "' + i + '"\n' for i in roots) + "\n" + out + "\n"
 
