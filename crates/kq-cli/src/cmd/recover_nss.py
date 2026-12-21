@@ -3975,6 +3975,24 @@ def restore_duel_gender_check(s, reference):
     yield replace(out, {"int1": "nGender", "int3": "bMatchesGender"})
 
 
+def restore_zone_sources(s, folder, reference):
+    """Use the earlier zone globals and preserve the failed-transition jump."""
+    if (
+        '#include "k_inc_zone"' in s
+        and (folder / "k_inc_zone_early.nss").is_file()
+        and reference[903:909] == bytes.fromhex("04 03 00 00 00 3b")
+    ):
+        yield s.replace('#include "k_inc_zone"', '#include "k_inc_zone_early"')
+    fade_out = "    SetGlobalFadeOut();\n"
+    fade_in = "    SetGlobalFadeIn(0.0,0.5);\n"
+    if (
+        'GetNearestObjectByTag("wp_transabort")' in s
+        and b"wp_transabort" in reference
+        and s.count(fade_out + fade_in) == 1
+    ):
+        yield s.replace(fade_out + fade_in, "")
+
+
 def restore_scene_cues(s, reference):
     """Restore the order and operands observed in several area scripts."""
     fade = "SetGlobalFadeOut();"
@@ -4186,6 +4204,8 @@ def proposals(path, folder, reference, profile="stock"):
         yield encode_source(candidate)
     if profile == "stock":
         for candidate in restore_duel_gender_check(s, reference):
+            yield encode_source(candidate)
+        for candidate in restore_zone_sources(s, folder, reference):
             yield encode_source(candidate)
         for candidate in restore_scene_cues(s, reference):
             yield encode_source(candidate)
