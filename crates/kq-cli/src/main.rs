@@ -43,6 +43,7 @@ mod cmd {
     pub mod info;
     pub mod init_game;
     pub mod install_diff;
+    pub mod install_layout;
     pub mod item_build;
     pub mod key_pack;
     pub mod kit_build;
@@ -193,6 +194,8 @@ struct Cli {
 enum Command {
     /// Create an original Sky Study game root in a new directory.
     InitGame(cmd::init_game::Args),
+    /// Export indexed installation paths and archive member names for init-game.
+    InstallLayout(cmd::install_layout::Args),
     /// Place a polygon trigger referencing an existing UTT in an area GIT.
     TriggerAdd(cmd::trigger_add::Args),
     /// Place a UTD door in an area GIT.
@@ -361,6 +364,7 @@ fn main() -> ExitCode {
         Command::PathBuild(a) => cmd::path_build::run(&ctx, a),
         Command::ModelBuild(a) => cmd::model_build::run(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
+        Command::InstallLayout(a) => cmd::install_layout::run(&ctx, a),
         Command::TriggerAdd(a) => cmd::trigger_add::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::WaypointBuild(a) => cmd::waypoint_build::run(&ctx, a),
