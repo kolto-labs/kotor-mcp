@@ -846,6 +846,120 @@ def telos_west_b4d4(s, path, folder):
     return '#include "k_inc_glob_party"\n\n' + text + "\n"
 
 
+def taris_estate_scene(s, path, folder):
+    """Recover the effect, console and scene includes used in Davik's Estate."""
+    if not path.parent.name.lower().endswith("tar_m08aa") or "#include" in s:
+        return
+    stem = path.stem
+    layout = {
+        "k_ptar_08aa_hb": (("k_inc_utility", "k_inc_tar_estate"), ("DamagePartyNearExplosion", "FireExplosion"), ("sub1",)),
+        "k_ptar_davturn": (("k_inc_utility", "k_inc_tar_estate"), ("FireExplosion", "SpawnRubble"), ()),
+        "k_ptar_expstarta": (("k_inc_utility", "k_inc_tar_estate"), ("FireExplosion",), ()),
+        "k_ptar_davslav01": (("k_inc_tar",), ("TAR_PlotMoveObject",), ()),
+        "k_ptar_davtour1": (("k_inc_tar",), ("TAR_PlotMovePath",), ()),
+        "k_ptar_hudfree": (
+            ("k_inc_utility", "k_inc_debug"),
+            ("Db_PostString", "DeactivateHudrowCage", "UT_NPC_InitConversation", "UT_RestorePartyToOneHealth"),
+            ("sub2",),
+        ),
+        "k_ptar_unlockdrs": (
+            ("k_inc_utility", "k_inc_debug"),
+            ("Db_MyPrintString", "UT_DeterminesItemCost", "UT_RemoveComputerSpikes", "UT_SetPlotBooleanFlag"),
+            (),
+        ),
+    }
+    if stem not in layout:
+        return
+    includes, symbols, keep = layout[stem]
+    if not all((folder / (name + ".nss")).is_file() for name in includes):
+        return
+    code = mask(s)
+    defs = {f: s[pos:code.index("{",pos) + len(body) + 2].strip()
+            for f, _, body, pos in functions(code)}
+    bindings = {f"sub{i}": name for i, name in enumerate(symbols,1)}
+    if "main" not in defs or defs.keys() - {"main"} != bindings.keys():
+        return
+    if stem == "k_ptar_08aa_hb":
+        defs["sub1"] = replace(defs["sub1"], {"int1": "nPartyIndex", "objectParam1": "oExplosion"})
+    locals_ = {
+        "k_ptar_08aa_hb": {"int3": "nExplosion", "oTar08_wpexplosion": "oExplosion"},
+        "k_ptar_davturn": {"object4": "oOtherRubble", "oNearestTar08_ceilingfall": "oRubble"},
+        "k_ptar_expstarta": {"int1": "nUnused", "object1": "oUnused", "oDavik082": "oDavik"},
+        "k_ptar_hudfree": {"oHudrow081": "oHudrow", "oTar08_tortcage": "oCagePlaceable", "oTotureCage": "oCageSound"},
+        "k_ptar_unlockdrs": {"int1": "nSpikeCost", "intGLOB_12": "SW_PLOT_COMPUTER_OPEN_DOORS"},
+    }.get(stem, {})
+    body = caller_locals(rename_locals(replace(
+        "\n\n".join([*(defs[name] for name in keep), defs["main"]]), bindings | locals_
+    )))
+    return "".join(f'#include "{inc}"\n' for inc in includes) + "\n" + body + "\n"
+
+
+def taris_estate_combat(s, path, folder):
+    """Try the archived combat revisions for Davik's alarm and guard event."""
+    if (
+        not path.parent.name.lower().endswith("tar_m08aa")
+        or "#include" in s
+        or not re.search(r"\bint intGLOB_(?:21|138) = 1100;", s)
+    ):
+        return
+    stem = path.stem
+    if stem not in ("k_ptar_davalarm", "k_ptar_davgst_ud"):
+        return
+    code = mask(s)
+    defs = {f: s[pos:code.index("{",pos) + len(body) + 2].strip()
+            for f, _, body, pos in functions(code)}
+    if "main" not in defs:
+        return
+    if stem == "k_ptar_davalarm":
+        if "START DETERMINE COMBAT ROUND" not in defs.get("sub3", "") or "GUARD1 SUMMONED" not in defs["main"]:
+            return
+        names = {
+            "sub1": "Db_PostString", "sub2": "SummonGuard", "sub3": "GN_DetermineCombatRound",
+            "oNearestDavikguard02": "oGuard", "oPtar_thronedoor": "oThroneDoor",
+        }
+        body = defs["sub2"] + "\n\n" + defs["main"]
+    else:
+        if "START DETERMINE COMBAT ROUND" not in defs.get("sub1", ""):
+            return
+        names = {
+            "sub1": "GN_DetermineCombatRound", "sub79": "UT_ReturnToBase",
+            "intGLOB_138": "HOSTILE_RETREAT", "int1": "nEvent",
+        }
+        body = defs["main"]
+    body = caller_locals(rename_locals(replace(body, names)))
+    for variant in ("k_inc_gen_early", "k_inc_gen_mid", "k_inc_generic"):
+        if not (folder / (variant + ".nss")).is_file():
+            continue
+        includes = ["k_inc_debug", variant, "k_inc_utility"]
+        if "int intGLOB_21 = 1100;" in s:
+            includes = ["k_inc_debug", "k_inc_utility", variant]
+        yield "".join(f'#include "{inc}"\n' for inc in includes) + "\n" + body + "\n"
+
+
+def taris_estate_effect_caller(s, path, folder):
+    """Reuse effect helpers already named in the manual Estate reconstructions."""
+    if (
+        not path.parent.name.lower().endswith("tar_m08aa")
+        or '#include "k_inc_tar_estate"' in s
+        or not (folder / "k_inc_tar_estate.nss").is_file()
+    ):
+        return
+    source = {
+        "k_ptar_expstart": "RunEvent", "k_ptar_expstartd": "RunEvent",
+        "k_ptar_calocut": "SpawnRubble", "k_ptar_calofade": "FireExplosion",
+    }.get(path.stem)
+    if not source:
+        return
+    code = mask(s)
+    for f, _, body, start in functions(code):
+        if f != source or "EventUserDefined(2000)" not in body:
+            continue
+        end = code.index("{", start) + len(body) + 2
+        prefix = s[:start].rstrip() + '\n#include "k_inc_tar_estate"\n\n'
+        target = "FireExplosion" if source == "RunEvent" else source
+        return prefix + replace(s[end:].lstrip("\n"), {source: target})
+
+
 def taris_cantina_scene(s, path, folder):
     """Recover Taris cantina and Lower City scene movement and cleanup helpers."""
     if (
@@ -6810,6 +6924,11 @@ def proposals(path, folder, reference, profile="stock"):
         caller = treasure_caller(s) or tsl_treasure_caller(s)
         if caller:
             yield encode_source(caller)
+    estate = taris_estate_scene(s, path, folder) or taris_estate_effect_caller(s, path, folder)
+    if estate:
+        yield encode_source(estate)
+    for variant in taris_estate_combat(s, path, folder):
+        yield encode_source(variant)
     for variant in early_combat(s, folder, reference):
         yield encode_source(variant)
     for scoped in scene_scopes(s):
