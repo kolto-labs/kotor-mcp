@@ -3975,6 +3975,98 @@ def restore_duel_gender_check(s, reference):
     yield replace(out, {"int1": "nGender", "int3": "bMatchesGender"})
 
 
+def restore_small_scene_calls(s, folder, reference, profile):
+    """Restore calls and local slots seen in the original K1 scene bytecode."""
+    if profile == "stock":
+        if (
+            b"MAN_HRAKERT_DONE" in reference
+            and '"MAN_HRAKERT_DONE"' in s
+            and "#include" not in s
+            and (folder / "k_inc_man.nss").is_file()
+        ):
+            yield '#include "k_inc_man"\n\n' + s
+        if (
+            all(mark in reference for mark in (b"man26_drdcut05", b"wp_jail03"))
+            and "UT_StoreParty();" in s
+            and '#include "k_inc_utility"' in s
+            and '#include "k_inc_man_arrest"' not in s
+            and (folder / "k_inc_man_arrest.nss").is_file()
+        ):
+            yield s.replace('#include "k_inc_utility"', '#include "k_inc_man_arrest"')
+        if (
+            b"tat18_leavekrayt" in reference
+            and b"\x05\x00\x00\xc4\x02" in reference
+            and s.count("JumpToObject(oWaypoint)") == 3
+            and "ActionJumpToObject(oWaypoint)" not in s
+        ):
+            yield s.replace(
+                "JumpToObject(oWaypoint)",
+                "DelayCommand(0.5, ActionJumpToObject(oWaypoint))",
+            )
+        if (
+            b"G_FinalChoice" in reference
+            and b"Jolee" in reference
+            and b"Juhani" in reference
+            and "#include" not in s
+            and (folder / "k_inc_unk.nss").is_file()
+            and s.count("CONVERSATION_TYPE_CINEMATIC") == 1
+        ):
+            yield '#include "k_inc_unk"\n\n' + s.replace(
+                "CONVERSATION_TYPE_CINEMATIC", "CONVERSATION_TYPE_COMPUTER"
+            )
+        grenade_locals = ('//string sGren = "flash_gren";', "//location lGren = ")
+        if all(
+            mark in reference
+            for mark in (b"flash_gren", b"GRENADE_WP", b"cb_gr_boncehard1")
+        ) and all(s.count(line) == 1 for line in grenade_locals):
+            for line in grenade_locals:
+                s = s.replace(line, line[2:])
+            yield s
+    if profile == "conversation":
+        if (
+            all(
+                mark in reference
+                for mark in (b"newfight", b"first if", b"second if", b"UNK_TEMP11")
+            )
+            and '#include "k_inc_unk"' in s
+            and s.count("SetPartyLeader(NPC_PLAYER);") == 1
+            and (folder / "k_inc_utility.nss").is_file()
+            and (folder / "k_inc_debug.nss").is_file()
+        ):
+            out = s.removeprefix("// Byte code does not match\n\n")
+            yield out.replace(
+                '#include "k_inc_unk"',
+                '#include "k_inc_utility"\n#include "k_inc_debug"',
+            ).replace("SetPartyLeader(NPC_PLAYER);", "SetPartyLeader(-1);")
+        if (
+            all(
+                mark in reference
+                for mark in (b"tar03_brejik031", b"RaceAnnoun031", b"Tar_SwoopRace")
+            )
+            and s.startswith("// Byte code does not match\n\n")
+            and "#include" not in s
+            and (folder / "k_inc_tar.nss").is_file()
+        ):
+            out = place_before(
+                s.removeprefix("// Byte code does not match\n\n"),
+                [("oTar03_brejik031 = CreateObject", "oBastilla03 = GetObjectByTag")],
+            )
+            if out:
+                yield '#include "k_inc_tar"\n\n' + out
+        door_locals = (
+            "//object oPC = GetFirstPC();",
+            '//object oDroid = GetObjectByTag("k38a_assassindrd", 0);',
+            '//object oDoor = GetObjectByTag("k38a_door_locked", 0);',
+        )
+        if all(
+            mark in reference for mark in (b"k38a_assassindrd", b"k38a_door_locked")
+        ) and all(s.count(line) == 1 for line in door_locals):
+            out = s.removeprefix("// Byte code does not match\n\n")
+            for line in door_locals:
+                out = out.replace(line, line[2:])
+            yield out
+
+
 def restore_elder_conversation(s, folder, reference):
     """Restore the earlier Lehon party-leader and conversation calls."""
     include = '#include "k_inc_unk_elder"'
@@ -4584,6 +4676,8 @@ def proposals(path, folder, reference, profile="stock"):
         and (folder / "k_inc_tat_dialog.nss").is_file()
     ):
         return
+    for candidate in restore_small_scene_calls(s, folder, reference, profile):
+        yield encode_source(candidate)
     for candidate in restore_early_triggers(s, folder, reference, profile):
         yield encode_source(candidate)
     for candidate in restore_ebo_history(s, folder, reference, profile):
