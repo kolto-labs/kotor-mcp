@@ -33,6 +33,60 @@ fn call(id: u64, name: &str, arguments: Value) -> Value {
 }
 
 #[test]
+fn typed_json_and_mcp_preserve_gff_double_bits() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let blank = root.join("blank.uti");
+    let source = root.join("precision.uti");
+    let decimal = "0.18103699386119843";
+    let kq = env!("CARGO_BIN_EXE_kq");
+    let created = Command::new(kq)
+        .args(["new", "uti", "blank", "--output"])
+        .arg(&blank)
+        .output()
+        .unwrap();
+    assert!(created.status.success(), "{created:?}");
+    let edited = Command::new(kq)
+        .arg("set")
+        .arg(&blank)
+        .args(["Precision", decimal, "--type", "Double", "--output"])
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(edited.status.success(), "{edited:?}");
+
+    let replies = session(&root, &[call(1, "kq_cat", json!({"resref": &source}))]);
+    assert_eq!(replies[0]["result"]["isError"], false);
+    let value = replies[0]["result"]["structuredContent"]["content"]["Precision"]
+        .as_f64()
+        .unwrap();
+    assert_eq!(value.to_bits(), 0x3fc7_2c38_6000_0000);
+
+    let typed = root.join("precision.json");
+    let rebuilt = root.join("rebuilt.uti");
+    let exported = Command::new(kq)
+        .arg("export")
+        .arg(&source)
+        .arg("--output")
+        .arg(&typed)
+        .output()
+        .unwrap();
+    assert!(exported.status.success(), "{exported:?}");
+    let imported = Command::new(kq)
+        .arg("import")
+        .arg(&typed)
+        .arg("--output")
+        .arg(&rebuilt)
+        .output()
+        .unwrap();
+    assert!(imported.status.success(), "{imported:?}");
+    assert_eq!(
+        std::fs::read(source).unwrap(),
+        std::fs::read(rebuilt).unwrap()
+    );
+}
+
+#[test]
 fn unpack_filter_previews_and_extracts_only_matching_members() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("input");
@@ -200,6 +254,81 @@ fn unpack_key_resolves_named_members_across_bifs() {
         b"void main() {}"
     );
     assert!(!scripts.join("example.txt").exists());
+}
+
+#[test]
+fn module_audio_audit_uses_positional_rows_and_the_matching_stream_bank() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("fixture");
+    let init = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["init-game", "--game", "k2", "--output"])
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(init.status.success(), "{:?}", init.stderr);
+    let module = root.join("modules/study.mod");
+    let music = dir.path().join("music.csv");
+    std::fs::write(&music, "row,resource\n40,****\n32,study_tone\n").unwrap();
+    let setup = session(
+        &root,
+        &[
+            call(
+                1,
+                "kq_import",
+                json!({"file":music, "as":"ambientmusic.2da"}),
+            ),
+            call(
+                2,
+                "kq_set",
+                json!({
+                    "target":"atrium.git", "path":"AreaProperties.MusicDay",
+                    "value":"1", "from":"study.mod", "to":"module:study"
+                }),
+            ),
+        ],
+    );
+    for response in setup {
+        assert_eq!(response["result"]["isError"], false, "{response}");
+    }
+
+    let wrong_bank = root.join("streamsounds");
+    std::fs::create_dir_all(&wrong_bank).unwrap();
+    std::fs::write(wrong_bank.join("study_tone.wav"), b"fixture bytes").unwrap();
+    let original = std::fs::read(&module).unwrap();
+    let audit = || {
+        session(
+            &root,
+            &[call(
+                3,
+                "kq_module_check",
+                json!({"module":"study","audio":true}),
+            )],
+        )
+    };
+    let replies = audit();
+    let report = &replies[0]["result"]["structuredContent"];
+    let day = &report["audio"][0];
+    assert_eq!(report["valid"], false);
+    assert_eq!(day["field"], "MusicDay");
+    assert_eq!(day["row"], 1);
+    assert_eq!(day["asset"], "study_tone");
+    assert_eq!(day["problem"], "referenced audio resource was not found");
+
+    let music_bank = root.join("streammusic");
+    std::fs::create_dir_all(&music_bank).unwrap();
+    std::fs::rename(
+        wrong_bank.join("study_tone.wav"),
+        music_bank.join("study_tone.wav"),
+    )
+    .unwrap();
+    let replies = audit();
+    let report = &replies[0]["result"]["structuredContent"];
+    assert_eq!(report["valid"], true);
+    assert!(report["audio"][0]["asset_source"]
+        .as_str()
+        .unwrap()
+        .contains("streammusic"));
+    assert_eq!(std::fs::read(module).unwrap(), original);
 }
 
 #[test]
@@ -1063,6 +1192,65 @@ fn area_lighting_set_validates_fog_and_preserves_unrelated_fields() {
     );
     assert_eq!(refused[0]["result"]["isError"], true);
     assert_eq!(std::fs::read(output).unwrap(), bytes);
+}
+
+#[test]
+fn area_audio_set_preserves_placements_and_separate_night_values() {
+    use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let area = dir.path().join("atrium.git");
+    let output = dir.path().join("edited.git");
+    let mut file = GffFile::new_file("GIT ", "atrium.git");
+    let mut properties = GffStruct::new();
+    properties.type_id = 123;
+    properties.add_field(GffField::new("MusicDay", F::Int(3)));
+    properties.add_field(GffField::new("Unknown", F::Byte(83)));
+    file.root
+        .add_field(GffField::new("AreaProperties", F::Struct(properties)));
+    let placements = GffField::new("CameraList", F::List(vec![GffStruct::new()]));
+    file.root.add_field(placements.clone());
+    let original = file.to_bytes().unwrap();
+    std::fs::write(&area, &original).unwrap();
+
+    let audio = json!({"music_night":9,"ambient_night_volume":12,"ambient_night":5});
+    let result = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_area_audio_set",
+            json!({"target":area,"audio":audio,"output":output,"dry_run":true}),
+        )],
+    );
+    assert_eq!(result[0]["result"]["structuredContent"]["dry_run"], true);
+    assert!(!output.exists());
+
+    let result = session(
+        dir.path(),
+        &[call(
+            2,
+            "kq_area_audio_set",
+            json!({"target":area,"audio":audio,"output":output}),
+        )],
+    );
+    assert_eq!(result[0]["result"]["isError"], false);
+    assert_eq!(std::fs::read(area).unwrap(), original);
+    let bytes = std::fs::read(output).unwrap();
+    let edited = GffFile::parse(&bytes, "edited.git").unwrap();
+    assert_eq!(edited.root.field("CameraList"), Some(&placements));
+    let F::Struct(properties) = &edited.root.field("AreaProperties").unwrap().value else {
+        panic!("expected GIT AreaProperties");
+    };
+    assert_eq!(properties.type_id, 123);
+    for (label, value) in [
+        ("MusicDay", F::Int(3)),
+        ("MusicNight", F::Int(9)),
+        ("AmbientSndNitVol", F::Int(12)),
+        ("AmbientSndNight", F::Int(5)),
+        ("Unknown", F::Byte(83)),
+    ] {
+        assert_eq!(properties.field(label).unwrap().value, value);
+    }
 }
 
 #[test]
@@ -4168,6 +4356,49 @@ fn mcp_flipbook_build_preserves_frame_sequence_and_mips() {
     let tpc = Flipbook::parse(&std::fs::read(&output).unwrap()).unwrap();
     assert_eq!(tpc.frames, vec![second_levels, first_levels]);
     assert_eq!(tpc.grid().unwrap().frames_per_second, 12.5);
+}
+
+#[test]
+fn mcp_flipbook_build_trims_only_optional_rectangular_mips() {
+    use odyssey_formats::dds;
+    use odyssey_formats::tpc::{Flipbook, PixelFormat};
+
+    let dir = tempfile::tempdir().unwrap();
+    let frame = dir.path().join("frame.dds");
+    let output = dir.path().join("effect.tpc");
+    let levels = [vec![1; 16], vec![2; 8], vec![3; 8], vec![4; 8]];
+    let write_dds =
+        |mips| std::fs::write(&frame, dds::encode(8, 4, PixelFormat::Bc1, mips).unwrap()).unwrap();
+    write_dds(&levels);
+
+    let mut args = json!({
+        "frames":[frame],"columns":1,"rows":1,"fps":12.5,"output":output
+    });
+    let replies = session(dir.path(), &[call(1, "kq_flipbook_build", args.clone())]);
+    assert_eq!(replies[0]["result"]["isError"], true, "{replies:?}");
+    assert!(!output.exists());
+
+    args["trim_mip_tail"] = json!(true);
+    args["dry_run"] = json!(true);
+    let replies = session(dir.path(), &[call(2, "kq_flipbook_build", args.clone())]);
+    assert_eq!(replies[0]["result"]["structuredContent"]["mip_levels"], 3);
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["omitted_mip_levels"],
+        1
+    );
+    assert!(!output.exists());
+
+    args["dry_run"] = json!(false);
+    write_dds(&levels[..2]);
+    let replies = session(dir.path(), &[call(3, "kq_flipbook_build", args.clone())]);
+    assert_eq!(replies[0]["result"]["isError"], true, "{replies:?}");
+    assert!(!output.exists());
+
+    write_dds(&levels);
+    let replies = session(dir.path(), &[call(4, "kq_flipbook_build", args)]);
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    let texture = Flipbook::parse(&std::fs::read(output).unwrap()).unwrap();
+    assert_eq!(texture.frames, [levels[..3].to_vec()]);
 }
 
 #[test]

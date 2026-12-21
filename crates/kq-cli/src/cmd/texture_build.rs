@@ -26,6 +26,10 @@ pub struct FlipbookArgs {
     #[arg(long)]
     fps: f32,
 
+    /// Omit DDS tail mips that Odyssey cannot store in rectangular frames.
+    #[arg(long)]
+    trim_mip_tail: bool,
+
     #[command(flatten)]
     build: BuildOptions,
 }
@@ -81,7 +85,25 @@ pub fn flipbook(ctx: &Ctx, args: FlipbookArgs) -> Result<i32> {
         args.fps.is_finite() && args.fps > 0.0,
         "frame rate must be finite and positive"
     );
-    let images = load_images(&args.frames, args.build.alpha_test)?;
+    let mut images = load_images(&args.frames, args.build.alpha_test)?;
+    let mip_count = texture_convert::Flipbook::frame_mip_count(images.width, images.height);
+    let mut omitted_mip_levels = 0;
+    for (path, levels) in args.frames.iter().zip(&mut images.levels) {
+        let count = levels.len();
+        ensure!(
+            count >= mip_count,
+            "{} has {count} mip levels but requires {mip_count} for a native flipbook",
+            path.display()
+        );
+        ensure!(
+            count == mip_count || args.trim_mip_tail,
+            "{} has {count} mip levels but Odyssey stores {mip_count} per frame; use --trim-mip-tail to omit the extra levels",
+            path.display()
+        );
+        omitted_mip_levels += count - mip_count;
+        levels.truncate(mip_count);
+    }
+
     let txi = args.build.txi_with(&[
         ("proceduretype", "cycle".to_owned()),
         ("numx", args.columns.to_string()),
@@ -99,16 +121,19 @@ pub fn flipbook(ctx: &Ctx, args: FlipbookArgs) -> Result<i32> {
     let bytes = flipbook
         .to_bytes()
         .context("encoding flipbook; every frame must contain a complete native mip chain")?;
-    args.build.report(
-        ctx,
-        &bytes,
-        &format!("{frame_count} frames at {} fps", args.fps),
-        json!({
-            "frames": frame_count,
-            "frame_grid": { "columns": args.columns, "rows": args.rows, "frames_per_second": args.fps },
-            "mip_levels": flipbook.frames[0].len(),
-        }),
-    )
+    let mut label = format!("{frame_count} frames at {} fps", args.fps);
+    let mut details = json!({
+        "frames": frame_count,
+        "frame_grid": { "columns": args.columns, "rows": args.rows, "frames_per_second": args.fps },
+        "mip_levels": mip_count,
+    });
+    if args.trim_mip_tail {
+        details["omitted_mip_levels"] = json!(omitted_mip_levels);
+    }
+    if omitted_mip_levels > 0 {
+        label.push_str(&format!(" (omitting {omitted_mip_levels} DDS tail levels)"));
+    }
+    args.build.report(ctx, &bytes, &label, details)
 }
 
 pub fn cubemap(ctx: &Ctx, args: CubemapArgs) -> Result<i32> {

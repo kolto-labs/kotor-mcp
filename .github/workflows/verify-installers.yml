@@ -15,6 +15,14 @@ on:
         description: Release tag to test, or latest for the current release assets
         type: string
         default: latest
+      source-sha:
+        description: Exact candidate commit to check out, or empty to use the event checkout
+        type: string
+        default: ''
+      runner:
+        description: Run on just this runner, or leave empty for the platform matrix
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       release:
@@ -33,12 +41,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(inputs.runner && format('["{0}"]', inputs.runner) || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
     env:
       KQ_REPO: ${{ github.repository }}
       KQ_VERSION: ${{ inputs.release }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha || '' }}
+          persist-credentials: false
+      - name: Verify the requested source commit
+        if: inputs.source-sha != ''
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source-sha }}
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
       - uses: dtolnay/rust-toolchain@stable
         if: ${{ !inputs.source-only || inputs.run-source }}
       - name: Isolate the installation

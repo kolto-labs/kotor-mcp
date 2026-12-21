@@ -478,6 +478,17 @@ impl<'a> Ctx<'a, '_> {
         if flags & FLAG_MESH != 0 {
             trimesh = Some(self.read_trimesh(&mut r)?);
         }
+        if flags & FLAG_SABER != 0 {
+            if let Some(mesh) = &trimesh {
+                match self.read_saber_mesh(&mut r, mesh.vertex_count) {
+                    Ok(saber) => node.saber = Some(saber),
+                    Err(error) => self.warnings.push(format!(
+                        "Lightsaber node {:?}: dedicated geometry unavailable ({error})",
+                        node.name
+                    )),
+                }
+            }
+        }
         let mut skin = None;
         if flags & FLAG_SKIN != 0 {
             skin = Some(self.read_skin(&mut r)?);
@@ -563,7 +574,6 @@ impl<'a> Ctx<'a, '_> {
         }
 
         let _ = FLAG_HEADER;
-        let _ = FLAG_SABER;
         Ok(node)
     }
 
@@ -669,6 +679,78 @@ impl<'a> Ctx<'a, '_> {
             vertices_offset,
             dirt_enabled,
             hologram_donotdraw,
+        })
+    }
+
+    fn read_saber_mesh(&self, header: &mut Reader<'_>, count: usize) -> Result<LightsaberMesh> {
+        const ROW_WIDTH: u16 = 4;
+        const SEGMENT_ROWS: u16 = 20;
+        const BLADE_VERTICES: u16 = ROW_WIDTH * (SEGMENT_ROWS + 2);
+
+        let positions = header.u32()? as usize;
+        let uv = header.u32()? as usize;
+        let normals = header.u32()? as usize;
+        header.take(8)?; // Additional saber node words, unused for rendering the stored mesh.
+        if count != usize::from(2 * BLADE_VERTICES) {
+            return Err(FormatError::Malformed {
+                path: self.path.clone(),
+                message: format!("unexpected vertex count {count}"),
+            });
+        }
+        if ![(positions, 12), (uv, 8), (normals, 12)]
+            .iter()
+            .all(|&(offset, width)| ptr_ok(offset, self.geom.len(), count * width))
+        {
+            return Err(FormatError::Malformed {
+                path: self.path.clone(),
+                message: "position, normal, or UV array is outside the MDL".into(),
+            });
+        }
+
+        let mut positions = self.at(positions)?;
+        let mut uv = self.at(uv)?;
+        let mut normals = self.at(normals)?;
+        let mut vertices = Vec::with_capacity(count);
+        for _ in 0..count {
+            vertices.push(Vertex {
+                position: read_vec3(&mut positions)?,
+                normal: Some(read_vec3(&mut normals)?),
+                uv: Some(Vec2 {
+                    x: uv.f32()?,
+                    y: uv.f32()?,
+                }),
+                uv2: None,
+            });
+        }
+
+        // Each side is three adjacent strips joining two rows of four vertices.
+        // The two closing rows are stored first, but they follow the segment
+        // rows when drawing. The opposite side has reversed winding.
+        let mut triangles = Vec::with_capacity(12 * usize::from(SEGMENT_ROWS + 1));
+        for blade in 0..2 {
+            let stored = |index| {
+                let start = blade * BLADE_VERTICES;
+                start + (index + 2 * ROW_WIDTH) % BLADE_VERTICES
+            };
+            for row in 0..=SEGMENT_ROWS {
+                for column in 0..ROW_WIDTH - 1 {
+                    let a = stored(row * ROW_WIDTH + column);
+                    let b = stored(row * ROW_WIDTH + column + 1);
+                    let c = stored((row + 1) * ROW_WIDTH + column);
+                    let d = stored((row + 1) * ROW_WIDTH + column + 1);
+                    let mut first = [c, d, a];
+                    let mut second = [d, b, a];
+                    if blade == 1 {
+                        first.reverse();
+                        second.reverse();
+                    }
+                    triangles.extend([first, second]);
+                }
+            }
+        }
+        Ok(LightsaberMesh {
+            vertices,
+            triangles,
         })
     }
 
