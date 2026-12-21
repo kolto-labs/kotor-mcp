@@ -1904,6 +1904,7 @@ fn full_session_against_a_loose_folder() {
         "kq_export",
         "kq_set",
         "kq_compile",
+        "kq_reconstruct",
         "kq_mod_install",
         "kq_unset",
         "kq_add",
@@ -2825,6 +2826,7 @@ fn mcp_read_only_flag_hides_writes() {
     assert!(!names.contains(&"kq_mod_install"));
     assert!(!names.contains(&"kq_walkmesh_build"));
     assert!(names.contains(&"kq_get"));
+    assert!(names.contains(&"kq_delta"));
 }
 
 #[test]
@@ -3865,7 +3867,25 @@ fn module_diff_compares_named_archive_payloads() {
             call_diff(1, "after.mod"),
             call_diff(2, "repacked.erf"),
             call_diff(3, "broken.mod"),
+            call(
+                4,
+                "kq_module_diff",
+                json!({"left":"before.rim","right":"after.mod","format":"name-status","diff_filter":"AD","reverse":true}),
+            ),
+            call(
+                5,
+                "kq_module_diff",
+                json!({"left":"before.rim","right":"after.mod","format":"shortstat","diff_filter":"d"}),
+            ),
         ],
+    );
+    assert_eq!(
+        replies[3]["result"]["content"][0]["text"],
+        "D\tadded.nss\nA\tremoved.nss\n"
+    );
+    assert_eq!(
+        replies[4]["result"]["content"][0]["text"],
+        "1 added, 0 deleted, 1 modified\n"
     );
     let diff = &replies[0]["result"];
     assert_eq!(diff["isError"], false, "{diff}");
@@ -3976,6 +3996,16 @@ fn install_diff_keeps_archive_and_override_copies_distinct() {
             compare(1, &modified, None),
             compare(2, &modified, Some("module-mod")),
             compare(3, &base, None),
+            call(
+                4,
+                "kq_install_diff",
+                json!({"other":modified,"format":"name-only","diff_filter":"A"}),
+            ),
+            call(
+                5,
+                "kq_install_diff",
+                json!({"other":modified,"quiet":true,"diff_filter":"D"}),
+            ),
         ],
     );
     assert_eq!(replies[0]["result"]["isError"], false, "{}", replies[0]);
@@ -3997,6 +4027,14 @@ fn install_diff_keeps_archive_and_override_copies_distinct() {
     );
     assert_eq!(replies[2]["result"]["structuredContent"]["equal"], true);
 
+    assert_eq!(
+        replies[3]["result"]["content"][0]["text"],
+        "override/add.nss\n"
+    );
+    assert_eq!(
+        replies[4]["result"]["structuredContent"]["different"],
+        false
+    );
     let bif_path = modified.join("data/templates.bif");
     let mut bif = std::fs::read(&bif_path).unwrap();
     bif[8..12].fill(0); // Keep the BIF header but remove its variable table.
@@ -4007,6 +4045,229 @@ fn install_diff_keeps_archive_and_override_copies_distinct() {
         .as_str()
         .unwrap()
         .contains("KEY entries have no matching BIF row"));
+}
+
+#[test]
+fn delta_checks_ncs_bytes_for_files_and_shadowed_resources() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let original = root.join("original.ncs");
+    let candidate = root.join("no-extension");
+    let input = root.join("input");
+    let install = root.join("game");
+    let left = b"NCS V1.0\x42\0\0\0\x0f\x20\0";
+    let right = b"NCS V1.0\x42\0\0\0\x11\x2d\0\x20\0";
+    std::fs::write(&original, left).unwrap();
+    std::fs::write(&candidate, right).unwrap();
+    std::fs::create_dir_all(input.join("scripts")).unwrap();
+    std::fs::write(input.join("scripts/test.ncs"), right).unwrap();
+    kq_edit::key_pack::key_pack(&input, &install, false).unwrap();
+    std::fs::create_dir_all(install.join("Override")).unwrap();
+    std::fs::write(install.join("Override/test.ncs"), left).unwrap();
+
+    let replies = session(
+        &install,
+        &[
+            call(1, "kq_delta", json!({"left": original, "right": original})),
+            call(2, "kq_delta", json!({"left": original, "right": candidate})),
+            call(3, "kq_delta", json!({"left": "test.ncs", "shadow": true})),
+            call(
+                4,
+                "kq_delta",
+                json!({"left":"test.ncs","shadow":true,"disasm":true,"diff_regex":"NOP","context":0}),
+            ),
+            call(
+                5,
+                "kq_delta",
+                json!({"left":"test.ncs","shadow":true,"quiet":true}),
+            ),
+        ],
+    );
+    for reply in &replies {
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+    }
+    assert!(replies[3]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("NOP"));
+    assert_eq!(replies[4]["result"]["structuredContent"]["different"], true);
+    let same = &replies[0]["result"]["structuredContent"];
+    assert_eq!(same["schema"], "kq-delta-1");
+    assert_eq!(same["equal"], true);
+    assert_eq!(same["ncs"]["exact"], true);
+    assert!(same["ncs"]["first_difference"].is_null());
+    assert_eq!(
+        same["ncs"]["left"]["sha256"],
+        "e266369b22f1916905d82d222a4e897cf2530d231db136dc1ae8666653f4ca08"
+    );
+    let changed = &replies[1]["result"]["structuredContent"];
+    assert_eq!(changed["equal"], false);
+    let details = &changed["ncs"];
+    assert_eq!(details, &replies[2]["result"]["structuredContent"]["ncs"]);
+    assert_eq!(details["first_difference"]["offset"], 12);
+    assert_eq!(details["first_code_difference"]["offset"], 13);
+    assert_eq!(details["left"]["code_location"]["op"], "RETN");
+    assert_eq!(details["right"]["code_location"]["op"], "NOP");
+}
+
+#[test]
+fn diff_detects_a_trailer_even_when_decoded_ops_are_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("left.ncs");
+    let b = dir.path().join("right.ncs");
+    std::fs::write(&a, b"NCS V1.0\x42\0\0\0\x0f\x20\0").unwrap();
+    std::fs::write(&b, b"NCS V1.0\x42\0\0\0\x0f\x20\0\0").unwrap();
+    for name in ["delta", "diff", "compare"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kq"))
+            .arg(name)
+            .arg(&a)
+            .arg(&b)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(5));
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["equal"], false);
+        assert_eq!(report["ops"], json!([]));
+        assert_eq!(report["ncs"]["first_difference"]["offset"], 15);
+        assert_eq!(report["ncs"]["left"]["code_location"]["kind"], "eof");
+        assert_eq!(report["ncs"]["right"]["code_location"]["kind"], "trailer");
+    }
+    let text = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["--text", "diff"])
+        .arg(&a)
+        .arg(&b)
+        .output()
+        .unwrap();
+    let rendered = String::from_utf8(text.stdout).unwrap();
+    assert!(rendered.contains("file offset 15"));
+    assert!(!rendered.contains("(no changes)"));
+
+    // Byte sniffing, not filenames, selects NCS diagnostics.
+    std::fs::write(&a, r#"{"id":1}"#).unwrap();
+    std::fs::write(&b, r#"{"id":2}"#).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .arg("diff")
+        .arg(&a)
+        .arg(&b)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(5));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(report.get("ncs").is_none());
+    assert_eq!(report["changes"], 1);
+    assert_eq!(report["ops"][0]["path"], "/id");
+}
+
+#[test]
+fn diff_line_views_and_context() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("old.nss");
+    let b = dir.path().join("new.nss");
+    std::fs::write(&a, "before\nold\nafter\n").unwrap();
+    std::fs::write(&b, "before\nnew\nafter\n").unwrap();
+    let run = |flags: &[&str]| {
+        let r = Command::new(env!("CARGO_BIN_EXE_kq"))
+            .arg("diff")
+            .args(flags)
+            .arg(&a)
+            .arg(&b)
+            .output()
+            .unwrap();
+        assert_eq!(r.status.code(), Some(5), "{:?}", r.stderr);
+        String::from_utf8(r.stdout).unwrap()
+    };
+    let short = run(&["-U0"]);
+    assert!(short.ends_with("@@ -2 +2 @@\n-old\n+new\n"));
+    assert_eq!(short, run(&["--unified=0"]));
+    assert_eq!(
+        short,
+        run(&["--format=udiff", "-U", "0", "--diff-algorithm=patience"])
+    );
+    assert!(run(&["-u"]).contains(" before\n-old\n+new\n after\n"));
+    assert!(run(&["--numstat"]).starts_with("1\t1\t"));
+    assert!(run(&["--stat"]).ends_with("| +1 -1\n"));
+    let out = dir.path().join("changes.diff");
+    assert_eq!(run(&["--udiff", "-o", out.to_str().unwrap()]), "");
+    assert_eq!(std::fs::read_to_string(out).unwrap(), run(&["-u"]));
+    let replies = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_delta",
+            json!({"left":a,"right":b,"format":"unified","context":0}),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["content"][0]["text"], short);
+    std::fs::write(&a, r#"{"a":1,"b":2}"#).unwrap();
+    std::fs::write(&b, r#"{"a":1,"b":3}"#).unwrap();
+    assert!(run(&["--udiff"]).contains("-  \"b\": 2\n+  \"b\": 3"));
+    std::fs::write(&a, b"{\0\xff").unwrap();
+    std::fs::write(&b, b"{\0\xfe").unwrap();
+    assert!(run(&["--hex"]).contains("-00000000: 7b 00 ff"));
+}
+
+#[test]
+fn diff_instructions_and_hidden_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a.ncs");
+    let b = dir.path().join("b.ncs");
+    let left = b"NCS V1.0\x42\0\0\0\x0f\x20\0";
+    std::fs::write(&a, left).unwrap();
+    let run = |flag: &str, data: &[u8], code| {
+        std::fs::write(&b, data).unwrap();
+        let r = Command::new(env!("CARGO_BIN_EXE_kq"))
+            .args(["diff", flag])
+            .arg(&a)
+            .arg(&b)
+            .output()
+            .unwrap();
+        assert_eq!(r.status.code(), Some(code));
+        String::from_utf8(r.stdout).unwrap()
+    };
+    assert_eq!(run("-u", left, 0), "");
+    let patch = run("--disasm", b"NCS V1.0\x42\0\0\0\x11\x2d\0\x20\0", 5);
+    assert!(patch.contains("NOP") && patch.contains("RETN"));
+    let trailer = [left.as_slice(), &[0]].concat();
+    assert_eq!(run("-u", &trailer, 5), run("--hex", &trailer, 5));
+    assert!(run("-u", &trailer, 5).contains("(hex)"));
+}
+
+#[test]
+fn reconstruction_is_read_only_and_handles_header_inputs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let script = tmp.path().join("helper.nss");
+    let table = tmp.path().join("nwscript.nss");
+    let cache = tmp.path().join("forbidden.json");
+    std::fs::write(&script, "void Helper() {}").unwrap();
+    std::fs::write(&table, "").unwrap();
+    let replies = session(
+        tmp.path(),
+        &[
+            call(
+                1,
+                "kq_reconstruct",
+                json!({"game":"k1", "target":script, "nwscript":table, "no_includes":true, "include_dir":["--test", "second"]}),
+            ),
+            call(
+                2,
+                "kq_reconstruct",
+                json!({"game":"k1", "target":script, "nwscript":table, "db_cache":cache}),
+            ),
+            call(
+                3,
+                "kq_reconstruct",
+                json!({"game":"k1", "target":script, "nwscript":table, "compiler":"--foo"}),
+            ),
+        ],
+    );
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["status"], "include_file",
+        "{replies:?}"
+    );
+    for reply in &replies[1..] {
+        assert_eq!(reply["result"]["isError"], true);
+    }
+    assert!(!cache.exists());
 }
 
 #[test]

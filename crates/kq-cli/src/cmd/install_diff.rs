@@ -11,6 +11,8 @@ use crate::{exit, filter::Filter, read, resolve, Ctx};
 
 #[derive(clap::Args)]
 pub struct Args {
+    #[command(flatten)]
+    view: super::delta::inventory::Inventory,
     /// Path to the second installation.
     other: PathBuf,
 
@@ -116,6 +118,11 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let before = open(&root)?;
     let after = open(&args.other)?;
     let pattern = args.pattern.as_deref().unwrap_or("");
+    let (before, after) = if args.view.reverse {
+        (after, before)
+    } else {
+        (before, after)
+    };
     let left = inventory(&before, &args.filter, pattern)?;
     let right = inventory(&after, &args.filter, pattern)?;
     let keys: BTreeSet<_> = left.keys().chain(right.keys()).collect();
@@ -148,6 +155,19 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         });
     }
 
+    changes.retain(|row| args.view.accepts(row.before_size, row.after_size));
+    let code = if changes.is_empty() {
+        exit::OK
+    } else {
+        exit::DIFFER
+    };
+    if args.view.render(
+        changes
+            .iter()
+            .map(|row| (row.path, row.before_size, row.after_size)),
+    )? {
+        return Ok(code);
+    }
     if ctx.out.text {
         println!("--- {}", before.root.display());
         println!("+++ {}", after.root.display());
@@ -165,9 +185,5 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             "changes": changes,
         }))?;
     }
-    Ok(if changes.is_empty() {
-        exit::OK
-    } else {
-        exit::DIFFER
-    })
+    Ok(code)
 }
