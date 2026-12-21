@@ -367,6 +367,15 @@ class Library:
         util_names = [k for k, v in GLOBAL.findall(self.files.get("k_inc_utility", ""))]
         # The utility include also contains local declarations in function bodies.
         self.layouts = generic_names, util_names[:27]
+        self.generic_scalars = [name for name in generic_names if name is not None]
+        initializer_values = dict(
+            pair
+            for inc in ("gensupport", "walkways", "drop", "generic")
+            for pair in GLOBAL.findall(self.files.get("k_inc_" + inc, ""))
+        )
+        self.generic_scalar_values = [
+            initializer_values.get(name) for name in self.generic_scalars
+        ]
         self.events = GLOBAL.findall(self.files.get("k_inc_switch", ""))
 
     def narrow(self, hits, body, mapping, path, source):
@@ -533,11 +542,25 @@ class Library:
             mapping.update({a: b for (a, _), (b, _) in zip(actual, strings)})
         if n:
             generic_names, util_names = self.layouts
+            scalar_first = False
+            if n in (117, 144):
+                # Flat sources can list the integer declarations before the
+                # combat record fields. Align the full scalar initializer run.
+                start = 27 if n == 144 and globals[0][1] == "0" else 0
+                scalar_count = len(self.generic_scalars)
+                scalar_values = [v for _, v in globals[start : start + scalar_count]]
+                scalar_first = (
+                    len(globals) == n - 9 and scalar_values == self.generic_scalar_values
+                )
+                if scalar_first:
+                    generic_names = self.generic_scalars
             names = (
                 util_names + generic_names
                 if globals[0][1] == "0"
                 else generic_names + util_names
             )
+            if scalar_first and n == 117:
+                names = generic_names
             if n == 171 and globals[0][1] == "0":
                 # Treasure pulls in utility and the crystal globals before AI.
                 names = util_names + [None] * (43 - len(util_names)) + generic_names
@@ -549,7 +572,8 @@ class Library:
                 names += [k for k, v in GLOBAL.findall(self.files[roots[0]])]
             for i, name in enumerate(names[:n], 1):
                 if name:
-                    mapping["intGLOB_" + str(i)] = name
+                    source_name = globals[i - 1][0] if scalar_first else "intGLOB_" + str(i)
+                    mapping[source_name] = name
         used = set()
         for f in CALL.findall(entry[1]):
             if not re.fullmatch("sub[0-9]+", f):
@@ -575,6 +599,25 @@ class Library:
                     hit = ("k_inc_kor33", preferred + owner + "TalkedToLocal")
                     if hit in hits:
                         hits = [hit]
+            if path.parent.name.lower().endswith("tar_m03ae") and n in (27, 144):
+                if len(hits) > 1:
+                    taris = [
+                        (inc, name)
+                        for inc, name in hits
+                        if inc == "k_inc_tar"
+                        and name in ("TAR_PlotMoveObject", "TAR_MarkForCleanup")
+                    ]
+                    if taris:
+                        hits = taris
+                spawn_flag = ("k_inc_walkways", "GN_SetSpawnInCondition")
+                if (
+                    "k_inc_generic" in roots
+                    and spawn_flag in hits
+                    and re.fullmatch(
+                        r"\s*SetLocalBoolean\(OBJECT_SELF, \w+, \w+\);\s*", body
+                    )
+                ):
+                    hits = [spawn_flag]
             if n == 151 and len(hits) > 1:
                 preferred = area_plot_name(path, body, sig)
                 if "intGLOB_26" in body and sig == ("void", ("object",)):
@@ -619,6 +662,12 @@ class Library:
             first_line = self.headers[roots[-1]].lstrip().splitlines()[0]
             if first_line == f'#include "{roots[-2]}"':
                 del roots[-2]
+        if "k_inc_tar" in roots and path.parent.name.lower().endswith("tar_m03ae"):
+            if roots[0] == "k_inc_utility":
+                roots = ["k_inc_tar"] + [
+                    inc for inc in roots if inc not in {"k_inc_tar", "k_inc_utility"}
+                ]
+            roots = [inc for inc in roots if inc != "k_inc_debug"]
         if "k_inc_utility" in roots and any(
             i in roots for i in ("k_inc_tar", "k_inc_lev", "k_inc_kas", "k_inc_unk")
         ):
