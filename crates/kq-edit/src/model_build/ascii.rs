@@ -160,11 +160,12 @@ pub(super) fn parse_model(
         settings,
         collision,
         lights,
+        emitters,
         ..
     } = parse_tile(text)?;
     ensure!(
-        collision.is_none() && lights.is_empty(),
-        "mesh-only ASCII import cannot include collision or lights"
+        collision.is_none() && lights.is_empty() && emitters.is_empty(),
+        "mesh-only ASCII import cannot include collision, lights, or emitters"
     );
     let [(_, mesh)] =
         <[_; 1]>::try_from(meshes).map_err(|_| anyhow::anyhow!("expected exactly one mesh"))?;
@@ -178,6 +179,7 @@ pub(super) struct TileAscii {
     pub meshes: Vec<NamedMesh>,
     pub collision: Option<super::collision::Collision>,
     pub lights: Vec<super::light::LightSource>,
+    pub emitters: Vec<super::emitter::EmitterSource>,
     pub animations: Vec<super::animation::Clip>,
     pub settings: TileSettings,
 }
@@ -199,6 +201,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let mut meshes = Vec::new();
     let mut collision = None;
     let mut lights = Vec::new();
+    let mut emitters = Vec::new();
     let mut inline_vertices = false;
     let mut animations = Vec::new();
     let mut settings = TileSettings::default();
@@ -265,6 +268,15 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     if kind.eq_ignore_ascii_case("light") && root_seen =>
                 {
                     lights.push(super::light::read(
+                        node,
+                        name.context("missing model name")?,
+                        &mut lines,
+                    )?);
+                }
+                (Section::Geometry, "node", [kind, node])
+                    if kind.eq_ignore_ascii_case("emitter") && root_seen =>
+                {
+                    emitters.push(super::emitter::read(
                         node,
                         name.context("missing model name")?,
                         &mut lines,
@@ -376,15 +388,18 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 }
                 (Section::Mesh, "indices_offsets_count", ["1"]) if braced_node => {}
                 (Section::Geometry, "endmodelgeom", [model])
-                    if (!meshes.is_empty() || collision.is_some() || !lights.is_empty())
+                    if (!meshes.is_empty()
+                        || collision.is_some()
+                        || !lights.is_empty()
+                        || !emitters.is_empty())
                         && name == Some(*model) =>
                 {
                     section = Section::EndGeometry;
                 }
                 (Section::EndGeometry, "newanim", [label, model]) if name == Some(*model) => {
                     ensure!(
-                        collision.is_none() && lights.is_empty(),
-                        "animated tile authoring does not support AABB nodes or lights"
+                        collision.is_none() && lights.is_empty() && emitters.is_empty(),
+                        "animated tile authoring does not support AABB nodes, lights, or emitters"
                     );
                     let [(mesh, _)] = meshes.as_slice() else {
                         bail!("animation authoring requires a single mesh node");
@@ -425,6 +440,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         meshes,
         collision,
         lights,
+        emitters,
         animations,
         settings,
     })
@@ -784,6 +800,14 @@ fn project_static_tile(
 
     let mut text = tile_header(name, settings);
     for node in nodes {
+        if node.kind == NodeKind::Emitter {
+            ensure!(
+                node.children.is_empty(),
+                "emitter node may not have children"
+            );
+            super::emitter::write(&mut text, name, node, pykotor)?;
+            continue;
+        }
         if node.kind == NodeKind::Light {
             ensure!(node.children.is_empty(), "light node may not have children");
             super::light::write(&mut text, name, node, pykotor)?;
