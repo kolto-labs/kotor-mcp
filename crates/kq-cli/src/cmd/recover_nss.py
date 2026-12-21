@@ -644,6 +644,65 @@ def ajunta_pall_actors(s, path, folder):
     return prefix + body + "\n"
 
 
+def tsl_mine_damage(s, path, folder):
+    """Restore the shipped mine source and grenade save helper used in two modules."""
+    grenade = '#include "k_inc_grenade"'
+    if grenade in s or not (folder / "k_inc_grenade.nss").is_file():
+        return
+    area = path.parent.name.upper()
+    stem = path.stem
+    if area.startswith("404DXN_") and stem == "a_destroy_all":
+        code = mask(s)
+        defs = {
+            f: s[pos:code.index("{", pos)+len(body)+2].strip()
+            for f, _, body, pos in functions(code)
+        }
+        if defs.keys() != {"sub1", "sub2", "main"} or "GetHasFeat(56," not in defs["sub2"]:
+            return
+        names = {
+            "sub1": "DetonateCacheDroid", "sub2": "GR_GetGrenadeDC",
+            "objectParam1": "oDroid", "intParam2": "nDelay", "intParam3": "nDamage",
+            "int2": "nBaseDC", "int3": "nReflexDC", "int5": "nFaction", "int9": "nDamageDealt",
+            "location1": "lDroid", "location3": "lExplosion", "struct2": "vExplosion",
+            "oShapeObject": "oTarget",
+        }
+        detonate = replace(defs["sub1"], names)
+        detonate = detonate.replace("GetHasFeat(125,", "GetHasFeat(FEAT_EVASION,")
+        main = replace(defs["main"], {
+            "sub1": "DetonateCacheDroid", "nParam1": "nDelay", "nParam2": "nDamage",
+            "int5": "nDroid", "oUtildroid_mk1": "oUtilityDroid",
+        })
+        return grenade + "\n\n" + detonate + "\n\n" + main + "\n"
+
+    if stem == "k_fmine_die" and area == "SCRIPTS":
+        template = s
+    elif area.startswith("103PER_") and stem in ("k_fmine_die10", "k_fmine_die20"):
+        basis = folder / "k_fmine_die.nss"
+        if not basis.is_file():
+            return
+        template = basis.read_text("latin1")
+    else:
+        return
+    declaration = "int GR_GetGrenadeDC(object oTarget);"
+    marker = "//Get the DC for the grenade based on the targets feats."
+    if "#include \"k_inc_gensupport\"" not in template or "SW_NUMBER_HEALERAI_THRESHOLD" not in template:
+        return
+    if marker in template and declaration in template:
+        template = template.split(marker, 1)[0].replace(declaration, grenade)
+    if grenade not in template:
+        return
+    if stem != "k_fmine_die":
+        default = stem.removeprefix("k_fmine_die")
+        template, count = re.subn(
+            r"(?m)^(\s*nDamage\s*=\s*)50;[^\n]*",
+            rf"\g<1>{default}; // Default damage when the local number is unset.",
+            template,
+        )
+        if count != 1:
+            return
+    return template.rstrip() + "\n"
+
+
 def telos_academy_scene(s, path, folder):
     """Restore the shared Traya spawn and name the remaining Atris scene helpers."""
     if not path.parent.name.upper().startswith("262TEL_"):
@@ -7184,6 +7243,9 @@ def proposals(path, folder, reference, profile="stock"):
     tomb_actor = ajunta_pall_actors(s, path, folder)
     if tomb_actor:
         yield encode_source(tomb_actor)
+    mine = tsl_mine_damage(s, path, folder)
+    if mine:
+        yield encode_source(mine)
     academy = telos_academy_scene(s, path, folder) or telos_dojo_events(s, path, folder)
     if academy:
         yield encode_source(academy)
