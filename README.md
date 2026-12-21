@@ -414,6 +414,14 @@ export for exact rebuilds. Use `mdl-ascii-pykotor` to keep radius and flare
 radius distinct in PyKotor. PyKotor can still omit dynamic-light fields
 when it rewrites ASCII.
 
+Use `node emitter` directly under the root for a static particle emitter.
+The importer accepts MDLOps fields and PyKotor's brace-delimited nodes with
+single, time-zero controller rows. Use `m_sDepthTextureName` for the resource
+name and `depth_texture 1` to enable it. An emitter-only model has an empty
+MDX companion. Keep the checked `mdl-ascii` export for exact rebuilds.
+It preserves nonzero reserved bytes and unknown flag bits that PyKotor or
+MDLOps can drop when they rewrite ASCII.
+
 Use `ignorefog 1` for a tile that should ignore fog, or `ignorefog 0` for
 one that should receive it. `setanimationscale` sets the scale in the model
 header. Omit the directives for the defaults of `ignorefog 0` and

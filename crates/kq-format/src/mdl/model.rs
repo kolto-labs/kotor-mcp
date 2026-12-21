@@ -276,6 +276,9 @@ pub struct Light {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Emitter {
+    /// Wire byte after the fixed-width depth texture name.
+    #[serde(skip)]
+    pub reserved_byte: u8,
     #[serde(default, skip_serializing_if = "skip_empty_map")]
     pub fields: BTreeMap<String, Property>,
 }
@@ -548,7 +551,8 @@ pub(super) fn controller_name_for_kind(kind: NodeKind, type_id: u32) -> String {
         .unwrap_or_else(|| format!("controller_{type_id}"))
 }
 
-pub(super) fn controller_id(kind: NodeKind, name: &str) -> Option<u32> {
+/// Resolve a controller name in the context of its node kind.
+pub fn controller_id(kind: NodeKind, name: &str) -> Option<u32> {
     if let Some(id) = name.strip_prefix("controller_") {
         return id.parse().ok();
     }
