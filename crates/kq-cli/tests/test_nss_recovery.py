@@ -9,6 +9,7 @@ from recover_nss import (
     swoop_vectors,
     repair_treasure,
     treasure_header,
+    tsl_treasure_header,
     treasure_caller,
     pillar_variants,
     order_scene_actions,
@@ -421,6 +422,31 @@ void main() { sub1(); sub2(); }"""
             self.assertIsNone(tomb_helpers(journal, root))
             (root / "k_inc_kor_jrnl.nss").touch()
             self.assertIn('"k_inc_kor_jrnl"', tomb_helpers(journal, root))
+
+    def test_tsl_saber_adjustment_keeps_crystal_branch(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            stock = folder / "k_inc_treas_k2.nss"
+            s = (
+                "string GetTreasureSpecific() {\n"
+                + "".join(
+                    f"case {i}:\n nItemLevel = (nItemLevel - 3)/3;\n // no number 6\n if(nItemLevel == 6) nItemLevel = 5;\n"
+                    for i in (141, 142, 143)
+                )
+                + "case 245:\n if(nItemLevel == 6) nItemLevel = 5;\n}"
+            )
+            stock.write_text(s)
+            header = tsl_treasure_header(folder)
+            self.assertEqual(header.count(b"nItemLevel == 6"), 1)
+            self.assertIn(b"case 245:\r\n if(nItemLevel == 6)", header)
+            self.assertEqual(stock.read_text(), s)
+            self.assertEqual(tsl_treasure_header(folder), header)
+            stock.write_text(s.replace("case 143:", "case 144:"))
+            self.assertIsNone(tsl_treasure_header(folder))
+            stock.write_bytes(header)
+            self.assertIsNone(tsl_treasure_header(folder))
 
     def test_area_notes_distinguish_the_same_slot(self):
         import tempfile
