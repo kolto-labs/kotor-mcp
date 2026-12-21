@@ -6,6 +6,22 @@ use odyssey_formats::{bioware_dds, dds};
 
 pub use odyssey_formats::tpc::{Cubemap, Flipbook, FrameGrid, PixelFormat, Texture, TpcError};
 
+/// Return the embedded TXI bytes and mip count from a supported Odyssey TPC.
+pub fn embedded_txi(bytes: &[u8]) -> Result<(Vec<u8>, usize), TpcError> {
+    match Texture::parse(bytes) {
+        Ok(texture) => Ok((texture.txi, texture.levels.len())),
+        Err(flat_error) => {
+            if let Ok(texture) = Cubemap::parse(bytes) {
+                Ok((texture.txi, texture.faces[0].len()))
+            } else if let Ok(texture) = Flipbook::parse_compatible(bytes) {
+                Ok((texture.txi, texture.frames[0].len()))
+            } else {
+                Err(flat_error)
+            }
+        }
+    }
+}
+
 /// Read a legacy DDS container without decoding or reordering its blocks.
 pub fn from_dds(bytes: &[u8]) -> AnyResult<(Texture, &[u8])> {
     let (width, height, format, alpha_test, levels, trailing) = if bytes.starts_with(b"DDS ") {

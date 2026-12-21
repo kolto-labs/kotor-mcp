@@ -223,6 +223,17 @@ Odyssey order.
 kq texture-convert artwork.tga --to tpc --compression bc3 --mipmaps -o artwork.tpc
 ```
 
+Pass `--txi` to embed a sidecar in the TPC you build from TGA or DDS.
+Use `--to txi` to extract the embedded sidecar from a 2D texture, cubemap,
+or flipbook. These operations preserve the TXI bytes, including line endings
+and trailing NULs. Supply the sidecar explicitly. The MCP options are
+`txi` on import and `to: "txi"` on export.
+
+```sh
+kq texture-convert artwork.tga --txi artwork.txi --to tpc -o artwork.tpc
+kq texture-convert artwork.tpc --to txi -o extracted.txi
+```
+
 For a native TPC cubemap, `--face` selects one face in file order (0 through
 5). Use `--level` to pick a mip for TGA. DDS export carries the selected face's
 compressed mip chain as a 2D texture. This is the stored Odyssey face

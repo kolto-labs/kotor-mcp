@@ -4093,6 +4093,45 @@ fn mcp_texture_conversion_compresses_tga_with_odd_mip_dimensions() {
 }
 
 #[test]
+fn mcp_texture_convert_preserves_explicit_txi_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input.tga");
+    let sidecar = dir.path().join("input.txi");
+    let texture = dir.path().join("output.tpc");
+    let extracted = dir.path().join("output.txi");
+    let mut tga = [0; 18].to_vec();
+    tga[2] = 2;
+    tga[12] = 1;
+    tga[14] = 1;
+    tga[16] = 24;
+    tga.extend([10, 20, 30]);
+    std::fs::write(&input, tga).unwrap();
+    let txi = b"blending additive\r\nclamp 1\r\n\0\0";
+    std::fs::write(&sidecar, txi).unwrap();
+
+    let import = json!({"input":input,"txi":sidecar,"to":"tpc","output":texture});
+    let replies = session(dir.path(), &[call(1, "kq_texture_convert", import)]);
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["embedded_txi_bytes"],
+        txi.len()
+    );
+    assert!(std::fs::read(&texture).unwrap().ends_with(txi));
+
+    let mut export = json!({"input":texture,"to":"txi","output":extracted,"dry_run":true});
+    let replies = session(dir.path(), &[call(2, "kq_texture_convert", export.clone())]);
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["source_txi_bytes"],
+        txi.len()
+    );
+    assert!(!extracted.exists());
+
+    export["dry_run"] = json!(false);
+    let replies = session(dir.path(), &[call(3, "kq_texture_convert", export)]);
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(std::fs::read(extracted).unwrap(), txi);
+}
+
+#[test]
 fn mcp_flipbook_build_preserves_frame_sequence_and_mips() {
     use odyssey_formats::dds;
     use odyssey_formats::tpc::{Flipbook, PixelFormat};
