@@ -1262,15 +1262,34 @@ them. The MCP equivalent is `kq_layout_check` with `walkmeshes: true`.
 | --- | --- |
 | Read an archive member | `kq cat NAME.EXT --from ARCHIVE`. Use `--raw` for the original bytes. |
 | List or extract an archive | `kq --install ARCHIVE ls` lists members. `kq unpack ARCHIVE -o DIRECTORY` extracts them. Add `--filter '*.utc'` to extract only creature templates, or filter by ResRef with a pattern such as `--filter 'p_cand??'`. |
+| Repack a module or RIM archive | Use `unpack --preserve-names` followed by `pack --preserve-names` to keep valid name spellings and unknown numeric resource IDs. |
 | Find the copy a game loads | `kq --install ROOT which NAME.EXT`, followed by `cat` or `get`. |
 | Inspect an area's room references | `kq --install ROOT layout-check --area AREA --module MODULE`. Existing LYT/VIS paths also work. |
 | Verify a module's entry area | `kq --install ROOT module-check MODULE` or `kq --install MODULE.mod module-check`. Checks the IFO and the entry area's ARE and GIT within the selected module or capsule. Add `--all-areas` to check the IFO area list and the ARE/GIT pair for every declared area. Exit 5 reports invalid relationships or resources. |
 | Convert a texture | `kq texture-convert INPUT --to tga -o OUTPUT.tga`. Choose the destination explicitly. |
+| Compare a module or installation | `kq --install ROOT module-diff OLD.mod NEW.mod` compares archive member payloads. `kq --install OLD install-diff NEW` compares indexed copies across installations. |
 | Generate a module patch | See [`kq generate-patch`](#kq-generate-patch). |
 
 Use these examples to translate existing workflows. kq uses its own command
 arguments and JSON output. PyKotor package projects defined in
 `pykotorcli.cfg` still use PyKotor for their existing build sequence.
+
+### Bring an edited GFF into a module
+
+Save the resource as native GFF in PyKotor or Holocron Toolset. For example,
+save an edited IFO from Sky Study as `edited.ifo`, then preview and apply it
+to the `study` module in an expendable game root.
+
+```sh
+kq -i ROOT import edited.ifo --format native --as module.ifo --to module:study --dry-run
+kq -i ROOT import edited.ifo --format native --as module.ifo --to module:study
+kq -i ROOT module-check study
+```
+
+The import keeps the native resource bytes and backs up the destination
+archive. To continue editing in KQ's typed JSON format, run
+`kq export edited.ifo --format typed -o module.json`. Use that export with
+`kq import module.json --format typed -o rebuilt.ifo` to write a loose IFO.
 
 ## Scripting
 
