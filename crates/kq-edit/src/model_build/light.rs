@@ -10,7 +10,7 @@ use super::ascii::{numbers, rows};
 
 #[derive(Default)]
 pub(super) struct LightSource {
-    name: String,
+    pub(super) name: String,
     fields: StaticTileLight<'static>,
     textures: Vec<String>,
     sizes: Vec<f32>,

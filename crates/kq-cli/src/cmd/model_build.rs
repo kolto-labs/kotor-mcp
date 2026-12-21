@@ -12,7 +12,7 @@ pub struct Args {
     /// Mesh JSON or an ASCII MDL.
     #[arg(long, value_name = "FILE")]
     input: PathBuf,
-    /// Input format. ASCII supports static dummy groups and flat tile clips with linear or Bézier transform keys.
+    /// Input format. ASCII supports dummy groups and tile clips with transform and emitter birth-rate keys.
     #[arg(long, value_enum, default_value = "json")]
     input_format: InputFormat,
     /// New directory for the MDL and MDX, under an existing parent.

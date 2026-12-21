@@ -2,7 +2,7 @@
 
 use anyhow::{bail, ensure, Context, Result};
 use kq_format::mdl::Quat;
-use odyssey_formats::mdl::{AnimationEvent, AnimationTrack, Keyframe};
+use odyssey_formats::mdl::{AnimationEvent, AnimationTrack, Keyframe, TileNodeTrack};
 use std::iter::Peekable;
 
 type Line<'a> = (usize, Vec<&'a str>);
@@ -17,10 +17,11 @@ pub(super) struct Tracks {
     position: Option<Curve<3, 9>>,
     orientation: Option<Vec<Keyframe<4>>>,
     scale: Option<Curve<1, 3>>,
+    birth_rate: Option<Vec<Keyframe<1>>>,
 }
 
 impl Tracks {
-    pub(super) fn as_tracks(&self) -> Vec<AnimationTrack<'_>> {
+    pub(super) fn as_tracks(&self) -> Vec<TileNodeTrack<'_>> {
         [
             self.position.as_ref().map(|curve| match curve {
                 Curve::Linear(keys) => AnimationTrack::Position(keys),
@@ -34,6 +35,12 @@ impl Tracks {
         ]
         .into_iter()
         .flatten()
+        .map(TileNodeTrack::Transform)
+        .chain(
+            self.birth_rate
+                .as_deref()
+                .map(TileNodeTrack::EmitterBirthRate),
+        )
         .collect()
     }
 }
@@ -42,8 +49,7 @@ pub(super) struct Clip {
     pub name: String,
     pub length: f32,
     pub transition_time: f32,
-    pub root: Tracks,
-    pub meshes: Vec<(String, Tracks)>,
+    pub nodes: Vec<(String, Tracks)>,
     events: Vec<(f32, String)>,
 }
 
@@ -56,18 +62,18 @@ impl Clip {
     }
 }
 
-pub(super) fn read_clip<'a, 'mesh>(
+pub(super) fn read_clip<'a>(
     lines: &mut Peekable<impl Iterator<Item = Line<'a>>>,
     label: &str,
     model: &str,
-    meshes: impl Iterator<Item = &'mesh str> + Clone,
+    geometry: &[(&str, &str)],
     implicit_parents: bool,
 ) -> Result<Clip> {
     let mut length = None;
     let mut transition = None;
     let mut root = None;
-    let mut root_tracks = None;
-    let mut mesh_tracks = std::collections::HashMap::new();
+    let mut nodes = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     let mut events = Vec::new();
     while let Some((line, fields)) = lines.next() {
         let action = fields[0].to_ascii_lowercase();
@@ -81,19 +87,14 @@ pub(super) fn read_clip<'a, 'mesh>(
                 }
                 ("event", [time, name]) => events.push((number(time)?, (*name).into())),
                 ("node", [kind, name]) if kind.eq_ignore_ascii_case("dummy") => {
-                    let (seen, parent) = if name.eq_ignore_ascii_case(model) {
-                        (&mut root_tracks, "NULL")
-                    } else {
-                        let mesh = meshes
-                            .clone()
-                            .find(|mesh| name.eq_ignore_ascii_case(mesh))
-                            .with_context(|| {
-                                format!("animation node {name} is not the root or a render mesh")
-                            })?;
-                        (mesh_tracks.entry(mesh).or_insert(None), model)
-                    };
-                    ensure!(seen.is_none(), "duplicate animation node {name}");
-                    *seen = Some(read_node(lines, parent, implicit_parents)?);
+                    let &(node, parent) = geometry
+                        .iter()
+                        .find(|(node, _)| name.eq_ignore_ascii_case(node))
+                        .with_context(|| {
+                            format!("animation node {name} is not an animatable tile node")
+                        })?;
+                    ensure!(seen.insert(node), "duplicate animation node {name}");
+                    nodes.push((node.to_owned(), read_node(lines, parent, implicit_parents)?));
                 }
                 ("doneanim", [end_label, end_model])
                     if end_label.eq_ignore_ascii_case(label)
@@ -113,15 +114,7 @@ pub(super) fn read_clip<'a, 'mesh>(
                 name: label.into(),
                 length: length.context("animation needs a length directive")?,
                 transition_time: transition.unwrap_or_default(),
-                root: root_tracks.unwrap_or_default(),
-                meshes: meshes
-                    .filter_map(|name| {
-                        mesh_tracks
-                            .remove(name)
-                            .flatten()
-                            .map(|tracks| (name.to_owned(), tracks))
-                    })
-                    .collect(),
+                nodes,
                 events,
             });
         }
@@ -168,6 +161,9 @@ fn read_node<'a>(
                 }
                 ("scalebezierkey", count) if tracks.scale.is_none() => {
                     tracks.scale = Some(Curve::Bezier(read_keys(lines, count, key_values::<3>)?));
+                }
+                ("birthratekey", count) if tracks.birth_rate.is_none() => {
+                    tracks.birth_rate = Some(read_keys(lines, count, key_values::<1>)?);
                 }
                 ("endnode", []) if parent_seen || implicit_parent => return Ok(true),
                 _ => bail!(
@@ -236,6 +232,12 @@ pub(super) fn project_clips(
     geometry: &[kq_format::mdl::Node],
 ) -> Result<String> {
     use std::fmt::Write;
+    let geometry: std::collections::HashMap<_, _> =
+        super::hierarchy::ordered_nodes(&model.name, geometry)
+            .into_iter()
+            .filter(|(_, node)| node.kind != kq_format::mdl::NodeKind::Aabb)
+            .map(|(parent, node)| (node.name.as_str(), parent))
+            .collect();
     let mut text = String::new();
     for clip in &model.animations {
         ensure!(
@@ -254,16 +256,25 @@ pub(super) fn project_clips(
             writeln!(text, "  event {} {}", event.time, event.name)?;
         }
         project_node(&mut text, root, "NULL")?;
-        for child in &root.children {
+        let mut pending: Vec<_> = root
+            .children
+            .iter()
+            .rev()
+            .map(|child| (model.name.as_str(), child))
+            .collect();
+        while let Some((parent, child)) = pending.pop() {
             ensure!(
-                child.children.is_empty()
-                    && geometry
-                        .iter()
-                        .any(|node| node.kind == kq_format::mdl::NodeKind::Trimesh
-                            && node.name == child.name),
-                "tile animation child must match a direct render mesh"
+                geometry.get(child.name.as_str()).copied() == Some(parent),
+                "tile animation node must match its geometry name and parent"
             );
-            project_node(&mut text, child, &model.name)?;
+            project_node(&mut text, child, parent)?;
+            pending.extend(
+                child
+                    .children
+                    .iter()
+                    .rev()
+                    .map(|nested| (child.name.as_str(), nested)),
+            );
         }
         writeln!(text, "doneanim {} {}", clip.name, model.name)?;
     }
@@ -286,6 +297,7 @@ fn project_node(text: &mut String, node: &kq_format::mdl::Node, parent: &str) ->
             (20, false) => ("orientation", 4),
             (36, false) => ("scale", 1),
             (36, true) => ("scalebezier", 3),
+            (88, false) => ("birthrate", 1),
             _ => bail!(
                 "unsupported tile animation controller {} or interpolation mode",
                 controller.controller_type
