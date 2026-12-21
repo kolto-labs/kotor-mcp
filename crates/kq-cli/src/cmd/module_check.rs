@@ -1,7 +1,10 @@
+mod scripts;
+
 use anyhow::{bail, Context, Result};
 use kq_format::{ifo, ResType};
 use kq_index::{Resource, RootKind};
 use odyssey_formats::gff::{FieldValue, GffFile, GffParseOptions, GffStruct};
+use scripts::{ScriptAudit, ScriptCheck};
 use serde::Serialize;
 
 use crate::{container, exit, read, Ctx};
@@ -19,6 +22,9 @@ pub struct Args {
     /// Check the native blueprints referenced by area placements.
     #[arg(long)]
     blueprints: bool,
+    /// Check compiled scripts bound to module, area and placed-object events.
+    #[arg(long)]
+    scripts: bool,
 }
 
 #[derive(Serialize)]
@@ -38,6 +44,8 @@ struct Report {
     links: Option<Vec<LinkCheck>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     blueprints: Option<Vec<BlueprintCheck>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scripts: Option<Vec<ScriptCheck>>,
 }
 
 #[derive(Serialize)]
@@ -159,26 +167,47 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             }
         }
     }
+    let mut scripts = args
+        .scripts
+        .then(|| ScriptAudit::new(&index, args.module.as_deref()));
+    if let (Some(audit), Some(ifo), Some(source)) = (&mut scripts, &ifo, &module_check.source) {
+        audit.scan(source, "", "ifo", &ifo.root)?;
+    }
     let mut resources = vec![module_check];
     let mut links = Vec::new();
     let mut blueprints = Vec::new();
     for area in areas {
         let area = area.to_ascii_lowercase();
-        resources.push(inspect(&area, "are", "ARE")?.0);
-        let (check, git) = inspect(&area, "git", "GIT")?;
+        let (check, area_file) = inspect(&area, "are", "ARE")?;
+        if let (Some(audit), Some(file), Some(source)) = (&mut scripts, area_file, &check.source) {
+            audit.scan(source, "", "are", &file.root)?;
+        }
         resources.push(check);
-        if let Some(git) = git {
+        let (check, git) = inspect(&area, "git", "GIT")?;
+        if let (Some(git), Some(source)) = (git, &check.source) {
             if args.links {
                 audit_links(&index, &area, &git, &mut links)?;
             }
-            if args.blueprints {
-                audit_blueprints(&index, args.module.as_deref(), &area, &git, &mut blueprints)?;
+            if args.blueprints || args.scripts {
+                audit_placements(
+                    &index,
+                    args.module.as_deref(),
+                    &area,
+                    source,
+                    &git,
+                    args.blueprints.then_some(&mut blueprints),
+                    scripts.as_mut(),
+                )?;
             }
         }
+        resources.push(check);
     }
     let valid = resources.iter().all(|resource| resource.problem.is_none())
         && links.iter().all(|link| link.problem.is_none())
-        && blueprints.iter().all(|check| check.problem.is_none());
+        && blueprints.iter().all(|check| check.problem.is_none())
+        && scripts
+            .as_ref()
+            .is_none_or(|audit| audit.checks.iter().all(ScriptCheck::valid));
     let report = Report {
         module,
         entry_area: entry_area.map(str::to_owned),
@@ -186,6 +215,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         resources,
         links: args.links.then_some(links),
         blueprints: args.blueprints.then_some(blueprints),
+        scripts: scripts.map(|audit| audit.checks),
     };
     if ctx.out.text {
         println!("Module {}", report.module);
@@ -217,6 +247,11 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 );
             }
         }
+        if let Some(scripts) = &report.scripts {
+            for script in scripts {
+                script.print();
+            }
+        }
         for result in &report.resources {
             println!(
                 "{}: {}",
@@ -230,12 +265,14 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     Ok(if valid { exit::OK } else { exit::DIFFER })
 }
 
-fn audit_blueprints(
+fn audit_placements(
     index: &kq_index::Index,
     module: Option<&str>,
     area: &str,
+    source: &str,
     git: &GffFile,
-    out: &mut Vec<BlueprintCheck>,
+    mut blueprints: Option<&mut Vec<BlueprintCheck>>,
+    mut scripts: Option<&mut ScriptAudit<'_>>,
 ) -> Result<()> {
     for (list, extension, label) in [
         ("Creature List", "utc", "TemplateResRef"),
@@ -251,18 +288,23 @@ fn audit_blueprints(
             continue;
         };
         let FieldValue::List(items) = &field.value else {
-            out.push(BlueprintCheck {
-                area: area.into(),
-                list,
-                index: None,
-                resource: None,
-                source: None,
-                problem: Some("expected a placement list".into()),
-            });
+            if let Some(out) = blueprints.as_deref_mut() {
+                out.push(BlueprintCheck {
+                    area: area.into(),
+                    list,
+                    index: None,
+                    resource: None,
+                    source: None,
+                    problem: Some("expected a placement list".into()),
+                });
+            }
             continue;
         };
         let kind = ResType::from_extension(extension).expect("registered blueprint type");
         for (position, item) in items.iter().enumerate() {
+            if let Some(audit) = scripts.as_deref_mut() {
+                audit.scan(source, &format!("{list}[{position}]."), extension, item)?;
+            }
             let mut check = BlueprintCheck {
                 area: area.into(),
                 list,
@@ -292,6 +334,9 @@ fn audit_blueprints(
                             GffParseOptions::lenient(),
                         ) {
                             Ok(file) if file.type_name().trim().eq_ignore_ascii_case(extension) => {
+                                if let Some(audit) = scripts.as_deref_mut() {
+                                    audit.blueprint(&source, extension, &file.root)?;
+                                }
                                 None
                             }
                             Ok(file) => Some(format!(
@@ -308,7 +353,9 @@ fn audit_blueprints(
                 }
                 _ => check.problem = Some(format!("{label} must be a nonempty ResRef")),
             }
-            out.push(check);
+            if let Some(out) = blueprints.as_deref_mut() {
+                out.push(check);
+            }
         }
     }
     Ok(())

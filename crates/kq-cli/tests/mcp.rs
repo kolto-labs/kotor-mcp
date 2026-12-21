@@ -203,7 +203,7 @@ fn unpack_key_resolves_named_members_across_bifs() {
 }
 
 #[test]
-fn module_blueprint_check_reads_native_store_refs() {
+fn module_check_audits_store_and_event_script_references() {
     use odyssey_formats::erf::{extension_to_res_type, ArchiveKind, ErfFile, Resource};
     use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
 
@@ -212,6 +212,10 @@ fn module_blueprint_check_reads_native_store_refs() {
     let mut ifo = GffFile::new_file("IFO ", "module.ifo");
     ifo.root
         .add_field(GffField::new("Mod_Entry_Area", F::ResRef("study".into())));
+    ifo.root.add_field(GffField::new(
+        "Mod_OnModLoad",
+        F::ResRef("module_load".into()),
+    ));
     let mut git = GffFile::new_file("GIT ", "study.git");
     let mut store = GffStruct::new();
     store.add_field(GffField::new("ResRef", F::ResRef("shop".into())));
@@ -239,7 +243,13 @@ fn module_blueprint_check_reads_native_store_refs() {
     }
     std::fs::write(&archive, capsule.to_bytes().unwrap()).unwrap();
     let missing = Command::new(env!("CARGO_BIN_EXE_kq"))
-        .args(["module-check", "--blueprints", "--no-cache", "-i"])
+        .args([
+            "module-check",
+            "--blueprints",
+            "--scripts",
+            "--no-cache",
+            "-i",
+        ])
         .arg(&archive)
         .output()
         .unwrap();
@@ -257,12 +267,27 @@ fn module_blueprint_check_reads_native_store_refs() {
             data: GffFile::new_file("UTM ", "shop.utm").to_bytes().unwrap(),
         })
         .unwrap();
+    assert_eq!(report["scripts"][0]["field"], "Mod_OnModLoad");
+    assert_eq!(report["scripts"][0]["problem"], "missing compiled script");
+    capsule
+        .upsert_resource(Resource {
+            resref: "module_load".into(),
+            res_type: extension_to_res_type("ncs"),
+            reserved_erf: 0,
+            reserved_rim: 0,
+            data: b"NCS V1.0B\0\0\0\x0f\x20\0".to_vec(),
+        })
+        .unwrap();
     let original = capsule.to_bytes().unwrap();
     std::fs::write(&archive, &original).unwrap();
     let replies = session(
         &archive,
         &[
-            call(1, "kq_module_check", json!({"blueprints": true})),
+            call(
+                1,
+                "kq_module_check",
+                json!({"blueprints": true, "scripts": true}),
+            ),
             call(2, "kq_module_check", json!({})),
         ],
     );
@@ -274,6 +299,12 @@ fn module_blueprint_check_reads_native_store_refs() {
     assert_eq!(rows[0]["problem"], Value::Null);
     assert!(replies[1]["result"]["structuredContent"]
         .get("blueprints")
+        .is_none());
+    let valid = &replies[0]["result"]["structuredContent"];
+    assert_eq!(valid["scripts"][0]["script"], "module_load.ncs");
+    assert_eq!(valid["scripts"][0]["problem"], Value::Null);
+    assert!(replies[1]["result"]["structuredContent"]
+        .get("scripts")
         .is_none());
     assert_eq!(std::fs::read(&archive).unwrap(), original);
 }
