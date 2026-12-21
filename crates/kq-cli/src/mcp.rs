@@ -1632,15 +1632,16 @@ same ResRef across installs (`other`).",
         ),
         tool(
             "kq_texture_convert",
-            "Convert a 2D texture",
+            "Convert a texture",
             ToolKind::Write,
-            "Convert TGA to TPC, export a TGA mip, or interchange compressed TPC and DDS; pass dry_run first to preview.",
+            "Convert TGA to TPC, export a TGA mip, or interchange compressed TPC and DDS. Use face to export one native cubemap face, and pass dry_run first to preview.",
             json!({
                 "input": { "type": "string", "description": "Source file or indexed texture resource." },
                 "from": { "type": "string", "description": "Container to read the indexed texture from." },
                 "to": { "type": "string", "enum": ["tga", "tpc", "dds", "bioware-dds"], "description": "Output format. dds is Microsoft DDS and bioware-dds uses the compact native header." },
                 "output": { "type": "string", "description": "Output file." },
                 "level": { "type": "integer", "minimum": 0, "description": "Source mip level to export as TGA, default 0." },
+                "face": { "type": "integer", "minimum": 0, "maximum": 5, "description": "TPC cubemap face in native file order." },
                 "dry_run": { "type": "boolean", "description": "Preview without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up existing output." }
             }),
@@ -2491,6 +2492,9 @@ pub fn build_argv(
             opt(&mut argv, "output", a.str("output")?);
             if let Some(level) = a.uint("level")? {
                 argv.push(format!("--level={level}"));
+            }
+            if let Some(face) = a.uint("face")? {
+                argv.push(format!("--face={face}"));
             }
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
