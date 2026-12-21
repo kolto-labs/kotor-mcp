@@ -1,9 +1,10 @@
 //! Strict flat ASCII input for the animation tracks the PC tile encoder can write.
 
 use anyhow::{bail, ensure, Context, Result};
-use kq_format::mdl::Quat;
+use kq_format::mdl::{NodeKind, Quat};
 use odyssey_formats::mdl::{
-    AnimationEvent, AnimationTrack, Keyframe, PackedOrientationKey, TileNodeTrack,
+    AnimationEvent, AnimationTrack, Keyframe, LightScalarProperty, PackedOrientationKey,
+    TileLightTrack, TileNodeTrack,
 };
 use std::iter::Peekable;
 
@@ -13,6 +14,28 @@ enum Curve<const N: usize, const B: usize> {
     Linear(Vec<Keyframe<N>>),
     Bezier(Vec<Keyframe<B>>),
 }
+
+const LIGHT_SCALAR_KEYS: [(LightScalarProperty, u32, &str, &str); 4] = [
+    (LightScalarProperty::Radius, 88, "radius", "radiusbezier"),
+    (
+        LightScalarProperty::ShadowRadius,
+        96,
+        "shadowradius",
+        "shadowradiusbezier",
+    ),
+    (
+        LightScalarProperty::VerticalDisplacement,
+        100,
+        "verticaldisplacement",
+        "verticaldisplacementbezier",
+    ),
+    (
+        LightScalarProperty::Multiplier,
+        140,
+        "multiplier",
+        "multiplierbezier",
+    ),
+];
 
 enum Orientations {
     Float(Vec<Keyframe<4>>),
@@ -27,6 +50,8 @@ pub(super) struct Tracks {
     birth_rate: Option<Vec<Keyframe<1>>>,
     alpha: Option<Curve<1, 3>>,
     self_illumination: Option<Curve<3, 9>>,
+    light_color: Option<Curve<3, 9>>,
+    light_scalars: Vec<(LightScalarProperty, Curve<1, 3>)>,
 }
 
 impl Tracks {
@@ -61,9 +86,21 @@ impl Tracks {
                 Curve::Linear(keys) => TileNodeTrack::MeshSelfIllumination(keys),
                 Curve::Bezier(keys) => TileNodeTrack::MeshSelfIlluminationBezier(keys),
             }),
+            self.light_color.as_ref().map(|curve| {
+                TileNodeTrack::Light(match curve {
+                    Curve::Linear(keys) => TileLightTrack::Color(keys),
+                    Curve::Bezier(keys) => TileLightTrack::ColorBezier(keys),
+                })
+            }),
         ]
         .into_iter()
         .flatten()
+        .chain(self.light_scalars.iter().map(|(property, curve)| {
+            TileNodeTrack::Light(match curve {
+                Curve::Linear(keys) => TileLightTrack::Scalar(*property, keys),
+                Curve::Bezier(keys) => TileLightTrack::ScalarBezier(*property, keys),
+            })
+        }))
         .collect()
     }
 }
@@ -244,11 +281,36 @@ fn read_node<'a>(
                     tracks.self_illumination =
                         Some(Curve::Bezier(read_keys(lines, count, key_values::<9>)?));
                 }
+                ("colorkey", count) if tracks.light_color.is_none() => {
+                    tracks.light_color =
+                        Some(Curve::Linear(read_keys(lines, count, key_values::<3>)?));
+                }
+                ("colorbezierkey", count) if tracks.light_color.is_none() => {
+                    tracks.light_color =
+                        Some(Curve::Bezier(read_keys(lines, count, key_values::<9>)?));
+                }
                 ("endnode", []) if parent_seen || implicit_parent => return Ok(true),
-                _ => bail!(
-                    "unsupported animation node directive or value: {}",
-                    fields.join(" ")
-                ),
+                _ => {
+                    let Some((property, bezier)) = light_scalar_key(action) else {
+                        bail!(
+                            "unsupported animation node directive or value: {}",
+                            fields.join(" ")
+                        );
+                    };
+                    ensure!(
+                        !tracks
+                            .light_scalars
+                            .iter()
+                            .any(|(parsed, _)| *parsed == property),
+                        "duplicate light track {action}",
+                    );
+                    let curve = if bezier {
+                        Curve::Bezier(read_keys(lines, args, key_values::<3>)?)
+                    } else {
+                        Curve::Linear(read_keys(lines, args, key_values::<1>)?)
+                    };
+                    tracks.light_scalars.push((property, curve));
+                }
             }
             Ok(false)
         };
@@ -257,6 +319,19 @@ fn read_node<'a>(
         }
     }
     bail!("animation node needs a parent and an endnode")
+}
+
+fn light_scalar_key(action: &str) -> Option<(LightScalarProperty, bool)> {
+    let key = action.strip_suffix("key")?;
+    LIGHT_SCALAR_KEYS
+        .iter()
+        .find_map(|&(property, _, linear, curve)| {
+            if key == linear {
+                Some((property, false))
+            } else {
+                (key == curve).then_some((property, true))
+            }
+        })
 }
 
 pub(super) fn read_keys<'a, Key>(
@@ -335,7 +410,7 @@ pub(super) fn project_clips(
         super::hierarchy::ordered_nodes(&model.name, geometry)
             .into_iter()
             .filter(|(_, node)| node.kind != kq_format::mdl::NodeKind::Aabb)
-            .map(|(parent, node)| (node.name.as_str(), parent))
+            .map(|(parent, node)| (node.name.as_str(), (parent, node.kind)))
             .collect();
     let mut text = String::new();
     for (index, clip) in model.animations.iter().enumerate() {
@@ -356,7 +431,7 @@ pub(super) fn project_clips(
         }
         let words =
             |node: &kq_format::mdl::Node| packed.get(&(index, node.node_id)).map(Vec::as_slice);
-        project_node(&mut text, root, "NULL", words(root))?;
+        project_node(&mut text, root, "NULL", NodeKind::Dummy, words(root))?;
         let mut pending: Vec<_> = root
             .children
             .iter()
@@ -364,11 +439,14 @@ pub(super) fn project_clips(
             .map(|child| (model.name.as_str(), child))
             .collect();
         while let Some((parent, child)) = pending.pop() {
+            let Some(&(geometry_parent, target_kind)) = geometry.get(child.name.as_str()) else {
+                bail!("tile animation node must match its geometry name");
+            };
             ensure!(
-                geometry.get(child.name.as_str()).copied() == Some(parent),
-                "tile animation node must match its geometry name and parent"
+                geometry_parent == parent,
+                "tile animation node must match its geometry parent"
             );
-            project_node(&mut text, child, parent, words(child))?;
+            project_node(&mut text, child, parent, target_kind, words(child))?;
             pending.extend(
                 child
                     .children
@@ -386,9 +464,9 @@ fn project_node(
     text: &mut String,
     node: &kq_format::mdl::Node,
     parent: &str,
+    target_kind: NodeKind,
     packed: Option<&[PackedOrientationKey]>,
 ) -> Result<()> {
-    use kq_format::mdl::NodeKind;
     use std::fmt::Write;
     ensure!(
         node.kind == NodeKind::Dummy,
@@ -409,21 +487,33 @@ fn project_node(
             writeln!(text, "    endlist")?;
             continue;
         }
-        let (name, width) = match (controller.controller_type, controller.bezier) {
-            (8, false) => ("position", 3),
-            (8, true) => ("positionbezier", 9),
-            (20, false) => ("orientation", 4),
-            (36, false) => ("scale", 1),
-            (36, true) => ("scalebezier", 3),
-            (88, false) => ("birthrate", 1),
-            (100, false) => ("selfillumcolor", 3),
-            (100, true) => ("selfillumcolorbezier", 9),
-            (132, false) => ("alpha", 1),
-            (132, true) => ("alphabezier", 3),
-            _ => bail!(
-                "unsupported tile animation controller {} or interpolation mode",
-                controller.controller_type
-            ),
+        let kind = controller.controller_type;
+        let bezier = controller.bezier;
+        let (name, width) = match (kind, bezier, target_kind) {
+            (8, false, _) => ("position", 3),
+            (8, true, _) => ("positionbezier", 9),
+            (20, false, _) => ("orientation", 4),
+            (36, false, _) => ("scale", 1),
+            (36, true, _) => ("scalebezier", 3),
+            (88, false, NodeKind::Emitter) => ("birthrate", 1),
+            (100, false, NodeKind::Trimesh) => ("selfillumcolor", 3),
+            (100, true, NodeKind::Trimesh) => ("selfillumcolorbezier", 9),
+            (132, false, NodeKind::Trimesh) => ("alpha", 1),
+            (132, true, NodeKind::Trimesh) => ("alphabezier", 3),
+            (76, false, NodeKind::Light) => ("color", 3),
+            (76, true, NodeKind::Light) => ("colorbezier", 9),
+            (_, _, NodeKind::Light) => {
+                let (_, _, linear, curve) = LIGHT_SCALAR_KEYS
+                    .iter()
+                    .find(|(_, id, _, _)| *id == kind)
+                    .with_context(|| format!("unsupported light animation controller {kind}"))?;
+                if bezier {
+                    (*curve, 3)
+                } else {
+                    (*linear, 1)
+                }
+            }
+            _ => bail!("unsupported tile animation controller {kind} or interpolation mode"),
         };
         writeln!(text, "    {name}key")?;
         for row in &controller.rows {

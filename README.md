@@ -474,7 +474,8 @@ rows with an opacity and `selfillumcolorkey` rows with RGB values. Their
 followed by its two control handles in file order.
 The PyKotor ASCII importer also accepts its controller-100 spelling
 `verticaldisplacementkey` and `verticaldisplacementbezierkey` on render meshes.
-AABB collision stays static.
+Light animation nodes accept linear and Bézier keys for color, radius,
+shadow radius, vertical displacement, and multiplier. AABB collision stays static.
 Set `compress_quaternions 1` to pack animation orientation keys in the
 native PC format. Omit the directive to keep full-precision keys. When
 `mdl-ascii` exports a packed track, it writes `orientationpackedkey`
