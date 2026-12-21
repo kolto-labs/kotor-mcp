@@ -1267,7 +1267,7 @@ them. The MCP equivalent is `kq_layout_check` with `walkmeshes: true`.
 | Inspect an area's room references | `kq --install ROOT layout-check --area AREA --module MODULE`. Existing LYT/VIS paths also work. |
 | Verify a module's entry area | `kq --install ROOT module-check MODULE` or `kq --install MODULE.mod module-check`. Checks the IFO and the entry area's ARE and GIT within the selected module or capsule. Add `--all-areas` to check the IFO area list and the ARE/GIT pair for every declared area. Exit 5 reports invalid relationships or resources. |
 | Convert a texture | `kq texture-convert INPUT --to tga -o OUTPUT.tga`. Choose the destination explicitly. |
-| Compare a module or installation | `kq module-diff OLD.mod NEW.mod` compares archive member payloads. `kq --install OLD install-diff NEW` compares indexed copies across installations. |
+| Compare a module or installation | `kq --install ROOT module-diff OLD.mod NEW.mod` compares archive member payloads. `kq --install OLD install-diff NEW` compares indexed copies across installations. |
 | Generate a module patch | See [`kq generate-patch`](#kq-generate-patch). |
 
 Use these examples to translate existing workflows. kq uses its own command
