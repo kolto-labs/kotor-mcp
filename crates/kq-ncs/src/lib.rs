@@ -1,5 +1,7 @@
 //! NCS → NSS decompiler. Algorithms live in `kotor-ncs` (DeNCS port).
 
+pub mod compare;
+
 use std::collections::HashMap;
 
 use kq_format::ncs::{Instruction, Ncs};

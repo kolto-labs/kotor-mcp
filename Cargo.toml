@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/kq-format", "crates/kq-index", "crates/kq-cli", "crates/kq-ncs", "crates/kq-edit"]
+members = ["crates/kq-format", "crates/kq-index", "crates/kq-cli", "crates/kq-ncs", "crates/kq-edit", "crates/kq-reconstruct"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,8 +17,8 @@ memmap2 = "0.9"
 rayon = "1"
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 
-kotor-ncs-isa = { git = "https://github.com/kolto-labs/bioware-formats", rev = "13e037b57e7ab5037bb71c388ccc1f5b2e6fba7e" }
-kotor-ncs = { git = "https://github.com/kolto-labs/bioware-formats", rev = "13e037b57e7ab5037bb71c388ccc1f5b2e6fba7e" }
-aurora-formats = { git = "https://github.com/kolto-labs/bioware-formats", rev = "13e037b57e7ab5037bb71c388ccc1f5b2e6fba7e" }
-odyssey-formats = { git = "https://github.com/kolto-labs/bioware-formats", rev = "13e037b57e7ab5037bb71c388ccc1f5b2e6fba7e" }
-kotor-diff = { git = "https://github.com/kolto-labs/bioware-formats", rev = "13e037b57e7ab5037bb71c388ccc1f5b2e6fba7e", features = ["json"] }
+kotor-ncs-isa = { git = "https://github.com/kolto-labs/bioware-formats", rev = "eab522b37ee1ea3fddae3b6b335ee908f92b0fab" }
+kotor-ncs = { git = "https://github.com/kolto-labs/bioware-formats", rev = "eab522b37ee1ea3fddae3b6b335ee908f92b0fab" }
+aurora-formats = { git = "https://github.com/kolto-labs/bioware-formats", rev = "eab522b37ee1ea3fddae3b6b335ee908f92b0fab" }
+odyssey-formats = { git = "https://github.com/kolto-labs/bioware-formats", rev = "eab522b37ee1ea3fddae3b6b335ee908f92b0fab" }
+kotor-diff = { git = "https://github.com/kolto-labs/bioware-formats", rev = "eab522b37ee1ea3fddae3b6b335ee908f92b0fab", features = ["json"] }

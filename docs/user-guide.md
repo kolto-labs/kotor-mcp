@@ -177,20 +177,98 @@ kq cat appearance.2da --from 'data/2da.bif'
 
 ```bash
 kq delta n_bastila.utc --shadow
+kq diff original.ncs rebuilt.ncs
+kq diff -u before.nss after.nss -o changes.diff
+kq diff -U5 --disasm original.ncs rebuilt.ncs
+kq diff --hex original.ncs rebuilt.ncs
+kq diff --stat appearance.2da --shadow
 kq --text delta appearance.2da --from Override --against 'data/2da.bif'
 kq delta n_bastila.utc --other /path/to/vanilla -o change.json
 kq patch n_bastila.utc change.json
 kq merge stock.utc mine.utc theirs.utc
 ```
 
+Use `-u`, `--unified`, `--udiff` or `--format=udiff` for a unified diff.
+The default is three context lines. Set `-U0` for changed lines alone,
+or `--unified=5` for five lines of context. Choose `--diff-algorithm`
+from `myers` (default), `patience` or `lcs`. Use `--stat` for a summary
+or `--numstat` for tab-separated counts of additions and deletions.
+Identical views emit nothing and exit 0. Differences exit 5.
+
+Line reports compare decoded text, including decompiled NCS source, or
+pretty-printed JSON for structured data. `--disasm` shows one NCS
+instruction per line. If two NCS files have identical displayed content
+and different bytes, the report falls back to hex. `--hex` always compares
+raw payloads in 16-byte rows. A unified patch applies to the displayed
+text. Keep the default structural JSON for `kq patch`.
+
+MCP clients can request `format` (`unified`, `udiff`, `stat` or `numstat`),
+`context`, `diff_algorithm`, `disasm` and `hex` through `kq_delta`.
+
 `delta` compares decoded JSON (`content` only, unless `--envelope`). It is
 not a git wrapper: the document is `kq-delta-1` (JSON Patch ops). `patch`
 applies that document. `merge` is a three-way merge; leftover conflicts are
 `_conflict` objects. Exit `5` means “they differ” or “unresolved conflicts”.
 
+The aliases `diff` and `compare` run `delta`. Two NCS inputs also get a
+full byte comparison under `ncs`, including the header and trailing bytes.
+Check `equal` for the overall verdict and `ncs.exact` for byte identity.
+Decoded patch operations can be empty even when the byte streams differ.
+
 `--from` matches the container label `which` prints, or its bare file
 name when that is unambiguous (`--against 2da.bif`). A name that matches
 no container is an error that lists where the resource is.
+
+### Git-style comparisons
+
+`kq diff`, `kq compare` and `kq delta` resolve the same inputs. The
+default is structural JSON. Line reports use the decoded representation.
+Use `--no-index` when you want a direct filesystem comparison, including
+original encodings, binary patches or directory trees.
+
+| Question | Example |
+|---|---|
+| What would undo this change? | `kq diff -R a.utc b.utc` |
+| Did any decoded fields change? | `kq diff --quiet a.utc b.utc` |
+| How many lines changed and where? | `kq diff --stat -p -U4 a.nss b.nss` |
+| Which words changed in this function? | `kq diff -W --word-diff a.nss b.nss` |
+| Does the change survive whitespace filtering? | `kq diff -w a.nss b.nss` |
+| Did the count of a particular call change? | `kq diff -SGN_WalkWayPoints a.nss b.nss` |
+| Did either side change an instruction containing this text? | `kq diff --disasm -G 'JZ|JNZ' a.ncs b.ncs` |
+| Did the edit introduce whitespace errors or conflict markers? | `kq diff --check a.nss b.nss` |
+| Which files were moved or copied? | `kq diff --no-index -M -C --name-status old/ new/` |
+| Can Git apply a patch for the actual bytes? | `kq diff --no-index --binary old/item.ncs new/item.ncs -o item.patch` |
+
+The built-in renderer supports `-p`, `--patch-with-stat`, `--shortstat`,
+`--name-only`, `--name-status`, `-z`, `--src-prefix`, `--dst-prefix`,
+`--default-prefix`, `--no-prefix`, `--line-prefix` and global `--color`.
+Output files stay free of automatic terminal colors. `-R` swaps inputs after
+resolution, so it also works with `--shadow`. Exit 5 indicates a selected
+difference, or a new problem under `--check`. Exit 0 means none. Filtering
+can hide changes. Use the default NCS report to test byte equality.
+
+Advanced modes require Git on PATH. They run `git diff --no-index` with
+external helpers and text conversion disabled. For decoded comparisons
+only the two rendered views enter a temporary directory. Git receives
+the paths directly for explicit `--no-index`. Its algorithms include
+histogram, minimal, anchored and patience. LCS is native only. See
+`kq diff --help` for the whitespace, matching, context, color and tree
+options. Git-specific history, staging, submodules, custom diff drivers
+and arbitrary option forwarding are outside the resource model.
+
+For archives and installations use `module-diff` and `install-diff`.
+Both accept `-R`, `--quiet`, `--name-only`, `--name-status`, `-z` with a
+name report, `--stat` (payload sizes), `--shortstat` and `--diff-filter`
+(`AM` selects added or modified, `d` excludes deletions). Keys include
+resource type. A renamed ResRef counts as a deletion and an addition.
+
+MCP uses `kq_delta`, `kq_module_diff` and `kq_install_diff`. Select a
+report with `format`, e.g. `name-status`. Use snake_case keys such as
+`ignore_space_at_eol`, `word_diff`, `diff_regex`, `pickaxe`, `reverse`,
+`no_index` or `diff_filter`. Repeated anchors and ignored line patterns
+accept arrays. Empty or quiet results carry `different` and `exit_code`.
+MCP does not write patch files. Large text responses are subject to the
+server's usual truncation, so save complete patches from the CLI.
 
 ### Search dialogue for a speaker
 
@@ -225,6 +303,24 @@ ship. Pass `--nwscript FILE`, or `-i` to an install that has one. Without
 either, kq still shows the disassembly with numeric routine IDs.
 
 `--ignore-case` has no short flag. `-i` is `--install` on every command.
+
+### Reconstruct NWScript
+
+Install odynsscomp on PATH or set `KQ_ODYNSSCOMP`. Supply the corresponding
+game table and repeat `--include-dir` for ordered library roots.
+
+```bash
+kq reconstruct --game k1 --nwscript nwscript.nss --include-dir headers --diff example.nss
+kq reconstruct --game k2 --nwscript nwscript.nss --candidate proposal.nss original.ncs
+kq reconstruct --game k1 --nwscript nwscript.nss --include-dir headers --out-dir edits --report-out results.json --check-idempotency 500 scripts
+```
+
+An NSS input alone uses a local compilation as its reference. For a direct
+binary comparison supply the NCS as input or use `--authoritative-ncs` with
+a single NSS file. `--candidate` checks existing proposed source first.
+Directory exports are sparse. Keep the originals and headers when applying
+changes. For read-only MCP use `kq_reconstruct`. See the
+[comparison and replay guide](reconstruction/strategy-comparison.md).
 
 ### Search texture TXI strings
 
