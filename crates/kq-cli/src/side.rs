@@ -17,6 +17,9 @@ use crate::{container, parse_ref, read, Ctx};
 pub struct Loaded {
     pub label: String,
     pub value: J,
+    /// Original payload for binary comparisons, including bytes hidden by decoding.
+    pub raw: Vec<u8>,
+    pub opaque: bool,
 }
 
 /// `from` is the option that named a container and its value, e.g.
@@ -63,18 +66,7 @@ fn load_indexed(
     let Some(resource) = resource else {
         bail!("no resource named {spec}");
     };
-    let bytes = read::read(index, resource)?;
-    let decoded = render::decode_resource(ctx, index, resource, &bytes)?;
-    let env = resource_json::build_resource_json(index, resource, &decoded);
-    let value = if content_only {
-        resource_json::decoded_to_json(&decoded)
-    } else {
-        serde_json::to_value(&env)?
-    };
-    Ok(Loaded {
-        label: index.virt_path(resource),
-        value,
-    })
+    decode_one(ctx, index, resource, content_only)
 }
 
 fn load_file(ctx: &Ctx, path: &Path, content_only: bool) -> Result<Loaded> {
@@ -102,6 +94,8 @@ fn load_file(ctx: &Ctx, path: &Path, content_only: bool) -> Result<Loaded> {
     Ok(Loaded {
         label: path.display().to_string(),
         value: resource_json::decoded_to_json(&decoded),
+        raw: bytes,
+        opaque: matches!(decoded, render::Decoded::Opaque { .. }),
     })
 }
 
@@ -110,6 +104,8 @@ fn from_json_text(text: String, label: &str, content_only: bool) -> Result<Loade
     let value = if content_only { unwrap_content(&v) } else { v };
     Ok(Loaded {
         label: label.to_string(),
+        raw: text.into_bytes(),
+        opaque: false,
         value,
     })
 }
@@ -169,6 +165,8 @@ fn decode_one(
     };
     Ok(Loaded {
         label: index.virt_path(r),
+        raw: bytes,
+        opaque: matches!(decoded, render::Decoded::Opaque { .. }),
         value,
     })
 }
