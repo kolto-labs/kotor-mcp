@@ -588,6 +588,23 @@ both UV channels use the indices in `faces`. Named ASCII meshes keep
 their individual names and materials. Pass `"input_format": "ascii"` for the same
 behavior through MCP.
 
+To edit a decoded model in JSON, inspect the MDL next to its matching MDX and
+then build the edited document in a new directory:
+
+```sh
+kq cat ./spark.mdl --format json > spark.json
+kq model-build --game k1 --input-format model-json --input spark.json --output spark-assets --dry-run
+```
+
+The input accepts the JSON from `cat` or just its `content` object. Pass
+`"input_format": "model-json"` to `kq_model_build`. This compiles the supported
+model geometry and animation through the same PC writer as ASCII input.
+The writer regenerates details such as node IDs, bounding volumes and packed
+animation storage. An unsupported static controller fails the build before any
+files are created. Use a native binary editing command when you need to
+preserve the original layout. The default `json` format still takes the
+single-mesh input shown above.
+
 If the ASCII contains `setsupermodel child base`, supply the compiled
 `base.mdl` from the same KotOR edition. kq uses it to bind the geometry and
 animation nodes. Keep the parent in the game resources when you install the

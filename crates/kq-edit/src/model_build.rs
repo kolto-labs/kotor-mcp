@@ -146,6 +146,19 @@ pub fn model_build_ascii_with_supermodel(
     publish_pair(report, pair)
 }
 
+/// Build an editable MDL document with the supported PC Odyssey writer.
+pub fn model_build_document(
+    game: Game,
+    model: &kq_format::mdl::Model,
+    parent: Option<&[u8]>,
+    output: &Path,
+    dry_run: bool,
+) -> Result<ModelReport> {
+    let source = ascii::project_model(model)
+        .map_err(|error| crate::EditError::Format(format!("{error:#}")))?;
+    model_build_ascii_with_supermodel(game, &source, parent, output, dry_run)
+}
+
 fn encode_tile_with_supermodel(
     game: Game,
     tile: &ascii::TileAscii,

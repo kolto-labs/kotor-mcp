@@ -1695,12 +1695,12 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             "kq_model_build",
             "Build an Odyssey model",
             ToolKind::Write,
-            "Encode a supported PC Odyssey model in a fresh directory. ASCII MDL preserves its classification and supports static meshes, lights, emitters, collision, and grouped animation clips. Use JSON for a single Tile mesh. For either input, pass dry_run first to preview.",
+            "Encode a supported PC Odyssey model in a fresh directory. Use ascii or model-json for supported grouped geometry and animation, or json for a single Tile mesh. Model JSON rebuilds through the PC model writer and may regenerate binary metadata. Pass dry_run to preview.",
             json!({
                 "game": { "type": "string", "enum": ["k1", "k2"] },
-                "input": { "type": "string", "description": "Mesh JSON or ASCII MDL path." },
-                "input_format": { "type": "string", "enum": ["json", "ascii"], "default": "json" },
-                "supermodel": { "type": "string", "description": "PC binary MDL named by the ASCII input's setsupermodel directive." },
+                "input": { "type": "string", "description": "Path to a mesh JSON, decoded MDL JSON or ASCII MDL." },
+                "input_format": { "type": "string", "enum": ["json", "ascii", "model-json"], "default": "json" },
+                "supermodel": { "type": "string", "description": "PC binary MDL named by the ASCII or model-json input." },
                 "output": { "type": "string", "description": "Fresh directory under an existing parent." },
                 "dry_run": { "type": "boolean", "description": "Validate and report encoded sizes without writing." },
                 "no_backup": { "type": "boolean", "description": "Compatibility flag for fresh output." }
