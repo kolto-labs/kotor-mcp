@@ -644,6 +644,107 @@ def ajunta_pall_actors(s, path, folder):
     return prefix + body + "\n"
 
 
+def peragus_fuel_depot_scene(s, path, folder, reference):
+    """Name the remaining local Fuel Depot scene routines and restore utility."""
+    if not path.parent.name.upper().startswith("103PER_") or "#include" in s:
+        return
+    main_names = {
+        "a_101perjump": ("StopAmbushRumble", {"nParam1": "nTransition"}),
+        "a_cheat_t3m4": ("SwitchToT3M4", {}),
+        "a_delhk50ambush": ("RestorePlayerCharacter", {}),
+        "a_t3ambushend": (
+            "PlayAmbushRumble",
+            {"effect1": "efDroidStun", "efVisual": "efIonRay", "effect5": "efDroidExplosion"},
+        ),
+        "k_desairlock": (
+            "DestroyAirlockConsole",
+            {"oDroCon": "oConsole", "oAirlockInv": "oAirlockDummy",
+             "oMainInv": "oCombatDummy", "location1": "lConsole", "efVisual": "efExplosion"},
+        ),
+    }
+    config = main_names.get(path.stem)
+    if not config or not re.search(r"(?m)^void sub1\(\) \{", s):
+        return
+    helper, names = config
+    include = ""
+    if path.stem == "a_t3ambushend":
+        if not utility_prefix(reference) or not (folder / "k_inc_utility.nss").is_file():
+            return
+        include = '#include "k_inc_utility"\n\n'
+    start = s.index("void sub1()")
+    out = replace(s[start:], {"sub1": helper, **names})
+    for original, symbolic in (
+        ("IsAvailableCreature(8)", "IsAvailableCreature(NPC_T3_M4)"),
+        ("AddAvailableNPCByTemplate(8,", "AddAvailableNPCByTemplate(NPC_T3_M4,"),
+        ("SwitchPlayerCharacter(8)", "SwitchPlayerCharacter(NPC_T3_M4)"),
+        ("SwitchPlayerCharacter(0xFFFFFFFF)", "SwitchPlayerCharacter(NPC_PLAYER)"),
+        ("SetNPCSelectability(8, 0)", "SetNPCSelectability(NPC_T3_M4, FALSE)"),
+        ("EffectVisualEffect(2049, 0)", "EffectVisualEffect(VFX_BEAM_ION_RAY_01, FALSE)"),
+        ("EffectVisualEffect(4034, 0)", "EffectVisualEffect(VFX_COM_DROID_EXPLOSION_1, FALSE)"),
+        ("EffectVisualEffect(3003, 0)", "EffectVisualEffect(VFX_FNF_GRENADE_FRAGMENTATION, FALSE)"),
+    ):
+        out = out.replace(original, symbolic)
+    return include + out
+
+def tsl_healer_spawn(s, path, folder):
+    """Restore the repeated TSL healer spawn using the shipped generic AI."""
+    if (
+        path.stem != "k_def_spawn_heal"
+        or "#include" in s
+        or not (folder / "k_inc_generic.nss").is_file()
+    ):
+        return
+    main = next((body for name, _, body, _ in functions(mask(s)) if name == "main"), "")
+    settings = re.fullmatch(
+        r"sub1\(intGLOB_93,1\);sub1\(intGLOB_92,1\);SetNPCAIStyle\(OBJECT_SELF,6\);"
+        r"sub2\((\d+)\);sub3\((\d+)\);sub4\(intGLOB_84\);sub5\(\);sub8\(\);",
+        re.sub(r"\s+", "", main),
+    )
+    if not settings:
+        return
+    n_percentage, n_threshold = settings.groups()
+    return (
+        '#include "k_inc_generic"\n\n'
+        'void main() {\n'
+        '\tGN_SetSpawnInCondition(SW_FLAG_EVENT_ON_HEARTBEAT, TRUE);\n'
+        '\tGN_SetSpawnInCondition(SW_FLAG_EVENT_ON_DEATH, TRUE);\n'
+        '\tSetNPCAIStyle(OBJECT_SELF, 6);\n'
+        f'\tGN_SetHealPercentage({n_percentage});\n'
+        f'\tGN_SetHealThreshold({n_threshold});\n'
+        '\tGN_SetDayNightPresence(AMBIENT_PRESENCE_ALWAYS_PRESENT);\n'
+        '\tGN_SetListeningPatterns();\n'
+        '\tGN_WalkWayPoints();\n'
+        '}\n'
+    )
+
+def peragus_hk50_events(s, path, folder):
+    """Restore shipped generic and utility calls in the Fuel Depot HK-50 handler."""
+    if (
+        not path.parent.name.upper().startswith("103PER_")
+        or path.stem != "k_hk50_ud"
+        or "#include" in s
+        or not all((folder / f"{header}.nss").is_file() for header in ("k_inc_generic", "k_inc_utility"))
+    ):
+        return
+    code = mask(s)
+    defs = {
+        name: s[start:code.index("{", start) + len(body) + 2].strip()
+        for name, _, body, start in functions(code)
+    }
+    main = defs.get("main", "")
+    home = defs.get("sub8", "")
+    if '"k_hk50_ud: let\'s walk around"' not in main or '"wp_homebase"' not in home:
+        return
+    local = replace(home, {"sub8": "ReturnHome", "stringParam1": "sWaypoint", "object1": "oHK50"})
+    main = replace(main, {
+        "int1": "nUserEvent", "sub1": "GN_SetSpawnInCondition",
+        "sub2": "GN_SetWalkWayPointsSeries", "sub3": "GN_WalkWayPoints",
+        "sub8": "ReturnHome", "intGLOB_58": "SW_FLAG_WAYPOINT_WALK_RANDOM",
+        "intGLOB_54": "SW_FLAG_WAYPOINT_START_AT_NEAREST", "intGLOB_149": "HOSTILE_RETREAT",
+    })
+    return '#include "k_inc_generic"\n#include "k_inc_utility"\n\n' + local + "\n\n" + main + "\n"
+
+
 def tsl_mine_damage(s, path, folder):
     """Restore the shipped mine source and grenade save helper used in two modules."""
     grenade = '#include "k_inc_grenade"'
@@ -7309,6 +7410,13 @@ def proposals(path, folder, reference, profile="stock"):
     tomb_actor = ajunta_pall_actors(s, path, folder)
     if tomb_actor:
         yield encode_source(tomb_actor)
+    fuel_depot = (
+        peragus_fuel_depot_scene(s, path, folder, reference)
+        or tsl_healer_spawn(s, path, folder)
+        or peragus_hk50_events(s, path, folder)
+    )
+    if fuel_depot:
+        yield encode_source(fuel_depot)
     mine = tsl_mine_damage(s, path, folder)
     if mine:
         yield encode_source(mine)
