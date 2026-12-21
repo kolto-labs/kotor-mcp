@@ -1,12 +1,13 @@
 //! Build and publish a matching PC Odyssey MDL/MDX pair from original geometry.
 mod animation;
 mod ascii;
+mod collision;
 
 use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
-    encode_animated_mesh, encode_static_tile, Animation, Edition, Lightmap, ModelBytes,
-    StaticTileMesh, TileSettings, Vertex,
+    encode_animated_mesh, encode_static_tile, encode_static_tile_with_aabb, Animation, Edition,
+    Lightmap, ModelBytes, StaticTileMesh, TileSettings, Vertex,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -81,14 +82,14 @@ pub fn model_build_ascii(
     output: &Path,
     dry_run: bool,
 ) -> Result<ModelReport> {
-    let (meshes, clips, settings) =
+    let tile =
         ascii::parse_tile(source).map_err(|err| crate::EditError::Format(format!("{err:#}")))?;
-    if let [(_, mesh)] = meshes.as_slice() {
-        return publish_model(game, mesh, &clips, settings, output, dry_run);
+    if let ([(_, mesh)], None) = (tile.meshes.as_slice(), &tile.collision) {
+        return publish_model(game, mesh, &tile.animations, tile.settings, output, dry_run);
     }
-    let name = &meshes[0].1.name;
+    let name = &tile.name;
     let output = fresh_root::destination(output)?;
-    let pair = encode_static_meshes(game, name, &meshes, settings)?;
+    let pair = encode_static_meshes(game, &tile)?;
     let report = ModelReport {
         game,
         output,
@@ -96,19 +97,31 @@ pub fn model_build_ascii(
         mdx: format!("{name}.mdx"),
         mdl_bytes: pair.mdl.len(),
         mdx_bytes: pair.mdx.len(),
-        vertices: meshes.iter().map(|(_, mesh)| mesh.vertices.len()).sum(),
-        triangles: meshes.iter().map(|(_, mesh)| mesh.triangles.len()).sum(),
+        vertices: tile
+            .meshes
+            .iter()
+            .map(|(_, mesh)| mesh.vertices.len())
+            .sum::<usize>()
+            + tile
+                .collision
+                .as_ref()
+                .map_or(0, |mesh| mesh.vertices.len()),
+        triangles: tile
+            .meshes
+            .iter()
+            .map(|(_, mesh)| mesh.triangles.len())
+            .sum::<usize>()
+            + tile
+                .collision
+                .as_ref()
+                .map_or(0, |mesh| mesh.triangles.len()),
         dry_run,
     };
     publish_pair(report, pair)
 }
 
-fn encode_static_meshes(
-    game: Game,
-    name: &str,
-    meshes: &[ascii::NamedMesh],
-    settings: TileSettings,
-) -> Result<ModelBytes> {
+fn encode_static_meshes(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
+    let meshes = &tile.meshes;
     let vertices: Vec<Vec<Vertex>> = meshes
         .iter()
         .map(|(_, mesh)| mesh.vertices.iter().map(Vertex::from).collect())
@@ -124,8 +137,13 @@ fn encode_static_meshes(
             lightmap: mesh_lightmap(mesh),
         })
         .collect();
-    encode_static_tile(edition(game), name, &nodes)
-        .and_then(|pair| pair.with_tile_settings(settings))
+    let pair = match &tile.collision {
+        Some(mesh) => {
+            encode_static_tile_with_aabb(edition(game), &tile.name, &nodes, &mesh.as_mesh())
+        }
+        None => encode_static_tile(edition(game), &tile.name, &nodes),
+    };
+    pair.and_then(|pair| pair.with_tile_settings(tile.settings))
         .map_err(|err| crate::EditError::Format(err.to_string()))
 }
 
