@@ -227,6 +227,17 @@ Odyssey order.
 kq texture-convert artwork.tga --to tpc --compression bc3 --mipmaps -o artwork.tpc
 ```
 
+Pass `--txi` to embed a sidecar in the TPC you build from TGA or DDS.
+Use `--to txi` to extract the embedded sidecar from a 2D texture, cubemap,
+or flipbook. These operations preserve the TXI bytes, including line endings
+and trailing NULs. Supply the sidecar explicitly. The MCP options are
+`txi` on import and `to: "txi"` on export.
+
+```sh
+kq texture-convert artwork.tga --txi artwork.txi --to tpc -o artwork.tpc
+kq texture-convert artwork.tpc --to txi -o extracted.txi
+```
+
 For a native TPC cubemap, `--face` selects one face in file order (0 through
 5). Use `--level` to pick a mip for TGA. DDS export carries the selected face's
 compressed mip chain as a 2D texture. This is the stored Odyssey face
@@ -586,6 +597,11 @@ dedicated geometry under each node's `saber` field. Its `vertices` are in
 MDL storage order with normals and UVs, and its `triangles` index those
 vertices in draw order. The existing `mesh` field still describes the base
 mesh. This inspection also works when the model's companion MDX is absent.
+
+Use `animateuv 1` on a mesh with `uvdirectionx` and `uvdirectiony` for
+scrolling UVs. `uvjitter` and `uvjitterspeed` carry the additional native
+settings. Native ASCII export preserves them so the editable source can
+reproduce both files.
 
 Use `node emitter` directly under the root for a static particle emitter.
 The importer accepts MDLOps fields and PyKotor's brace-delimited nodes with
