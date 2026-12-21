@@ -22,6 +22,53 @@ def replace(s, names):
 
 def area_plot_name(path, body, signature):
     """Resolve repeated flag slots using the owners documented in k_inc_tat."""
+    area = path.parent.name.lower()
+    if area.endswith(("tat_m17aa", "tat_m17af")):
+        flag = re.search(r"\(OBJECT_SELF, intGLOB_([1-5])\b", body)
+        if not flag:
+            return
+        stem = path.stem.lower().removeprefix("k_ptat_")
+        owners = {
+            ("askedsm_", "1"): "AskedIzizStarMap",
+            ("gatemad_", "1"): "GateGuardMad",
+            ("izizmad_", "2"): "IzizMad",
+            ("jreward_", "3"): "IzizRewarded",
+            ("mech_", "1"): "MechMad",
+            ("mech_", "2"): "ForcedMechanic",
+            ("mechmad_", "1"): "MechMad",
+            ("notalk_", "3"): "ForcedNoTalk",
+        }
+        if area.endswith("tat_m17af"):
+            pazaak = {
+                "1": "PazzakLastGameLost",
+                "2": "PazzakGame1Won",
+                "3": "PazzakGame2Won",
+                "4": "PazzakGame3Won",
+                "5": "PazzakJustPlayed",
+            }
+            owners = {
+                ("czercheck", "2"): "OfficeNamed",
+                ("czername", "2"): "OfficeNamed",
+                ("junixkorr", "3"): "JunixSaidKorriban",
+                ("launch_", "5"): "PazzakJustPlayed",
+                ("notalk1_", "3"): "GandrofForceNoTalk",
+                ("officema2", "1"): "OfficeMad",
+                ("quickloss", "5"): "PazzakJustPlayed",
+                ("quickwon", "5"): "PazzakJustPlayed",
+            }
+            if stem in ("loss_pay", "win_pay"):
+                owners = {(stem, slot): name for slot, name in pazaak.items()}
+        owner = next(
+            (
+                name
+                for (prefix, slot), name in owners.items()
+                if stem.startswith(prefix) and slot == flag[1]
+            ),
+            None,
+        )
+        if owner:
+            return ("Get" if signature[0] == "int" else "Set") + owner + "Local"
+        return
     if path.parent.name.lower().endswith("tat_m17ad"):
         flag = re.search(r"\(OBJECT_SELF, intGLOB_([123])\b", body)
         if not flag:
