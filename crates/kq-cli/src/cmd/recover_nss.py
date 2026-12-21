@@ -633,7 +633,7 @@ def ordered_globals(s, reference):
         return
     directives = list(re.finditer(r'(?m)^#include\s+"([^"]+)"[^\n]*\n', s))
     existing = {m[1] for m in directives}
-    if "k_inc_generic" in existing or any(
+    if {"k_inc_generic", "k_inc_generic_v1"} & existing or any(
         i.endswith(("_early", "_mid")) for i in existing
     ):
         return
@@ -1316,6 +1316,76 @@ def delay_precision(s, reference):
                 if struct.pack(">f", float(spelling)) == raw:
                     yield s[: m.start(1)] + spelling + s[m.end(1) :]
                     break
+
+
+def missing_user_event(s, reference):
+    """Restore the empty 1011 dispatch before custom user events."""
+    if bytes.fromhex("0403000003f3 0b20 1f000000000c 1d00") not in reference:
+        return
+    code = mask(s)
+    if "GetUserDefinedEventNumber()" not in code or "nUser == 1011" in code:
+        return
+    m = re.search(r"else if \(nUser == 1010\)\s*\{\s*\}", code)
+    if not m or "nUser == HOSTILE_RETREAT" not in code[m.end() :]:
+        return
+    body = s[: m.end()] + "\n\telse if (nUser == 1011)\n\t\t{\n\t\t}" + s[m.end() :]
+    body = re.sub(
+        r"^// (?:Byte code does not match|Original could not recompile)[^\n]*\n+",
+        "",
+        body,
+    )
+    body = re.sub(r"(?m)^ (?=\S|\t)", "", body)
+    if '#include "k_inc_generic"' not in body and reference.startswith(
+        utility_initializers(), 2417
+    ):
+        body = '#include "k_inc_generic"\n' + body
+    yield body
+
+    # The Rulan combat scripts use the pre-patch combat AI before utility.
+    includes = '#include "k_inc_utility"\n#include "k_inc_generic"'
+    if (
+        includes in body
+        and "GN_DetermineCombatRound(" in mask(body)
+        and reference.startswith(utility_initializers(), 2417)
+    ):
+        combat = body.replace(
+            includes, '#include "k_inc_generic_v1"\n#include "k_inc_utility"'
+        )
+        yield combat
+        if (
+            b"c_terantank_bat1" in reference
+            and b"v_pro_afflict" not in reference
+            and '"rulan004"' in combat
+            and combat.count('DelayCommand(0.1, PlaySound("v_pro_afflict"));') == 1
+        ):
+            combat = combat.replace(
+                "PushParty(OBJECT_SELF);",
+                'PushParty(OBJECT_SELF);\n\t\t\t\t\tPlaySound("c_terantank_bat1");',
+                1,
+            )
+            combat = re.sub(
+                r'(?m)^\s*DelayCommand\(0\.1, PlaySound\("v_pro_afflict"\)\);\n',
+                "",
+                combat,
+            )
+            combat = combat.replace(
+                "DestroyObject(OBJECT_SELF))", "DestroyObject(OBJECT_SELF, 0.0, TRUE))"
+            )
+            yield combat.replace(
+                '1.4, CreateNPC(OBJECT_TYPE_CREATURE, "rulan004"',
+                '0.4, CreateNPC(OBJECT_TYPE_CREATURE, "rulan004"',
+            )
+
+    # In Zuulan's EndCombat the second droid's block tests party slot two.
+    # Keep the original guard even though it looks like a copy/paste error.
+    guard = "if (GetIsObjectValid(oDroid2))"
+    if (
+        '"dan_cut_zuulan"' in body
+        and mask(body).count(guard) == 1
+        and bytes.fromhex("0301fffffff40004 0500002a01 1f000000003d") in reference
+    ):
+        at = mask(body).index(guard)
+        yield body[:at] + "if (GetIsObjectValid(oPM2))" + body[at + len(guard) :]
 
 
 def encounter_conditions(s, reference):
@@ -3466,6 +3536,8 @@ def proposals(path, folder, reference, profile="stock"):
         for candidate in early_utility_scene(s, reference):
             yield encode_source(candidate)
     for candidate in repeated_tag_lookups(s, reference):
+        yield encode_source(candidate)
+    for candidate in missing_user_event(s, reference):
         yield encode_source(candidate)
     for candidate in obelisk_setup(s, reference):
         yield encode_source(candidate)
