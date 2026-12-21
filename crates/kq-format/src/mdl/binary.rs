@@ -10,9 +10,10 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use super::{model::*, push_reference, ModelReferences};
+use super::{model::*, push_reference, ModelReferences, PackedAnimationOrientations};
 use crate::error::{FormatError, Result};
 use crate::reader::{decode_cstr, Reader};
+use odyssey_formats::mdl::{decode_packed_orientation, PackedOrientationKey};
 
 const PREAMBLE: usize = 12;
 
@@ -178,6 +179,15 @@ fn walk_node_refs(
 }
 
 pub fn read(mdl: &[u8], mdx: Option<&[u8]>, path: &Path) -> Result<Model> {
+    read_capturing(mdl, mdx, path, None)
+}
+
+pub(super) fn read_capturing(
+    mdl: &[u8],
+    mdx: Option<&[u8]>,
+    path: &Path,
+    packed: Option<&mut PackedAnimationOrientations>,
+) -> Result<Model> {
     if mdl.len() < PREAMBLE + NODE_HEADER {
         return Err(FormatError::Truncated {
             path: path.to_path_buf(),
@@ -197,11 +207,13 @@ pub fn read(mdl: &[u8], mdx: Option<&[u8]>, path: &Path) -> Result<Model> {
         warnings: Vec::new(),
         visited: HashSet::new(),
         missing_mdx: false,
+        animation_index: None,
+        packed,
     };
     ctx.load()
 }
 
-struct Ctx<'a> {
+struct Ctx<'a, 'packed> {
     geom: &'a [u8],
     mdx: &'a [u8],
     path: PathBuf,
@@ -211,9 +223,11 @@ struct Ctx<'a> {
     warnings: Vec<String>,
     visited: HashSet<usize>,
     missing_mdx: bool,
+    animation_index: Option<usize>,
+    packed: Option<&'packed mut PackedAnimationOrientations>,
 }
 
-impl<'a> Ctx<'a> {
+impl<'a> Ctx<'a, '_> {
     fn reader(&self) -> Reader<'a> {
         Reader::new(self.geom, &self.path)
     }
@@ -278,12 +292,14 @@ impl<'a> Ctx<'a> {
                 offs.push(ar.u32()? as usize);
             }
             for off in offs {
+                self.animation_index = Some(animations.len());
                 if let Some(a) = self.load_anim(off)? {
                     animations.push(a);
                 }
             }
         }
 
+        self.animation_index = None;
         bind_dummy_animation_controllers(Some(&root), &mut animations, |kind, controller| {
             controller.name = controller_name_for_kind(kind, controller.controller_type);
         });
@@ -524,6 +540,7 @@ impl<'a> Ctx<'a> {
                 controller_data_off,
                 controller_count,
                 flags,
+                node_id,
             )?;
         }
 
@@ -1059,6 +1076,7 @@ impl<'a> Ctx<'a> {
         data: usize,
         count: usize,
         flags: u16,
+        node_id: i32,
     ) -> Result<Vec<Controller>> {
         let mut out = Vec::with_capacity(count);
         for i in 0..count {
@@ -1088,12 +1106,18 @@ impl<'a> Ctx<'a> {
                 self.compress_quaternions = 1;
                 if ptr_ok(data_at, self.geom.len(), keys.len() * 4) {
                     let mut dr = self.at(data_at)?;
+                    let mut capture = self
+                        .animation_index
+                        .zip(self.packed.as_deref_mut())
+                        .map(|(clip, packed)| packed.entry((clip, node_id)).or_default());
                     for time in keys {
-                        let packed = dr.u32()?;
-                        let q = decompress_quat(packed);
+                        let word = dr.u32()?;
+                        if let Some(packed) = capture.as_deref_mut() {
+                            packed.push(PackedOrientationKey { time, word });
+                        }
                         rows.push(ControllerRow {
                             time,
-                            data: vec![q.x, q.y, q.z, q.w],
+                            data: decode_packed_orientation(word).to_vec(),
                         });
                     }
                 }
@@ -1227,14 +1251,4 @@ fn mdx_vec3(mdx: &[u8], off: usize) -> Option<Vec3> {
 
 fn has_named(node: &Node, name: &str) -> bool {
     node.name == name || node.children.iter().any(|c| has_named(c, name))
-}
-
-/// Packed orientation: X 11 bits, Y 11 bits, Z 10 bits; W from |q| = 1.
-fn decompress_quat(packed: u32) -> Quat {
-    let x = ((packed & 0x7FF) as f32 / 1023.0) - 1.0;
-    let y = (((packed >> 11) & 0x7FF) as f32 / 1023.0) - 1.0;
-    let z = ((packed >> 22) as f32 / 511.0) - 1.0;
-    let mag2 = x * x + y * y + z * z;
-    let w = if mag2 < 1.0 { (1.0 - mag2).sqrt() } else { 0.0 };
-    Quat { x, y, z, w }
 }
