@@ -356,10 +356,23 @@ fn install_layout_round_trips_indexed_names_and_physical_copies() {
     );
     assert_eq!(replay[0]["result"]["isError"], false, "{replay:?}");
     assert_eq!(
-        replay[0]["result"]["structuredContent"]["retail_layout"]["unsupported_members"]
+        replay[0]["result"]["structuredContent"]["retail_layout"]["generated_members"]
             ["modules/inventory.rim"],
-        json!(["inventory copy.uti"])
+        json!(["inventory copy.uti", "inventory.uti"])
     );
+    let replay_member = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["--no-cache", "-i"])
+        .arg(&regenerated)
+        .args(["cat", "inventory copy.uti", "--from", "inventory.rim"])
+        .output()
+        .unwrap();
+    assert!(
+        replay_member.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replay_member.stderr)
+    );
+    let document: Value = serde_json::from_slice(&replay_member.stdout).unwrap();
+    assert_eq!(document["name"], "inventory copy.uti");
     assert!(regenerated.join("modules/inventory.rim").is_file());
     assert!(regenerated.join("data/items.bif").is_file());
     assert_eq!(
