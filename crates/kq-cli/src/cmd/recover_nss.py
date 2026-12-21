@@ -4019,7 +4019,34 @@ def restore_dantooine_training(s, folder, reference):
 
 def restore_small_scene_calls(s, folder, reference, profile):
     """Restore calls and local slots seen in the original K1 scene bytecode."""
+    if (
+        profile == "conversation-5"
+        and b"tat17_01cust_01" in reference
+        and "GetDockingPaidLocal(oCustoms)" in s
+        and '#include "k_inc_debug"' in s
+        and '#include "k_inc_tat"' in s
+        and (folder / "k_inc_tat_customs.nss").is_file()
+    ):
+        yield s.replace('#include "k_inc_debug"\n', "").replace(
+            '#include "k_inc_tat"', '#include "k_inc_tat_customs"'
+        )
     if profile == "stock":
+        if (
+            b"BP_JUMP0_WP" in reference
+            and b"BP_MOVE2_WP" in reference
+            and "UT_TeleportWholeParty(" in s
+            and '#include "k_inc_utility"' in s
+            and (folder / "k_inc_util_jump.nss").is_file()
+        ):
+            yield s.replace('#include "k_inc_utility"', '#include "k_inc_util_jump"')
+        freyyr = "if (GetFreyyrDeadGlobal() == TRUE)"
+        if (
+            '"k_inc_kas"' in s
+            and b"kas_SpawnGorwook" in reference
+            and b"kas_FreyyrDead" in reference
+            and s.count(freyyr) == 2
+        ):
+            yield s.replace(freyyr, "if (GetGorwookenSpawnGlobal() == TRUE)", 1)
         if (
             b"MAN_HRAKERT_DONE" in reference
             and '"MAN_HRAKERT_DONE"' in s
@@ -4065,6 +4092,14 @@ def restore_small_scene_calls(s, folder, reference, profile):
                 s = s.replace(line, line[2:])
             yield s
     if profile == "conversation":
+        if (
+            b"tat20_09first_01" in reference
+            and 'UT_NPC_InitConversation("tat20_09first_01", "", OBJECT_INVALID);' in s
+            and '#include "k_inc_utility"' in s
+            and (folder / "k_inc_tat.nss").is_file()
+        ):
+            out = s.removeprefix("// GetStringByStrRef hotfix\n\n")
+            yield out.replace('#include "k_inc_utility"', '#include "k_inc_tat"')
         if (
             all(
                 mark in reference
@@ -4883,20 +4918,29 @@ def proposals(path, folder, reference, profile="stock"):
         profile == "stock"
         and path.stem.startswith("k_pdan_")
         and re.search(r"_danm[0-9]+[a-z]*$", path.parent.name.lower())
-        and "#include" not in mask(s)
         and (folder / "k_inc_dan.nss").is_file()
         and not re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(s))
     ):
         # The shipped Dantooine globals survive even in engine-only callers.
-        candidate = '#include "k_inc_dan"\n\n' + s
-        yield encode_source(candidate)
-        if b"DAN_STARMAP_DONE" in reference:
-            yield encode_source(
-                candidate.replace(
-                    'ShowPartySelectionGUI("", NPC_BASTILA, -1)',
-                    'ShowPartySelectionGUI("", NPC_BASTILA, NPC_PLAYER)',
-                )
+        candidate = None
+        if "#include" not in mask(s):
+            candidate = '#include "k_inc_dan"\n\n' + s
+        elif s.count("#include") == 1 and b"dan13_WP_council" in reference:
+            candidate = re.sub(
+                r'(?m)^#include "k_inc_(?:generic|utility)"',
+                '#include "k_inc_dan"',
+                s,
             )
+        if candidate and candidate != s:
+            yield encode_source(candidate)
+            party_choice = 'ShowPartySelectionGUI("", NPC_BASTILA, -1)'
+            if b"DAN_STARMAP_DONE" in reference and party_choice in candidate:
+                yield encode_source(
+                    candidate.replace(
+                        party_choice,
+                        'ShowPartySelectionGUI("", NPC_BASTILA, NPC_PLAYER)',
+                    )
+                )
     if path.parent.name.lower().endswith("tat_m20aa"):
         for candidate in tusken_container(s, folder):
             yield encode_source(candidate)
