@@ -49,8 +49,11 @@ in different archives. It contains relative paths and resource names, with
 no source bytes or absolute paths. The generator keeps its original starter
 archives when their paths occur in the layout. Resource names the writers
 would change, such as names with embedded spaces in an ERF, are reported as
-unsupported. Add unindexed paths or authored table, room or dialogue shapes
-explicitly.
+unsupported. Pass `--table-shapes`, or `table_shapes: true` through MCP, to
+add the ordered column names and row labels from physical KEY/BIF tables.
+Override copies do not affect the captured shapes. The exported layout
+contains no table cells. Add unindexed paths and any original cell values,
+room layouts, or dialogue shapes explicitly.
 
 Use `bif_members` to populate a generated BIF listed in `files`.
 For example, `"bif_members": {"data/templates.bif": ["example.uti"]}`

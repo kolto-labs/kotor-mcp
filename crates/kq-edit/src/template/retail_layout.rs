@@ -25,17 +25,17 @@ pub struct RetailLayout {
     pub bif_table_shapes: BTreeMap<String, TableShape>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TableShape {
     pub columns: Vec<String>,
     pub row_labels: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cells: Vec<TableCell>,
 }
 
 /// One authored value at a zero-based row index and a named column.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TableCell {
     pub row: usize,
@@ -44,6 +44,21 @@ pub struct TableCell {
 }
 
 impl TableShape {
+    pub(super) fn validate(&self, name: &str) -> Result<()> {
+        if self.columns.is_empty()
+            || self.columns.iter().any(|column| {
+                column.is_empty() || column.bytes().any(|b| b.is_ascii_control() || b == b' ')
+            })
+            || self
+                .row_labels
+                .iter()
+                .any(|label| label.bytes().any(|b| b.is_ascii_control()))
+        {
+            return Err(invalid(name, "invalid 2DA column or row labels"));
+        }
+        Ok(())
+    }
+
     fn encode(&self, name: &str) -> Result<Vec<u8>> {
         let columns: Vec<_> = self.columns.iter().map(String::as_str).collect();
         let rows: Vec<_> = self
@@ -319,17 +334,7 @@ pub(super) fn plan(
         if !bif_tables.contains(&normalized) {
             return Err(invalid(name, "expected a generated BIF 2DA resource"));
         }
-        if shape.columns.is_empty()
-            || shape.columns.iter().any(|column| {
-                column.is_empty() || column.bytes().any(|b| b.is_ascii_control() || b == b' ')
-            })
-            || shape
-                .row_labels
-                .iter()
-                .any(|label| label.bytes().any(|b| b.is_ascii_control()))
-        {
-            return Err(invalid(name, "invalid 2DA column or row labels"));
-        }
+        shape.validate(name)?;
         if !shape.cells.is_empty() {
             shape.encode(name)?;
         }
