@@ -3927,7 +3927,24 @@ def proposals(path, folder, reference, profile="stock"):
     s = path.read_text("latin1")
     if "\x00" in s:
         raise ValueError("NSS input contains NUL")
+    if profile == "credits":
+        old = "StartCreditSequence(FALSE);"
+        if b"\x05\x00\x02\x06\x02" in reference and s.count(old) == 1:
+            body = s[s.index("void main()") :] if "void main()" in s else s
+            yield encode_source(body.replace(old, 'StartCreditSequence(FALSE, "");'))
+        return
     if profile == "stock":
+        flag = "GetLocalBoolean(OBJECT_SELF, 10)"
+        if (
+            '"ebo_galcam"' in s
+            and flag in s
+            and "k_inc_utility" not in s
+            and utility_prefix(reference)
+        ):
+            yield encode_source(
+                '#include "k_inc_utility"\n\n'
+                + s.replace(flag, "GetLocalBoolean(OBJECT_SELF, SW_PLOT_HAS_TALKED_TO)")
+            )
         executable = include_resource_source(path, s, folder, reference)
         if executable:
             yield encode_source(executable)
