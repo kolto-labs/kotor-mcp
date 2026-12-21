@@ -4864,7 +4864,8 @@ fn mcp_flipbook_build_splits_tga_sheet_in_playback_order() {
     args["dry_run"] = json!(false);
     let replies = session(dir.path(), &[call(2, "kq_flipbook_build", args)]);
     assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
-    let tpc = Flipbook::parse(&std::fs::read(output).unwrap()).unwrap();
+    let sheet_tpc = std::fs::read(&output).unwrap();
+    let tpc = Flipbook::parse(&sheet_tpc).unwrap();
     assert_eq!(
         (tpc.frame_width, tpc.frame_height, tpc.format),
         (4, 2, PixelFormat::Bc3)
@@ -4873,6 +4874,35 @@ fn mcp_flipbook_build_splits_tga_sheet_in_playback_order() {
         let mip = tpc.decode_frame_mip(frame, 1).unwrap();
         assert!(mip.pixels.chunks_exact(4).all(|pixel| pixel == color));
     }
+
+    let frames: Vec<_> = colors
+        .iter()
+        .enumerate()
+        .map(|(index, &[r, g, b, a])| {
+            let frame = dir.path().join(format!("frame-{index}.tga"));
+            let mut pixels = vec![0; 18];
+            pixels[2] = 10;
+            pixels[12] = 4;
+            pixels[14] = 2;
+            pixels[16] = 32;
+            pixels[17] = 0x28;
+            pixels.extend_from_slice(&[0x87, b, g, r, a]);
+            std::fs::write(&frame, pixels).unwrap();
+            frame
+        })
+        .collect();
+    let ordered = dir.path().join("ordered.tpc");
+    let mut request = json!({
+        "frames":frames,"compression":"bc3","columns":2,"rows":2,"fps":12.5,"output":ordered
+    });
+    let reply = session(dir.path(), &[call(3, "kq_flipbook_build", request.clone())]);
+    assert_eq!(reply[0]["result"]["isError"], false, "{reply:?}");
+    assert_eq!(std::fs::read(&ordered).unwrap(), sheet_tpc);
+
+    request["frames"][3] = json!(sheet);
+    let reply = session(dir.path(), &[call(4, "kq_flipbook_build", request)]);
+    assert_eq!(reply[0]["result"]["isError"], true, "{reply:?}");
+    assert_eq!(std::fs::read(ordered).unwrap(), sheet_tpc);
 }
 
 #[test]

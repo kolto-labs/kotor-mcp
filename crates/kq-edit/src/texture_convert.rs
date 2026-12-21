@@ -210,6 +210,14 @@ pub fn compress_tga(
     compress_rgba(&into_rgba(image)?, width, height, compression, mip_count)
 }
 
+/// Encode one TGA frame with just the mip levels stored by a native flipbook.
+pub fn compress_flipbook_frame(bytes: &[u8], compression: BlockCompression) -> AnyResult<Texture> {
+    let image = from_tga(bytes)?;
+    let (width, height) = (image.width, image.height);
+    let mip_count = Flipbook::frame_mip_count(width, height);
+    compress_rgba(&into_rgba(image)?, width, height, compression, mip_count)
+}
+
 /// Encode a TGA sheet as Odyssey frame chains in left-to-right, top-to-bottom order.
 pub fn flipbook_from_tga_sheet(
     bytes: &[u8],
