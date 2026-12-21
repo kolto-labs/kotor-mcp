@@ -1302,17 +1302,7 @@ fn quat_tok(tokens: &[String], i: usize) -> Quat {
 
 // A flat Odyssey orientation is an axis followed by an angle in radians.
 fn axis_angle(rotation: Quat) -> Quat {
-    let length = rotation.x.hypot(rotation.y).hypot(rotation.z);
-    if length == 0.0 {
-        return Quat::default();
-    }
-    let (sin, cos) = (rotation.w * 0.5).sin_cos();
-    Quat {
-        x: rotation.x / length * sin,
-        y: rotation.y / length * sin,
-        z: rotation.z / length * sin,
-        w: cos,
-    }
+    Quat::from_axis_angle([rotation.x, rotation.y, rotation.z], rotation.w)
 }
 
 fn tokens_to_property(tokens: &[String]) -> Property {

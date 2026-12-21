@@ -346,7 +346,7 @@ A room can set `"lightmap": {"texture": "my_lightmap", "coordinates": [[0, 0], [
 on the JSON input, with one coordinate pair per vertex. Provide that
 lightmap resource in the game alongside the diffuse texture.
 
-The second command publishes `floor.mdl` and `floor.mdx` together in the new directory. Use `--game k2` for the PC sequel. This writer supports one static mesh, a diffuse texture and optional lightmap coordinates. Supply both textures and any room collision separately. The MCP tool `kq_model_build` accepts the same game, input file and output directory.
+The second command publishes `floor.mdl` and `floor.mdx` together in the new directory. Use `--game k2` for the PC sequel. The JSON input describes one static mesh, a diffuse texture and optional lightmap coordinates. Supply both textures and any room collision separately. The MCP tool `kq_model_build` accepts the same game, input file and output directory.
 
 For a flat ASCII MDL, select the ASCII input format explicitly:
 
@@ -360,12 +360,20 @@ computes area-weighted normals within each smoothing group. It accepts
 single-bit smoothing groups and material 1. To include a lightmap, give
 its texture with `bitmap2` or `lightmap` and its UVs with `tverts1`. Use
 `texindices1` for a separate UV index triplet per face. Without that table,
-both UV channels use the indices in `faces`. Animations, additional nodes
-and custom material properties produce an error. The
-generated pair uses the standard static mesh node name. Pass
-`"input_format": "ascii"` for the same behavior through MCP.
+both UV channels use the indices in `faces`. The generated pair uses the
+standard mesh node name. Pass `"input_format": "ascii"` for the same behavior
+through MCP.
 
-To export a supported PC static tile as recompilable ASCII:
+To add clips, place `newanim` blocks between `endmodelgeom` and `donemodel`.
+Give each clip a length in seconds. You can add timed events, a transition time,
+and linear `positionkey`, `orientationkey`, and `scalekey` tracks. Orientation
+rows use an axis and an angle in radians. Name the two animation targets after
+the model root and `mesh` (`geometry` if the model itself is named `mesh`).
+Unsupported directives produce an error before the output directory is created.
+For a door that uses the first open state, name the clips `opening1` and
+`closing1` so the normal open and close actions can find them.
+
+To export a supported PC tile as recompilable ASCII:
 
 ```sh
 kq cat floor.mdl --from floor-assets/floor.mdl --format mdl-ascii > floor-ascii.mdl
@@ -373,10 +381,22 @@ kq cat floor.mdl --from floor-assets/floor.mdl --format mdl-ascii > floor-ascii.
 
 Keep the loose MDX beside the MDL, or select the archive that contains both
 resources. kq checks that rebuilding the exported text reproduces the
-original MDL and MDX byte for byte before printing it. Models with data the
-static compiler cannot preserve produce an error. MCP `kq_cat` accepts
+original MDL and MDX byte for byte before printing it. This also works for
+supported tile clips. If the compiler cannot reproduce a model, kq returns
+an error. MCP `kq_cat` accepts
 `"format": "mdl-ascii"` and returns the full text in
 `structuredContent.ascii`.
+
+To inspect an exported tile in a PyKotor script, read the ASCII file with
+`read_mdl("floor-ascii.mdl", file_format=ToolsetFormat.MDL_ASCII)`.
+For an editable round trip, keep that ASCII file and pass it back to
+`kq model-build --input-format ascii`. KQ also reads the flat tile
+layout written by PyKotor when it includes one indexed position, normal
+and diffuse UV per vertex. If the mesh has a lightmap, include a second
+UV pair on every vertex and name the lightmap texture. Select the same
+`--input-format ascii`.
+An importer can only work with the data in the ASCII file. Keep the
+original pair if you need its exact bytes after using an external exporter.
 
 ## Build KEY/BIF archives
 

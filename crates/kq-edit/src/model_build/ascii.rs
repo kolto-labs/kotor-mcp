@@ -1,5 +1,5 @@
-//! Strict input for the static tile encoder. The inspection reader accepts a
-//! wider dialect, including properties that the static encoder cannot write.
+//! Strict input for the PC tile encoder. The inspection reader accepts a
+//! wider dialect, including properties that the encoder cannot write.
 
 use std::collections::{HashMap, HashSet};
 
@@ -18,6 +18,8 @@ struct Face {
 #[derive(Default)]
 struct Geometry {
     positions: Vec<Position>,
+    inline_vertices: Option<Vec<InlineVertex>>,
+    index_count: Option<usize>,
     texcoords: Vec<[f32; 2]>,
     faces: Vec<Face>,
     texture: Option<String>,
@@ -66,7 +68,7 @@ fn read_indices(values: &[&str]) -> Result<[usize; 3]> {
     Ok([a.parse()?, b.parse()?, c.parse()?])
 }
 
-fn read_face(fields: &[&str]) -> Result<Face> {
+fn read_face(fields: &[&str], inline_uvs: bool) -> Result<Face> {
     let [a, b, c, group, u, v, w, "1"] = fields else {
         bail!("expected three vertex indices, smoothing group, three UV indices and material 1");
     };
@@ -75,10 +77,40 @@ fn read_face(fields: &[&str]) -> Result<Face> {
         group == 0 || group.is_power_of_two(),
         "overlapping smoothing groups are unsupported"
     );
-    Ok(Face {
-        points: [a.parse()?, b.parse()?, c.parse()?],
-        uv: [u.parse()?, v.parse()?, w.parse()?],
-        group,
+    let points = [a.parse()?, b.parse()?, c.parse()?];
+    let uv = match [*u, *v, *w] {
+        ["-1", "-1", "-1"] if inline_uvs => points,
+        _ => [u.parse()?, v.parse()?, w.parse()?],
+    };
+    Ok(Face { points, uv, group })
+}
+
+struct InlineVertex {
+    vertex: MeshVertex,
+    lightmap_uv: Option<[f32; 2]>,
+}
+
+fn read_inline_vertex(fields: &[&str], index: usize) -> Result<InlineVertex> {
+    let [id, properties @ ..] = fields else {
+        bail!("expected an indexed vertex with a position, normal, and UV");
+    };
+    ensure!(
+        id.parse::<usize>()? == index,
+        "vertex indices must be sequential"
+    );
+    let (diffuse, lightmap_uv) = match properties.len() {
+        8 => (properties, None),
+        10 => (&properties[..8], Some(numbers(&properties[8..])?)),
+        _ => bail!("expected a position, normal, diffuse UV and optional lightmap UV"),
+    };
+    let [x, y, z, nx, ny, nz, u, v] = numbers::<8>(diffuse)?;
+    Ok(InlineVertex {
+        vertex: MeshVertex {
+            position: [x, y, z],
+            normal: [nx, ny, nz],
+            uv: [u, v],
+        },
+        lightmap_uv,
     })
 }
 
@@ -93,6 +125,15 @@ enum Section {
 }
 
 pub(super) fn parse(text: &str) -> Result<StaticMesh> {
+    let (mesh, animations) = parse_model(text)?;
+    ensure!(
+        animations.is_empty(),
+        "static ASCII requires an unanimated model"
+    );
+    Ok(mesh)
+}
+
+pub(super) fn parse_model(text: &str) -> Result<(StaticMesh, Vec<super::animation::Clip>)> {
     let mut lines = text
         .trim_start_matches('\u{feff}')
         .lines()
@@ -100,13 +141,16 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
         .filter_map(|(i, line)| {
             let fields: Vec<_> = line.split('#').next()?.split_whitespace().collect();
             (!fields.is_empty()).then_some((i + 1, fields))
-        });
+        })
+        .peekable();
 
     let mut name = None;
     let mut root_seen = false;
-    let mut mesh_seen = false;
+    let mut mesh_name = None;
+    let mut animations = Vec::new();
     let mut section = Section::Header;
     let mut seen = HashSet::new();
+    let mut braced_node = false;
     let mut geometry = Geometry::default();
     while let Some((line, fields)) = lines.next() {
         let key = match fields[0].to_ascii_lowercase().as_str() {
@@ -130,8 +174,9 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
                     Section::Header,
                     "classification_unk1" | "ignorefog" | "compress_quaternions",
                     ["0"],
-                )
-                | (Section::Header, "setanimationscale", ["1"]) => {}
+                ) => {}
+                (Section::Header, "setanimationscale", values) if numbers::<1>(values)? == [1.] => {
+                }
                 (Section::Header, "beginmodelgeom", [model]) if name == Some(*model) => {
                     section = Section::Geometry;
                 }
@@ -142,21 +187,37 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
                     seen.clear();
                     section = Section::Root;
                 }
-                (Section::Geometry, "node", [kind, _])
-                    if kind.eq_ignore_ascii_case("trimesh") && root_seen && !mesh_seen =>
+                (Section::Geometry, "node", [kind, mesh])
+                    if kind.eq_ignore_ascii_case("trimesh") && root_seen && mesh_name.is_none() =>
                 {
-                    mesh_seen = true;
+                    mesh_name = Some(*mesh);
                     seen.clear();
                     section = Section::Mesh;
+                }
+                (Section::Root | Section::Mesh, "{", []) if seen.len() == 1 => {
+                    braced_node = true;
                 }
                 (Section::Root, "parent", [parent]) if parent.eq_ignore_ascii_case("null") => {}
                 (Section::Mesh, "parent", [parent]) if name == Some(*parent) => {}
                 (Section::Root | Section::Mesh, "position", values)
                     if numbers::<3>(values)? == [0.; 3] => {}
-                (Section::Root | Section::Mesh, "orientation", values)
-                    if numbers::<4>(values)?[3] == 0. => {}
-                (Section::Root | Section::Mesh, "endnode", []) => {
+                (Section::Root | Section::Mesh, "orientation", values) => {
+                    let rotation = numbers::<4>(values)?;
+                    let identity = if braced_node {
+                        rotation == [0., 0., 0., 1.] || rotation == [0., 0., 0., -1.]
+                    } else {
+                        rotation[3] == 0.
+                    };
+                    ensure!(
+                        identity,
+                        "tile geometry nodes must use identity orientation"
+                    );
+                }
+                (Section::Root | Section::Mesh, "endnode" | "}", [])
+                    if (key == "}") == braced_node =>
+                {
                     ensure!(seen.contains("parent"), "node needs a parent directive");
+                    braced_node = false;
                     section = Section::Geometry;
                 }
                 (Section::Geometry | Section::Mesh, "bmin" | "bmax" | "average", values) => {
@@ -193,6 +254,14 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
                 (Section::Mesh, "bitmap", [value]) if !value.eq_ignore_ascii_case("null") => {
                     geometry.texture = Some((*value).into());
                 }
+                (Section::Mesh, "verts", [count]) if braced_node => {
+                    let mut index = 0;
+                    geometry.inline_vertices = Some(rows(&mut lines, count, |fields| {
+                        let vertex = read_inline_vertex(fields, index)?;
+                        index += 1;
+                        Ok(vertex)
+                    })?);
+                }
                 (Section::Mesh, "verts", [count]) => {
                     geometry.positions = rows(&mut lines, count, numbers::<3>)?
                 }
@@ -215,18 +284,41 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
                     geometry.lightmap_indices = Some(rows(&mut lines, count, read_indices)?);
                 }
                 (Section::Mesh, "faces", [count]) => {
-                    geometry.faces = rows(&mut lines, count, read_face)?
+                    geometry.faces = rows(&mut lines, count, |row| read_face(row, braced_node))?;
                 }
+                (Section::Mesh, "indices_counts", [count]) if braced_node => {
+                    geometry.index_count = Some(count.parse()?);
+                }
+                (Section::Mesh, "indices_offsets", [offset]) if braced_node => {
+                    // This is an address in the source binary. The encoder lays out a new buffer.
+                    offset.parse::<u32>()?;
+                }
+                (Section::Mesh, "indices_offsets_count", ["1"]) if braced_node => {}
                 (Section::Geometry, "endmodelgeom", [model])
-                    if mesh_seen && name == Some(*model) =>
+                    if mesh_name.is_some() && name == Some(*model) =>
                 {
                     section = Section::EndGeometry;
+                }
+                (Section::EndGeometry, "newanim", [label, model]) if name == Some(*model) => {
+                    let mesh = mesh_name.context("animation needs a mesh node")?;
+                    let canonical = mesh_node_name(model);
+                    ensure!(
+                        mesh.eq_ignore_ascii_case(canonical),
+                        "animated tile mesh must be named {canonical}"
+                    );
+                    animations.push(super::animation::read_clip(
+                        &mut lines,
+                        label,
+                        model,
+                        mesh,
+                        geometry.inline_vertices.is_some(),
+                    )?);
                 }
                 (Section::EndGeometry, "donemodel", [model]) if name == Some(*model) => {
                     section = Section::Done
                 }
                 _ => bail!(
-                    "unsupported static model directive or value: {}",
+                    "unsupported tile model directive or value: {}",
                     fields.join(" ")
                 ),
             }
@@ -235,7 +327,8 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
         parse_line().with_context(|| format!("ASCII MDL line {line}"))?;
     }
     ensure!(section == Section::Done, "incomplete static model geometry");
-    geometry.into_mesh(name.context("missing model name")?)
+    let mesh = geometry.into_mesh(name.context("missing model name")?)?;
+    Ok((mesh, animations))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -253,6 +346,50 @@ impl Geometry {
                 lightmapped == self.lightmap.is_some(),
                 "lightmapped flag disagrees with the lightmap texture"
             );
+        }
+        if let Some(vertices) = self.inline_vertices {
+            ensure!(
+                self.texcoords.is_empty()
+                    && self.lightmap_texcoords.is_none()
+                    && self.lightmap_indices.is_none(),
+                "inline tile vertices cannot use separate UV tables"
+            );
+            let has_lightmap = self.lightmap.is_some();
+            ensure!(
+                vertices.iter().all(|v| v.lightmap_uv.is_some() == has_lightmap),
+                "a lightmap texture and inline lightmap UVs on every vertex must be supplied together"
+            );
+            ensure!(
+                self.index_count
+                    .is_none_or(|count| count == self.faces.len() * 3),
+                "triangle count disagrees with the single index buffer"
+            );
+            let triangles = self
+                .faces
+                .iter()
+                .map(|face| {
+                    ensure!(
+                        face.uv == face.points,
+                        "inline UVs must follow the position indices"
+                    );
+                    ensure!(
+                        face.points.iter().all(|&i| i < vertices.len()),
+                        "face references a missing inline vertex"
+                    );
+                    Ok(face.points.map(|i| i as u16))
+                })
+                .collect::<Result<_>>()?;
+            let lightmap = self.lightmap.map(|texture| MeshLightmap {
+                texture,
+                coordinates: vertices.iter().filter_map(|v| v.lightmap_uv).collect(),
+            });
+            return Ok(StaticMesh {
+                name: name.into(),
+                texture,
+                vertices: vertices.into_iter().map(|v| v.vertex).collect(),
+                triangles,
+                lightmap,
+            });
         }
         ensure!(
             self.lightmap.is_some() == self.lightmap_texcoords.is_some(),
@@ -381,7 +518,12 @@ impl Geometry {
 
 /// Build a flat tile projection and check it with the same compiler that
 /// consumes it. A structural match alone cannot verify every binary field.
-pub(super) fn export(mdl: &[u8], mdx: &[u8], path: &std::path::Path) -> Result<String> {
+pub(super) fn export(
+    mdl: &[u8],
+    mdx: &[u8],
+    path: &std::path::Path,
+    allow_animations: bool,
+) -> Result<String> {
     use kq_format::mdl::{self, NodeKind};
     ensure!(mdl::sniff_binary(mdl), "expected a PC binary MDL");
     let model = mdl::read_with_mdx(mdl, mdx, path)?;
@@ -391,11 +533,14 @@ pub(super) fn export(mdl: &[u8], mdx: &[u8], path: &std::path::Path) -> Result<S
         bail!("static ASCII export requires exactly one mesh");
     };
     ensure!(
-        root.kind == NodeKind::Dummy
-            && node.kind == NodeKind::Trimesh
-            && model.animations.is_empty(),
-        "static ASCII export requires an unanimated dummy root and trimesh"
+        root.kind == NodeKind::Dummy && node.kind == NodeKind::Trimesh,
+        "tile ASCII export requires a dummy root and trimesh"
     );
+    ensure!(
+        allow_animations || model.animations.is_empty(),
+        "static ASCII export requires an unanimated model"
+    );
+    let animations = super::animation::project_clips(&model, mesh_node_name(&model.name))?;
     let mesh = node.mesh.as_ref().context("model has no mesh geometry")?;
     ensure!(
         mesh.verts.len() == mesh.tverts.len(),
@@ -408,9 +553,14 @@ pub(super) fn export(mdl: &[u8], mdx: &[u8], path: &std::path::Path) -> Result<S
 
     let positions: Vec<_> = mesh.verts.iter().map(|v| v.position).collect();
     let indices: Vec<_> = (0..positions.len()).collect();
-    let text = project(&model.name, mesh, &positions, &indices)?;
-    let compiled = super::encode_model(game, &parse(&text)?)?;
-    if compiled.mdl == mdl && compiled.mdx == mdx {
+    let project = |positions, indices| project(&model.name, mesh, positions, indices, &animations);
+    let matches_input = |text: &str| -> Result<bool> {
+        let (mesh, clips) = parse_model(text)?;
+        let compiled = super::encode_clips(game, &mesh, &clips)?;
+        Ok(compiled.mdl == mdl && compiled.mdx == mdx)
+    };
+    let text = project(&positions, &indices)?;
+    if matches_input(&text)? {
         return Ok(text);
     }
 
@@ -433,13 +583,20 @@ pub(super) fn export(mdl: &[u8], mdx: &[u8], path: &std::path::Path) -> Result<S
         })
         .collect();
     if welded.len() < positions.len() {
-        let text = project(&model.name, mesh, &welded, &indices)?;
-        let compiled = super::encode_model(game, &parse(&text)?)?;
-        if compiled.mdl == mdl && compiled.mdx == mdx {
+        let text = project(&welded, &indices)?;
+        if matches_input(&text)? {
             return Ok(text);
         }
     }
-    bail!("this MDL/MDX pair cannot round-trip through the static ASCII compiler")
+    bail!("this MDL/MDX pair cannot round-trip through the tile ASCII compiler")
+}
+
+fn mesh_node_name(model: &str) -> &'static str {
+    if model.eq_ignore_ascii_case("mesh") {
+        "geometry"
+    } else {
+        "mesh"
+    }
 }
 
 fn project(
@@ -447,12 +604,14 @@ fn project(
     mesh: &kq_format::mdl::Mesh,
     positions: &[kq_format::mdl::Vec3],
     indices: &[usize],
+    animations: &str,
 ) -> Result<String> {
     use std::fmt::Write;
 
     let lightmapped = !mesh.tverts1.is_empty();
+    let mesh_name = mesh_node_name(name);
     let mut text = format!(
-        "newmodel {name}\nsetsupermodel {name} NULL\nclassification Tile\nbeginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\nnode trimesh mesh\n  parent {name}\n  bitmap {}\n",
+        "newmodel {name}\nsetsupermodel {name} NULL\nclassification Tile\nbeginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\nnode trimesh {mesh_name}\n  parent {name}\n  bitmap {}\n",
         mesh.bitmap
     );
     if lightmapped {
@@ -496,7 +655,9 @@ fn project(
             face.material
         )?;
     }
-    writeln!(text, "endnode\nendmodelgeom {name}\ndonemodel {name}")?;
+    writeln!(text, "endnode\nendmodelgeom {name}")?;
+    text.push_str(animations);
+    writeln!(text, "donemodel {name}")?;
 
     Ok(text)
 }
@@ -569,7 +730,13 @@ donemodel sample
         assert_ne!(lightmap.coordinates[0], lightmap.coordinates[3]);
         for game in [kq_index::Game::K1, kq_index::Game::K2] {
             let pair = super::super::encode_model(game, &mesh).unwrap();
-            let ascii = export(&pair.mdl, &pair.mdx, std::path::Path::new("sample.mdl")).unwrap();
+            let ascii = export(
+                &pair.mdl,
+                &pair.mdx,
+                std::path::Path::new("sample.mdl"),
+                false,
+            )
+            .unwrap();
             assert!(ascii.contains("texindices1 2"));
             let rebuilt = super::super::encode_model(game, &parse(&ascii).unwrap()).unwrap();
             assert_eq!((pair.mdl, pair.mdx), (rebuilt.mdl, rebuilt.mdx));
@@ -583,8 +750,59 @@ donemodel sample
         let mut mesh = parse(INPUT).unwrap();
         mesh.vertices[0].normal = [1., 0., 0.];
         let pair = super::super::encode_model(kq_index::Game::K2, &mesh).unwrap();
-        let error = export(&pair.mdl, &pair.mdx, std::path::Path::new("sample.mdl")).unwrap_err();
+        let error = export(
+            &pair.mdl,
+            &pair.mdx,
+            std::path::Path::new("sample.mdl"),
+            false,
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("cannot round-trip"));
+    }
+
+    #[test]
+    fn builds_flat_ascii_clips_and_rejects_truncated_tracks() {
+        use kq_format::mdl;
+
+        let source = INPUT.replace(
+            "donemodel sample",
+            "newanim open sample\nlength 1\ntranstime 0.125\nanimroot sample\n\
+             event 0.5 cue\nnode dummy sample\nparent NULL\npositionkey 2\n\
+             0 0 0 0\n1 0 0 1\norientationkey 2\n0 0 0 1 0\n1 0 0 1 0.35\nendnode\nnode dummy mesh\nparent sample\n\
+             scalekey\n0 1\n1 0.5\nendlist\nendnode\ndoneanim open sample\ndonemodel sample",
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("output");
+        let game = kq_index::Game::K2;
+        let report = super::super::model_build_ascii(game, &source, &target, true).unwrap();
+        assert!(report.dry_run && !target.exists());
+        super::super::model_build_ascii(game, &source, &target, false).unwrap();
+        let mdl_path = target.join("sample.mdl");
+        let mdl_bytes = std::fs::read(&mdl_path).unwrap();
+        let mdx_bytes = std::fs::read(target.join("sample.mdx")).unwrap();
+        let pair = mdl::read_with_mdx(&mdl_bytes, &mdx_bytes, &mdl_path).unwrap();
+        let clip = &pair.animations[0];
+        assert_eq!(clip.name, "open");
+        assert_eq!(clip.events[0].name, "cue");
+        assert_eq!(clip.nodes[0].controllers[0].rows[1].data, [0., 0., 1.]);
+        assert_eq!(clip.nodes[0].children[0].controllers[0].rows[1].data, [0.5]);
+
+        let ascii = super::super::ascii_from_pair(&mdl_bytes, &mdx_bytes, &mdl_path).unwrap();
+        let (mesh, clips) = parse_model(&ascii).unwrap();
+        let rebuilt = super::super::encode_clips(game, &mesh, &clips).unwrap();
+        assert_eq!(rebuilt.mdl, mdl_bytes);
+        assert_eq!(rebuilt.mdx, mdx_bytes);
+        assert!(super::super::static_ascii_from_pair(&mdl_bytes, &mdx_bytes, &mdl_path).is_err());
+
+        let mut altered = mdl_bytes;
+        altered[12 + 82] ^= 1; // Reserved byte in the model header.
+        assert!(mdl::read_with_mdx(&altered, &mdx_bytes, &mdl_path).is_ok());
+        assert!(super::super::ascii_from_pair(&altered, &mdx_bytes, &mdl_path).is_err());
+
+        let target = tmp.path().join("rejected");
+        let invalid = source.replace("positionkey 2", "positionkey 3");
+        assert!(super::super::model_build_ascii(game, &invalid, &target, false).is_err());
+        assert!(!target.exists());
     }
 
     #[test]

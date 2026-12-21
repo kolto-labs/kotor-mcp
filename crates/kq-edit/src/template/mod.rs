@@ -6,7 +6,7 @@ mod inventory;
 pub use inventory::{capture_indexed_layout, IndexedLayout};
 mod menu;
 mod retail_layout;
-pub use retail_layout::{RetailLayout, RetailLayoutReport};
+pub use retail_layout::{RetailLayout, RetailLayoutReport, TableCell, TableShape};
 mod scene;
 
 use std::fs;
@@ -158,9 +158,14 @@ pub fn init_game_with_layout(
         let members = report
             .retail_layout
             .iter()
-            .filter_map(|layout| layout.generated_members.get(*path))
-            .flatten()
-            .map(|name| retail_layout::bif_member(game, name))
+            .flat_map(|layout| {
+                layout
+                    .generated_members
+                    .get(*path)
+                    .into_iter()
+                    .flatten()
+                    .map(move |name| retail_layout::bif_member(game, name, layout))
+            })
             .collect::<Result<Vec<_>>>()?;
         contents.push(members);
     }
