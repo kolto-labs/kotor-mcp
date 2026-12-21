@@ -303,8 +303,8 @@ Hold **W** until you pass the threshold, then cross it again with **S**. The run
 
 Build the patched runtime and place `shaderpack.erf` beside its `engine`
 binary. The replay script needs Xvfb with software EGL, xdotool, Python 3,
-and libX11. Give it a fresh output directory. It copies the runtime into
-the output and uses a virtual display.
+libX11, and ffmpeg. Give it a fresh output directory. It copies the runtime
+into the output and uses a virtual display.
 
 ```sh
 bash "$KQ_SOURCE/scripts/verify-sky-study.sh" \
@@ -313,11 +313,12 @@ bash "$KQ_SOURCE/scripts/verify-sky-study.sh" \
 ```
 
 For each edition, the script checks that two generated roots have identical
-file hashes, enters `study`, crosses the threshold in both directions, and
-requests a normal exit. It checks the two script messages and compares the
-complete game file manifest before and after play. The output includes the
-input binary hashes and the engine log from each edition. This replay uses
-direct entry. Use the title-screen steps above to exercise Start and Exit.
+file hashes, clicks Start on the 800x600 title screen, enters `study`, crosses
+the threshold in both directions, and requests a normal exit. It checks the
+two script messages and compares the complete game file manifest before and
+after play. The output includes the input hashes, engine log, and a validated
+`gameplay.mp4` recording for each edition. The optional fourth and fifth
+arguments are names-only layout JSON files for expanded roots.
 
 ## Play authored sound emitters
 

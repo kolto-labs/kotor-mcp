@@ -17,18 +17,36 @@ await_event() {
 
 play() {
     local root=$1
-    local window engine_pid
     cd "$2"
-    ./engine --game "$root" --commands-file entry.commands \
+    engine_pid=''
+    capture_pid=''
+    trap 'if [[ -n $engine_pid ]]; then kill "$engine_pid" 2>/dev/null || true; fi; if [[ -n $capture_pid ]]; then kill -INT "$capture_pid" 2>/dev/null || true; fi' EXIT
+    ffmpeg -nostdin -loglevel error -progress capture-progress.log -stats_period 0.2 \
+        -f x11grab -probesize 32 -analyzeduration 0 -draw_mouse 1 -framerate 12 \
+        -video_size 800x600 -i "$DISPLAY" -c:v libx264 -threads 2 -preset ultrafast \
+        -pix_fmt yuv420p capture.mkv >capture.log 2>&1 &
+    capture_pid=$!
+    for ((attempt = 0; attempt < 50; attempt++)); do
+        grep -q '^progress=continue$' capture-progress.log 2>/dev/null && break
+        kill -0 "$capture_pid" 2>/dev/null || break
+        sleep 0.1
+    done
+    if ! grep -q '^progress=continue$' capture-progress.log 2>/dev/null; then
+        printf 'Capture failed to start. See %s/capture.log\n' "$PWD" >&2
+        return 1
+    fi
+    ./engine --game "$root" --start-module study --dev false \
         --width 800 --height 600 --pbr false --ssao false --ssr false --fxaa false \
         --logsev 0 --logch -1 >process.log 2>&1 &
     engine_pid=$!
-    trap "kill $engine_pid 2>/dev/null || true" EXIT
+    local window
     window=$(timeout 25 xdotool search --sync --onlyvisible --name '^reone$')
     window=${window%%$'\n'*}
-    await_event "Loading module 'study'"
     xdotool windowfocus --sync "$window"
-    sleep 3
+    sleep 1
+    xdotool mousemove --window "$window" 400 358 click 1
+    await_event "Loading module 'study'"
+    sleep 2
     xdotool keydown w
     await_event "Study threshold crossed for the first time."
     # Continue past the trigger before reversing direction.
@@ -82,6 +100,15 @@ if not sent:
     sys.exit("Could not send WM_DELETE_WINDOW to reone")
 PY
     wait "$engine_pid"
+    engine_pid=''
+    kill -INT "$capture_pid"
+    # FFmpeg returns 255 when it closes the output after SIGINT.
+    wait "$capture_pid" || [[ $? == 255 ]]
+    capture_pid=''
+    ffmpeg -nostdin -loglevel error -i capture.mkv -map 0:v:0 -c copy \
+        -movflags +faststart gameplay.mp4
+    ffmpeg -nostdin -loglevel error -xerror -i gameplay.mp4 -f null -
+    rm -- capture.mkv
     trap - EXIT
     if ! grep -F "[global] Study threshold crossed again." engine.log >/dev/null; then
         printf 'Runtime did not report the repeat crossing after exit. See %s/engine.log\n' "$PWD" >&2
@@ -100,8 +127,8 @@ if [[ ${1:-} == --play ]]; then
     exit
 fi
 
-if [[ $# != 3 ]]; then
-    echo "Usage: $0 KQ_BINARY REONE_BINARY NEW_OUTPUT_DIRECTORY" >&2
+if [[ $# != 3 && $# != 5 ]]; then
+    echo "Usage: $0 KQ_BINARY REONE_BINARY NEW_OUTPUT_DIRECTORY [K1_LAYOUT_JSON K2_LAYOUT_JSON]" >&2
     exit 2
 fi
 kq=$(realpath -e -- "$1")
@@ -109,12 +136,18 @@ engine=$(realpath -e -- "$2")
 shaderpack=$(dirname -- "$engine")/shaderpack.erf
 [[ -x "$kq" && -x "$engine" && -f "$shaderpack" ]]
 script=$(realpath -e -- "${BASH_SOURCE[0]}")
+input_files=("$kq" "$engine" "$shaderpack")
+if [[ $# == 5 ]]; then
+    k1_layout=$(realpath -e -- "$4")
+    k2_layout=$(realpath -e -- "$5")
+    input_files+=("$k1_layout" "$k2_layout")
+fi
 mkdir -- "$3"
 output=$(realpath -e -- "$3")
-sha256sum "$kq" "$engine" "$shaderpack" >"$output/inputs.sha256"
+sha256sum "${input_files[@]}" >"$output/inputs.sha256"
 
 # Keep GUI and audio setup isolated from the user's desktop and use software EGL.
-export LIBGL_ALWAYS_SOFTWARE=1 SDL_VIDEODRIVER=x11 SDL_VIDEO_FORCE_EGL=1
+export LIBGL_ALWAYS_SOFTWARE=1 SDL_VIDEODRIVER=x11 SDL_VIDEO_DRIVER=x11 SDL_VIDEO_FORCE_EGL=1
 export SDL_AUDIODRIVER=dummy ALSOFT_DRIVERS=null NO_AT_BRIDGE=1
 unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
 
@@ -123,9 +156,16 @@ for game in k1 k2; do
     mkdir -p "$dir/runtime" "$dir/config" "$dir/data"
     cp -- "$engine" "$dir/runtime/engine"
     cp -- "$shaderpack" "$dir/runtime/shaderpack.erf"
-    printf 'warp study\n' >"$dir/runtime/entry.commands"
-    "$kq" init-game --game "$game" --menu --output "$dir/root" >"$dir/generate.json"
-    "$kq" init-game --game "$game" --menu --output "$dir/repeat" >"$dir/repeat.json"
+    layout=()
+    if [[ $# == 5 ]]; then
+        if [[ $game == k1 ]]; then
+            layout=(--layout "$k1_layout")
+        else
+            layout=(--layout "$k2_layout")
+        fi
+    fi
+    "$kq" init-game --game "$game" --menu "${layout[@]}" --output "$dir/root" >"$dir/generate.json"
+    "$kq" init-game --game "$game" --menu "${layout[@]}" --output "$dir/repeat" >"$dir/repeat.json"
     manifest "$dir/root" >"$dir/before.sha256"
     manifest "$dir/repeat" >"$dir/repeat.sha256"
     diff -u "$dir/before.sha256" "$dir/repeat.sha256"
