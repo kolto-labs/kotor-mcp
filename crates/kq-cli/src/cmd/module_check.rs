@@ -1,5 +1,6 @@
 mod conversations;
 
+use super::layout_check::{check_indexed, IndexedReport};
 use super::script_audit::{ScriptAudit, ScriptCheck};
 use anyhow::{bail, Context, Result};
 use conversations::{ConversationAudit, ConversationCheck, Placement};
@@ -29,6 +30,9 @@ pub struct Args {
     /// Audit conversation links on placed creatures, doors and placeables.
     #[arg(long)]
     dialogues: bool,
+    /// Audit room placement, visibility, and walkmesh transitions.
+    #[arg(long)]
+    layout: bool,
 }
 
 #[derive(Serialize)]
@@ -52,6 +56,46 @@ struct Report {
     scripts: Option<Vec<ScriptCheck>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     dialogues: Option<Vec<ConversationCheck>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    layouts: Option<Vec<AreaLayoutCheck>>,
+}
+
+#[derive(Serialize)]
+struct AreaLayoutCheck {
+    area: String,
+    valid: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    checked: Option<IndexedReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    problem: Option<String>,
+}
+
+impl AreaLayoutCheck {
+    fn inspect(index: &kq_index::Index, area: &str, module: Option<&str>) -> Self {
+        match check_indexed(index, area, module, true) {
+            Ok(checked) => Self {
+                area: area.into(),
+                valid: checked.report.valid(),
+                checked: Some(checked),
+                problem: None,
+            },
+            Err(error) => Self {
+                area: area.into(),
+                valid: false,
+                checked: None,
+                problem: Some(format!("{error:#}")),
+            },
+        }
+    }
+
+    fn print(&self) {
+        println!("{} room layout", self.area);
+        if let Some(checked) = &self.checked {
+            checked.report.print();
+        } else if let Some(problem) = &self.problem {
+            println!("{problem}");
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -182,11 +226,19 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let mut resources = vec![module_check];
     let mut links = Vec::new();
     let mut blueprints = Vec::new();
+    let mut layouts = Vec::new();
     let mut conversations = args
         .dialogues
         .then(|| ConversationAudit::new(&index, args.module.as_deref()));
     for area in areas {
         let area = area.to_ascii_lowercase();
+        if args.layout {
+            layouts.push(AreaLayoutCheck::inspect(
+                &index,
+                &area,
+                args.module.as_deref(),
+            ));
+        }
         let (check, area_file) = inspect(&area, "are", "ARE")?;
         if let (Some(audit), Some(file), Some(source)) = (&mut scripts, area_file, &check.source) {
             audit.scan(source, "", "are", &file.root)?;
@@ -217,6 +269,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let valid = resources.iter().all(|resource| resource.problem.is_none())
         && links.iter().all(|link| link.problem.is_none())
         && blueprints.iter().all(|check| check.problem.is_none())
+        && layouts.iter().all(|layout| layout.valid)
         && scripts
             .as_ref()
             .is_none_or(|audit| audit.checks.iter().all(ScriptCheck::valid))
@@ -232,6 +285,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         blueprints: args.blueprints.then_some(blueprints),
         scripts: scripts.map(|audit| audit.checks),
         dialogues: conversations.map(|audit| audit.checks),
+        layouts: args.layout.then_some(layouts),
     };
     if ctx.out.text {
         println!("Module {}", report.module);
@@ -271,6 +325,11 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         if let Some(dialogues) = &report.dialogues {
             for dialogue in dialogues {
                 dialogue.print();
+            }
+        }
+        if let Some(layouts) = &report.layouts {
+            for layout in layouts {
+                layout.print();
             }
         }
         for result in &report.resources {

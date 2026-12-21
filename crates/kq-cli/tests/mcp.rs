@@ -1823,6 +1823,56 @@ fn mcp_txi_set_previews_and_preserves_other_directives() {
 }
 
 #[test]
+fn module_layout_preflight_reuses_the_scoped_layout_report() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("game");
+    let init = session(
+        temp.path(),
+        &[call(1, "kq_init_game", json!({"game":"k1","output":root}))],
+    );
+    assert_eq!(init[0]["result"]["isError"], false, "{init:?}");
+    let module = root.join("modules/study.mod");
+    let original = std::fs::read(&module).unwrap();
+    std::fs::write(
+        root.join("override/atrium.vis"),
+        b"platform 1\n  missing_room\n",
+    )
+    .unwrap();
+
+    let replies = session(
+        &root,
+        &[
+            call(
+                2,
+                "kq_layout_check",
+                json!({"area":"atrium","module":"study","walkmeshes":true}),
+            ),
+            call(
+                3,
+                "kq_module_check",
+                json!({"module":"study","all_areas":true,"layout":true}),
+            ),
+            call(4, "kq_module_check", json!({"module":"study"})),
+        ],
+    );
+    let expected = &replies[0]["result"]["structuredContent"];
+    let module_report = &replies[1]["result"]["structuredContent"];
+    assert_eq!(module_report["valid"], false);
+    let area = &module_report["layouts"][0];
+    assert_eq!(area["area"], "atrium");
+    assert_eq!(area["valid"], false);
+    let checked = &area["checked"];
+    assert_eq!(checked["vis_source"], "override/atrium.vis");
+    assert_eq!(checked["missing"], 1);
+    assert_eq!(checked["diagnostics"], expected["diagnostics"]);
+    assert_eq!(checked["walkmeshes"], expected["walkmeshes"]);
+    assert!(replies[2]["result"]["structuredContent"]
+        .get("layouts")
+        .is_none());
+    assert_eq!(std::fs::read(&module).unwrap(), original);
+}
+
+#[test]
 fn layout_check_returns_missing_visibility_room() {
     let dir = tempfile::tempdir().unwrap();
     let lyt = dir.path().join("room.lyt");
