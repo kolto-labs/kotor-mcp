@@ -9,9 +9,9 @@ mod light;
 use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
-    encode_animated_tile_hierarchy, encode_static_mesh, encode_static_mesh_with_lightmap, Edition,
-    Lightmap, ModelBytes, StaticTileMesh, TileAnimationNode, TileHierarchy, TileHierarchyAnimation,
-    TileParent, Vertex,
+    encode_animated_tile_hierarchy_with_dangly, encode_static_mesh,
+    encode_static_mesh_with_lightmap, DanglyMesh, Edition, Lightmap, ModelBytes, StaticTileMesh,
+    TileAnimationNode, TileHierarchy, TileHierarchyAnimation, TileParent, Vertex,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -246,7 +246,18 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
             nodes,
         })
         .collect();
-    let pair = encode_animated_tile_hierarchy(
+    let dangly: Vec<_> = tile
+        .dangly
+        .iter()
+        .map(|(mesh_index, deformation)| DanglyMesh {
+            mesh_index: *mesh_index,
+            displacement: deformation.displacement,
+            tightness: deformation.tightness,
+            period: deformation.period,
+            constraints: &deformation.constraints,
+        })
+        .collect();
+    let pair = encode_animated_tile_hierarchy_with_dangly(
         edition(game),
         &tile.name,
         &nodes,
@@ -258,6 +269,7 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
             attachments: &attachments,
         },
         &clips,
+        &dangly,
     );
     pair.and_then(|pair| pair.with_tile_settings(tile.header.settings))
         .and_then(|pair| pair.with_classification(tile.header.class, tile.header.subclass))

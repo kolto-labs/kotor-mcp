@@ -28,6 +28,38 @@ struct Geometry {
     lightmapped: Option<bool>,
     lightmap_texcoords: Option<Vec<[f32; 2]>>,
     lightmap_indices: Option<Vec<[usize; 3]>>,
+    dangly: Option<DanglyInput>,
+}
+
+#[derive(Default)]
+struct DanglyInput {
+    displacement: Option<f32>,
+    tightness: Option<f32>,
+    period: Option<f32>,
+    constraints: Option<Vec<f32>>,
+}
+
+pub(super) struct Dangly {
+    pub(super) displacement: f32,
+    pub(super) tightness: f32,
+    pub(super) period: f32,
+    pub(super) constraints: Vec<f32>,
+}
+
+impl DanglyInput {
+    fn finish(self, source_vertices: usize) -> Result<Dangly> {
+        let constraints = self.constraints.context("danglymesh needs constraints")?;
+        ensure!(
+            constraints.len() == source_vertices,
+            "danglymesh needs one constraint per source vertex"
+        );
+        Ok(Dangly {
+            displacement: self.displacement.context("danglymesh needs displacement")?,
+            tightness: self.tightness.context("danglymesh needs tightness")?,
+            period: self.period.context("danglymesh needs period")?,
+            constraints,
+        })
+    }
 }
 
 pub(super) fn numbers<const N: usize>(fields: &[&str]) -> Result<[f32; N]> {
@@ -141,6 +173,7 @@ enum Section {
 pub(super) fn parse(text: &str) -> Result<StaticMesh> {
     let TileAscii {
         meshes,
+        dangly,
         animations,
         header,
         supermodel,
@@ -161,6 +194,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
     );
     ensure!(
         collision.is_none()
+            && dangly.is_empty()
             && lights.is_empty()
             && emitters.is_empty()
             && groups.is_empty()
@@ -185,6 +219,7 @@ pub(super) struct TileAscii {
     pub name: String,
     pub supermodel: Option<String>,
     pub meshes: Vec<NamedMesh>,
+    pub dangly: Vec<(usize, Dangly)>,
     pub collision: Option<super::collision::Collision>,
     pub lights: Vec<super::light::LightSource>,
     pub emitters: Vec<super::emitter::EmitterSource>,
@@ -288,9 +323,14 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     groups.push(super::hierarchy::read(node, &mut lines)?);
                 }
                 (Section::Geometry, "node", [kind, mesh])
-                    if kind.eq_ignore_ascii_case("trimesh") && root_seen =>
+                    if root_seen
+                        && (kind.eq_ignore_ascii_case("trimesh")
+                            || kind.eq_ignore_ascii_case("danglymesh")) =>
                 {
                     mesh_name = Some(*mesh);
+                    if kind.eq_ignore_ascii_case("danglymesh") {
+                        geometry.dangly = Some(DanglyInput::default());
+                    }
                     seen.clear();
                     section = Section::Mesh;
                 }
@@ -423,6 +463,28 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 (Section::Mesh, "faces", [count]) => {
                     geometry.faces = rows(&mut lines, count, |row| read_face(row, braced_node))?;
                 }
+                (Section::Mesh, "displacement" | "tightness" | "period", values) => {
+                    let deform = geometry
+                        .dangly
+                        .as_mut()
+                        .context("deformation requires a danglymesh node")?;
+                    let [value] = numbers(values)?;
+                    match key.as_str() {
+                        "displacement" => deform.displacement = Some(value),
+                        "tightness" => deform.tightness = Some(value),
+                        _ => deform.period = Some(value),
+                    }
+                }
+                (Section::Mesh, "constraints", [count]) => {
+                    let deform = geometry
+                        .dangly
+                        .as_mut()
+                        .context("constraints require a danglymesh node")?;
+                    deform.constraints = Some(rows(&mut lines, count, |row| {
+                        let [value] = numbers(row)?;
+                        Ok(value)
+                    })?);
+                }
                 (Section::Mesh, "indices_counts", [count]) if braced_node => {
                     geometry.index_count = Some(count.parse()?);
                 }
@@ -511,15 +573,21 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     }
     ensure!(section == Section::Done, "incomplete static model geometry");
     let name = name.context("missing model name")?;
-    let meshes = meshes
-        .into_iter()
-        .map(|(node, geometry)| Ok((node, geometry.into_mesh(name)?)))
-        .collect::<Result<_>>()?;
+    let mut encoded_meshes = Vec::with_capacity(meshes.len());
+    let mut deformations = Vec::new();
+    for (index, (node, geometry)) in meshes.into_iter().enumerate() {
+        let (mesh, dangly) = geometry.into_mesh(name)?;
+        encoded_meshes.push((node, mesh));
+        if let Some(dangly) = dangly {
+            deformations.push((index, dangly));
+        }
+    }
     header.subclass = subclass.unwrap_or_else(|| header.class.default_subclass());
     Ok(TileAscii {
         name: name.into(),
         supermodel,
-        meshes,
+        meshes: encoded_meshes,
+        dangly: deformations,
         collision,
         lights,
         emitters,
@@ -537,7 +605,16 @@ enum Smoothing {
 }
 
 impl Geometry {
-    fn into_mesh(mut self, name: &str) -> Result<StaticMesh> {
+    fn into_mesh(mut self, name: &str) -> Result<(StaticMesh, Option<Dangly>)> {
+        let source_vertices = self
+            .inline_vertices
+            .as_ref()
+            .map_or(self.positions.len(), Vec::len);
+        let mut dangly = self
+            .dangly
+            .take()
+            .map(|deform| deform.finish(source_vertices))
+            .transpose()?;
         let texture = self.texture.context("missing diffuse texture")?;
         ensure!(!self.faces.is_empty(), "missing triangle faces");
         if let Some(lightmapped) = self.lightmapped {
@@ -595,13 +672,16 @@ impl Geometry {
                     texture,
                     coordinates: vertices.iter().filter_map(|v| v.lightmap_uv).collect(),
                 });
-                return Ok(StaticMesh {
-                    name: name.into(),
-                    texture,
-                    vertices: vertices_with_normals,
-                    triangles,
-                    lightmap,
-                });
+                return Ok((
+                    StaticMesh {
+                        name: name.into(),
+                        texture,
+                        vertices: vertices_with_normals,
+                        triangles,
+                        lightmap,
+                    },
+                    dangly,
+                ));
             }
             self.positions = vertices.iter().map(|vertex| vertex.position).collect();
             self.texcoords = vertices.iter().map(|vertex| vertex.uv).collect();
@@ -721,17 +801,25 @@ impl Geometry {
             let mut indexed: Vec<_> = positions.into_iter().zip(vertices).collect();
             indexed.sort_unstable_by_key(|(position, _)| *position);
             vertices = indexed.into_iter().map(|(_, vertex)| vertex).collect();
+        } else if let Some(dangly) = &mut dangly {
+            dangly.constraints = positions
+                .iter()
+                .map(|&index| dangly.constraints[index])
+                .collect();
         }
-        Ok(StaticMesh {
-            name: name.into(),
-            texture,
-            vertices,
-            triangles,
-            lightmap: self.lightmap.map(|texture| MeshLightmap {
+        Ok((
+            StaticMesh {
+                name: name.into(),
                 texture,
-                coordinates: lightmap_uvs,
-            }),
-        })
+                vertices,
+                triangles,
+                lightmap: self.lightmap.map(|texture| MeshLightmap {
+                    texture,
+                    coordinates: lightmap_uvs,
+                }),
+            },
+            dangly,
+        ))
     }
 }
 
@@ -805,18 +893,31 @@ pub(super) fn export_with_supermodel(
             root.kind == NodeKind::Dummy && !root.children.is_empty(),
             "tile ASCII export requires a dummy root and at least one child"
         );
-        let text = project_flat_tile(
-            &model.name,
-            &root.children,
-            &animations,
-            header_text,
-            pykotor,
-        )?;
-        ensure!(
-            matches_input(&text)?,
-            "this MDL/MDX pair cannot round-trip through the tile ASCII compiler"
-        );
-        return Ok(text);
+        let project = |weld_dangly| {
+            project_flat_tile(
+                &model.name,
+                &root.children,
+                &animations,
+                header_text.clone(),
+                pykotor,
+                weld_dangly,
+            )
+        };
+        let text = project(false)?;
+        if matches_input(&text)? {
+            return Ok(text);
+        }
+        if !pykotor
+            && super::hierarchy::ordered_nodes(&model.name, &root.children)
+                .iter()
+                .any(|(_, node)| node.kind == NodeKind::Danglymesh)
+        {
+            let welded = project(true)?;
+            if matches_input(&welded)? {
+                return Ok(welded);
+            }
+        }
+        bail!("this MDL/MDX pair cannot round-trip through the tile ASCII compiler");
     }
     let node = &root.children[0];
     ensure!(
@@ -901,6 +1002,7 @@ fn project(
         mesh,
         positions,
         indices,
+        None,
     )?;
     writeln!(text, "endmodelgeom {name}")?;
     text.push_str(animations);
@@ -932,6 +1034,7 @@ fn project_flat_tile(
     animations: &str,
     mut text: String,
     pykotor: bool,
+    weld_dangly: bool,
 ) -> Result<String> {
     use kq_format::mdl::NodeKind;
     use std::fmt::Write;
@@ -965,18 +1068,78 @@ fn project_flat_tile(
             continue;
         }
         ensure!(
-            node.kind == NodeKind::Trimesh && node.children.is_empty(),
-            "tile export supports only leaf trimeshes"
+            matches!(node.kind, NodeKind::Trimesh | NodeKind::Danglymesh)
+                && node.children.is_empty(),
+            "tile export supports only leaf render meshes"
+        );
+        let dangly = node.kind == NodeKind::Danglymesh;
+        ensure!(
+            !pykotor || !dangly,
+            "danglymesh constraints require native mdl-ascii for an exact export"
         );
         let mesh = node.mesh.as_ref().context("model has no mesh geometry")?;
-        let positions: Vec<_> = mesh.verts.iter().map(|v| v.position).collect();
-        let indices: Vec<_> = (0..positions.len()).collect();
-        write_flat_mesh(&mut text, parent, &node.name, mesh, &positions, &indices)?;
+        if dangly && weld_dangly {
+            let (positions, indices, constraints) = weld_dangly_vertices(mesh)?;
+            write_flat_mesh(
+                &mut text,
+                parent,
+                &node.name,
+                mesh,
+                &positions,
+                &indices,
+                Some(&constraints),
+            )?;
+        } else {
+            let positions: Vec<_> = mesh.verts.iter().map(|v| v.position).collect();
+            let indices: Vec<_> = (0..positions.len()).collect();
+            write_flat_mesh(
+                &mut text,
+                parent,
+                &node.name,
+                mesh,
+                &positions,
+                &indices,
+                dangly.then_some(mesh.constraints.as_slice()),
+            )?;
+        }
     }
     writeln!(text, "endmodelgeom {name}")?;
     text.push_str(animations);
     writeln!(text, "donemodel {name}")?;
     Ok(text)
+}
+
+type WeldedDangly = (Vec<kq_format::mdl::Vec3>, Vec<usize>, Vec<f32>);
+
+fn weld_dangly_vertices(mesh: &kq_format::mdl::Mesh) -> Result<WeldedDangly> {
+    ensure!(
+        mesh.verts.len() == mesh.constraints.len(),
+        "danglymesh constraints disagree with vertex count"
+    );
+    let mut positions = Vec::new();
+    let mut constraints = Vec::new();
+    let mut shared = HashMap::new();
+    let bits = |v: kq_format::mdl::Vec3| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()];
+    let indices = mesh
+        .verts
+        .iter()
+        .zip(&mesh.constraints)
+        .map(|(vertex, constraint)| {
+            *shared
+                .entry((
+                    bits(vertex.position),
+                    vertex.normal.map(bits),
+                    constraint.to_bits(),
+                ))
+                .or_insert_with(|| {
+                    let index = positions.len();
+                    positions.push(vertex.position);
+                    constraints.push(*constraint);
+                    index
+                })
+        })
+        .collect();
+    Ok((positions, indices, constraints))
 }
 
 fn write_flat_mesh(
@@ -986,13 +1149,19 @@ fn write_flat_mesh(
     mesh: &kq_format::mdl::Mesh,
     positions: &[kq_format::mdl::Vec3],
     indices: &[usize],
+    constraints: Option<&[f32]>,
 ) -> Result<()> {
     use std::fmt::Write;
 
     let lightmapped = !mesh.tverts1.is_empty();
+    let kind = if constraints.is_some() {
+        "danglymesh"
+    } else {
+        "trimesh"
+    };
     writeln!(
         text,
-        "node trimesh {mesh_name}\n  parent {name}\n  bitmap {}",
+        "node {kind} {mesh_name}\n  parent {name}\n  bitmap {}",
         mesh.bitmap
     )?;
     if lightmapped {
@@ -1035,6 +1204,19 @@ fn write_flat_mesh(
             face.t3,
             face.material
         )?;
+    }
+    if let Some(constraints) = constraints {
+        ensure!(
+            constraints.len() == positions.len(),
+            "danglymesh constraints disagree with vertex count"
+        );
+        writeln!(text, "  displacement {}", mesh.displacement)?;
+        writeln!(text, "  tightness {}", mesh.tightness)?;
+        writeln!(text, "  period {}", mesh.period)?;
+        writeln!(text, "  constraints {}", constraints.len())?;
+        for value in constraints {
+            writeln!(text, "    {value}")?;
+        }
     }
     writeln!(text, "endnode")?;
     Ok(())
@@ -1120,6 +1302,29 @@ donemodel sample
             )
             .unwrap();
             assert!(text.contains("setsupermodel sample base\n"));
+        }
+    }
+
+    #[test]
+    fn preserves_dangly_constraints_when_a_vertex_splits_at_a_uv_seam() {
+        let source = INPUT
+            .replace("node trimesh mesh", "node danglymesh mesh")
+            .replace("endnode\nendmodelgeom", "displacement 0.5\ntightness 0.75\nperiod 2.25\nconstraints 4\n0\n32\n128\n224\nendnode\nendmodelgeom");
+        let tile = parse_tile(&source).unwrap();
+        let deform = &tile.dangly[0].1;
+        assert_eq!(deform.constraints, [0., 32., 128., 0., 224.]);
+        let path = std::path::Path::new("sample.mdl");
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let pair = super::super::encode_tile(game, &tile).unwrap();
+            let text = export(&pair.mdl, &pair.mdx, path, true, false).unwrap();
+            assert!(text.contains("node danglymesh mesh\n"));
+            let rebuilt = parse_tile(&text).unwrap();
+            assert_eq!(rebuilt.dangly[0].1.constraints, deform.constraints);
+            assert_eq!(
+                super::super::encode_tile(game, &rebuilt).unwrap().mdl,
+                pair.mdl
+            );
+            assert!(export(&pair.mdl, &pair.mdx, path, true, true).is_err());
         }
     }
 
