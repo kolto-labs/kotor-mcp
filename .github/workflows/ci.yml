@@ -4,11 +4,28 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full commit SHA to test
+        type: string
+        required: true
+      macos_runner:
+        description: Native macOS runner for the fallback checks
+        type: choice
+        required: true
+        default: macos-15-intel
+        options: [macos-15-intel, macos-15]
 
-# A second push to the same branch cancels the first; only the tip matters.
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('macOS fallback ({0}) for {1}', inputs.macos_runner, inputs.source_sha) || '' }}
+
+# Standard CI follows the branch tip. Manual runs are grouped by candidate and runner.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.source_sha || github.ref }}-${{ inputs.macos_runner || 'standard' }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -21,6 +38,8 @@ jobs:
       source-only: true
       run-source: true
       release: v0.4.0
+      source-sha: ${{ inputs.source_sha || '' }}
+      runner: ${{ inputs.macos_runner || '' }}
     permissions:
       contents: read
 
@@ -30,11 +49,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(inputs.macos_runner && format('["{0}"]', inputs.macos_runner) || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha || '' }}
+          persist-credentials: false
+      - name: Verify the requested source commit
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        if: github.event_name != 'workflow_dispatch'
       - run: cargo build --workspace --all-targets --locked
       - run: cargo test --workspace --locked
       - name: Install the candidate with Cargo
@@ -46,6 +75,7 @@ jobs:
           "$RUNNER_TEMP/kq-cargo/bin/kq" --help
 
   lint:
+    if: github.event_name != 'workflow_dispatch'
     name: format and clippy
     runs-on: ubuntu-latest
     steps:
@@ -58,6 +88,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked
 
   msrv:
+    if: github.event_name != 'workflow_dispatch'
     name: minimum supported rust version (1.82)
     runs-on: ubuntu-latest
     steps:
@@ -67,6 +98,7 @@ jobs:
       - run: cargo build --workspace --locked
 
   plugin:
+    if: github.event_name != 'workflow_dispatch'
     name: agent plugin manifests and skills
     runs-on: ubuntu-latest
     steps:
