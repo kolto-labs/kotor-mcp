@@ -2568,6 +2568,53 @@ def recover_tsl_scene_helpers(s, path, folder):
         return generic + detonate + "\n\n" + main + "\n"
 
 
+def restore_k1_dantooine_revision(s, path, folder):
+    """Recover scene calls that use distinct earlier Dantooine declaration layouts."""
+    stem = path.stem
+    if "#include" in s:
+        return
+    if stem in {"k_pdan_romance51", "k_pman_scene05"} and path.parent.name.startswith("M14AD_"):
+        if (
+            "void sub1() {" in s and s.count("DestroyObject(") == 8
+            and all(f'"dan14ad_drd0{i}"' in s for i in range(1, 5))
+        ):
+            return replace(s, {"sub1": "RemoveRomanceSceneActors"})
+        return
+    settings = {
+        "k_pdan_14juh_d": ("M14AC_", ("k_inc_man_early",), ("sub82", "sub81", "main"), {
+            "sub1": "GN_DetermineCombatRound", "sub79": "UT_GetPlotBooleanFlag",
+            "sub80": "UT_SetPlotBooleanFlag", "sub81": "RemoveJuhaniEffect",
+            "sub82": "RestoreCompanionAI", "intGLOB_122": "SW_PLOT_BOOLEAN_05",
+        }, ('"man27_visstm0"', '"man26_repdip"', "GetStringByStrRef(32289)")),
+        "dan_ud_droid": ("M14AB_", ("k_inc_generic", "k_inc_utility"), ("sub3", "main"), {
+            "sub1": "UT_GetTalkedToBooleanFlag", "sub2": "UT_SetTalkedToBooleanFlag",
+            "sub3": "StopEncounterCombat", "sub4": "UT_ReturnToBase", "intGLOB_138": "HOSTILE_RETREAT",
+            "int1": "nUserEvent", "objectParam1": "oZuulan",
+            "oNPC": "oLeader", "object3": "oFirstCompanion", "object5": "oSecondCompanion",
+        }, ('"dan_cut_droid1"', '"dan_cut_droid2"', '"wp_homebase"')),
+    }
+    if stem not in settings:
+        return
+    module, includes, kept, mapping, anchors = settings[stem]
+    if not path.parent.name.startswith(module) or not all(marker in s for marker in anchors):
+        return
+    if not all((folder / f"{name}.nss").is_file() for name in includes):
+        return
+    if s.startswith("// Byte code does not match\n"):
+        s = re.sub(r"(?m)^ ", "", s.split("\n", 1)[1])
+    code = mask(s)
+    defs = {
+        name: s[start:code.index("{", start) + len(body) + 2].strip()
+        for name, _, body, start in functions(code)
+    }
+    if not all(name in defs for name in kept):
+        return
+    body = replace("\n\n".join(defs[name] for name in kept), mapping)
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(body)):
+        return
+    return "".join(f'#include "{name}"\n' for name in includes) + "\n" + body + "\n"
+
+
 def restore_dantooine_scene(s, path, folder):
     """Restore the shipped Dantooine include and recognizable scene helpers."""
     header = folder / "k_inc_dan.nss"
@@ -2594,8 +2641,9 @@ def restore_dantooine_scene(s, path, folder):
             names.update({flat[1]: original[0] for flat, original in zip(utility_slots, stock_utility)})
     body = replace(s[table.end():], names)
     code = mask(body)
+    combat_header = "k_inc_dan_mid" if path.stem == "k_pdan_sher01" else "k_inc_dan_early"
     combat = {}
-    if (folder / "k_inc_dan_early.nss").is_file():
+    if (folder / f"{combat_header}.nss").is_file():
         for name, sig, helper, start in functions(code):
             if sig == ("void", ("object",)):
                 end = code.index("{", start) + len(helper) + 2
@@ -2663,13 +2711,11 @@ def restore_dantooine_scene(s, path, folder):
         ]
         body = "\n\n".join(["\n".join(prototypes), *definitions.values()]).lstrip() + "\n"
         spans.clear()
-        header_name = "k_inc_dan_early"
+        header_name = combat_header
         if path.stem == "k_pdan_14juh_02":
             names["sub1"] = "StartFightOnce"
         elif path.stem == "k_pdan_mand53":
             names["sub79"] = "ReturnToHomeWaypoint"
-        elif path.stem == "k_pdan_14juh_d":
-            names.update({"sub81": "RemoveJuhaniEffect", "sub82": "RestoreCompanionAI"})
     for start, end in sorted(spans, reverse=True):
         body = body[:start] + "\n" + body[end:]
     body = replace(re.sub(r"\n{3,}", "\n\n", body).lstrip(), names)
@@ -7888,7 +7934,11 @@ def proposals(path, folder, reference, profile="stock"):
     tomb_actor = ajunta_pall_actors(s, path, folder)
     if tomb_actor:
         yield encode_source(tomb_actor)
-    scene = recover_tsl_scene_helpers(s, path, folder) or restore_dantooine_scene(s, path, folder)
+    scene = (
+        recover_tsl_scene_helpers(s, path, folder)
+        or restore_k1_dantooine_revision(s, path, folder)
+        or restore_dantooine_scene(s, path, folder)
+    )
     if scene:
         yield encode_source(scene)
     fuel_depot = (
