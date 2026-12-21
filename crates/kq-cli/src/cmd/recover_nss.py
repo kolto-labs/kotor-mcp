@@ -3975,6 +3975,43 @@ def restore_duel_gender_check(s, reference):
     yield replace(out, {"int1": "nGender", "int3": "bMatchesGender"})
 
 
+def restore_early_triggers(s, folder, reference, profile):
+    """Select the earlier includes for the surviving K1 trigger bytecode."""
+    if profile == "conversation-5":
+        if (
+            (folder / "k_inc_util_spawn.nss").is_file()
+            and (folder / "k_inc_debug_raw.nss").is_file()
+            and "UT_CreateObject(" in s
+            and '"K_MESSENGER_SPAWN"' in s
+            and b"MESSENGER SCRIPT FIRING" in reference
+            and b"\x05\x00\x00\xcc\x05" in reference
+            and '#include "k_inc_utility"' in s
+            and '#include "k_inc_debug"' in s
+        ):
+            yield s.replace(
+                '#include "k_inc_utility"', '#include "k_inc_util_spawn"'
+            ).replace('#include "k_inc_debug"', '#include "k_inc_debug_raw"')
+        return
+    if profile != "stock":
+        return
+    if (
+        "G_Party_Init_Trig" in s
+        and '#include "k_inc_generic"' in s
+        and '#include "k_inc_utility"' in s
+        and (folder / "k_inc_gen_party.nss").is_file()
+    ):
+        yield s.replace(
+            '#include "k_inc_generic"', '#include "k_inc_gen_party"'
+        ).replace('#include "k_inc_utility"', '#include "k_inc_util_old"')
+    if (
+        "AwardStealthXP(GetFirstPC());" in s
+        and "HasNeverTriggered()" in s
+        and '#include "k_inc_dan"' in s
+        and (folder / "k_inc_dan_stealth.nss").is_file()
+    ):
+        yield s.replace('#include "k_inc_dan"', '#include "k_inc_dan_stealth"')
+
+
 def restore_early_spawn_utility(s, folder, reference):
     """Use the earlier plot award and creation helper in the spawn scripts."""
     header = '#include "k_inc_utility"'
@@ -4454,6 +4491,8 @@ def proposals(path, folder, reference, profile="stock"):
         and (folder / "k_inc_tat_dialog.nss").is_file()
     ):
         return
+    for candidate in restore_early_triggers(s, folder, reference, profile):
+        yield encode_source(candidate)
     for candidate in restore_ebo_history(s, folder, reference, profile):
         yield encode_source(candidate)
     separated_dialog = tat_dialog_include(s, folder)
