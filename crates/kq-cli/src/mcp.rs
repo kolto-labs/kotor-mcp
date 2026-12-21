@@ -1387,6 +1387,23 @@ same ResRef across installs (`other`).",
             &["target", "output"],
         ),
         tool(
+            "kq_model_material_set",
+            "Replace a PC Odyssey model texture",
+            ToolKind::Write,
+            "Replace a diffuse texture or lightmap reference in all matching meshes of an existing binary MDL; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "Binary MDL path or indexed resource name." },
+                "from": { "type": "string", "description": "Read from this archive or module." },
+                "slot": { "type": "string", "enum": ["diffuse", "lightmap"] },
+                "old": { "type": "string", "description": "Existing texture ResRef to match, ignoring case." },
+                "new": { "type": "string", "description": "Replacement texture ResRef." },
+                "output": { "type": "string", "description": "Destination .mdl file." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" }
+            }),
+            &["target", "slot", "old", "new", "output"],
+        ),
+        tool(
             "kq_ltr_edit",
             "Edit KotOR name probabilities",
             ToolKind::Write,
@@ -2137,6 +2154,17 @@ pub fn build_argv(
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             positionals.extend(a.str("target")?.map(str::to_string));
         }
+        "kq_model_material_set" => {
+            argv.push("model-material-set".into());
+            opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "output", a.str("output")?);
+            opt(&mut argv, "slot", a.str("slot")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            for key in ["target", "old", "new"] {
+                positionals.extend(a.str(key)?.map(str::to_string));
+            }
+        }
         "kq_path_build" => {
             argv.push("path-build".into());
             let file = a.str("file")?;
@@ -2574,6 +2602,7 @@ mod tests {
             "kq_path_build",
             "kq_model_build",
             "kq_model_header_set",
+            "kq_model_material_set",
             "kq_walkmesh_build",
             "kq_texture_convert",
             "kq_import",

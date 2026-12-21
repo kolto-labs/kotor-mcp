@@ -423,6 +423,18 @@ Remove `--dry-run` to write the MDL. If you install it under a new name,
 keep the original MDX bytes in the companion file with that same basename.
 MCP exposes the same operation as `kq_model_header_set`.
 
+Use `model-material-set` to replace a texture or lightmap reference without
+rebuilding the model. It updates every matching mesh in the selected slot.
+The replacement is a resource name, so the texture file must also be
+available in the game install.
+
+```sh
+kq -i ~/kotor model-material-set room.mdl old_wall new_wall --slot diffuse --output room-edited.mdl --dry-run
+```
+
+Select `--slot lightmap` to update only lightmaps. MCP exposes
+`kq_model_material_set`.
+
 ## Build KEY/BIF archives
 
 Put each archive's resources directly under its own directory. For example,
