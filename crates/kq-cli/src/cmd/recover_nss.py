@@ -215,6 +215,77 @@ def taris_dance_caller(s, path, library):
     return '#include "k_inc_utility"\n\n' + body
 
 
+def star_forge_party_scene(s, path, library):
+    """Restore shipped scene helpers and keep Star Forge-specific actions."""
+    if not path.parent.name.lower().endswith("sta_m45ac") or "#include" in s:
+        return
+    stem = path.stem
+    local_names = {
+        "k_psta_door": {"sub3": "RemovePartyFromDeck"},
+        "k_psta_mlkparty": {},
+        "k_psta_saber": {"sub2": "HasLightsaberEquipped", "sub3": "EquipFallbackLightsaber"},
+    }.get(stem)
+    if local_names is None:
+        return
+    code = mask(s)
+    names = dict(local_names)
+    include_names = ["k_inc_utility"]
+    kept = []
+    for name, sig, body, pos in functions(code):
+        end = code.index("{", pos) + len(body) + 2
+        if name == "main" or name in local_names:
+            out = s[pos:end].strip()
+            if stem == "k_psta_saber":
+                out = replace(
+                    out,
+                    {
+                        "objectParam1": "oTarget",
+                        "int1": "nShortSaber",
+                        "int2": "nDoubleSaber",
+                        "int3": "nLightsaber",
+                        "oSta_bastila": "oBastila",
+                    },
+                )
+                out = re.sub(
+                    r"(GetItemInSlot\()([45])(?=,)",
+                    lambda m: m[1] + ("INVENTORY_SLOT_RIGHTWEAPON" if m[2] == "4" else "INVENTORY_SLOT_LEFTWEAPON"),
+                    out,
+                )
+                out = replace(out, {
+                    "10": "BASE_ITEM_SHORT_LIGHTSABER",
+                    "9": "BASE_ITEM_DOUBLE_BLADED_LIGHTSABER",
+                    "8": "BASE_ITEM_LIGHTSABER",
+                })
+            kept.append(out)
+        elif (
+            re.findall(r"RemovePartyMember\((\d+)\);", body) == list("012345678")
+            and len(CALL.findall(body)) == 9
+        ):
+            names[name] = "STA_RemoveActiveParty"
+            include_names.append("k_inc_sta_party")
+        else:
+            hits = library.index[signature(sig, body, set())]
+            shipped = next(
+                (
+                    (inc, f) for inc, f in hits
+                    if f in ("UT_ActionPauseConversation", "Db_PostString")
+                ),
+                None,
+            )
+            if shipped is None:
+                return
+            inc, fn = shipped
+            names[name] = fn
+            if inc not in include_names:
+                include_names.append(inc)
+    if not names or not kept or any(inc not in library.files for inc in include_names):
+        return
+    out = replace("\n\n".join(kept), names)
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(out)):
+        return
+    return "".join(f'#include "{inc}"\n' for inc in include_names) + "\n" + out + "\n"
+
+
 def scene_helpers(s, folder):
     """Keep scene-specific routines when extracting common party helpers."""
     if (
@@ -618,6 +689,13 @@ class Library:
                     )
                 ):
                     hits = [spawn_flag]
+            if (
+                n == 27
+                and path.parent.name.lower().endswith("sta_m45ac")
+                and "GetSkillRank(" in code
+                and ("k_inc_debug", "Db_MyPrintString") in hits
+            ):
+                hits = [("k_inc_debug", "Db_MyPrintString")]
             if n == 151 and len(hits) > 1:
                 preferred = area_plot_name(path, body, sig)
                 if "intGLOB_26" in body and sig == ("void", ("object",)):
@@ -2954,6 +3032,10 @@ def caller_locals(s):
     )
     if condition and re.search(r" (?:==|!=|&&|\|\||[<>]=?) ", condition[2]):
         names[condition[1]] = "bResult"
+    if "UT_DeterminesItemCost(" in code and '"Module ID = "' in s:
+        names.update(int1="nSpikeCost", nAmount="nSpikeCost")
+    if "UT_DeterminesItemCost(" in code and '"Spikes = "' in s:
+        names["int1"] = "nBaseSpikeCost"
     if "GetFreightRandomGlobal()" in code:
         names["int1"] = "nFreightRoll"
     if "GetKashyyykPazaakStateGlobal()" in code:
@@ -5717,6 +5799,9 @@ def proposals(path, folder, reference, profile="stock"):
     if tomb:
         yield encode_source(tomb)
     library = Library(folder)
+    party_scene = star_forge_party_scene(s, path, library)
+    if party_scene:
+        yield encode_source(party_scene)
     dance = taris_dance_caller(s, path, library)
     if dance:
         yield encode_source(dance)
