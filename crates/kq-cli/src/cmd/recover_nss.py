@@ -2573,6 +2573,8 @@ def restore_dantooine_scene(s, path, folder):
     header = folder / "k_inc_dan.nss"
     if "#include" in s or '"dan_wanderhound";' not in s or not header.is_file():
         return
+    if s.startswith("// Byte code does not match\n"):
+        s = re.sub(r"(?m)^ ", "", s.split("\n", 1)[1])
     stock = header.read_text("latin1")
     stock_globals = re.findall(r'(?m)^(int|string) (\w+) = ([^;]+);', stock.split("void PlaceNPC(", 1)[0])
     table = re.search(r"(?ms)^// Globals\n(.*?)^// Prototypes\n", s)
@@ -2584,23 +2586,48 @@ def restore_dantooine_scene(s, path, folder):
     if [(kind, value) for kind, _, value in decl[135:]] != [(kind, value) for kind, _, value in stock_globals]:
         return
     names = {flat[1]: original[1] for flat, original in zip(decl[135:], stock_globals)}
+    utility = folder / "k_inc_utility.nss"
+    if utility.is_file():
+        stock_utility = GLOBAL.findall(mask(utility.read_text("latin1")))[:27]
+        utility_slots = decl[108:135]
+        if [value.strip("()") for _, _, value in utility_slots] == [value for _, value in stock_utility]:
+            names.update({flat[1]: original[0] for flat, original in zip(utility_slots, stock_utility)})
     body = replace(s[table.end():], names)
-    if re.search(r"\b\w+GLOB_\d+\b", mask(body)):
-        return
     code = mask(body)
-    names = {}
+    combat = {}
+    if (folder / "k_inc_dan_early.nss").is_file():
+        for name, sig, helper, start in functions(code):
+            if sig == ("void", ("object",)):
+                end = code.index("{", start) + len(helper) + 2
+                if "START DETERMINE COMBAT ROUND" in body[start:end]:
+                    combat[name] = "GN_DetermineCombatRound"
+    names = dict(combat)
     spans = []
     for name, sig, helper, start in functions(code):
         if not re.fullmatch(r"sub\d+", name):
             continue
         compact = re.sub(r"\s+", "", helper)
         tag = re.fullmatch(r"returnGetObjectByTag\(s(Bastila|Carth)Tag,0\);", compact)
-        if sig == ("object", ()) and tag:
+        if name in combat:
+            pass
+        elif sig == ("object", ()) and tag:
             names[name] = "Get" + tag[1]
         elif sig == ("void", ("string", "int", "int", "int")) and all(
             call in helper for call in ("abs(", "ActionForceMoveToObject(", "SetCommandable(", "IntToString(")
         ):
             names[name] = "PlotMove"
+        elif sig == ("void", ("object", "int", "int")) and set(CALL.findall(helper)) == {
+            "if", "GetHitDice", "GetFirstPC", "GiveXPToCreature", "GetIsObjectValid", "SetLocalBoolean",
+        } and "SW_PLOT_COMPUTER_OPEN_DOORS" in helper:
+            names[name] = "UT_SetPlotBooleanFlag"
+        elif sig == ("int", ("object", "int")) and set(CALL.findall(helper)) == {
+            "if", "GetIsObjectValid", "GetLocalBoolean",
+        } and "intParam2 >= 0" in helper and "intParam2 <= 19" in helper:
+            names[name] = "UT_GetPlotBooleanFlag"
+        elif sig == ("void", ("object", "int")) and set(CALL.findall(helper)) == {
+            "if", "GetIsObjectValid", "SetLocalBoolean",
+        } and "SW_PLOT_HAS_TALKED_TO" in helper:
+            names[name] = "UT_SetTalkedToBooleanFlag"
         elif path.stem == "k_pdan_addcarth" and sig == ("void", ("int",)) and "SetNPCSelectability(" in helper:
             names.update({name: "SetPartySelectability", "intParam1": "bSelectable", "int1": "nNPC"})
             continue
@@ -2610,12 +2637,47 @@ def restore_dantooine_scene(s, path, folder):
         prototype = re.search(rf"(?m)^\w+ {name}\([^\n]*\);[^\S\n]*\n", code)
         if prototype:
             spans.append(prototype.span())
+    header_name = "k_inc_dan"
+    if combat:
+        # Keep only local functions reachable from main once the shipped calls are restored.
+        parsed = {name: (helper, start) for name, _, helper, start in functions(code)}
+        if "main" not in parsed:
+            return
+        substituted = {name for name, mapped in names.items() if mapped.startswith(("UT_", "GN_")) or mapped in {"GetCarth", "GetBastila", "PlotMove"}}
+        reachable = {"main"}
+        pending = ["main"]
+        while pending:
+            caller = pending.pop()
+            for callee in CALL.findall(parsed[caller][0]):
+                if callee in parsed and callee not in substituted and callee not in reachable:
+                    reachable.add(callee)
+                    pending.append(callee)
+        definitions = {}
+        for name, (helper, start) in parsed.items():
+            if name in reachable:
+                end = code.index("{", start) + len(helper) + 2
+                definitions[name] = body[start:end].strip()
+        prototypes = [
+            m[0].strip() for m in re.finditer(r"(?m)^\w+ (sub\d+)\([^\n]*\);", code)
+            if m[1] in reachable
+        ]
+        body = "\n\n".join(["\n".join(prototypes), *definitions.values()]).lstrip() + "\n"
+        spans.clear()
+        header_name = "k_inc_dan_early"
+        if path.stem == "k_pdan_14juh_02":
+            names["sub1"] = "StartFightOnce"
+        elif path.stem == "k_pdan_mand53":
+            names["sub79"] = "ReturnToHomeWaypoint"
+        elif path.stem == "k_pdan_14juh_d":
+            names.update({"sub81": "RemoveJuhaniEffect", "sub82": "RestoreCompanionAI"})
     for start, end in sorted(spans, reverse=True):
         body = body[:start] + "\n" + body[end:]
     body = replace(re.sub(r"\n{3,}", "\n\n", body).lstrip(), names)
+    if re.search(r"\b\w+GLOB_\d+\b", mask(body)):
+        return
     if len(list(HEADER.finditer(mask(body)))) == 1:
         body = caller_locals(rename_locals(body))
-    return '#include "k_inc_dan"\n\n' + body
+    return f'#include "{header_name}"\n\n' + body
 
 
 def restore_early_droid_panel(s, path, folder):
