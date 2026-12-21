@@ -1172,12 +1172,13 @@ donemodel sample
     }
 
     #[test]
-    fn round_trips_nested_emitter_birth_rate_keys() {
+    fn round_trips_nested_emitter_scalar_and_color_keys() {
         let source = "newmodel room\nbeginmodelgeom room\nnode dummy room\nparent NULL\nendnode\n\
             node dummy pivot\nparent room\nposition 2 0 0\nendnode\n\
             node emitter steam\nparent pivot\nupdate Fountain\nrender Normal\nblend Normal\nendnode\n\
             endmodelgeom room\nnewanim puff room\nlength 1\nanimroot room\n\
-            node dummy steam\nparent pivot\nbirthratekey 2\n0 20\n1 0\nendnode\n\
+            node dummy steam\nparent pivot\nbirthratekey 2\n0 20\n1 0\nalphaendkey 2\n0 1\n1 0.25\n\
+            colorstartbezierkey 2\n0 0 0 0 0.1 0.2 0.3 0.2 0.3 0.4\n1 0.5 0.6 0.7 0.2 0.3 0.4 0.3 0.4 0.5\nendnode\n\
             doneanim puff room\ndonemodel room";
         let path = std::path::Path::new("room.mdl");
         for game in [kq_index::Game::K1, kq_index::Game::K2] {
@@ -1188,9 +1189,17 @@ donemodel sample
             assert!(pivot.controllers.is_empty());
             let emitter = &pivot.children[0];
             assert_eq!(emitter.name, "steam");
-            assert_eq!(emitter.controllers[0].controller_type, 88);
-            assert_eq!(emitter.controllers[0].rows[0].data, [20.]);
-            assert_eq!(emitter.controllers[0].rows[1].data, [0.]);
+            assert_eq!(emitter.controllers[0].controller_type, 80);
+            assert_eq!(emitter.controllers[0].rows[1].data, [0.25]);
+            assert_eq!(emitter.controllers[1].controller_type, 88);
+            assert_eq!(emitter.controllers[1].rows[0].data, [20.]);
+            assert_eq!(emitter.controllers[1].rows[1].data, [0.]);
+            assert_eq!(emitter.controllers[2].controller_type, 392);
+            assert!(emitter.controllers[2].bezier);
+            assert_eq!(
+                emitter.controllers[2].rows[1].data,
+                [0.5, 0.6, 0.7, 0.2, 0.3, 0.4, 0.3, 0.4, 0.5],
+            );
             let text = super::super::ascii_from_pair(&pair.mdl, &pair.mdx, path).unwrap();
             let rebuilt = super::super::encode_tile(game, &parse_tile(&text).unwrap()).unwrap();
             assert_eq!(pair.mdl, rebuilt.mdl);
