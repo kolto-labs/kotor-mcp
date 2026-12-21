@@ -274,6 +274,9 @@ one vertical strip. Face zero is at the top, and each tile uses the same
 orientation as its standalone `--face` export. Use `--level` to choose
 a mip across all six faces. `cubemap-build --sheet` accepts six square
 tiles in a row or column in Odyssey file order and defaults to BC3.
+To carry the original texture settings into a rebuild, extract the embedded
+TXI with `texture-convert --to txi`, pass it to `cubemap-build --txi`, and
+supply `--alpha-test` when the texture uses a custom threshold.
 In MCP, use `cube_strip: true` on export and `sheet` on import.
 
 ```sh
