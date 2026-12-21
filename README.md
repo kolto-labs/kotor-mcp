@@ -412,7 +412,8 @@ lights, and emitters. Give each dummy a parent, local XYZ `position`, and
 `orientation`. The MDLOps form uses an axis followed by an angle in
 radians. The brace-delimited PyKotor form uses an XYZW quaternion.
 Use the group's name as the parent of its children. AABB collision stays
-under the root, and animation authoring currently requires flat geometry.
+under the root. Statically grouped nodes can also be addressed by name in
+animation clips.
 
 A tile can also have one static `node aabb` directly under the dummy
 root. Supply its vertex positions, face surface IDs in the last column of
@@ -464,9 +465,10 @@ and three XYZ tuples). A scale row has four numbers (time and three scalars).
 Use a single track for each property on a node. For example, choose either
 `scalekey` or `scalebezierkey` for the mesh scale. Orientation rows use an axis
 and an angle in radians. Use `node dummy` in a clip and give it the exact
-name of the model root or a render mesh. A clip can key any subset of the
-render meshes. AABB, light, and emitter nodes can share the tile as
-static siblings.
+name of its geometry node and the same parent. An unkeyed dummy group
+stays in the animation tree when its descendant has keys. Emitters
+also accept linear `birthratekey` rows with a time and non-negative
+particles-per-second value. AABB collision stays static.
 Unsupported directives produce an error before the output directory is created.
 For a door that uses the first open state, name the clips `opening1` and
 `closing1` so the normal open and close actions can find them.

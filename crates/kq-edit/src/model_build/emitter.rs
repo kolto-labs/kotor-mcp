@@ -35,7 +35,7 @@ const FLAGS: [&str; 13] = [
 
 #[derive(Default)]
 pub(super) struct EmitterSource {
-    name: String,
+    pub(super) name: String,
     strings: [String; 6],
     header: StaticTileEmitter<'static>,
     controllers: Vec<(u32, Vec<f32>)>,

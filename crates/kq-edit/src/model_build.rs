@@ -9,9 +9,9 @@ mod light;
 use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
-    encode_animated_tile, encode_static_mesh, encode_static_mesh_with_lightmap,
-    encode_static_tile_hierarchy, Edition, Lightmap, ModelBytes, StaticTileMesh, TileAnimation,
-    TileAnimationMesh, TileHierarchy, TileParent, Vertex,
+    encode_animated_tile_hierarchy, encode_static_mesh, encode_static_mesh_with_lightmap, Edition,
+    Lightmap, ModelBytes, StaticTileMesh, TileAnimationNode, TileHierarchy, TileHierarchyAnimation,
+    TileParent, Vertex,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -92,7 +92,7 @@ pub fn model_build(
     publish_pair(report, pair)
 }
 
-/// Build ASCII tile geometry and optional clips on flat tiles.
+/// Build ASCII tile geometry and clips.
 pub fn model_build_ascii(
     game: Game,
     source: &str,
@@ -170,55 +170,33 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
         .map(|(emitter, rows)| emitter.as_emitter(rows))
         .collect();
     let collision = tile.collision.as_ref().map(collision::Collision::as_mesh);
-    if !tile.groups.is_empty() || !tile.attachments.is_empty() {
-        let groups: Vec<_> = tile.groups.iter().map(hierarchy::Group::as_wire).collect();
-        let attachments: Vec<_> = tile
-            .attachments
-            .iter()
-            .map(|(node, parent)| TileParent { node, parent })
-            .collect();
-        let pair = encode_static_tile_hierarchy(
-            edition(game),
-            &tile.name,
-            &nodes,
-            collision.as_ref(),
-            &lights,
-            &emitters,
-            TileHierarchy {
-                groups: &groups,
-                attachments: &attachments,
-            },
-        );
-        return pair
-            .and_then(|pair| pair.with_tile_settings(tile.settings))
-            .map_err(|err| crate::EditError::Format(err.to_string()));
-    }
-    let root_tracks: Vec<_> = tile
-        .animations
+    let groups: Vec<_> = tile.groups.iter().map(hierarchy::Group::as_wire).collect();
+    let attachments: Vec<_> = tile
+        .attachments
         .iter()
-        .map(|clip| clip.root.as_tracks())
+        .map(|(node, parent)| TileParent { node, parent })
         .collect();
     let events: Vec<_> = tile
         .animations
         .iter()
         .map(animation::Clip::events)
         .collect();
-    let mesh_tracks: Vec<Vec<_>> = tile
+    let tracks: Vec<Vec<_>> = tile
         .animations
         .iter()
         .map(|clip| {
-            clip.meshes
+            clip.nodes
                 .iter()
                 .map(|(name, tracks)| (name, tracks.as_tracks()))
                 .collect()
         })
         .collect();
-    let targets: Vec<Vec<_>> = mesh_tracks
+    let targets: Vec<Vec<_>> = tracks
         .iter()
         .map(|tracks| {
             tracks
                 .iter()
-                .map(|(name, tracks)| TileAnimationMesh {
+                .map(|(name, tracks)| TileAnimationNode {
                     node_name: name,
                     tracks,
                 })
@@ -228,23 +206,27 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
     let clips: Vec<_> = tile
         .animations
         .iter()
-        .enumerate()
-        .map(|(index, clip)| TileAnimation {
+        .zip(&events)
+        .zip(&targets)
+        .map(|((clip, events), nodes)| TileHierarchyAnimation {
             name: &clip.name,
             length: clip.length,
             transition_time: clip.transition_time,
-            events: &events[index],
-            root_tracks: &root_tracks[index],
-            meshes: &targets[index],
+            events,
+            nodes,
         })
         .collect();
-    let pair = encode_animated_tile(
+    let pair = encode_animated_tile_hierarchy(
         edition(game),
         &tile.name,
         &nodes,
         collision.as_ref(),
         &lights,
         &emitters,
+        TileHierarchy {
+            groups: &groups,
+            attachments: &attachments,
+        },
         &clips,
     );
     pair.and_then(|pair| pair.with_tile_settings(tile.settings))

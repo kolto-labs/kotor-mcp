@@ -411,15 +411,31 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     section = Section::EndGeometry;
                 }
                 (Section::EndGeometry, "newanim", [label, model]) if name == Some(*model) => {
-                    ensure!(
-                        groups.is_empty() && attachments.is_empty(),
-                        "animation authoring requires flat tile geometry"
-                    );
+                    let leaf_parent = |name: &str| {
+                        attachments
+                            .iter()
+                            .find(|(node, _)| node.eq_ignore_ascii_case(name))
+                            .map_or(*model, |(_, parent)| parent.as_str())
+                    };
+                    let geometry: Vec<_> = std::iter::once((*model, "NULL"))
+                        .chain(groups.iter().map(|group| {
+                            let group = group.as_wire();
+                            (group.name, group.parent)
+                        }))
+                        .chain(
+                            meshes
+                                .iter()
+                                .map(|(name, _)| name.as_str())
+                                .chain(lights.iter().map(|node| node.name.as_str()))
+                                .chain(emitters.iter().map(|node| node.name.as_str()))
+                                .map(|name| (name, leaf_parent(name))),
+                        )
+                        .collect();
                     animations.push(super::animation::read_clip(
                         &mut lines,
                         label,
                         model,
-                        meshes.iter().map(|(name, _)| name.as_str()),
+                        &geometry,
                         inline_vertices,
                     )?);
                 }
@@ -1107,6 +1123,38 @@ donemodel sample
             let invalid = source.replace("parent room\nposition", "parent bracket\nposition");
             assert!(super::super::encode_tile(game, &parse_tile(&invalid).unwrap()).is_err());
         }
+    }
+
+    #[test]
+    fn round_trips_nested_emitter_birth_rate_keys() {
+        let source = "newmodel room\nbeginmodelgeom room\nnode dummy room\nparent NULL\nendnode\n\
+            node dummy pivot\nparent room\nposition 2 0 0\nendnode\n\
+            node emitter steam\nparent pivot\nupdate Fountain\nrender Normal\nblend Normal\nendnode\n\
+            endmodelgeom room\nnewanim puff room\nlength 1\nanimroot room\n\
+            node dummy steam\nparent pivot\nbirthratekey 2\n0 20\n1 0\nendnode\n\
+            doneanim puff room\ndonemodel room";
+        let path = std::path::Path::new("room.mdl");
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let pair = super::super::encode_tile(game, &parse_tile(source).unwrap()).unwrap();
+            let model = kq_format::mdl::read_with_mdx(&pair.mdl, &pair.mdx, path).unwrap();
+            let pivot = &model.animations[0].nodes[0].children[0];
+            assert_eq!(pivot.name, "pivot");
+            assert!(pivot.controllers.is_empty());
+            let emitter = &pivot.children[0];
+            assert_eq!(emitter.name, "steam");
+            assert_eq!(emitter.controllers[0].controller_type, 88);
+            assert_eq!(emitter.controllers[0].rows[0].data, [20.]);
+            assert_eq!(emitter.controllers[0].rows[1].data, [0.]);
+            let text = super::super::ascii_from_pair(&pair.mdl, &pair.mdx, path).unwrap();
+            let rebuilt = super::super::encode_tile(game, &parse_tile(&text).unwrap()).unwrap();
+            assert_eq!(pair.mdl, rebuilt.mdl);
+            assert_eq!(pair.mdx, rebuilt.mdx);
+        }
+        let wrong_parent = source.replace(
+            "node dummy steam\nparent pivot",
+            "node dummy steam\nparent room",
+        );
+        assert!(parse_tile(&wrong_parent).is_err());
     }
 
     #[test]
