@@ -68,10 +68,19 @@ pub(super) fn read<'a>(
                     }
                 }
                 ("aabb", first) => {
-                    let count = collision.triangles.len();
-                    ensure!(count > 0, "AABB tree must follow the collision faces");
-                    let mut entries = vec![read_entry(first)?];
-                    for _ in 1..(2 * count - 1) {
+                    let faces = collision.triangles.len();
+                    ensure!(faces > 0, "AABB tree must follow the collision faces");
+                    let count = 2 * faces - 1;
+                    let mut entries = Vec::with_capacity(count);
+                    if let [declared] = first {
+                        ensure!(
+                            declared.parse::<usize>()? == count,
+                            "AABB row count does not match collision faces"
+                        );
+                    } else {
+                        entries.push(read_entry(first)?);
+                    }
+                    while entries.len() < count {
                         let (_, row) = lines.next().context("truncated AABB tree")?;
                         entries.push(read_entry(&row)?);
                     }
