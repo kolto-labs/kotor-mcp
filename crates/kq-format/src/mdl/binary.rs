@@ -284,6 +284,10 @@ impl<'a> Ctx<'a> {
             }
         }
 
+        bind_dummy_animation_controllers(Some(&root), &mut animations, |kind, controller| {
+            controller.name = controller_name_for_kind(kind, controller.controller_type);
+        });
+
         let mut headlink = String::new();
         if super_root != root_off && has_named(&root, "neck_g") {
             headlink = "1".into();
