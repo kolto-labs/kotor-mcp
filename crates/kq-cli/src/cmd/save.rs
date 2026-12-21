@@ -15,6 +15,7 @@ use odyssey_formats::{
     gvt::{read_globals, set_global, GlobalValue},
     inventory::{read_inventory, set_inventory_value, InventoryItem, InventoryValue},
     party_table::{read_party_table, set_party_value, PartyValue},
+    save_metadata::{read_save_metadata, set_save_title},
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -32,6 +33,13 @@ pub struct Args {
 
 #[derive(clap::Subcommand)]
 enum Action {
+    /// Show the title, location, and play metadata recorded in a save.
+    Metadata {
+        /// Save folder, loose SAVENFO.res, or a SAVEGAME.sav containing that resource.
+        target: PathBuf,
+    },
+    /// Change a save's displayed title without renaming its directory.
+    Rename(Rename),
     /// Show named global variables and their types.
     Globals {
         /// Save folder, loose GLOBALVARS.res, or a SAVEGAME.sav containing that resource.
@@ -53,6 +61,16 @@ enum Action {
     },
     /// Update an existing saved item's stack size or charges.
     SetInventory(SetInventory),
+}
+
+#[derive(clap::Args)]
+struct Rename {
+    /// Save folder, loose SAVENFO.res, or a SAVEGAME.sav containing that resource.
+    target: PathBuf,
+    /// New display title.
+    title: String,
+    #[command(flatten)]
+    write: SaveWrite,
 }
 
 #[derive(clap::Args)]
@@ -208,6 +226,21 @@ impl SaveResource {
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     match args.action {
+        Action::Metadata { target } => {
+            let save = SaveResource::load(target, "savenfo")?;
+            ctx.out.json_value(
+                &json!({"source": save.path, "metadata": metadata_json(&save.table)?}),
+            )?;
+        }
+        Action::Rename(args) => {
+            edit(
+                ctx,
+                SaveResource::load(args.target, "savenfo")?,
+                args.write,
+                metadata_json,
+                |table| Ok(set_save_title(table, &args.title)?),
+            )?;
+        }
         Action::Globals { target } => {
             let save = SaveResource::load(target, "globalvars")?;
             ctx.out
@@ -308,6 +341,17 @@ fn edit(
     };
     let report = write_to_file(&output, &save.encode()?, write.no_backup)?;
     print_write_report(ctx, &report)
+}
+
+fn metadata_json(table: &GffFile) -> Result<Value> {
+    let info = read_save_metadata(table)?;
+    Ok(json!({
+        "title": info.title,
+        "area_name": info.area_name,
+        "last_module": info.last_module,
+        "time_played": info.time_played,
+        "cheat_used": info.cheat_used,
+    }))
 }
 
 fn party_value(field: PartyField, value: i64, npc_slot: Option<usize>) -> Result<PartyValue> {

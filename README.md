@@ -1394,6 +1394,14 @@ An edit writes to an explicit output file or updates the input atomically
 with an automatic backup. The MCP equivalents are `kq_save_globals` and
 `kq_save_set_global`.
 
+Use `kq save metadata ./saves/slot1` to inspect the display title, area,
+last module, and any recorded play time or cheat flag. A save with no
+`SAVEGAMENAME` field reports a null title. To preview a display rename, run
+`kq save rename ./saves/slot1 "Study arrival" --dry-run`. Use `--in-place`
+to update the native metadata with a backup, or `--output FILE` to write a
+copy. The command leaves the slot directory name alone. The MCP equivalents
+are `kq_save_metadata` and `kq_save_rename`.
+
 Use `kq save party` to inspect party credits, experience, roster, and
 companion slots in `PARTYTABLE.res`. KotOR II saves can also carry components,
 chemicals, and companion influence. Pass a save folder, a loose party table,
@@ -1644,7 +1652,10 @@ Broken pipes (`kq ls | head`) are silent success, not an error.
 
 ## Runtime and media support
 
-- Not an image or audio exporter. TPC/WAV metadata only.
+- `cat` shows TPC metadata and embedded TXI. For native flipbooks it also
+  shows the frame grid, playback rate and mip levels per frame.
+- `texture-convert` handles TGA, TPC and DDS. `sound-convert` handles WAVE,
+  MP3 and BMU.
 - Not a Windows-only tool. It is an ordinary Rust CLI; it does not launch
   the game.
 

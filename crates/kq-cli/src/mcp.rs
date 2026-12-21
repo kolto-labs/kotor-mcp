@@ -393,6 +393,8 @@ fn tool(
             | "kq_path_build"
             | "kq_model_build"
             | "kq_walkmesh_build"
+            | "kq_save_metadata"
+            | "kq_save_rename"
             | "kq_save_globals"
             | "kq_save_set_global"
             | "kq_save_party"
@@ -1374,6 +1376,31 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             &["target", "link", "index"],
         ),
         tool(
+            "kq_save_metadata",
+            "Inspect save metadata",
+            ToolKind::Read,
+            "Read the save title, location, and play metadata.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, SAVENFO.res, or SAVEGAME.sav path." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_save_rename",
+            "Rename a save",
+            ToolKind::Write,
+            "Change the displayed save title. Use output or in_place to write; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, SAVENFO.res, or SAVEGAME.sav path." },
+                "title": { "type": "string", "description": "New displayed title." },
+                "output": { "type": "string", "description": "Output file path." },
+                "in_place": { "type": "boolean" },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" },
+            }),
+            &["target", "title"],
+        ),
+        tool(
             "kq_save_globals",
             "Inspect save globals",
             ToolKind::Read,
@@ -2311,14 +2338,22 @@ pub fn build_argv(
             positionals.extend(a.str("link")?.map(str::to_string));
             positionals.extend(a.uint("index")?.map(|index| index.to_string()));
         }
-        "kq_save_globals" | "kq_save_party" | "kq_save_inventory" => {
+        "kq_save_metadata" | "kq_save_globals" | "kq_save_party" | "kq_save_inventory" => {
             let action = match name {
+                "kq_save_metadata" => "metadata",
                 "kq_save_globals" => "globals",
                 "kq_save_party" => "party",
                 _ => "inventory",
             };
             argv.extend(["save".into(), action.into()]);
             positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_save_rename" => {
+            argv.extend(["save".into(), "rename".into()]);
+            write_flags(&mut argv, &a)?;
+            for key in ["target", "title"] {
+                positionals.extend(a.str(key)?.map(str::to_string));
+            }
         }
         "kq_save_set_global" | "kq_save_set_party" => {
             let global = name == "kq_save_set_global";
@@ -3250,6 +3285,7 @@ mod tests {
             "kq_unpack",
             "kq_rm",
             "kq_sound_convert",
+            "kq_save_rename",
             "kq_save_set_global",
             "kq_save_set_party",
             "kq_save_set_inventory",
@@ -3293,6 +3329,8 @@ mod tests {
                         | "kq_path_build"
                         | "kq_model_build"
                         | "kq_walkmesh_build"
+                        | "kq_save_metadata"
+                        | "kq_save_rename"
                         | "kq_save_globals"
                         | "kq_save_set_global"
                         | "kq_save_party"
