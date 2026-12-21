@@ -2496,6 +2496,128 @@ def restore_flattened_utility(s, folder, reference):
     return '#include "k_inc_utility"\n\n' + body
 
 
+def recover_tsl_scene_helpers(s, path, folder):
+    """Restore shipped Nar Shaddaa and Peragus scene helpers."""
+    stem = path.stem
+    area = path.parent.name[:6]
+    code = mask(s)
+    defs = {
+        name: s[start:code.index("{", start) + len(body) + 2].strip()
+        for name, _, body, start in functions(code)
+    }
+    main = defs.get("main", "")
+    if not main:
+        return
+    if area == "303NAR" and stem in {"a_hanharrconv", "a_miraconv"}:
+        if '#include "k_inc_utility"' in s and "GetGoodEvilValue(GetPCSpeaker())" in defs.get("sub3", ""):
+            return '#include "k_inc_utility"\n\n' + replace(main, {"sub1": "IsDark"}) + "\n"
+    if area == "301NAR" and stem == "k_301_heartbeat":
+        party = folder / "k_inc_glob_party.nss"
+        if "#include" in s or not party.is_file() or '"WP_gspawn_"' not in defs.get("sub3", ""):
+            return
+        kept = "\n\n".join((defs["sub2"], defs["sub1"], main))
+        names = {
+            "sub1": "IsPartyInCombat", "sub2": "StartVisquisCall",
+            "sub3": "SpawnIndividualPartyMember", "int1": "nMember",
+        }
+        return '#include "k_inc_glob_party"\n\n' + replace(kept, names) + "\n"
+    if area != "101PER" or "#include" in s:
+        return
+    local = {
+        "a_106perjump": ("TravelToHangarBay", {"effect1": "efParalyze", "oNPC": "oLeader"}),
+        "a_hatchopen": ("RemoveT3FromParty", {}),
+        "a_kreia_med": ("PlayKreiaMeditation", {}),
+        "a_kreiaspch1": ("StartKreiaSpeech", {"oWP_player_speech": "oPlayerWaypoint"}),
+        "a_transformpc": ("RestorePlayerCharacter", {}),
+    }.get(stem)
+    if local and defs.keys() == {"sub1", "main"}:
+        name, bindings = local
+        out = replace(defs["sub1"] + "\n\n" + main, {"sub1": name, **bindings})
+        for numeric, symbolic in (
+            ("AddAvailableNPCByObject(8,", "AddAvailableNPCByObject(NPC_T3_M4,"),
+            ("RemoveAvailableNPC(8)", "RemoveAvailableNPC(NPC_T3_M4)"),
+            ("SetNPCSelectability(8,", "SetNPCSelectability(NPC_T3_M4,"),
+            ("SwitchPlayerCharacter(0xFFFFFFFF)", "SwitchPlayerCharacter(NPC_PLAYER)"),
+        ):
+            out = out.replace(numeric, symbolic)
+        return out + "\n"
+    if not (folder / "k_inc_generic.nss").is_file():
+        return
+    generic = '#include "k_inc_generic"\n\n'
+    if stem == "k_fm_spawn_cust" and '"G_PC_LEVEL"' in main and "intGLOB_90" in main:
+        names = {
+            "sub1": "GN_SetSpawnInCondition", "sub2": "GN_SetDayNightPresence",
+            "sub3": "GN_SetListeningPatterns", "sub6": "GN_WalkWayPoints",
+            "sub10": "GN_SetHealThreshold", "sub11": "GN_SetHealPercentage",
+            "intGLOB_90": "SW_FLAG_EVENT_ON_COMBAT_ROUND_END",
+            "intGLOB_84": "AMBIENT_PRESENCE_ALWAYS_PRESENT",
+            "nGlobal": "nPCLevel", "int3": "nHealThreshold",
+        }
+        if not all((folder / f"{name}.nss").is_file() for name in ("k_inc_utility", "k_inc_treasure")):
+            return
+        includes = '#include "k_inc_generic"\n#include "k_inc_utility"\n#include "k_inc_treasure"\n\n'
+        return includes + replace(main, names) + "\n"
+    if stem == "k_hk50_user" and "intGLOB_114" in main and "EffectDeath(" in defs.get("sub2", ""):
+        detonate = replace(defs["sub2"], {
+            "sub2": "DetonateHK50", "objectParam1": "oDroid", "location1": "lDroid",
+            "int1": "nReflexDC", "int2": "nUnused", "int3": "nDamage", "int4": "nDemolitions",
+            "float1": "fRadius", "oShapeObject": "oTarget",
+        })
+        main = replace(main, {"sub1": "GN_SetSpawnInCondition", "sub2": "DetonateHK50",
+                              "intGLOB_114": "SW_FLAG_AI_OFF", "int1": "nUserEvent"})
+        return generic + detonate + "\n\n" + main + "\n"
+
+
+def restore_dantooine_scene(s, path, folder):
+    """Restore the shipped Dantooine include and recognizable scene helpers."""
+    header = folder / "k_inc_dan.nss"
+    if "#include" in s or '"dan_wanderhound";' not in s or not header.is_file():
+        return
+    stock = header.read_text("latin1")
+    stock_globals = re.findall(r'(?m)^(int|string) (\w+) = ([^;]+);', stock.split("void PlaceNPC(", 1)[0])
+    table = re.search(r"(?ms)^// Globals\n(.*?)^// Prototypes\n", s)
+    if not table:
+        return
+    decl = re.findall(r'(?m)^\s*(int|string) (\w+GLOB_\d+) = ([^;]+);', table[1])
+    if len(decl) != 135 + len(stock_globals):
+        return
+    if [(kind, value) for kind, _, value in decl[135:]] != [(kind, value) for kind, _, value in stock_globals]:
+        return
+    names = {flat[1]: original[1] for flat, original in zip(decl[135:], stock_globals)}
+    body = replace(s[table.end():], names)
+    if re.search(r"\b\w+GLOB_\d+\b", mask(body)):
+        return
+    code = mask(body)
+    names = {}
+    spans = []
+    for name, sig, helper, start in functions(code):
+        if not re.fullmatch(r"sub\d+", name):
+            continue
+        compact = re.sub(r"\s+", "", helper)
+        tag = re.fullmatch(r"returnGetObjectByTag\(s(Bastila|Carth)Tag,0\);", compact)
+        if sig == ("object", ()) and tag:
+            names[name] = "Get" + tag[1]
+        elif sig == ("void", ("string", "int", "int", "int")) and all(
+            call in helper for call in ("abs(", "ActionForceMoveToObject(", "SetCommandable(", "IntToString(")
+        ):
+            names[name] = "PlotMove"
+        elif path.stem == "k_pdan_addcarth" and sig == ("void", ("int",)) and "SetNPCSelectability(" in helper:
+            names.update({name: "SetPartySelectability", "intParam1": "bSelectable", "int1": "nNPC"})
+            continue
+        else:
+            continue
+        spans.append((start, code.index("{", start) + len(helper) + 2))
+        prototype = re.search(rf"(?m)^\w+ {name}\([^\n]*\);[^\S\n]*\n", code)
+        if prototype:
+            spans.append(prototype.span())
+    for start, end in sorted(spans, reverse=True):
+        body = body[:start] + "\n" + body[end:]
+    body = replace(re.sub(r"\n{3,}", "\n\n", body).lstrip(), names)
+    if len(list(HEADER.finditer(mask(body)))) == 1:
+        body = caller_locals(rename_locals(body))
+    return '#include "k_inc_dan"\n\n' + body
+
+
 def restore_early_droid_panel(s, path, folder):
     """Restore the earlier generic combat dispatch used by droid activation panels."""
     if (
@@ -7704,6 +7826,9 @@ def proposals(path, folder, reference, profile="stock"):
     tomb_actor = ajunta_pall_actors(s, path, folder)
     if tomb_actor:
         yield encode_source(tomb_actor)
+    scene = recover_tsl_scene_helpers(s, path, folder) or restore_dantooine_scene(s, path, folder)
+    if scene:
+        yield encode_source(scene)
     fuel_depot = (
         peragus_fuel_depot_scene(s, path, folder, reference)
         or tsl_healer_spawn(s, path, folder)
