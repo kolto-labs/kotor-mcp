@@ -35,6 +35,25 @@ structures. The JSON report separates `starter_files`, `generated_files`,
 and `unsupported_files`. It leaves unsupported executable and codec
 paths absent. Paths shared with Sky Study use the starter's casing.
 
+To start from an existing install's indexed file and resource names, export
+the layout and use it as the input for a separate generated root.
+
+```sh
+kq -i /path/to/kotor install-layout --output k1-layout.json
+kq init-game --game k1 --layout k1-layout.json --output sky-study-k1 --menu
+```
+
+`kq_install_layout` accepts the same install and output paths. Use `dry_run`
+to preview counts and the destination. The layout preserves physical copies
+in different archives. It contains relative paths and resource names, with
+no source bytes or absolute paths. The generator keeps its original starter
+archives when their paths occur in the layout. Capsule names with embedded
+spaces stay distinct from their space-free counterparts. Pass `--table-shapes`,
+or `table_shapes: true` through MCP, to add the ordered column names and row
+labels from physical KEY/BIF tables. Override copies do not affect the captured
+shapes. The exported layout contains no table cells. Add unindexed paths and
+any original cell values, room layouts, or dialogue shapes explicitly.
+
 Use `bif_members` to populate a generated BIF listed in `files`.
 For example, `"bif_members": {"data/templates.bif": ["example.uti"]}`
 writes an original item record and adds its resource key to
@@ -55,9 +74,11 @@ keyed by the 2DA filename already listed in `bif_members`. Each shape
 contains `columns` and `row_labels` arrays in their original order.
 For example, `"bif_table_shapes": {"example.2da": {"columns": ["label", "icon"], "row_labels": ["0", "3"]}}`
 creates a native table with empty cells at those coordinates. Use a
-names-only projection of the source table. The shape carries the column
-and row identifiers a patch can select, while patches that match a cell
-value or depend on cross-table data need additional authored inputs.
+names-only projection of the source table. To seed original data for a
+value-based selector or a cross-table reference, add a `cells` array
+to the table shape. Each entry has a zero-based `row`, a `column` name,
+and a string `value`. For example, `{"row": 1, "column": "label", "value": "fixture_item"}`
+sets the label cell on the second row. Other cells remain empty.
 
 The fixture also writes WOK area walkmeshes and DWK/PWK object
 walkmeshes using the same original triangle. WOK stands in for a

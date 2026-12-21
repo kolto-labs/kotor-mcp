@@ -275,6 +275,113 @@ fn mcp_init_game_reports_retail_layout_gaps() {
 }
 
 #[test]
+fn install_layout_round_trips_indexed_names_and_physical_copies() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("source");
+    let layout = dir.path().join("input.json");
+    std::fs::write(
+        &layout,
+        r#"{"game":"k2","files":["data/items.bif","modules/inventory.rim"],
+          "bif_members":{"data/items.bif":["inventory.uti"]},
+          "capsule_members":{"modules/inventory.rim":["inventory.uti","inventorycopy.uti"]}}"#,
+    )
+    .unwrap();
+    let creation = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game": "k2", "output": root, "layout": layout}),
+        )],
+    );
+    assert_eq!(creation[0]["result"]["isError"], false, "{creation:?}");
+
+    // Stock ERFs can contain embedded spaces even when the authoring API
+    // normalizes them. Supply an independent native RIM directory name.
+    let rim = root.join("modules/inventory.rim");
+    let mut original = std::fs::read(&rim).unwrap();
+    let mut old_name = [0; 16];
+    old_name[..13].copy_from_slice(b"inventorycopy");
+    let at = original
+        .windows(16)
+        .position(|key| key == old_name)
+        .unwrap();
+    original[at..at + 14].copy_from_slice(b"inventory copy");
+    std::fs::write(rim, original).unwrap();
+
+    let exported = dir.path().join("projected.json");
+    let preview = session(
+        &root,
+        &[call(
+            2,
+            "kq_install_layout",
+            json!({"output": exported, "dry_run": true}),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["isError"], false, "{preview:?}");
+    assert!(!exported.exists());
+    let export = session(
+        &root,
+        &[call(3, "kq_install_layout", json!({"output": exported}))],
+    );
+    assert_eq!(export[0]["result"]["isError"], false, "{export:?}");
+    let bytes = std::fs::read(&exported).unwrap();
+    let projected: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(projected["game"], "k2");
+    assert_eq!(
+        projected["bif_members"]["data/items.bif"],
+        json!(["inventory.uti"])
+    );
+    assert_eq!(
+        projected["capsule_members"]["modules/inventory.rim"],
+        json!(["inventory copy.uti", "inventory.uti"])
+    );
+    let cli = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["--no-cache", "-i"])
+        .arg(&root)
+        .arg("install-layout")
+        .output()
+        .unwrap();
+    assert!(cli.status.success(), "{:?}", cli.stderr);
+    assert_eq!(cli.stdout, bytes);
+
+    let regenerated = dir.path().join("regenerated");
+    let replay = session(
+        dir.path(),
+        &[call(
+            4,
+            "kq_init_game",
+            json!({"game": "k2", "output": regenerated, "layout": exported}),
+        )],
+    );
+    assert_eq!(replay[0]["result"]["isError"], false, "{replay:?}");
+    assert_eq!(
+        replay[0]["result"]["structuredContent"]["retail_layout"]["generated_members"]
+            ["modules/inventory.rim"],
+        json!(["inventory copy.uti", "inventory.uti"])
+    );
+    let replay_member = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["--no-cache", "-i"])
+        .arg(&regenerated)
+        .args(["cat", "inventory copy.uti", "--from", "inventory.rim"])
+        .output()
+        .unwrap();
+    assert!(
+        replay_member.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replay_member.stderr)
+    );
+    let document: Value = serde_json::from_slice(&replay_member.stdout).unwrap();
+    assert_eq!(document["name"], "inventory copy.uti");
+    assert!(regenerated.join("modules/inventory.rim").is_file());
+    assert!(regenerated.join("data/items.bif").is_file());
+    assert_eq!(
+        std::fs::read(regenerated.join("modules/study.mod")).unwrap(),
+        std::fs::read(root.join("modules/study.mod")).unwrap()
+    );
+}
+
+#[test]
 fn walkmesh_build_supports_object_outputs_and_preview() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("hooks.json");
