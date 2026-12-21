@@ -1361,8 +1361,37 @@ def short_circuit_variants(s):
         yield s[:start] + fixed + s[start + len(expr) :]
 
 
-def switch_variants(s):
+def switch_variants(s, reference=None):
     """Try local scopes and switch exits lost in DeNCS output."""
+    # A final break emits a JMP even when the next instruction ends the
+    # switch. A return can also move the cleanup of the selector before it.
+    code = mask(s)
+    last = re.search(r"(?m)^[ \t]*(break|return);[ \t]*\n(?=\s*}\s*}\s*\Z)", code)
+    if (
+        last
+        and reference
+        and "void main()" in code
+        and "switch (" in code
+        and "case " in code
+    ):
+        # A final break is already correct if it jumps to the selector cleanup.
+        ends_in_break = reference.endswith(
+            bytes.fromhex("1d0000000006 1b00fffffffc 2000")
+        )
+        if (last[1] == "break") == ends_in_break:
+            last = None
+    else:
+        last = None
+    if last:
+        if last[1] == "break":
+            yield s[: last.start()] + s[last.end() :]
+        else:
+            candidate = s[: last.start(1)] + "break" + s[last.end(1) :]
+            yield re.sub(
+                r"(?m)^ (?=\S|\t)",
+                "",
+                candidate.removeprefix("// Byte code does not match\n\n"),
+            )
     if "Partial binary match." in s and "switch (" in mask(s):
         # Jump out before discarding the case local. Preserve the warning
         # about the original stack imbalance even when compilation matches.
@@ -2412,11 +2441,12 @@ def conversation_revisions(s, folder, reference, profile):
     out = out.replace(
         "Manual reconstruction. Partial binary match.", "Manual reconstruction."
     )
-    out = re.sub(
-        r'(?m)^#include "k_inc_utility"\s*#include "k_inc_generic"',
-        '#include "k_inc_generic"\n#include "k_inc_utility"',
-        out,
-    )
+    if not reference.startswith(utility_initializers(), 21):
+        out = re.sub(
+            r'(?m)^#include "k_inc_utility"\s*#include "k_inc_generic"',
+            '#include "k_inc_generic"\n#include "k_inc_utility"',
+            out,
+        )
     out = re.sub(r"(?m)^ (?=\S|\t)", "", out)
     if out != s and '#include "k_inc_generic"' in out:
         yield out
@@ -2694,10 +2724,171 @@ def trask_sources(s, folder):
         yield candidate.removeprefix(note).lstrip()
 
 
+def repeated_tag_lookups(s, reference):
+    """Restore inlined tag lookups when each use has its own engine call."""
+    if "GetObjectByTag(" not in s or "intGLOB_" in s:
+        return
+    code = mask(s)
+    if len(list(functions(code))) != 1:
+        return
+    declarations = re.compile(
+        r'(?m)^[ \t]*object (\w+) = (GetObjectByTag\("([^"\n]+)"(?:, 0)?\));[ \t]*\n'
+    )
+    names = {}
+    for m in declarations.finditer(s):
+        if not code[m.start() : m.end()].lstrip().startswith("object "):
+            continue
+        var, expr, tag = m.groups()
+        raw = tag.encode("latin1")
+        if len(raw) > 65535 or re.search(r"\b" + var + r"\s*=(?!=)", code[m.end() :]):
+            continue
+        # CONSTI 0, CONSTS <tag>, ACTION GetObjectByTag with two arguments.
+        lookup = (
+            b"\x04\x03\0\0\0\0\x04\x05"
+            + len(raw).to_bytes(2, "big")
+            + raw
+            + b"\x05\x00\x00\xc8\x02"
+        )
+        uses = len(re.findall(r"\b" + var + r"\b", code)) - 1
+        if uses and reference.count(lookup) == uses:
+            names[var] = expr
+    if not any(code.count(name) > 2 for name in names):
+        return
+
+    def remove(m):
+        return (
+            ""
+            if m[1] in names
+            and code[m.start() : m.end()].lstrip().startswith("object ")
+            else m[0]
+        )
+
+    out = replace(declarations.sub(remove, s), names)
+    yield re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", out)
+
+
+def ajunta_pall(s, folder, reference):
+    """Identify the utility table followed by the tomb's droid animation."""
+    if not (folder / "k_inc_kor37.nss").is_file() or '#include "k_inc_kor37"' in s:
+        return
+    prefix = utility_initializers() + bytes.fromhex(
+        "0203040300000018 0101fffffff80004 1b00fffffffc 2a00"
+    )
+    if not reference.startswith(prefix, 21) or "void main()" not in mask(s):
+        return
+    main = s[mask(s).index("void main()") :]
+    if (
+        '"kor37_bridge' in main
+        and "ActionPlayAnimation(ANIMATION_LOOPING_PAUSE3," in main
+    ):
+        main = replace(main, {"ANIMATION_LOOPING_PAUSE3": "KOR_DROID_ANIMATION"})
+        # STORE_STATE captures the stack at the point the action is queued.
+        # Keep each declaration on the same side of the delay as in the NCS.
+        for declaration, before in [
+            ("object oDroid1 =", "ActionPauseConversation();"),
+            ("effect eVFX =", "DelayCommand(1.0, ApplyEffectToObject("),
+            ("object oSFX =", "DelayCommand(1.0, SoundObjectPlay("),
+        ]:
+            line = next(
+                (l for l in main.splitlines() if l.strip().startswith(declaration)),
+                None,
+            )
+            if line and "\t" + before in main:
+                main = main.replace(line + "\n", "", 1).replace(
+                    "\t" + before, line + "\n\t" + before, 1
+                )
+        main = re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", main)
+    elif (
+        '"KOR_SHAARDAN_SWORD"' in s
+        and "SetSwordState(" in main
+        and "SoundPlay();" in main
+    ):
+        if '"k37_itm_freednf' in main:
+            # The replicas check each party member independently.
+            main = re.sub(
+                r"(?m)^\t+else if \(GetIsObjectValid\(oSword_PM([12])\)\)\n\t+\{\n\t+DestroyObject\(oSword_PM\1\);\n\t+\}",
+                r"\tif (GetIsObjectValid(oSword_PM\1))\n\t\t{\n\t\t\tDestroyObject(oSword_PM\1);\n\t\t}",
+                main,
+            )
+    elif '"kor37_shaardan"' in main and "GetShaardanFlag()" in main:
+        main = re.sub(r"(?m)^ (?=\S|\t)", "", main)
+    else:
+        return
+    yield '#include "k_inc_kor37"\n\n' + main
+
+
+def party_literals(s, reference):
+    """Distinguish unary minus from a constant or an omitted default argument."""
+    code = mask(s)
+    if not re.search(r"\bNPC_PLAYER\b|\bExecuteScript\([^;]+, -1\)", code):
+        return
+    clean = re.sub(r"^// Byte code does not match[^\n]*\n+", "", s)
+    clean = re.sub(r"(?m)^ (?=\S|\t)", "", clean)
+    literal = replace(clean, {"NPC_PLAYER": "-1"})
+    for candidate in dict.fromkeys([clean, literal]):
+        if candidate != s:
+            yield candidate
+        # ExecuteScript's omitted nScriptVar emits CONSTI -1 directly.
+        pattern = r'\bExecuteScript\("[^"\n]+", \w+, -1\)'
+        for m in re.finditer(pattern, candidate):
+            if mask(candidate)[m.start() :].startswith("ExecuteScript("):
+                yield candidate[: m.end() - 5] + ")" + candidate[m.end() :]
+    if literal == clean:
+        return
+    if utility_prefix(reference) and "#include" not in clean:
+        yield '#include "k_inc_utility"\n\n' + literal
+    yield from ordered_globals(literal, reference)
+
+
+def early_box_scene(s, reference):
+    """The Mystery Box scripts use the original zero-argument EndGame."""
+    if b"\x05\x00\x02\x34\x00" not in reference or "EndGame()" not in mask(s):
+        return
+    if "intGLOB_21 = 1100;" not in s or "void main()" not in mask(s):
+        return
+    main = s[mask(s).index("void main()") :]
+    main = replace(
+        main,
+        {
+            "sub1": "UT_ActionPauseConversation",
+            "location1": "lPrisoner",
+            "oNearestPrisoner": "oPrisoner",
+        },
+    )
+    for old, new in [
+        ("GetGender(oPC) == 1", "GetGender(oPC) == GENDER_FEMALE"),
+        (
+            "EffectBeam(2051, oPrisoner, 1, 0)",
+            "EffectBeam(VFX_BEAM_COLD_RAY, oPrisoner, BODY_NODE_CHEST, FALSE)",
+        ),
+        ("EffectVisualEffect(3011, 0)", "EffectVisualEffect(VFX_FNF_GRENADE_ION)"),
+        ("EffectVisualEffect(1007, 0)", "EffectVisualEffect(VFX_PRO_DROID_DISABLE)"),
+        ("EffectVisualEffect(1011, 0)", "EffectVisualEffect(VFX_PRO_FORCE_AURA)"),
+        ("ApplyEffectToObject(1, ", "ApplyEffectToObject(DURATION_TYPE_TEMPORARY, "),
+        ("ApplyEffectToObject(0, ", "ApplyEffectToObject(DURATION_TYPE_INSTANT, "),
+        ("ApplyEffectAtLocation(0, ", "ApplyEffectAtLocation(DURATION_TYPE_INSTANT, "),
+    ]:
+        main = main.replace(old, new)
+    yield '#include "k_inc_util_old"\n\n' + main
+
+
 def proposals(path, folder, reference, profile="stock"):
     s = path.read_text("latin1")
     if "\x00" in s:
         raise ValueError("NSS input contains NUL")
+    if profile == "endgame":
+        for scene in early_box_scene(s, reference):
+            yield encode_source(scene)
+        return
+    if profile == "action-bark":
+        if b"\x05\x00\x02\xbc\x02" in reference and re.fullmatch(
+            r"\s*void main\(\)\s*\{\s*ActionBarkString\((\d+)\);\s*\}\s*", mask(s)
+        ):
+            body = s[mask(s).index("void main()") :]
+            yield encode_source(
+                body.replace("ActionBarkString(", "ActionBarkString(OBJECT_INVALID, ")
+            )
+        return
     if profile == "nw-dialog":
         if re.fullmatch(
             r"\s*void main\(\)\s*\{\s*StartConversation\(\);\s*\}\s*", mask(s)
@@ -2744,6 +2935,12 @@ def proposals(path, folder, reference, profile="stock"):
             + "AssignCommand(oCalo, GN_SetSpawnInCondition(SW_FLAG_AI_OFF, TRUE));"
             + tail
         )
+    for candidate in repeated_tag_lookups(s, reference):
+        yield encode_source(candidate)
+    for candidate in ajunta_pall(s, folder, reference):
+        yield encode_source(candidate)
+    for candidate in party_literals(s, reference):
+        yield encode_source(candidate)
     for candidate in trask_sources(s, folder):
         yield encode_source(candidate)
     upgrades = droid_upgrades(s)
@@ -2819,7 +3016,7 @@ def proposals(path, folder, reference, profile="stock"):
         yield encode_source(logic)
     for scene_order in order_scene_actions(s, reference):
         yield encode_source(scene_order)
-    for variant in switch_variants(s):
+    for variant in switch_variants(s, reference):
         yield encode_source(variant)
     for variant in pillar_variants(s, folder, reference):
         yield encode_source(variant)

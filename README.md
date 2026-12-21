@@ -428,6 +428,8 @@ alternative changes declarations in a temporary copy of the specified
 | `party-gui` | K1 | ShowPartySelectionGUI with the exit script only |
 | `nw-dialog` | K1 | StartConversation with no arguments at action 255 |
 | `nw-spells` | K1 | ResistSpell, GetIsReactionTypeFriendly and nine spell constants |
+| `action-bark` | K1 | ActionBarkString with a target object before the string reference |
+| `endgame` | K1 | EndGame without the later GUI parameter |
 | `party-object` | K1 | AddPartyMember and RemovePartyMember at actions 569 and 570, each taking one object |
 | `join` | K1 | AddPartyMember with one creature argument |
 | `module` | K1 | StartNewModule with a waypoint and two movie arguments |
@@ -484,12 +486,25 @@ use the same eleven globals with a different getter. Add `k_inc_util_swp.nss`
 and the shipped BIF copy of `k_pebn_swoop.nss`, then select `--profile module`.
 The two module copies use four arguments for each of their 38 transitions.
 
+For the Tomb of Ajunta Pall, copy `k_inc_kor37.nss` from M37AA into the
+K1 include directory. The droids read their animation from the global after
+the utility table. The two replica sword scripts check each party member
+independently. The real sword stops at the first match. The Shaardan
+conversation also needs the `conversation` profile.
+
 For the Tomb of Naga Sadow, add the reconstructed module include
 `k_inc_kor39.nss` to the K1 include directory. Recovery looks for the
 utility globals followed by all ten pillar coordinates and facing values.
 If the AI globals come first, the generated script includes the AI library
 first too. Some encounters need `k_inc_gen_early.nss`. Use the matching
 module NCS even when the script name starts with a different area prefix.
+
+The two Leviathan `k_plev_corpse1` scripts use `action-bark`. Their bytecode
+passes OBJECT_INVALID before the string reference in source order. For the
+Rakatan mystery box death scripts use `endgame` with `k_inc_util_old.nss`.
+For party scenes kq tries a literal `-1` when NPC_PLAYER compiles to a
+single constant and the original negates 1. Some of these scenes also need
+the `conversation` profile.
 
 For the Endar Spire, copy `k_inc_end_door.nss`, `k_inc_end_trask.nss`,
 `k_inc_gen_door.nss`, `k_inc_gen_trask.nss`, `k_inc_sup_end.nss` and
