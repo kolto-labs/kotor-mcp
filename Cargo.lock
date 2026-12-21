@@ -70,7 +70,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 [[package]]
 name = "aurora-formats"
 version = "0.1.0"
-source = "git+https://github.com/kolto-labs/bioware-formats?rev=e5f28f0e66bcfc44c1ac084da858368f4111c741#e5f28f0e66bcfc44c1ac084da858368f4111c741"
+source = "git+https://github.com/kolto-labs/bioware-formats?rev=ca6e6773ca58353c30f9c9b1580fe6ff9f98c2e3#ca6e6773ca58353c30f9c9b1580fe6ff9f98c2e3"
 
 [[package]]
 name = "autocfg"
@@ -335,7 +335,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 [[package]]
 name = "kotor-diff"
 version = "0.2.1"
-source = "git+https://github.com/kolto-labs/bioware-formats?rev=e5f28f0e66bcfc44c1ac084da858368f4111c741#e5f28f0e66bcfc44c1ac084da858368f4111c741"
+source = "git+https://github.com/kolto-labs/bioware-formats?rev=ca6e6773ca58353c30f9c9b1580fe6ff9f98c2e3#ca6e6773ca58353c30f9c9b1580fe6ff9f98c2e3"
 dependencies = [
  "kotor-formats",
  "serde",
@@ -345,7 +345,7 @@ dependencies = [
 [[package]]
 name = "kotor-formats"
 version = "0.4.0"
-source = "git+https://github.com/kolto-labs/bioware-formats?rev=e5f28f0e66bcfc44c1ac084da858368f4111c741#e5f28f0e66bcfc44c1ac084da858368f4111c741"
+source = "git+https://github.com/kolto-labs/bioware-formats?rev=ca6e6773ca58353c30f9c9b1580fe6ff9f98c2e3#ca6e6773ca58353c30f9c9b1580fe6ff9f98c2e3"
 dependencies = [
  "odyssey-formats",
 ]
@@ -353,7 +353,7 @@ dependencies = [
 [[package]]
 name = "kotor-ncs"
 version = "0.2.0"
-source = "git+https://github.com/kolto-labs/bioware-formats?rev=e5f28f0e66bcfc44c1ac084da858368f4111c741#e5f28f0e66bcfc44c1ac084da858368f4111c741"
+source = "git+https://github.com/kolto-labs/bioware-formats?rev=ca6e6773ca58353c30f9c9b1580fe6ff9f98c2e3#ca6e6773ca58353c30f9c9b1580fe6ff9f98c2e3"
 dependencies = [
  "kotor-ncs-isa",
 ]
@@ -361,7 +361,7 @@ dependencies = [
 [[package]]
 name = "kotor-ncs-isa"
 version = "0.2.0"
-source = "git+https://github.com/kolto-labs/bioware-formats?rev=e5f28f0e66bcfc44c1ac084da858368f4111c741#e5f28f0e66bcfc44c1ac084da858368f4111c741"
+source = "git+https://github.com/kolto-labs/bioware-formats?rev=ca6e6773ca58353c30f9c9b1580fe6ff9f98c2e3#ca6e6773ca58353c30f9c9b1580fe6ff9f98c2e3"
 
 [[package]]
 name = "kq-cli"
@@ -493,7 +493,7 @@ dependencies = [
 [[package]]
 name = "odyssey-formats"
 version = "0.1.0"
-source = "git+https://github.com/kolto-labs/bioware-formats?rev=e5f28f0e66bcfc44c1ac084da858368f4111c741#e5f28f0e66bcfc44c1ac084da858368f4111c741"
+source = "git+https://github.com/kolto-labs/bioware-formats?rev=ca6e6773ca58353c30f9c9b1580fe6ff9f98c2e3#ca6e6773ca58353c30f9c9b1580fe6ff9f98c2e3"
 dependencies = [
  "aurora-formats",
 ]

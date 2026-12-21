@@ -32,6 +32,10 @@ pub struct Args {
     #[arg(short = 'o', long)]
     output: PathBuf,
 
+    /// Export one TPC cubemap face in native file order (0 through 5).
+    #[arg(long)]
+    face: Option<usize>,
+
     /// Source mip level to export as TGA, numbered from zero.
     #[arg(long)]
     level: Option<usize>,
@@ -48,7 +52,24 @@ pub struct Args {
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let (input, is_dds) = load(ctx, &args)?;
     let microsoft_dds = input.starts_with(b"DDS ");
-    let (texture, trailing) = if is_dds || microsoft_dds {
+    let (texture, trailing) = if let Some(face) = args.face {
+        ensure!(
+            !is_dds && !microsoft_dds && !matches!(args.to, OutputFormat::Tpc),
+            "--face requires a TPC cubemap source and a TGA or DDS destination"
+        );
+        let cubemap = texture_convert::Cubemap::parse(&input)?;
+        let levels = cubemap
+            .faces
+            .into_iter()
+            .nth(face)
+            .context("cubemap face must be between 0 and 5")?;
+        let mut texture =
+            texture_convert::Texture::new(cubemap.side, cubemap.side, cubemap.format, Vec::new());
+        texture.levels = levels;
+        texture.alpha_test = cubemap.alpha_test;
+        texture.txi = cubemap.txi;
+        (texture, &[][..])
+    } else if is_dds || microsoft_dds {
         texture_convert::from_dds(&input)?
     } else if matches!(args.to, OutputFormat::Tpc) {
         (texture_convert::from_tga(&input)?, &[][..])
@@ -96,6 +117,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         if let Some(backup) = backup {
             println!("Backup at {}", backup.display());
         }
+        if let Some(face) = args.face {
+            println!("Source cubemap face {face} in native file order.");
+        }
         if let Some(level) = level {
             println!(
                 "Source mip level {level}. The source contains {} levels and {} bytes of TXI metadata.",
@@ -104,7 +128,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             );
         }
     } else {
-        ctx.out.json_value(&serde_json::json!({
+        let mut report = serde_json::json!({
             "dry_run": args.dry_run,
             "output": args.output,
             "backup": backup,
@@ -112,7 +136,11 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             "source_mip_levels": texture.levels.len(),
             "source_txi_bytes": texture.txi.len(),
             "exported_level": level
-        }))?;
+        });
+        if let Some(face) = args.face {
+            report["exported_face"] = face.into();
+        }
+        ctx.out.json_value(&report)?;
     }
     Ok(exit::OK)
 }

@@ -212,6 +212,17 @@ kq texture-convert texture.dds --to tpc -o texture.tpc
 kq texture-convert texture.tpc --to bioware-dds -o compact.dds
 ```
 
+For a native TPC cubemap, `--face` selects one face in file order (0 through
+5). Use `--level` to pick a mip for TGA. DDS export carries the selected face's
+compressed mip chain as a 2D texture. This is the stored Odyssey face
+orientation. Use the same options as `face` and `level` in
+`kq_texture_convert`.
+
+```sh
+kq texture-convert reflection.tpc --face 0 --level 1 --to tga -o face-0.tga
+```
+
+
 The same two output choices are available in `kq_texture_convert`. Give an
 indexed DDS resource with its `.dds` extension. A compact DDS with opaque
 trailing bytes can be rewritten as compact DDS or viewed as TGA. Other
