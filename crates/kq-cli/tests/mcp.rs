@@ -281,9 +281,10 @@ fn install_layout_round_trips_indexed_names_and_physical_copies() {
     let layout = dir.path().join("input.json");
     std::fs::write(
         &layout,
-        r#"{"game":"k2","files":["data/items.bif","modules/inventory.rim"],
+        r#"{"game":"k2","files":["data/items.bif","modules/inventory.rim","patch.erf"],
           "bif_members":{"data/items.bif":["inventory.uti"]},
-          "capsule_members":{"modules/inventory.rim":["inventory.uti","inventorycopy.uti"]}}"#,
+          "capsule_members":{"modules/inventory.rim":["inventory.uti","inventorycopy.uti","fixture.mdx"],
+                             "patch.erf":["fixture.mdl","voice.lip","voice.wav"]}}"#,
     )
     .unwrap();
     let creation = session(
@@ -334,7 +335,11 @@ fn install_layout_round_trips_indexed_names_and_physical_copies() {
     );
     assert_eq!(
         projected["capsule_members"]["modules/inventory.rim"],
-        json!(["inventory copy.uti", "inventory.uti"])
+        json!(["fixture.mdx", "inventory copy.uti", "inventory.uti"])
+    );
+    assert_eq!(
+        projected["capsule_members"]["patch.erf"],
+        json!(["fixture.mdl", "voice.lip", "voice.wav"])
     );
     let cli = Command::new(env!("CARGO_BIN_EXE_kq"))
         .args(["--no-cache", "-i"])
@@ -358,7 +363,11 @@ fn install_layout_round_trips_indexed_names_and_physical_copies() {
     assert_eq!(
         replay[0]["result"]["structuredContent"]["retail_layout"]["generated_members"]
             ["modules/inventory.rim"],
-        json!(["inventory copy.uti", "inventory.uti"])
+        json!(["fixture.mdx", "inventory copy.uti", "inventory.uti"])
+    );
+    assert_eq!(
+        std::fs::read(regenerated.join("patch.erf")).unwrap(),
+        std::fs::read(root.join("patch.erf")).unwrap()
     );
     let replay_member = Command::new(env!("CARGO_BIN_EXE_kq"))
         .args(["--no-cache", "-i"])

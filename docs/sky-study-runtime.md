@@ -45,7 +45,8 @@ kq init-game --game k1 --layout k1-layout.json --output sky-study-k1 --menu
 
 `kq_install_layout` accepts the same install and output paths. Use `dry_run`
 to preview counts and the destination. The layout preserves physical copies
-in different archives. It contains relative paths and resource names, with
+in different archives and includes root-level capsules such as `patch.erf`.
+It contains relative paths and resource names, with
 no source bytes or absolute paths. The generator keeps its original starter
 archives when their paths occur in the layout. Capsule names with embedded
 spaces stay distinct from their space-free counterparts. Pass `--table-shapes`,
@@ -151,6 +152,11 @@ capsules with zero or multiple areas. Patches that
 modify a particular existing instance, table row, or script need
 authored fixtures for those targets. Starter archives keep their original
 contents.
+
+Generated capsule models use the same original triangle as the BIF models
+and keep each listed MDL or MDX in its own archive. This also covers layouts
+that store the two halves in different RIMs. Generated LIP tracks hold a
+neutral mouth shape for the duration of the fixture's silent WAV.
 
 Names ending in `.ncs` resolve to valid bytecode containing a single return
 instruction. Names ending in `.nss` resolve to a comment-only source

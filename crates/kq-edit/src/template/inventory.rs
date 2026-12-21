@@ -1,8 +1,9 @@
 //! Project an installation index into names-only template inputs.
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::Path;
 
-use kq_index::{read_resource, Game, Index, RootKind, SourceKind};
+use kq_index::{index::build_capsule, read_resource, Game, Index, Resource, RootKind, SourceKind};
 use odyssey_formats::twoda::TwoDaFile;
 use serde::Serialize;
 
@@ -66,13 +67,7 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
             | SourceKind::Rims => &mut capsule_members,
             _ => continue,
         };
-        let member = resource.filename();
-        if !portable_member(&member, &resource.resref, kind == SourceKind::Chitin) {
-            return Err(invalid(
-                &member,
-                "expected a portable Odyssey resource name",
-            ));
-        }
+        let member = inventory_member(resource, kind == SourceKind::Chitin)?;
         members
             .entry(paths[resource.file as usize].clone())
             .or_default()
@@ -88,6 +83,29 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
         }
     }
 
+    // Root-level capsules such as patch.erf are physical install inputs even
+    // when they are outside the game's normal resource resolution index.
+    for entry in fs::read_dir(&index.root)? {
+        let entry = entry?;
+        let filename = entry.file_name();
+        let path = Path::new(&filename);
+        let extension = path.extension().and_then(|extension| extension.to_str());
+        if !entry.file_type()?.is_file()
+            || extension.is_none_or(|extension| {
+                crate::doc::archive_kind(&extension.to_ascii_lowercase()).is_none()
+            })
+        {
+            continue;
+        }
+        let relative = portable_path(path)?;
+        record_path(&mut files, &relative)?;
+        let capsule = build_capsule(&entry.path())?;
+        let members = capsule_members.entry(relative).or_default();
+        for resource in &capsule.resources {
+            members.insert(inventory_member(resource, false)?);
+        }
+    }
+
     Ok(IndexedLayout {
         game: index.game,
         files: files.into_values().collect(),
@@ -95,6 +113,17 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
         bif_members,
         bif_table_shapes: BTreeMap::new(),
     })
+}
+
+fn inventory_member(resource: &Resource, is_bif: bool) -> Result<String> {
+    let member = resource.filename();
+    if !portable_member(&member, &resource.resref, is_bif) {
+        return Err(invalid(
+            &member,
+            "expected a portable Odyssey resource name",
+        ));
+    }
+    Ok(member)
 }
 
 /// Capture physical KEY/BIF 2DA headers and row labels without exporting cells.

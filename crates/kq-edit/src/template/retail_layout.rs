@@ -7,6 +7,7 @@ use kq_format::ltr::LETTERS;
 use kq_format::ResType;
 use odyssey_formats::erf::{ErfFile, Resource};
 use odyssey_formats::{
+    lip::{Keyframe, LipFile, Shape},
     ltr::{Alphabet, Context, LtrFile, Position},
     lyt::{LytFile, Placement},
     text::string_to_resref,
@@ -550,10 +551,10 @@ pub(super) fn plan(
                 "mdx" => Some("mdl"),
                 _ => None,
             };
-            let model_pair = is_bif
-                && model_name(resref)
-                && companion
-                    .is_some_and(|ext| bif_model_parts.contains(&format!("{resref}.{ext}")));
+            let model = model_name(resref)
+                && companion.is_some_and(|ext| {
+                    !is_bif || bif_model_parts.contains(&format!("{resref}.{ext}"))
+                });
             let room_layout = is_bif
                 && match ext {
                     "lyt" => report.bif_room_layouts.contains_key(resref),
@@ -563,10 +564,7 @@ pub(super) fn plan(
                     }
                     _ => false,
                 };
-            if let (Some(kind), true) = (
-                kind,
-                model_pair || room_layout || resource(&name)?.is_some(),
-            ) {
+            if let (Some(kind), true) = (kind, model || room_layout || resource(&name)?.is_some()) {
                 if is_bif && !seen_bif_members.insert((resref.to_string(), kind.0)) {
                     return Err(invalid(
                         member,
@@ -775,6 +773,8 @@ fn fixture_letter_table() -> Vec<u8> {
     table.to_bytes()
 }
 
+const FIXTURE_WAVE_MILLISECONDS: u32 = 50;
+
 fn resource(path: &str) -> Result<Option<Vec<u8>>> {
     let filename = path.rsplit('/').next().unwrap_or(path);
     if filename.eq_ignore_ascii_case("nwscript.nss") {
@@ -801,7 +801,16 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
         })
     };
     let bytes = match ext.as_str() {
-        "wav" => menu::tone(0, 50),
+        "wav" => menu::tone(0, FIXTURE_WAVE_MILLISECONDS),
+        "lip" => LipFile {
+            length: menu::tone_frame_count(FIXTURE_WAVE_MILLISECONDS) as f32
+                / menu::SAMPLE_RATE as f32,
+            keyframes: vec![Keyframe {
+                time: 0.0,
+                shape: Shape(0),
+            }],
+        }
+        .to_bytes()?,
         "bmp" => fixture_files::bmp(fixture_files::DEFAULT_BMP_SIZE),
         "pdf" => fixture_files::pdf(),
         "rtf" => fixture_files::rtf(),
@@ -876,6 +885,8 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                                 .and_then(|areas| areas.get(member));
                             scene::fixture_git(game, member, instances)?
                         }
+                        "mdl" => scene::fixture_model(game, resref)?.mdl,
+                        "mdx" => scene::fixture_model(game, resref)?.mdx,
                         "ifo" if resref == "module" => {
                             let areas: Vec<_> = members
                                 .iter()
