@@ -4811,6 +4811,56 @@ fn mcp_texture_conversion_compresses_tga_with_odd_mip_dimensions() {
 }
 
 #[test]
+fn mcp_texture_convert_preserves_dx10_metadata_and_guards_alpha() {
+    use odyssey_formats::dds::{self, AlphaMode, Dx10};
+    use odyssey_formats::tpc::{PixelFormat, Texture};
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("source.dds");
+    let dds_output = dir.path().join("rewrapped.dds");
+    let tpc_output = dir.path().join("native.tpc");
+    let blocks = [[0u8; 16]];
+    let mut metadata = Dx10 {
+        srgb: true,
+        alpha_mode: AlphaMode::Premultiplied,
+    };
+    let write_dds = |metadata| {
+        let source = dds::encode_dx10(4, 4, PixelFormat::Bc3, &blocks, metadata).unwrap();
+        std::fs::write(&input, source).unwrap();
+    };
+    let request = |id, to, output| {
+        call(
+            id,
+            "kq_texture_convert",
+            json!({"input":input,"to":to,"output":output}),
+        )
+    };
+    write_dds(metadata);
+
+    let replies = session(
+        dir.path(),
+        &[
+            request(1, "dds", &dds_output),
+            request(2, "tpc", &tpc_output),
+        ],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(replies[1]["result"]["isError"], true, "{replies:?}");
+    assert!(!tpc_output.exists());
+    let bytes = std::fs::read(&dds_output).unwrap();
+    let rewrapped = dds::Texture::parse(&bytes).unwrap();
+    assert_eq!(rewrapped.dx10, Some(metadata));
+    assert_eq!(rewrapped.levels, [&blocks[0][..]]);
+
+    metadata.alpha_mode = AlphaMode::Straight;
+    write_dds(metadata);
+    let replies = session(dir.path(), &[request(3, "tpc", &tpc_output)]);
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    let native = Texture::parse(&std::fs::read(tpc_output).unwrap()).unwrap();
+    assert_eq!(native.levels, [blocks[0].to_vec()]);
+}
+
+#[test]
 fn mcp_texture_convert_preserves_explicit_txi_bytes() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("input.tga");

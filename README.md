@@ -206,6 +206,15 @@ chain and source block order. An external editor may display a different
 vertical orientation. TPC TXI text stays in the source, and Microsoft DDS has
 no field for the BioWare alpha value.
 
+Microsoft DDS input accepts one BC1 or BC3 2D surface in a legacy DXT1/DXT5 or
+DX10 container. The same DDS input support applies to each face of
+`cubemap-build` and each frame of `flipbook-build`. Microsoft DDS output
+keeps the source's DX10 color and alpha metadata when present. TPC and compact
+BioWare DDS keep the compressed blocks and mip chain. Their headers have no
+DX10 color-space field. TGA exports the decoded samples without a color-space
+conversion. Inputs tagged as premultiplied or custom alpha require Microsoft
+DDS output so their alpha mode stays explicit.
+
 ```sh
 kq texture-convert texture.tpc --to dds -o texture.dds --dry-run
 kq texture-convert texture.dds --to tpc -o texture.tpc
