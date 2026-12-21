@@ -30,7 +30,10 @@ fn synthetic_saber(edition: Edition) -> (ModelBytes, usize) {
     let start = FILE_HEADER + new_mesh;
     pair.mdl[start..start + 2].copy_from_slice(&0x0821_u16.to_le_bytes());
     let saber_header = pair.mdl.len();
-    pair.mdl.extend_from_slice(&[0; 20]);
+    pair.mdl.extend_from_slice(&[0; 12]);
+    for counter in [97u32, 94] {
+        pair.mdl.extend_from_slice(&counter.to_le_bytes());
+    }
 
     for (slot, width) in [3, 2, 3].into_iter().enumerate() {
         let offset = (pair.mdl.len() - FILE_HEADER) as u32;
@@ -73,6 +76,7 @@ fn reads_dedicated_lightsaber_geometry_without_replacing_the_base_mesh() {
         assert_eq!(legacy.faces.len(), 1);
 
         let saber = node.saber.as_ref().unwrap();
+        assert_eq!(saber.sequence_counters, Some([97, 94]));
         assert_eq!(saber.vertices.len(), BLADE_VERTICES);
         assert_eq!(
             saber.vertices[44].position,

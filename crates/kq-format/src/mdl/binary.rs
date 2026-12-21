@@ -715,7 +715,7 @@ impl<'a> Ctx<'a, '_> {
         let positions = header.u32()? as usize;
         let uv = header.u32()? as usize;
         let normals = header.u32()? as usize;
-        header.take(8)?; // Additional saber node words, unused for rendering the stored mesh.
+        let sequence_counters = [header.u32()?, header.u32()?];
         if count != usize::from(2 * BLADE_VERTICES) {
             return Err(FormatError::Malformed {
                 path: self.path.clone(),
@@ -774,6 +774,7 @@ impl<'a> Ctx<'a, '_> {
             }
         }
         Ok(LightsaberMesh {
+            sequence_counters: Some(sequence_counters),
             vertices,
             triangles,
         })

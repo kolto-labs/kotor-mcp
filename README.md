@@ -665,7 +665,8 @@ supported binary models whose weights and bind poses can be rebuilt exactly.
 For retail Lightsaber models, `cat --format json` and `kq_cat` expose the
 dedicated geometry under each node's `saber` field. Its `vertices` are in
 MDL storage order with normals and UVs, and its `triangles` index those
-vertices in draw order. The existing `mesh` field still describes the base
+vertices in draw order. `sequence_counters` preserves the two native header
+values that MDLOps ASCII calls `inv_count`. The `mesh` field describes the base
 mesh. This inspection also works when the model's companion MDX is absent.
 
 Use `animateuv 1` on a mesh with `uvdirectionx` and `uvdirectiony` for
