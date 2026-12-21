@@ -186,7 +186,7 @@ fn flag(value: &str) -> Result<bool> {
     }
 }
 
-pub(super) fn write(out: &mut String, root: &str, node: &Node) -> Result<()> {
+pub(super) fn write(out: &mut String, root: &str, node: &Node, pykotor: bool) -> Result<()> {
     let light = node
         .light
         .as_ref()
@@ -228,6 +228,12 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node) -> Result<()> {
             row.data.len() == width,
             "invalid static light controller width"
         );
+        // PyKotor's scalar radius setter aliases flare_radius. A controller
+        // row keeps these two fields distinct in its ASCII reader.
+        if pykotor && key == "radius" {
+            writeln!(out, "  radiuskey\n    0 {}\n  endlist", row.data[0])?;
+            continue;
+        }
         write!(out, "  {key}")?;
         for value in &row.data {
             write!(out, " {value}")?;
