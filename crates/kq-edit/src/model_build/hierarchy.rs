@@ -2,7 +2,7 @@ use super::animation::{key_values, orientation_key, read_keys};
 use super::ascii::numbers;
 use anyhow::{bail, ensure, Context, Result};
 use kq_format::mdl::{Node, Quat};
-use odyssey_formats::mdl::TileGroup;
+use odyssey_formats::mdl::{TileGroup, TileReference};
 use std::{collections::HashSet, fmt::Write, iter::Peekable};
 
 pub(super) struct Group {
@@ -23,9 +23,53 @@ impl Group {
     }
 }
 
+#[derive(Default)]
+struct ReferenceFields {
+    model: String,
+    reattachable: i32,
+}
+
+pub(super) struct ReferenceSource {
+    node: Group,
+    fields: ReferenceFields,
+}
+
+impl ReferenceSource {
+    pub(super) fn as_wire(&self) -> TileReference<'_> {
+        TileReference {
+            node_name: &self.node.name,
+            model: &self.fields.model,
+            reattachable: self.fields.reattachable,
+            position: self.node.position,
+            orientation: self.node.orientation,
+        }
+    }
+
+    pub(super) fn parent(&self) -> &str {
+        &self.node.parent
+    }
+}
+
+pub(super) fn read_reference<'a>(
+    name: &str,
+    lines: &mut Peekable<impl Iterator<Item = (usize, Vec<&'a str>)>>,
+) -> Result<ReferenceSource> {
+    let mut fields = ReferenceFields::default();
+    let node = read_node(name, lines, Some(&mut fields))?;
+    Ok(ReferenceSource { node, fields })
+}
+
 pub(super) fn read<'a>(
     name: &str,
     lines: &mut Peekable<impl Iterator<Item = (usize, Vec<&'a str>)>>,
+) -> Result<Group> {
+    read_node(name, lines, None)
+}
+
+fn read_node<'a>(
+    name: &str,
+    lines: &mut Peekable<impl Iterator<Item = (usize, Vec<&'a str>)>>,
+    mut reference: Option<&mut ReferenceFields>,
 ) -> Result<Group> {
     let mut parent = None;
     let mut position = [0.; 3];
@@ -36,11 +80,37 @@ pub(super) fn read<'a>(
     let mut seen = HashSet::new();
     while let Some((line, fields)) = lines.next() {
         let result = (|| -> Result<bool> {
-            let key = fields[0].to_ascii_lowercase();
-            ensure!(seen.insert(key.clone()), "duplicate dummy directive {key}");
+            let mut key = fields[0].to_ascii_lowercase();
+            if key == "model" && reference.is_some() {
+                key = "refmodel".into();
+            }
+            ensure!(seen.insert(key.clone()), "duplicate node directive {key}");
             match (key.as_str(), &fields[1..]) {
                 ("{", []) if seen.len() == 1 => braced = true,
                 ("parent", [value]) => parent = Some((*value).to_owned()),
+                ("refmodel", [value]) if reference.is_some() => {
+                    reference
+                        .as_deref_mut()
+                        .context("expected a reference node")?
+                        .model = (*value).into();
+                }
+                ("refmodel", []) if reference.is_some() && braced => {}
+                ("reattachable", []) if reference.is_some() => {
+                    reference
+                        .as_deref_mut()
+                        .context("expected a reference node")?
+                        .reattachable = 1;
+                }
+                ("reattachable", [value]) if reference.is_some() => {
+                    reference
+                        .as_deref_mut()
+                        .context("expected a reference node")?
+                        .reattachable = match value.to_ascii_lowercase().as_str() {
+                        "true" => 1,
+                        "false" => 0,
+                        _ => value.parse().context("expected a reattachment flag")?,
+                    };
+                }
                 ("position", values) => position = numbers(values)?,
                 ("orientation", values) => {
                     let [x, y, z, w] = numbers(values)?;
@@ -75,7 +145,7 @@ pub(super) fn read<'a>(
                     echoed_orientation = Some(key.value);
                 }
                 ("endnode" | "}", []) if (key == "}") == braced => return Ok(true),
-                _ => bail!("unsupported dummy directive {key}"),
+                _ => bail!("unsupported node directive {key}"),
             }
             Ok(false)
         })();
@@ -96,17 +166,46 @@ pub(super) fn read<'a>(
             );
             return Ok(Group {
                 name: name.into(),
-                parent: parent.context("dummy needs a parent")?,
+                parent: parent.context("node needs a parent")?,
                 position,
                 orientation,
             });
         }
     }
-    bail!("unterminated dummy node")
+    bail!("unterminated transform node")
 }
 
 pub(super) fn write(text: &mut String, node: &Node, parent: &str, pykotor: bool) -> Result<()> {
-    writeln!(text, "node dummy {}", node.name)?;
+    write_transform(text, node, parent, "dummy", pykotor)?;
+    finish_node(text, pykotor)
+}
+
+pub(super) fn write_reference(
+    text: &mut String,
+    node: &Node,
+    parent: &str,
+    pykotor: bool,
+) -> Result<()> {
+    let reference = node
+        .reference
+        .as_ref()
+        .context("reference node payload missing")?;
+    write_transform(text, node, parent, "reference", pykotor)?;
+    if !reference.refmodel.is_empty() {
+        writeln!(text, "  refmodel {}", reference.refmodel)?;
+    }
+    writeln!(text, "  reattachable {}", reference.reattachable)?;
+    finish_node(text, pykotor)
+}
+
+fn write_transform(
+    text: &mut String,
+    node: &Node,
+    parent: &str,
+    kind: &str,
+    pykotor: bool,
+) -> Result<()> {
+    writeln!(text, "node {kind} {}", node.name)?;
     if pykotor {
         writeln!(text, "{{")?;
     }
@@ -116,7 +215,6 @@ pub(super) fn write(text: &mut String, node: &Node, parent: &str, pykotor: bool)
     let q = node.orientation;
     if pykotor {
         writeln!(text, "  orientation {} {} {} {}", q.x, q.y, q.z, q.w)?;
-        writeln!(text, "}}")?;
     } else {
         let length = q.x.hypot(q.y).hypot(q.z);
         if length == 0. {
@@ -131,8 +229,12 @@ pub(super) fn write(text: &mut String, node: &Node, parent: &str, pykotor: bool)
                 2. * length.atan2(q.w)
             )?;
         }
-        writeln!(text, "endnode")?;
     }
+    Ok(())
+}
+
+fn finish_node(text: &mut String, pykotor: bool) -> Result<()> {
+    writeln!(text, "{}", if pykotor { "}" } else { "endnode" })?;
     Ok(())
 }
 

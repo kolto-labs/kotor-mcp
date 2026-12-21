@@ -619,6 +619,11 @@ Use the group's name as the parent of its children. AABB collision stays
 under the root. Statically grouped nodes can also be addressed by name in
 animation clips.
 
+Use `node reference NAME` with `refmodel MODEL` to attach another model
+at a local position and orientation. The parent can be the root or a dummy
+group. `reattachable` accepts an integer or `true` or `false`. Keep the
+referenced MDL and MDX in scope when installing the parent model.
+
 A tile can also have one static `node aabb` directly under the dummy
 root. Supply its vertex positions, face surface IDs in the last column of
 `faces`, and an explicit `aabb` tree. The tree starts with the root and

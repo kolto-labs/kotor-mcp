@@ -185,6 +185,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
         collision,
         lights,
         emitters,
+        references,
         groups,
         attachments,
         ..
@@ -204,6 +205,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
             && uv_animations.is_empty()
             && lights.is_empty()
             && emitters.is_empty()
+            && references.is_empty()
             && groups.is_empty()
             && attachments.is_empty(),
         "mesh-only ASCII import requires a single direct render mesh"
@@ -232,6 +234,7 @@ pub(super) struct TileAscii {
     pub collision: Option<super::collision::Collision>,
     pub lights: Vec<super::light::LightSource>,
     pub emitters: Vec<super::emitter::EmitterSource>,
+    pub references: Vec<super::hierarchy::ReferenceSource>,
     pub animations: Vec<super::animation::Clip>,
     pub header: AsciiHeader,
     pub groups: Vec<super::hierarchy::Group>,
@@ -261,6 +264,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let mut collision = None;
     let mut lights = Vec::new();
     let mut emitters = Vec::new();
+    let mut references = Vec::new();
     let mut inline_vertices = false;
     let mut animations = Vec::new();
     let mut header = AsciiHeader::default();
@@ -372,6 +376,18 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                         attachments.push(((*node).to_owned(), parent));
                     }
                     emitters.push(emitter);
+                }
+                (Section::Geometry, "node", [kind, node])
+                    if kind.eq_ignore_ascii_case("reference") && root_seen =>
+                {
+                    let reference = super::hierarchy::read_reference(node, &mut lines)?;
+                    if !reference
+                        .parent()
+                        .eq_ignore_ascii_case(name.context("missing model name")?)
+                    {
+                        attachments.push(((*node).to_owned(), reference.parent().to_owned()));
+                    }
+                    references.push(reference);
                 }
                 (Section::Root | Section::Mesh, "{", []) if seen.len() == 1 => {
                     braced_node = true;
@@ -538,6 +554,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                         || collision.is_some()
                         || !lights.is_empty()
                         || !emitters.is_empty()
+                        || !references.is_empty()
                         || !groups.is_empty())
                         && name == Some(*model) =>
                 {
@@ -589,6 +606,12 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                                 inline_render_mesh: false,
                             }),
                     )
+                    .chain(references.iter().map(|reference| AnimationTarget {
+                        name: reference.as_wire().node_name,
+                        parent: reference.parent(),
+                        kind: NodeKind::Reference,
+                        inline_render_mesh: false,
+                    }))
                     .collect();
                     animations.push(super::animation::read_clip(
                         &mut lines,
@@ -645,6 +668,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         collision,
         lights,
         emitters,
+        references,
         animations,
         header,
         groups,
@@ -1124,6 +1148,14 @@ fn project_flat_tile(
     }
     for (parent, node) in ordered {
         if node.kind == NodeKind::Dummy {
+            continue;
+        }
+        if node.kind == NodeKind::Reference {
+            ensure!(
+                node.children.is_empty(),
+                "reference node may not have children"
+            );
+            super::hierarchy::write_reference(&mut text, node, parent, pykotor)?;
             continue;
         }
         if node.kind == NodeKind::Emitter {
@@ -1678,6 +1710,73 @@ donemodel sample
             assert!(parse_tile(&contradictory).is_err());
             let invalid = source.replace("parent room\nposition", "parent bracket\nposition");
             assert!(super::super::encode_tile(game, &parse_tile(&invalid).unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn round_trips_reference_nodes_in_both_ascii_styles() {
+        let source = r#"newmodel room
+beginmodelgeom room
+node dummy room
+parent NULL
+endnode
+node dummy pivot
+parent room
+endnode
+node reference attachment
+parent pivot
+position 1 2 3
+orientation 0 0 1 0.5
+refmodel Accessory
+reattachable true
+endnode
+endmodelgeom room
+newanim open room
+length 1
+animroot room
+node dummy room
+parent NULL
+endnode
+node dummy pivot
+parent room
+endnode
+node dummy attachment
+parent pivot
+positionkey
+0 1 2 3
+1 4 5 6
+endlist
+endnode
+doneanim open room
+donemodel room
+"#;
+        let path = std::path::Path::new("room.mdl");
+        use super::super::{ascii_from_pair, encode_tile, pykotor_ascii_from_pair};
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let pair = encode_tile(game, &parse_tile(source).unwrap()).unwrap();
+            let model = kq_format::mdl::read_with_mdx(&pair.mdl, &pair.mdx, path).unwrap();
+            let root = model.root.unwrap();
+            let child = &root.children[0].children[0];
+            assert_eq!(child.name, "attachment");
+            let reference = child.reference.as_ref().unwrap();
+            assert_eq!(reference.refmodel, "Accessory");
+            assert_eq!(reference.reattachable, 1);
+            for project in [ascii_from_pair, pykotor_ascii_from_pair] {
+                let text = project(&pair.mdl, &pair.mdx, path).unwrap();
+                let rebuilt = encode_tile(game, &parse_tile(&text).unwrap()).unwrap();
+                let alternate = text
+                    .replace("refmodel Accessory", "model Accessory")
+                    .replace("reattachable 1", "reattachable")
+                    .replace(
+                        "  node dummy room\n    parent NULL\n  endnode",
+                        "  node dummy room\n  endnode",
+                    );
+                let rewritten = encode_tile(game, &parse_tile(&alternate).unwrap()).unwrap();
+                assert_eq!(pair.mdl, rewritten.mdl);
+                assert_eq!(pair.mdx, rewritten.mdx);
+                assert_eq!(pair.mdl, rebuilt.mdl);
+                assert_eq!(pair.mdx, rebuilt.mdx);
+            }
         }
     }
 
