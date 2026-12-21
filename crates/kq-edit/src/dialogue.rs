@@ -78,6 +78,9 @@ pub struct Node {
     pub voice: Option<String>,
     #[serde(default)]
     pub delay: Option<u32>,
+    /// CameraID of a static camera in the area GIT.
+    #[serde(default)]
+    pub static_camera_id: Option<i32>,
 }
 
 /// Only the ordered native entry/reply indices and child links.
@@ -122,6 +125,7 @@ impl DialogueShape {
                     sound: None,
                     voice: None,
                     delay: None,
+                    static_camera_id: None,
                 })
                 .collect()
         };
@@ -304,6 +308,12 @@ fn encode_nodes(
                     "an entry node for a named speaker",
                 ));
             }
+            if node.static_camera_id.is_some_and(|id| !entries || id <= 0) {
+                return Err(invalid(
+                    format!("{path}.static_camera_id"),
+                    "a positive area camera ID on a dialogue entry",
+                ));
+            }
             let mut fields = GffStruct::new();
             fields.type_id = index as u32;
             let (strref, english) = match &node.text {
@@ -332,6 +342,12 @@ fn encode_nodes(
                     ),
                 ],
             );
+            if let Some(id) = node.static_camera_id {
+                put(
+                    &mut fields,
+                    [("CameraAngle", F::Dword(6)), ("CameraID", F::Int(id))],
+                );
+            }
             for (label, value) in [("Speaker", &node.speaker), ("Listener", &node.listener)] {
                 if let Some(value) = value {
                     check_text(value, format!("{path}.{label}"))?;

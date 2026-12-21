@@ -334,7 +334,7 @@ Pick a camera ID that is unused in the area's `CameraList`. The position
 and orientation use native GFF component order (XYZ and XYZW respectively).
 Height, field of view, pitch, and optional `mic_range` are stored as supplied.
 Remove `--dry-run` to save with the usual backup. To use a camera in a
-conversation, reference its ID from the dialogue separately.
+conversation, set the entry’s `static_camera_id` in the dialogue blueprint.
 
 Use `kq_camera_add` in MCP with the same camera fields under `camera`,
 the area GIT as `target`, and the usual write options.
@@ -937,6 +937,11 @@ Keep links in the order the game should consider them. Use a string for inline
 English text or `{"strref": 42}` to look it up in the game's talk table. Set
 `condition` on a link and `script` on a node to reference compiled NWScript
 resources. KotOR II also supports `condition2` and `script2`.
+Set an entry's `static_camera_id` to the positive camera ID from the
+area's GIT. `dialogue build` writes the native static camera angle (6)
+and camera ID together. Entries without that setting keep their normal
+camera behavior. The referenced camera needs to be present in the area
+where the conversation runs.
 The MCP tool is `kq_dialogue_build`.
 
 List DLG links and identify dangling targets. Use a link path from the graph

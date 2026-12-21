@@ -1795,6 +1795,8 @@ fn mcp_twine_apply_preserves_the_link_condition_and_other_translation() {
 
 #[test]
 fn mcp_dialogue_build_preserves_link_order_and_validates_before_writing() {
+    use odyssey_formats::gff::{FieldValue as F, GffFile};
+
     let dir = tempfile::tempdir().unwrap();
     let output = dir.path().join("new.dlg");
     let blueprint = json!({
@@ -1802,7 +1804,7 @@ fn mcp_dialogue_build_preserves_link_order_and_validates_before_writing() {
         "starts": [{"target": "second", "condition": "can_start"}, {"target": "first"}],
         "entries": [
             {"id": "first", "text": "Welcome", "links": [{"target": "leave"}]},
-            {"id": "second", "text": {"strref": 42}, "script2": "entry_two"}
+            {"id": "second", "text": {"strref": 42}, "script2": "entry_two", "static_camera_id": 208}
         ],
         "replies": [{"id": "leave", "text": "Goodbye", "links": [{"target": "first"}]}]
     });
@@ -1839,12 +1841,40 @@ fn mcp_dialogue_build_preserves_link_order_and_validates_before_writing() {
     assert!(links.iter().all(|link| link["dangling"] == false));
 
     let before = std::fs::read(&output).unwrap();
+    let gff = GffFile::parse(&before, "new.dlg").unwrap();
+    let F::List(entries) = &gff.root.field("EntryList").unwrap().value else {
+        panic!("expected entries");
+    };
+    assert!(entries[0].field("CameraAngle").is_none());
+    assert!(entries[0].field("CameraID").is_none());
+    assert!(matches!(
+        entries[1].field("CameraAngle").unwrap().value,
+        F::Dword(6)
+    ));
+    assert!(matches!(
+        entries[1].field("CameraID").unwrap().value,
+        F::Int(208)
+    ));
+
+    let mut invalid_camera = blueprint.clone();
+    invalid_camera["entries"][1]["static_camera_id"] = json!(0);
+    let refused_camera = session(
+        dir.path(),
+        &[call(
+            4,
+            "kq_dialogue_build",
+            json!({"blueprint":invalid_camera,"output":output}),
+        )],
+    );
+    assert_eq!(refused_camera[0]["result"]["isError"], true);
+    assert_eq!(std::fs::read(&output).unwrap(), before);
+
     let mut invalid = blueprint;
     invalid["entries"][0]["links"][0]["target"] = json!("missing");
     let refused = session(
         dir.path(),
         &[call(
-            4,
+            5,
             "kq_dialogue_build",
             json!({"blueprint": invalid, "output": output}),
         )],
