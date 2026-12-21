@@ -35,6 +35,25 @@ structures. The JSON report separates `starter_files`, `generated_files`,
 and `unsupported_files`. It leaves unsupported executable and codec
 paths absent. Paths shared with Sky Study use the starter's casing.
 
+To start from an existing install's indexed file and resource names, export
+the layout and use it as the input for a separate generated root.
+
+```sh
+kq -i /path/to/kotor install-layout --output k1-layout.json
+kq init-game --game k1 --layout k1-layout.json --output sky-study-k1 --menu
+```
+
+`kq_install_layout` accepts the same install and output paths. Use `dry_run`
+to preview counts and the destination. The layout preserves physical copies
+in different archives. It contains relative paths and resource names, with
+no source bytes or absolute paths. The generator keeps its original starter
+archives when their paths occur in the layout. Capsule names with embedded
+spaces stay distinct from their space-free counterparts. Pass `--table-shapes`,
+or `table_shapes: true` through MCP, to add the ordered column names and row
+labels from physical KEY/BIF tables. Override copies do not affect the captured
+shapes. The exported layout contains no table cells. Add unindexed paths and
+any original cell values, room layouts, or dialogue shapes explicitly.
+
 Use `bif_members` to populate a generated BIF listed in `files`.
 For example, `"bif_members": {"data/templates.bif": ["example.uti"]}`
 writes an original item record and adds its resource key to
@@ -168,7 +187,8 @@ The template supplies its own small `nwscript.nss` interface. It declares
 `PrintString`, `GetGlobalBoolean`, and `SetGlobalBoolean` at their shared
 Odyssey action indices. Reserved declarations occupy the unused indices.
 Use the three declared study functions when authoring against this fixture.
-A script that uses other engine functions needs a matching interface.
+If code calls a reserved slot, kq reports the name and stops before writing an
+NCS. A script that uses other engine functions needs a matching interface.
 
 Install `odynsscomp` from the pinned compiler source, extract the original
 study source, then compile it against the generated root:
