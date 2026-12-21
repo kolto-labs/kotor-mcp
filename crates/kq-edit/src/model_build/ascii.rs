@@ -604,7 +604,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     section = Section::EndGeometry;
                 }
                 (Section::EndGeometry, "newanim", [label, model]) if name == Some(*model) => {
-                    let leaf_parent = |name: &str| {
+                    let attached_parent = |name: &str| {
                         attachments
                             .iter()
                             .find(|(node, _)| node.eq_ignore_ascii_case(name))
@@ -629,7 +629,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     }))
                     .chain(meshes.iter().map(|(name, geometry)| AnimationTarget {
                         name,
-                        parent: leaf_parent(name),
+                        parent: attached_parent(name),
                         kind: NodeKind::Trimesh,
                         inline_render_mesh: geometry.inline_vertices.is_some(),
                     }))
@@ -644,7 +644,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                             )
                             .map(|(name, kind)| AnimationTarget {
                                 name,
-                                parent: leaf_parent(name),
+                                parent: attached_parent(name),
                                 kind,
                                 inline_render_mesh: false,
                             }),
@@ -1057,14 +1057,14 @@ pub(super) fn export_with_supermodel(
     };
     let animations = super::animation::project_clips(&model, &root.children, &packed)?;
     if !matches!(root.children.as_slice(), [node] if node.kind == NodeKind::Trimesh
-        && node.name == mesh_node_name(&model.name))
+        && node.name == mesh_node_name(&model.name) && node.children.is_empty())
     {
         ensure!(
             root.kind == NodeKind::Dummy && !root.children.is_empty(),
             "tile ASCII export requires a dummy root and at least one child"
         );
         let project = |weld_deformation| {
-            project_flat_tile(
+            project_tile(
                 &model.name,
                 &root.children,
                 &animations,
@@ -1198,7 +1198,7 @@ fn model_header(name: &str, supermodel: &str, header: AsciiHeader) -> String {
     )
 }
 
-fn project_flat_tile(
+fn project_tile(
     name: &str,
     nodes: &[kq_format::mdl::Node],
     animations: &str,
@@ -1254,8 +1254,8 @@ fn project_flat_tile(
             matches!(
                 node.kind,
                 NodeKind::Trimesh | NodeKind::Danglymesh | NodeKind::Skin
-            ) && node.children.is_empty(),
-            "tile export supports only leaf render meshes"
+            ),
+            "unsupported render mesh kind in tile export"
         );
         let mesh = node.mesh.as_ref().context("model has no mesh geometry")?;
         let rows = match node.kind {
@@ -1316,7 +1316,6 @@ fn project_flat_tile(
 
 fn write_lightsaber(text: &mut String, parent: &str, node: &kq_format::mdl::Node) -> Result<()> {
     use std::fmt::Write;
-    ensure!(node.children.is_empty(), "Lightsaber mesh must be a leaf");
     let mesh = node.mesh.as_ref().context("Lightsaber has no base mesh")?;
     let blade = node
         .saber
@@ -1967,6 +1966,44 @@ donemodel room
             "node dummy steam\nparent room",
         );
         assert!(parse_tile(&wrong_parent).is_err());
+    }
+
+    #[test]
+    fn round_trips_light_and_emitter_below_nested_render_meshes() {
+        let mesh = |name: &str, parent: &str| {
+            format!(
+                "node trimesh {name}\nparent {parent}\nbitmap stone\nverts 3\n0 0 0\n1 0 0\n0 1 0\n\
+                 tverts 3\n0 0\n1 0\n0 1\nfaces 1\n0 1 2 1 0 1 2 1\nendnode\n"
+            )
+        };
+        let outer = mesh("mesh", "room");
+        let inner = mesh("shelf", "mesh");
+        let source = format!(
+            "newmodel room\nbeginmodelgeom room\nnode dummy room\nparent NULL\nendnode\n\
+             {outer}{inner}node light lamp\nparent mesh\nradius 6\nendnode\n\
+             node emitter steam\nparent shelf\nupdate Fountain\nrender Normal\nblend Normal\nendnode\n\
+             endmodelgeom room\ndonemodel room"
+        );
+        use super::super::{ascii_from_pair, encode_tile, pykotor_ascii_from_pair};
+        let source = parse_tile(&source).unwrap();
+        let path = std::path::Path::new("room.mdl");
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let pair = encode_tile(game, &source).unwrap();
+            let model = kq_format::mdl::read_with_mdx(&pair.mdl, &pair.mdx, path).unwrap();
+            let root = model.root.unwrap();
+            let mesh = &root.children[0];
+            assert_eq!(mesh.name, "mesh");
+            assert_eq!(mesh.children[1].name, "lamp");
+            let shelf = &mesh.children[0];
+            assert_eq!(shelf.name, "shelf");
+            assert_eq!(shelf.children[0].name, "steam");
+            for project in [ascii_from_pair, pykotor_ascii_from_pair] {
+                let text = project(&pair.mdl, &pair.mdx, path).unwrap();
+                let rebuilt = encode_tile(game, &parse_tile(&text).unwrap()).unwrap();
+                assert_eq!(pair.mdl, rebuilt.mdl);
+                assert_eq!(pair.mdx, rebuilt.mdx);
+            }
+        }
     }
 
     #[test]
