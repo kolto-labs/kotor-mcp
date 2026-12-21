@@ -724,6 +724,140 @@ def telos_west_b4d4(s, path, folder):
     return '#include "k_inc_glob_party"\n\n' + text + "\n"
 
 
+def endar_scene(s, path, folder):
+    """Restore shipped helpers used by Endar Spire tutorial scenes."""
+    include = folder / "k_inc_end.nss"
+    if (
+        not path.parent.name.lower().endswith(("end_m01aa", "end_m01ab"))
+        or "#include" in s
+        or not include.is_file()
+    ):
+        return
+    code = mask(s)
+    parsed = list(functions(code))
+    if not parsed or parsed[-1][0] not in ("main", "StartingConditional"):
+        return
+    prefix = s[:parsed[0][3]]
+    if '"end_trask"' not in prefix or not re.search(r"\bintGLOB_175 = 31;", prefix):
+        return
+    header = include.read_text("latin1")
+    declarations = GLOBAL.findall(mask(header.split("object GetTrask();", 1)[0]))
+    actual = [(n, value) for n, value in GLOBAL.findall(mask(prefix))
+              if n.startswith("intGLOB_") and int(n.removeprefix("intGLOB_")) > 144]
+    if len(actual) != len(declarations) or [v for _, v in actual] != [v for _, v in declarations]:
+        return
+    names = {old: new for (old, _), (new, _) in zip(actual, declarations)}
+    names.update(intGLOB_21="HOSTILE_RETREAT", intGLOB_130="SW_FLAG_AI_OFF")
+    main = s[parsed[-1][3]:].strip()
+    aliases, retained = {}, {}
+    for f, sig, body, start in parsed[:-1]:
+        offset = code.index("{", start) + 1
+        raw = s[offset:offset + len(body)]
+        calls = tuple(CALL.findall(body))
+        if sig == ("object", ()) and re.fullmatch(
+            r"\s*return\s+GetObjectByTag\(stringGLOB_1,\s*0\);\s*", raw
+        ):
+            aliases[f] = "GetTrask"
+        elif sig == ("int", ()) and re.fullmatch(
+            r'\s*return\s+GetGlobalNumber\("END_TRASK_DLG"\);\s*', raw
+        ):
+            aliases[f] = "GetTraskState"
+        elif sig == ("void", ("int",)) and re.fullmatch(
+            r'\s*SetGlobalNumber\("END_TRASK_DLG",\s*intParam1\);\s*', raw
+        ):
+            aliases[f] = "SetTraskState"
+        elif sig == ("void", ("int", "int")) and re.fullmatch(
+            r"\s*SetLocalBoolean\(OBJECT_SELF,\s*intParam1,\s*intParam2\);\s*", raw
+        ):
+            aliases[f] = "GN_SetSpawnInCondition"
+        elif sig == ("void", ("float",)) and calls == (
+            "ActionPauseConversation", "DelayCommand", "ActionResumeConversation",
+        ) and re.search(r"\bDelayCommand\(floatParam1,\s*ActionResumeConversation\(\)\);", raw):
+            aliases[f] = "UT_ActionPauseConversation"
+        elif sig == ("void", ("object", "int", "int")) and "GiveXPToCreature(" in body and "SetLocalBoolean(" in body:
+            aliases[f] = "UT_SetPlotBooleanFlag"
+        elif sig == ("int", ("object", "int")) and "GetLocalBoolean(" in body and "GetIsObjectValid(" in body:
+            aliases[f] = "UT_GetPlotBooleanFlag"
+        elif sig == ("int", ()) and re.search(r"\bsub\d+\(OBJECT_SELF, intGLOB_10, 1\);", raw):
+            aliases[f] = "HasNeverTriggered"
+        elif sig == ("void", ("int",)) and re.search(r"\bsub\d+\(sub\d+\(\), intGLOB_3, intParam1\);", raw):
+            aliases[f] = "SetTraskWillInitiate"
+        elif sig == ("object", ("int",)) and '"end01_sceneobj0"' in raw:
+            aliases[f] = "GetCutsceneObject"
+        elif sig == ("void", ()) and re.fullmatch(r"\s*RemovePartyMember\(0\);\s*", body):
+            aliases[f] = "RemoveTraskFromParty"
+            retained[f] = s[start:offset + len(body) + 1].strip()
+        elif sig == ("void", ("string", "int", "int", "float")) and not body.strip():
+            aliases[f] = "PrintDebugMessage"
+            retained[f] = replace(s[start:offset + len(body) + 1].strip(), {
+                "stringParam1": "sText", "intParam2": "nX", "intParam3": "nY", "floatParam4": "fDuration",
+            })
+        elif sig == ("void", ()) and re.search(
+            r"\bNoClicksFor\(0\.5\);\s*DelayCommand\(0\.1, SignalEvent\(\w+, EventUserDefined\(50\)\)\);", raw
+        ):
+            aliases[f] = "TalkTrask"
+        elif sig == ("void", ("string",)) and '"wp_homebase"' in raw and "GetCommandable(" in body:
+            aliases[f] = "UT_ReturnToBase"
+        elif sig == ("void", ("object", "object", "object")) and calls.count("GetFacing") == 3:
+            aliases[f] = "UT_TeleportWholeParty"
+        elif sig == ("void", ("object", "location")) and "ActionJumpToLocation(" in body:
+            aliases[f] = "UT_TeleportPartyMember"
+        elif sig == ("void", ()) and "EffectResurrection(" in body and "GetPartyMemberByIndex(" in body:
+            aliases[f] = "UT_RestorePartyToOneHealth"
+    if len(aliases) != len(parsed) - 1:
+        return
+    locals_ = {
+        "k_pend_cut03": {"oEnd_droid03": "oDroid"},
+        "k_pend_cut1_end": {
+            "object1": "oTrask", "oEnd_sith2": "oSith2", "oEnd_sith3": "oSith3",
+            "oNPC": "oPartyLeader",
+        },
+        "throw": {"object1": "oTrask", "string1": "sDebug"},
+        "k_pend_screenchg": {"int1": "nTraskState", "int3": "nScreen", "object3": "oTrask"},
+        "k_pend_room3_01": {"object1": "oTrask", "int11": "nTraskMaxHP"},
+        "k_pend_ud_cut1a": {
+            "string3": "sSith2", "string4": "sSith3", "string5": "sSoldier1",
+            "string6": "sSoldier2", "int3": "nCamera", "object5": "oTrask",
+            "int10": "nTraskMaxHP",
+        },
+        "k_pend_room5_01": {"int3": "nRoomDead"},
+        "k_pend_jump": {
+            "object5": "oTrask", "location1": "lPCJump", "location3": "lTraskJump",
+            "oNearestEnd_door10_cut2": "oCutsceneDoor",
+        },
+    }.get(path.stem, {})
+    body = "\n\n".join([*retained.values(), main])
+    main = caller_locals(rename_locals(replace(body, names | aliases | locals_)))
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(main)):
+        return
+    return '#include "k_inc_end"\n\n' + main + "\n"
+
+
+def endar_door_feedback(s, path, folder):
+    """Reattach the three door barks shared by the Starboard Section scripts."""
+    if not path.parent.name.lower().endswith("end_m01ab"):
+        return
+    include = "k_inc_end_bark"
+    if not (folder / (include + ".nss")).is_file() or "#include" in s:
+        return
+    declarations = [
+        ("intGLOB_1", "32220"), ("intGLOB_2", "10235"), ("intGLOB_3", "10236"),
+    ]
+    code = mask(s)
+    if GLOBAL.findall(code) != declarations:
+        return
+    parsed = list(functions(code))
+    if len(parsed) != 1 or parsed[0][0] != "main" or "BarkString(" not in parsed[0][2]:
+        return
+    names = {
+        "intGLOB_1": "END_DOOR_DAMAGED",
+        "intGLOB_2": "END_DOOR_ACCESS_CODE_REQUIRED",
+        "intGLOB_3": "END_DOOR_HOSTILES_NEARBY",
+    }
+    main = replace(s[parsed[0][3]:].strip(), names)
+    return f'#include "{include}"\n\n' + main + "\n"
+
+
 def academy_entrance(s, path, folder):
     """Recover the shared Mekel and Belaya routines at the Academy entrance."""
     if not path.parent.name.lower().endswith("korr_m33ab") or "#include" in s:
@@ -6405,6 +6539,9 @@ def proposals(path, folder, reference, profile="stock"):
     switch = telos_b4d4(s, path, folder) or telos_west_b4d4(s, path, folder)
     if switch:
         yield encode_source(switch)
+    endar = endar_scene(s, path, folder) or endar_door_feedback(s, path, folder)
+    if endar:
+        yield encode_source(endar)
     entrance = academy_entrance(s, path, folder) or academy_entrance_combat(s, path, folder)
     if entrance:
         yield encode_source(entrance)
