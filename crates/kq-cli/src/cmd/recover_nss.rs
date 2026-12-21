@@ -12,7 +12,7 @@ pub struct Args {
     #[arg(long, default_value = "1", value_parser = ["1","2"])]
     game: String,
     /// Historical declaration to test in a temporary copy of nwscript.
-    #[arg(long, default_value = "stock", value_parser = ["stock","conversation","party-gui","party-object","nw-dialog","nw-spells","action-bark","endgame","join","bark","module","pazaak","conversation-5","alignment","credits"])]
+    #[arg(long, default_value = "stock", value_parser = ["stock","conversation","party-gui","party-object","nw-dialog","nw-spells","action-bark","endgame","join","bark","module","pazaak","conversation-5","alignment","credits","destroy-object"])]
     profile: String,
     /// Print the reconstructed K1 or TSL treasure include after verifying its caller.
     #[arg(long)]
@@ -140,6 +140,11 @@ fn declarations(game: &str, profile: &str, mut bytes: Vec<u8>) -> anyhow::Result
             "int AddPartyMember(",
             "int nNPC, object oCreature);",
             "object oCreature);",
+        ),
+        ("1", "destroy-object") => (
+            "void DestroyObject(",
+            ", int bNoFade = FALSE, float fDelayUntilFade = 0.0f);",
+            ");",
         ),
         ("1", "credits") => (
             "void StartCreditSequence(",
