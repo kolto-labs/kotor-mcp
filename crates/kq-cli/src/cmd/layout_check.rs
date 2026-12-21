@@ -3,6 +3,7 @@ use anyhow::{bail, ensure, Context, Result};
 use kq_format::bwm;
 use kq_format::layout::{check, check_walkmeshes, LayoutCheck, LytFile, VisFile, WalkmeshCheck};
 use kq_format::ResType;
+use odyssey_formats::vis::VisParseDiagnostic;
 use serde::Serialize;
 use std::{fs, path::PathBuf};
 
@@ -27,6 +28,38 @@ pub struct Args {
     /// Check where baked WOK edges lead in the indexed layout.
     #[arg(long, requires = "area")]
     walkmeshes: bool,
+
+    /// Recover supported retail layout variants and report source diagnostics.
+    #[arg(long)]
+    compatible: bool,
+}
+
+pub(super) struct LayoutOptions {
+    pub(super) walkmeshes: bool,
+    pub(super) compatible: bool,
+}
+
+#[derive(Serialize)]
+struct SourceDiagnostic {
+    source: String,
+    #[serde(flatten)]
+    problem: SourceProblem,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum SourceProblem {
+    LytTrailingData {
+        line: usize,
+    },
+    VisMissingCount {
+        line: usize,
+    },
+    VisCountMismatch {
+        line: usize,
+        declared: usize,
+        observed: usize,
+    },
 }
 
 #[derive(Serialize)]
@@ -35,6 +68,8 @@ pub(super) struct Report {
     layout: LayoutCheck,
     #[serde(skip_serializing_if = "Option::is_none")]
     walkmeshes: Option<WalkmeshCheck>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    source_diagnostics: Vec<SourceDiagnostic>,
 }
 
 impl Report {
@@ -56,6 +91,24 @@ impl Report {
                 "{} {} refers to missing room {}",
                 d.reference, d.owner, d.room
             );
+        }
+        for diagnostic in &self.source_diagnostics {
+            let source = &diagnostic.source;
+            match diagnostic.problem {
+                SourceProblem::LytTrailingData { line } => {
+                    println!("{source}:{line}: ignored text after donelayout");
+                }
+                SourceProblem::VisMissingCount { line } => {
+                    println!("{source}:{line}: observer count missing");
+                }
+                SourceProblem::VisCountMismatch {
+                    line,
+                    declared,
+                    observed,
+                } => {
+                    println!("{source}:{line}: expected {declared} targets, read {observed}");
+                }
+            }
         }
         if let Some(walkmeshes) = &self.walkmeshes {
             println!(
@@ -98,7 +151,10 @@ pub(super) fn check_indexed(
     index: &kq_index::Index,
     area: &str,
     module: Option<&str>,
-    walkmeshes: bool,
+    LayoutOptions {
+        walkmeshes,
+        compatible,
+    }: LayoutOptions,
 ) -> Result<IndexedReport> {
     let load = |ext: &str| {
         let kind = ResType::from_extension(ext).expect("registered layout resource type");
@@ -128,7 +184,12 @@ pub(super) fn check_indexed(
             "module {module} is not indexed"
         );
     }
-    let report = check_pair(&lyt, &vis, walkmeshes.then_some((index, module)))?;
+    let report = check_pair(
+        &lyt,
+        &vis,
+        walkmeshes.then_some((index, module)),
+        compatible,
+    )?;
     Ok(IndexedReport {
         lyt_source: lyt.0,
         vis_source: vis.0,
@@ -140,9 +201,48 @@ fn check_pair(
     (lyt_source, lyt): &(String, Vec<u8>),
     (vis_source, vis): &(String, Vec<u8>),
     graph_context: Option<(&kq_index::Index, Option<&str>)>,
+    compatible: bool,
 ) -> Result<Report> {
-    let layout = LytFile::parse(lyt).with_context(|| format!("invalid LYT {lyt_source}"))?;
-    let vis = VisFile::parse(vis).with_context(|| format!("invalid VIS {vis_source}"))?;
+    let (layout, trailing_line) = if compatible {
+        LytFile::parse_compatible(lyt)
+    } else {
+        LytFile::parse(lyt).map(|layout| (layout, None))
+    }
+    .with_context(|| format!("invalid LYT {lyt_source}"))?;
+    let (vis, recovered_counts) = if compatible {
+        VisFile::parse_compatible(vis)
+    } else {
+        VisFile::parse(vis).map(|vis| (vis, Vec::new()))
+    }
+    .with_context(|| format!("invalid VIS {vis_source}"))?;
+    let source_diagnostics = trailing_line
+        .into_iter()
+        .map(|line| SourceDiagnostic {
+            source: lyt_source.clone(),
+            problem: SourceProblem::LytTrailingData { line },
+        })
+        .chain(
+            recovered_counts
+                .into_iter()
+                .map(|diagnostic| SourceDiagnostic {
+                    source: vis_source.clone(),
+                    problem: match diagnostic {
+                        VisParseDiagnostic::MissingCount { line } => {
+                            SourceProblem::VisMissingCount { line }
+                        }
+                        VisParseDiagnostic::CountMismatch {
+                            line,
+                            declared,
+                            observed,
+                        } => SourceProblem::VisCountMismatch {
+                            line,
+                            declared,
+                            observed,
+                        },
+                    },
+                }),
+        )
+        .collect();
     let walkmeshes = graph_context
         .map(|(index, module)| -> Result<_> {
             let kind = ResType::from_extension("wok").expect("registered Odyssey WOK type");
@@ -170,6 +270,7 @@ fn check_pair(
     Ok(Report {
         layout: check(&layout, &vis),
         walkmeshes,
+        source_diagnostics,
     })
 }
 
@@ -179,7 +280,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             &ctx.index()?,
             &area.to_ascii_lowercase(),
             args.module.as_deref(),
-            args.walkmeshes,
+            LayoutOptions {
+                walkmeshes: args.walkmeshes,
+                compatible: args.compatible,
+            },
         )?
         .report
     } else if let (Some(lyt), Some(vis)) = (args.lyt, args.vis) {
@@ -188,7 +292,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             let bytes = fs::read(&path).with_context(|| source.clone())?;
             Ok::<_, anyhow::Error>((source, bytes))
         };
-        check_pair(&load(lyt)?, &load(vis)?, None)?
+        check_pair(&load(lyt)?, &load(vis)?, None, args.compatible)?
     } else {
         bail!("specify LYT and VIS paths or --area RESREF");
     };

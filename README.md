@@ -1487,3 +1487,10 @@ LYT and VIS resolved, missing room references and any out-of-range WOK
 transitions. Missing or unreadable layout data and invalid references return
 exit 5. Rooms without WOK files and transitions without a matching reverse
 edge are also listed for inspection.
+
+For stock layouts with text after `donelayout` or an inaccurate VIS observer
+count, add `--layout-compatible` to `module-check --layout`, or
+`--compatible` to `layout-check`. The corresponding MCP options are
+`layout_compatible` and `compatible`. The report keeps source line diagnostics
+separate from missing rooms and invalid transitions, so recovering the input
+doesn't hide broken references. The original files are left intact.
