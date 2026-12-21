@@ -346,7 +346,7 @@ A room can set `"lightmap": {"texture": "my_lightmap", "coordinates": [[0, 0], [
 on the JSON input, with one coordinate pair per vertex. Provide that
 lightmap resource in the game alongside the diffuse texture.
 
-The second command publishes `floor.mdl` and `floor.mdx` together in the new directory. Use `--game k2` for the PC sequel. This writer supports one static mesh, a diffuse texture and optional lightmap coordinates. Supply both textures and any room collision separately. The MCP tool `kq_model_build` accepts the same game, input file and output directory.
+The second command publishes `floor.mdl` and `floor.mdx` together in the new directory. Use `--game k2` for the PC sequel. The JSON input describes one static mesh, a diffuse texture and optional lightmap coordinates. Supply both textures and any room collision separately. The MCP tool `kq_model_build` accepts the same game, input file and output directory.
 
 For a flat ASCII MDL, select the ASCII input format explicitly:
 
@@ -357,12 +357,23 @@ kq model-build --game k2 --input floor-ascii.mdl --input-format ascii --output f
 The ASCII importer accepts a dummy root named after the model and one
 untransformed, textured tile mesh. It splits UV seams and hard edges and
 computes area-weighted normals within each smoothing group. It accepts
-single-bit smoothing groups and material 1. ASCII lightmaps, animations,
-additional nodes and custom material properties produce an error. The
-generated pair uses the standard static mesh node name. Pass
-`"input_format": "ascii"` for the same behavior through MCP.
+single-bit smoothing groups and material 1. To include a lightmap, give
+its texture with `bitmap2` or `lightmap` and its UVs with `tverts1`. Use
+`texindices1` for a separate UV index triplet per face. Without that table,
+both UV channels use the indices in `faces`. The generated pair uses the
+standard mesh node name. Pass `"input_format": "ascii"` for the same behavior
+through MCP.
 
-To export a supported PC static tile as recompilable ASCII:
+To add clips, place `newanim` blocks between `endmodelgeom` and `donemodel`.
+Give each clip a length in seconds. You can add timed events, a transition time,
+and linear `positionkey`, `orientationkey`, and `scalekey` tracks. Orientation
+rows use an axis and an angle in radians. Name the two animation targets after
+the model root and `mesh` (`geometry` if the model itself is named `mesh`).
+Unsupported directives produce an error before the output directory is created.
+For a door that uses the first open state, name the clips `opening1` and
+`closing1` so the normal open and close actions can find them.
+
+To export a supported PC tile as recompilable ASCII:
 
 ```sh
 kq cat floor.mdl --from floor-assets/floor.mdl --format mdl-ascii > floor-ascii.mdl
@@ -370,10 +381,22 @@ kq cat floor.mdl --from floor-assets/floor.mdl --format mdl-ascii > floor-ascii.
 
 Keep the loose MDX beside the MDL, or select the archive that contains both
 resources. kq checks that rebuilding the exported text reproduces the
-original MDL and MDX byte for byte before printing it. Models with data the
-static compiler cannot preserve produce an error. MCP `kq_cat` accepts
+original MDL and MDX byte for byte before printing it. This also works for
+supported tile clips. If the compiler cannot reproduce a model, kq returns
+an error. MCP `kq_cat` accepts
 `"format": "mdl-ascii"` and returns the full text in
 `structuredContent.ascii`.
+
+To inspect an exported tile in a PyKotor script, read the ASCII file with
+`read_mdl("floor-ascii.mdl", file_format=ToolsetFormat.MDL_ASCII)`.
+For an editable round trip, keep that ASCII file and pass it back to
+`kq model-build --input-format ascii`. KQ also reads the flat tile
+layout written by PyKotor when it includes one indexed position, normal
+and diffuse UV per vertex. If the mesh has a lightmap, include a second
+UV pair on every vertex and name the lightmap texture. Select the same
+`--input-format ascii`.
+An importer can only work with the data in the ASCII file. Keep the
+original pair if you need its exact bytes after using an external exporter.
 
 ## Build KEY/BIF archives
 
@@ -445,6 +468,50 @@ defines indexed `vertices` and a `material`. The object JSON accepts optional
 ```sh
 kq walkmesh-build door-collision.json -o study_gate0.dwk --dry-run
 ```
+
+To get editable JSON from a rebuildable walkmesh:
+
+```bash
+kq cat ./room.wok --format walkmesh-source > room.json
+kq walkmesh-build room.json -o rebuilt.wok
+```
+
+Use the same output extension as the original. The JSON preserves indexed
+geometry, surface materials, walkability, area transitions and object hooks.
+The builder regenerates face planes, adjacency tables and the area AABB tree.
+The export checks that the builder accepts the source before printing it.
+In MCP, pass `"format": "walkmesh-source"` to `kq_cat` and use its
+`structuredContent` as the builder input.
+
+For MDLOps ASCII interchange, use `walkmesh-ascii` and select ASCII input
+when rebuilding:
+
+```bash
+kq cat room.wok --from room.wok --format walkmesh-ascii > room.wok.ascii
+kq walkmesh-build room.wok.ascii --input-format ascii -o rebuilt.wok
+```
+
+Area ASCII accepts a single WOK node, including counted MDLOps `roomlinks` and
+PyKotor `node aabb` output. The builder derives its own AABB and adjacency
+tables. For a placeable, run the same commands with a PWK and use
+`use01` and `use02` dummy positions for the relative hooks. Use JSON for
+absolute PWK hooks and custom area walkability. MCP `kq_cat`
+returns ASCII in `structuredContent.ascii`, and `kq_walkmesh_build`
+accepts `"input_format": "ascii"`.
+
+To compile a combined MDLOps ASCII DWK, select each door state explicitly:
+
+```bash
+kq walkmesh-build door.dwk.ascii --input-format ascii --door-state closed -o door0.dwk
+kq walkmesh-build door.dwk.ascii --input-format ascii --door-state open1 -o door1.dwk
+kq walkmesh-build door.dwk.ascii --input-format ascii --door-state open2 -o door2.dwk
+```
+
+The combined file must provide three named meshes and the four door hook
+dummies. The output uses the selected mesh and derives its hook slots
+using the MDLOps conventions. Pass `"door_state"` to `kq_walkmesh_build`
+for the same selection. To extract editable source from an individual
+binary DWK, use `cat --format walkmesh-source`.
 
 ### `kq info`
 
@@ -693,6 +760,9 @@ kq import appearance.csv --as appearance.2da
 kq pack ./my_mod_dir -o modules/mymod.mod
 kq pack ./save_members --kind erf -o savegame.sav
 kq unpack modules/mymod.mod -o ./extracted
+kq unpack modules/mymod.mod -o ./scripts --filter '*.nss' --dry-run
+kq unpack ./chitin.key -o ./scripts --filter '*.nss'
+kq unpack ./data/scripts.bif --key-file ./chitin.key -o ./scripts
 kq rm custom.utc --from override
 ```
 
@@ -976,7 +1046,7 @@ them. The MCP equivalent is `kq_layout_check` with `walkmeshes: true`.
 | PyKotor task | kq workflow |
 | --- | --- |
 | Read an archive member | `kq cat NAME.EXT --from ARCHIVE`. Use `--raw` for the original bytes. |
-| List or extract an archive | `kq --install ARCHIVE ls` or `kq unpack ARCHIVE -o DIRECTORY`. |
+| List or extract an archive | `kq --install ARCHIVE ls` lists members. `kq unpack ARCHIVE -o DIRECTORY` extracts them. Add `--filter '*.utc'` to extract only creature templates, or filter by ResRef with a pattern such as `--filter 'p_cand??'`. |
 | Find the copy a game loads | `kq --install ROOT which NAME.EXT`, followed by `cat` or `get`. |
 | Inspect an area's room references | `kq --install ROOT layout-check --area AREA --module MODULE`. Existing LYT/VIS paths also work. |
 | Verify a module's entry area | `kq --install ROOT module-check MODULE` or `kq --install MODULE.mod module-check`. Checks the IFO and the entry area's ARE and GIT within the selected module or capsule. Add `--all-areas` to check the IFO area list and the ARE/GIT pair for every declared area. Exit 5 reports invalid relationships or resources. |

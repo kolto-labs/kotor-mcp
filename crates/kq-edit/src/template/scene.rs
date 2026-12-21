@@ -561,8 +561,6 @@ pub(super) fn module(game: Game, scratch: &Path) -> Result<Vec<u8>> {
             "incomplete Sky Study module ({count} members): {warnings:?}"
         )));
     }
-    // The shared ERF writer stamps the current day. Set its two ERF V1.0
-    // build-date fields to zero so templates regenerate identically on any day.
-    bytes[32..40].fill(0);
+    super::clear_archive_build_date(&mut bytes, odyssey_formats::erf::ArchiveKind::Mod);
     Ok(bytes)
 }

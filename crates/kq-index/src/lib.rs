@@ -11,9 +11,31 @@ pub use game::Game;
 pub use index::{Index, Resource, RootKind};
 pub use source::{Source, SourceKind};
 
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+
+/// Read one resource's bytes.
+pub fn read_resource(index: &Index, r: &Resource) -> Result<Vec<u8>> {
+    let path = index.file(r);
+    let mut file =
+        std::fs::File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    if r.offset > 0 {
+        file.seek(SeekFrom::Start(r.offset))
+            .with_context(|| format!("cannot seek to {} in {}", r.offset, path.display()))?;
+    }
+    let size = usize::try_from(r.size).with_context(|| {
+        format!(
+            "resource in {} is too large for this platform",
+            path.display()
+        )
+    })?;
+    let mut buf = vec![0u8; size];
+    file.read_exact(&mut buf)
+        .with_context(|| format!("{} is shorter than its index entry claims", path.display()))?;
+    Ok(buf)
+}
 
 /// How an index was obtained. Reported so `--json` consumers can tell a warm
 /// run from a cold one without timing it.
