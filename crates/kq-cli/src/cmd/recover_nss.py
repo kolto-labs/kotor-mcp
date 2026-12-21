@@ -4098,9 +4098,81 @@ def restore_tatooine_combat(s, folder, reference):
             yield header + "\n\n" + main
 
 
+def restore_ambient_spawn(s, folder, reference):
+    """Recover one of two listening and waypoint layouts from the vanilla NCS."""
+    generic = '#include "k_inc_generic"'
+    ambient = '#include "k_inc_gen_ambient"'
+    code = mask(s)
+    if s.count("void main()") != 1 or b"GEN_I_WAS_ATTACKED" not in reference:
+        return
+    start = s.index("void main()")
+    body = s[start:]
+    if (
+        ambient not in s
+        and (folder / "k_inc_gen_ambient.nss").is_file()
+        and b"GEN_CALL_TO_ARMS" in reference
+    ):
+        if (
+            generic in s
+            and "GN_SetSpawnInCondition(SW_FLAG_AMBIENT_ANIMATIONS, TRUE);" in body
+            and "GN_SetListeningPatterns();" in body
+        ):
+            yield s.replace(generic, ambient)
+        elif (
+            "#include" not in code
+            and "sub1(intGLOB_70);" in body
+            and "sub2();" in body
+            and "sub10();" in body
+            and 'SetListenPattern(OBJECT_SELF, "GEN_I_WAS_ATTACKED", 1);' in s[:start]
+        ):
+            body = replace(
+                body,
+                {
+                    "sub1": "GN_SetDayNightPresence",
+                    "intGLOB_70": "AMBIENT_PRESENCE_ALWAYS_PRESENT",
+                    "sub2": "GN_SetListeningPatterns",
+                    "sub10": "GN_WalkWayPoints",
+                    "sub13": "GN_SetSpawnInCondition",
+                    "intGLOB_100": "SW_FLAG_AI_OFF",
+                    "float1": "fDelay",
+                },
+            )
+            body = body.replace("SW_FLAG_AI_OFF, 1", "SW_FLAG_AI_OFF, TRUE")
+            body = (
+                body.replace(
+                    "ActionPlayAnimation(25,",
+                    "ActionPlayAnimation(ANIMATION_LOOPING_WELD,",
+                )
+                .replace(
+                    "PlayAnimation(20,", "PlayAnimation(ANIMATION_LOOPING_DEACTIVATE,"
+                )
+                .replace(
+                    "PlayAnimation(15,", "PlayAnimation(ANIMATION_LOOPING_USE_COMPUTER,"
+                )
+            )
+            yield ambient + "\n\n" + body
+    if generic in s and "GN_SetListeningPatterns();" in body:
+        if (
+            "SW_FLAG_WAYPOINT_WALK_STOP_RANDOM" in body
+            and "GN_SetWalkWayPointsSeries(2);" in body
+            or all(name in body for name in ("SW_FLAG_AI_OFF", "SW_FLAG_BOSS_AI"))
+        ):
+            out = re.sub(r"(?m)^[ \t]*GN_WalkWayPoints\(\);[^\S\n]*\n", "", body)
+            if out != body:
+                yield s[:start] + out
+
+
 def restore_earlier_module_calls(s, folder, reference, profile):
     """Recover call order and early include dependencies from K1 module bytecode."""
     if profile == "conversation":
+        if (
+            b"dan16_rahasia2" in reference
+            and '#include "k_inc_dan"' in s
+            and "HasNeverTriggered()" in s
+            and (folder / "k_inc_end.nss").is_file()
+        ):
+            out = re.sub(r"^// Byte code does not match[^\n]*\n+", "", s)
+            yield out.replace('#include "k_inc_dan"', '#include "k_inc_end"')
         if (
             all(
                 mark in reference
@@ -4927,6 +4999,17 @@ def proposals(path, folder, reference, profile="stock"):
             yield encode_source(separated_dialog)
         yield encode_source(candidate)
     if profile == "stock":
+        if (
+            path.name.lower() == "k_sp1_generic.nss"
+            and '#include "k_inc_force"' in s
+            and "Sp_RunForcePowers();" in s
+            and (folder / "k_inc_force_early.nss").is_file()
+        ):
+            yield encode_source(
+                s.replace('#include "k_inc_force"', '#include "k_inc_force_early"')
+            )
+        for candidate in restore_ambient_spawn(s, folder, reference):
+            yield encode_source(candidate)
         for candidate in restore_lehon_combat(s, folder, reference):
             yield encode_source(candidate)
         for candidate in restore_tatooine_combat(s, folder, reference):
