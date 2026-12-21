@@ -846,6 +846,77 @@ def telos_west_b4d4(s, path, folder):
     return '#include "k_inc_glob_party"\n\n' + text + "\n"
 
 
+def dune_sea_scene(s, path, folder):
+    """Restore the Dune Sea's disguise, combat and dialogue include boundaries."""
+    if not path.parent.name.lower().endswith("tat_m18aa") or "#include" in s:
+        return
+    stem = path.stem
+    combat = "GN_DetermineCombatRound"
+    standard = ("k_inc_tat_combat",)
+    flags = "k_inc_tat_dune_flags"
+    disguise = "k_inc_tat_disguise"
+    configs = {
+        "k_ptat18aa_acqui": (("k_inc_tat", disguise), ("RemoveSandpeopleDisguiseEarly",), ()),
+        "k_ptat_anchorhed": (("k_inc_tat", disguise), ("RemoveSandpeopleDisguiseEarly",), ()),
+        "k_ptat_ambtrig": (standard, (combat,), ()),
+        "k_ptat_komaenemy": (standard, (combat,), ()),
+        "k_ptat_minertrig": (standard, (combat,), ()),
+        "k_ptat_tuskenc03": (standard, (combat,), ()),
+        "k_ptat_gammenem2": (standard, ("SetGammoreansDeadGlobal", combat), ("sub1",)),
+        "k_ptat_tuskamb": ((*standard, flags), ("SetTuskenAmbushLocal", "UT_SetPlotBooleanFlag", combat), ("sub1",)),
+        "k_ptat_droidspk": (
+            (*standard, flags),
+            ("GN_GetSpawnInCondition", "UT_GetTalkedToBooleanFlag", "SetTanisShoutLocal",
+             "UT_SetPlotBooleanFlag", "GN_MyPrintString", "GN_RespondToShout"), ("sub7", "sub6", "sub3")),
+    }
+    config = configs.get(stem)
+    if not config:
+        return
+    includes, aliases, retained = config
+    if not all((folder / (inc + ".nss")).is_file() for inc in includes):
+        return
+    code = mask(s)
+    if "int intGLOB_21 = 1100;" not in code or "string stringGLOB_1" not in s:
+        return
+    defs = {f: s[pos:code.index("{",pos)+len(body)+2].strip()
+            for f, _, body, pos in functions(code)}
+    names = {f"sub{i}": name for i, name in enumerate(aliases,1)}
+    if "main" not in defs or not names.keys() <= defs.keys():
+        return
+    locals_ = {
+        "intGLOB_1": "SW_PLOT_BOOLEAN_01", "intGLOB_5": "SW_PLOT_BOOLEAN_05",
+        "intGLOB_107": "SW_FLAG_EVENT_ON_DIALOGUE", "intGLOB_130": "SW_FLAG_AI_OFF",
+        "intParam1": "bValue",
+    }
+    if stem == "k_ptat_droidspk":
+        defs["sub6"] = replace(defs["sub6"], {
+            "sub22": "GN_GetWeaponType", "sub9": combat, "sub8": "GN_ReturnDebugName",
+            "sub7": "GN_MyPrintShoutString", "objectParam1": "oShouter",
+            "intParam2": "nShout", "int1": "nUnused", "float1": "fMoveDistance",
+            "intGLOB_36": "SW_NUMBER_LAST_COMBO", "intGLOB_38": "SW_NUMBER_COMBAT_ZONE",
+            "intGLOB_128": "SW_FLAG_COMMONER_BEHAVIOR",
+            "intGLOB_129": "SW_FLAG_SPECTATOR_STATE",
+        })
+        defs["sub7"] = replace(defs["sub7"], {
+            "sub7": "GN_MyPrintShoutString", "stringParam1": "sMessage",
+        })
+        locals_.update(objectParam2="oTanis", int1="nListenPattern", oTat18_10tanis_01="oTanis")
+    if stem == "k_ptat18aa_acqui":
+        locals_["object3"] = "oAcquiredItem"
+    if stem == "k_ptat_tuskenc03":
+        locals_.update(oNearestTat18_tusken05="oFirstTusken", object3="oSecondTusken",
+                       oNearestTat18_tusken06="oThirdTusken")
+    if stem == "k_ptat_tuskamb":
+        locals_.update({f"location{2*i-1}": f"lAmbusher{i}" for i in range(1,7)})
+        locals_.update(oTat18_tusken04="oFirstAmbusher", object23="oSecondAmbusher",
+                       object25="oThirdAmbusher", object27="oFourthAmbusher")
+    main = replace("\n\n".join([*(defs[f] for f in retained), defs["main"]]), names | locals_)
+    main = caller_locals(rename_locals(re.sub(r"(?m)^ +(?=[\t}])", "", main)))
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(main)):
+        return
+    return "".join(f'#include "{inc}"\n' for inc in includes) + "\n" + main + "\n"
+
+
 def taris_upper_city_scene(s, path, folder):
     """Restore shipped movement, dialogue and actor-cleanup calls in Upper City scenes."""
     area = path.parent.name.lower()
@@ -7033,6 +7104,9 @@ def proposals(path, folder, reference, profile="stock"):
         caller = treasure_caller(s) or tsl_treasure_caller(s)
         if caller:
             yield encode_source(caller)
+    dune_sea = dune_sea_scene(s, path, folder)
+    if dune_sea:
+        yield encode_source(dune_sea)
     upper_city = taris_upper_city_scene(s, path, folder)
     if upper_city:
         yield encode_source(upper_city)
