@@ -1516,6 +1516,33 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             &["target", "game"],
         ),
         tool(
+            "kq_nss_families",
+            "Find shared NWScript helpers",
+            ToolKind::Read,
+            "Rank recurring helper definitions in one game's Modules directory. Returns exploratory module enrichment, not include provenance.",
+            json!({"modules": {"type":"string"}}),
+            &["modules"],
+        ),
+        tool(
+            "kq_recover_nss",
+            "Recover NWScript includes",
+            ToolKind::Read,
+            "Return reconstructed source only when odynsscomp reproduces the supplied NCS. Use matching local game files. Names and include boundaries are inferred.",
+            json!({
+                "source": {"type":"string"},
+                "reference": {"type":"string"},
+                "includes": {"type":"string"},
+                "nwscript": {"type":"string"},
+                "game": {"type":"string","enum":["1","2"]},
+                "counterpart": {"type":"string","description":"Same-name NSS from another archive to verify against the supplied reference."},
+                "emit_spells_include": {"type":"boolean"},
+                "emit_creature_include": {"type":"boolean"},
+                "emit_treasure_include": {"type":"boolean"},
+                "profile": {"type":"string","enum":["stock","conversation","party-gui","party-object","nw-dialog","nw-spells","action-bark","endgame","join","bark","module","pazaak","conversation-5","alignment","credits","destroy-object"]},
+            }),
+            &["source", "reference", "includes", "nwscript", "game"],
+        ),
+        tool(
             "kq_compile",
             "Compile NWScript",
             ToolKind::Write,
@@ -2411,6 +2438,39 @@ pub fn build_argv(
             }
             positionals.extend(a.str("target")?.map(str::to_owned));
         }
+        "kq_nss_families" => {
+            argv.push("nss-families".into());
+            positionals.extend(a.str("modules")?.map(str::to_string));
+        }
+        "kq_recover_nss" => {
+            argv.push("recover-nss".into());
+            flag(
+                &mut argv,
+                "emit-treasure-include",
+                a.bool("emit_treasure_include")?,
+            );
+            flag(
+                &mut argv,
+                "emit-creature-include",
+                a.bool("emit_creature_include")?,
+            );
+            flag(
+                &mut argv,
+                "emit-spells-include",
+                a.bool("emit_spells_include")?,
+            );
+            for key in [
+                "game",
+                "reference",
+                "includes",
+                "nwscript",
+                "profile",
+                "counterpart",
+            ] {
+                opt(&mut argv, key, a.str(key)?);
+            }
+            positionals.extend(a.str("source")?.map(str::to_string));
+        }
         "kq_compile" => {
             argv.push("compile".into());
             opt(&mut argv, "game", a.str("game")?);
@@ -3045,6 +3105,9 @@ fn call_tool(
             false,
             Some(json!({"ascii": run.stdout})),
         ));
+    }
+    if name == "kq_recover_nss" && run.code == exit::DIFFER {
+        return Ok(tool_result(run.stderr.trim().to_owned(), true));
     }
     Ok(interpret(run))
 }
