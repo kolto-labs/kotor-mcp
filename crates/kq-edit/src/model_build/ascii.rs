@@ -424,9 +424,11 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                             .map_or(*model, |(_, parent)| parent.as_str())
                     };
                     use super::animation::AnimationTarget;
+                    use kq_format::mdl::NodeKind;
                     let geometry: Vec<_> = std::iter::once(AnimationTarget {
                         name: model,
                         parent: "NULL",
+                        kind: NodeKind::Dummy,
                         inline_render_mesh: false,
                     })
                     .chain(groups.iter().map(|group| {
@@ -434,22 +436,29 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                         AnimationTarget {
                             name: group.name,
                             parent: group.parent,
+                            kind: NodeKind::Dummy,
                             inline_render_mesh: false,
                         }
                     }))
                     .chain(meshes.iter().map(|(name, geometry)| AnimationTarget {
                         name,
                         parent: leaf_parent(name),
+                        kind: NodeKind::Trimesh,
                         inline_render_mesh: geometry.inline_vertices.is_some(),
                     }))
                     .chain(
                         lights
                             .iter()
-                            .map(|node| node.name.as_str())
-                            .chain(emitters.iter().map(|node| node.name.as_str()))
-                            .map(|name| AnimationTarget {
+                            .map(|node| (node.name.as_str(), NodeKind::Light))
+                            .chain(
+                                emitters
+                                    .iter()
+                                    .map(|node| (node.name.as_str(), NodeKind::Emitter)),
+                            )
+                            .map(|(name, kind)| AnimationTarget {
                                 name,
                                 parent: leaf_parent(name),
+                                kind,
                                 inline_render_mesh: false,
                             }),
                     )
@@ -1192,6 +1201,80 @@ donemodel sample
             "node dummy steam\nparent room",
         );
         assert!(parse_tile(&wrong_parent).is_err());
+    }
+
+    #[test]
+    fn native_ascii_distinguishes_light_radius_from_emitter_birth_rate() {
+        let source = r#"newmodel room
+beginmodelgeom room
+  node dummy room
+    parent NULL
+  endnode
+  node light lamp
+    parent room
+    radius 6
+  endnode
+  node emitter steam
+    parent room
+    update Fountain
+    render Normal
+    blend Normal
+  endnode
+endmodelgeom room
+newanim pulse room
+  length 1
+  animroot room
+  node dummy lamp
+    parent room
+    radiusbezierkey 2
+      0 1 2 3
+      1 4 5 6
+  endnode
+  node dummy steam
+    parent room
+    birthratekey 2
+      0 12
+      1 24
+  endnode
+doneanim pulse room
+donemodel room"#;
+        let pykotor = source.replace("birthratekey", "radiuskey").replace(
+            "endmodelgeom",
+            "node trimesh floor\n{\n  parent room\n  bitmap stone\n  verts 3\n\
+             0 0 0 0 0 0 1 0 0\n  1 1 0 0 0 0 1 1 0\n  2 0 1 0 0 0 1 0 1\n\
+             faces 1\n  0 1 2 0 -1 -1 -1 1\n}\nendmodelgeom",
+        );
+        let pykotor = parse_tile(&pykotor).unwrap();
+        let invalid_radius = parse_tile(&source.replace("birthratekey", "radiuskey")).unwrap();
+        let invalid = source
+            .replace("radiusbezierkey", "birthratekey")
+            .replace("0 1 2 3", "0 1")
+            .replace("1 4 5 6", "1 4");
+        let invalid = parse_tile(&invalid).unwrap();
+        let source = parse_tile(source).unwrap();
+        let path = std::path::Path::new("room.mdl");
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let pair = super::super::encode_tile(game, &source).unwrap();
+            let text = super::super::ascii_from_pair(&pair.mdl, &pair.mdx, path).unwrap();
+            assert!(text.contains("radiusbezierkey"));
+            assert!(text.contains("birthratekey"));
+            let rebuilt = super::super::encode_tile(game, &parse_tile(&text).unwrap()).unwrap();
+            assert_eq!(pair.mdl, rebuilt.mdl);
+            assert_eq!(pair.mdx, rebuilt.mdx);
+            let error = super::super::encode_tile(game, &invalid).err().unwrap();
+            assert!(error
+                .to_string()
+                .contains("birth-rate keys require an emitter"));
+            let error = super::super::encode_tile(game, &invalid_radius)
+                .err()
+                .unwrap();
+            assert!(error
+                .to_string()
+                .contains("light animation keys require a light node"));
+            let pair = super::super::encode_tile(game, &pykotor).unwrap();
+            let text = super::super::ascii_from_pair(&pair.mdl, &pair.mdx, path).unwrap();
+            assert!(text.contains("birthratekey"));
+        }
     }
 
     #[test]
