@@ -32,7 +32,6 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
     }
     let mut files = BTreeMap::new();
     let mut capsule_members = BTreeMap::<String, BTreeSet<String>>::new();
-    let mut indexed_capsules = BTreeSet::new();
     let mut bif_members = BTreeMap::<String, BTreeSet<String>>::new();
     let mut populated_bifs = BTreeSet::new();
     let paths: Vec<String> = index
@@ -55,28 +54,15 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
     }
 
     for resource in &index.resources {
-        let kind = index.source(resource).kind;
-        match kind {
-            SourceKind::Chitin => {
-                populated_bifs.insert(resource.source as usize);
-                let member = inventory_member(resource.filename(), &resource.resref, true)?;
-                bif_members
-                    .entry(paths[resource.file as usize].clone())
-                    .or_default()
-                    .insert(member);
-            }
-            SourceKind::ModuleMod
-            | SourceKind::ModuleRim
-            | SourceKind::Lips
-            | SourceKind::TexturePack
-            | SourceKind::Rims => {
-                indexed_capsules.insert(resource.file as usize);
-            }
-            _ => {}
+        if index.source(resource).kind != SourceKind::Chitin {
+            continue;
         }
-    }
-    for id in indexed_capsules {
-        capsule_members.insert(paths[id].clone(), capture_capsule(&index.files[id])?);
+        populated_bifs.insert(resource.source as usize);
+        let member = inventory_member(resource.filename(), &resource.resref, true)?;
+        bif_members
+            .entry(paths[resource.file as usize].clone())
+            .or_default()
+            .insert(member);
     }
 
     for (id, source) in index.sources.iter().enumerate() {
@@ -88,23 +74,38 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
         }
     }
 
-    // Root-level capsules such as patch.erf are physical install inputs even
-    // when they are outside the game's normal resource resolution index.
-    for entry in fs::read_dir(&index.root)? {
-        let entry = entry?;
-        let filename = entry.file_name();
-        let path = Path::new(&filename);
-        let extension = path.extension().and_then(|extension| extension.to_str());
-        if !entry.file_type()?.is_file()
-            || extension.is_none_or(|extension| {
+    // Discover physical capsules directly so valid empty archives and
+    // root-level capsules such as patch.erf are included in the layout.
+    let install = kq_index::discover::open(&index.root)?;
+    for folder in [
+        Some(install.root.as_path()),
+        install.modules.as_deref(),
+        install.lips.as_deref(),
+        install.texturepacks.as_deref(),
+        install.rims.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for entry in fs::read_dir(folder)? {
+            let path = entry?.path();
+            let extension = path.extension().and_then(|extension| extension.to_str());
+            if extension.is_none_or(|extension| {
                 crate::doc::archive_kind(&extension.to_ascii_lowercase()).is_none()
-            })
-        {
-            continue;
+            }) || !path.is_file()
+            {
+                continue;
+            }
+            let relative = path.strip_prefix(&install.root).map_err(|_| {
+                invalid(
+                    &path.display().to_string(),
+                    "capsule is outside the installation",
+                )
+            })?;
+            let relative = portable_path(relative)?;
+            record_path(&mut files, &relative)?;
+            capsule_members.insert(relative, capture_capsule(&path)?);
         }
-        let relative = portable_path(path)?;
-        record_path(&mut files, &relative)?;
-        capsule_members.insert(relative, capture_capsule(&entry.path())?);
     }
 
     Ok(IndexedLayout {
