@@ -10,6 +10,7 @@ from recover_nss import (
     scene_scopes,
     swoop_vectors,
     repair_treasure,
+    spells_section,
     taris_creature,
     treasure_header,
     tsl_treasure_header,
@@ -41,6 +42,25 @@ from recover_nss import (
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_spells_banner_separates_only_the_marked_section(self):
+        source = """// introductory note
+//::////////
+//:: NW_I0_SPELLS
+int MyResistSpell(object oCaster, object oTarget);
+void main()
+{
+    ApplyEffectToObject(DURATION_TYPE_TEMPORARY,eLightning,oTarget,2.0);
+}
+"""
+        header, caller = spells_section(source)
+        self.assertIn(b"NW_I0_SPELLS", header)
+        self.assertNotIn(b"introductory note", header)
+        self.assertIn('#include "nw_i0_spells"', caller)
+        self.assertIn("eLightning,oTarget,3.0", caller)
+        self.assertIsNone(spells_section(caller))
+        self.assertIsNone(spells_section(source.replace("NW_I0_SPELLS", "OTHER")))
+        self.assertIsNone(spells_section(source.replace("2.0", "3.0")))
+
     def test_taris_dispatch_preserves_module_tags_and_role_order(self):
         source = "".join(f"int intGLOB_{i+1} = {i};\n" for i in range(4))
         source += """
