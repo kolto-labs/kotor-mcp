@@ -1169,6 +1169,68 @@ donemodel sample
     }
 
     #[test]
+    fn native_ascii_round_trips_render_mesh_material_keys() {
+        let source = r#"newmodel room
+beginmodelgeom room
+  node dummy room
+    parent NULL
+  endnode
+  node trimesh panel
+    parent room
+    bitmap stone
+    verts 3
+      0 0 0
+      1 0 0
+      0 1 0
+    tverts 3
+      0 0
+      1 0
+      0 1
+    faces 1
+      0 1 2 1 0 1 2 1
+  endnode
+endmodelgeom room
+newanim glow room
+  length 1
+  animroot room
+  node dummy panel
+    parent room
+    alphakey 2
+      0 1
+      1 0.25
+    selfillumcolorkey 2
+      0 0 0 0
+      1 0.125 0.5 0.875
+  endnode
+doneanim glow room
+donemodel room"#;
+        let wrong_target = source.replace(
+            "node dummy panel\n    parent room",
+            "node dummy room\n    parent NULL",
+        );
+        let wrong_target = parse_tile(&wrong_target).unwrap();
+        let source = parse_tile(source).unwrap();
+        let path = std::path::Path::new("room.mdl");
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let pair = super::super::encode_tile(game, &source).unwrap();
+            let model = kq_format::mdl::read_with_mdx(&pair.mdl, &pair.mdx, path).unwrap();
+            let controllers = &model.animations[0].nodes[0].children[0].controllers;
+            assert_eq!(controllers[0].controller_type, 100);
+            assert_eq!(controllers[0].rows[1].data, [0.125, 0.5, 0.875]);
+            assert_eq!(controllers[1].controller_type, 132);
+            assert_eq!(controllers[1].rows[1].data, [0.25]);
+            let text = super::super::ascii_from_pair(&pair.mdl, &pair.mdx, path).unwrap();
+            let rebuilt = super::super::encode_tile(game, &parse_tile(&text).unwrap()).unwrap();
+            assert_eq!(pair.mdl, rebuilt.mdl);
+            assert_eq!(pair.mdx, rebuilt.mdx);
+            let error = super::super::encode_tile(game, &wrong_target)
+                .err()
+                .unwrap();
+            assert!(error.to_string().contains("require a render mesh"));
+        }
+    }
+
+    #[test]
     fn native_ascii_preserves_packed_and_plain_orientation_tracks() {
         let geometry =
             "newmodel room\nbeginmodelgeom room\nnode dummy room\nparent NULL\nendnode\n\
