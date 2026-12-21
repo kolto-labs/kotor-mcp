@@ -183,8 +183,8 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         return Ok(exit::OK);
     }
 
-    if format == Format::MdlAscii {
-        let ascii = static_model_ascii(&index, resource, &bytes)?;
+    if matches!(format, Format::MdlAscii | Format::MdlAsciiPykotor) {
+        let ascii = static_model_ascii(&index, resource, &bytes, format)?;
         w.write_all(ascii.as_bytes())?;
         return Ok(exit::OK);
     }
@@ -221,7 +221,12 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     Ok(exit::OK)
 }
 
-fn static_model_ascii(index: &Index, mdl: &Resource, bytes: &[u8]) -> Result<String> {
+fn static_model_ascii(
+    index: &Index,
+    mdl: &Resource,
+    bytes: &[u8],
+    format: Format,
+) -> Result<String> {
     use kq_index::SourceKind;
     if mdl.restype.extension() != Some("mdl") {
         bail!("mdl-ascii requires a binary MDL");
@@ -261,11 +266,12 @@ fn static_model_ascii(index: &Index, mdl: &Resource, bytes: &[u8]) -> Result<Str
         .context("the selected model has no matching MDX in its source")?;
         read::read(index, companion)?
     };
-    Ok(kq_edit::model_build::ascii_from_pair(
-        bytes,
-        &mdx,
-        Path::new(&mdl.filename()),
-    )?)
+    let export = if format == Format::MdlAsciiPykotor {
+        kq_edit::model_build::pykotor_ascii_from_pair
+    } else {
+        kq_edit::model_build::ascii_from_pair
+    };
+    Ok(export(bytes, &mdx, Path::new(&mdl.filename()))?)
 }
 
 /// Pick the output format. `--raw` wins, then an explicit `-f`, so
