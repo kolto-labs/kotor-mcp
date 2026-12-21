@@ -75,8 +75,8 @@ pub fn find_in_module<'a>(
     Ok(matches.into_iter().next())
 }
 
-/// Resolve a room dependency using the selected module and the shared sources.
-pub fn find_room_asset<'a>(
+/// Resolve a module dependency using the selected module and the shared sources.
+pub fn find_module_dependency<'a>(
     index: &'a Index,
     module: Option<&str>,
     name: &str,

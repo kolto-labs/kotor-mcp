@@ -891,7 +891,8 @@ fn all_tool_definitions() -> Vec<Value> {
             json!({
                 "module": {"type": "string", "description": "Module root in an indexed installation, for example study."},
                 "all_areas": {"type": "boolean", "description": "Check the IFO area list and the ARE/GIT pair for each declared area."},
-                "links": {"type":"boolean", "description":"Audit linked destination modules and entry-area tags."}
+                "links": {"type":"boolean", "description":"Audit linked destination modules and entry-area tags."},
+                "blueprints": {"type":"boolean", "description":"Check the native blueprints referenced by area placements."}
             }),
             &[],
         ),
@@ -1794,6 +1795,7 @@ pub fn build_argv(
             argv.push("module-check".into());
             flag(&mut argv, "all-areas", a.bool("all_areas")?);
             flag(&mut argv, "links", a.bool("links")?);
+            flag(&mut argv, "blueprints", a.bool("blueprints")?);
             positionals.extend(a.str("module")?.map(str::to_owned));
         }
         "kq_layout_check" => {

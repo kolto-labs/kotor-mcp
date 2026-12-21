@@ -203,6 +203,82 @@ fn unpack_key_resolves_named_members_across_bifs() {
 }
 
 #[test]
+fn module_blueprint_check_reads_native_store_refs() {
+    use odyssey_formats::erf::{extension_to_res_type, ArchiveKind, ErfFile, Resource};
+    use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let archive = dir.path().join("study.mod");
+    let mut ifo = GffFile::new_file("IFO ", "module.ifo");
+    ifo.root
+        .add_field(GffField::new("Mod_Entry_Area", F::ResRef("study".into())));
+    let mut git = GffFile::new_file("GIT ", "study.git");
+    let mut store = GffStruct::new();
+    store.add_field(GffField::new("ResRef", F::ResRef("shop".into())));
+    git.root
+        .add_field(GffField::new("StoreList", F::List(vec![store])));
+    git.root.add_field(GffField::new(
+        "WaypointList",
+        F::List(vec![GffStruct::new()]),
+    ));
+    let mut capsule = ErfFile::create("study.mod", ArchiveKind::Mod);
+    for (name, ext, file) in [
+        ("module", "ifo", ifo),
+        ("study", "git", git),
+        ("study", "are", GffFile::new_file("ARE ", "study.are")),
+    ] {
+        capsule
+            .upsert_resource(Resource {
+                resref: name.into(),
+                res_type: extension_to_res_type(ext),
+                reserved_erf: 0,
+                reserved_rim: 0,
+                data: file.to_bytes().unwrap(),
+            })
+            .unwrap();
+    }
+    std::fs::write(&archive, capsule.to_bytes().unwrap()).unwrap();
+    let missing = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["module-check", "--blueprints", "--no-cache", "-i"])
+        .arg(&archive)
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(5));
+    let report: Value = serde_json::from_slice(&missing.stdout).unwrap();
+    assert_eq!(report["blueprints"][0]["resource"], "shop.utm");
+    assert_eq!(report["blueprints"][0]["problem"], "missing blueprint");
+
+    capsule
+        .upsert_resource(Resource {
+            resref: "shop".into(),
+            res_type: extension_to_res_type("utm"),
+            reserved_erf: 0,
+            reserved_rim: 0,
+            data: GffFile::new_file("UTM ", "shop.utm").to_bytes().unwrap(),
+        })
+        .unwrap();
+    let original = capsule.to_bytes().unwrap();
+    std::fs::write(&archive, &original).unwrap();
+    let replies = session(
+        &archive,
+        &[
+            call(1, "kq_module_check", json!({"blueprints": true})),
+            call(2, "kq_module_check", json!({})),
+        ],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    let rows = &replies[0]["result"]["structuredContent"]["blueprints"];
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert_eq!(rows[0]["resource"], "shop.utm");
+    assert_eq!(rows[0]["list"], "StoreList");
+    assert_eq!(rows[0]["problem"], Value::Null);
+    assert!(replies[1]["result"]["structuredContent"]
+        .get("blueprints")
+        .is_none());
+    assert_eq!(std::fs::read(&archive).unwrap(), original);
+}
+
+#[test]
 fn mcp_init_game_previews_and_creates_original_menu_assets() {
     let dir = tempfile::tempdir().unwrap();
     for (game, layout) in [
