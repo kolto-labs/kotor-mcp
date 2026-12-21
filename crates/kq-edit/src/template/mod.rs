@@ -2,6 +2,8 @@
 mod encounter;
 mod font;
 mod gui;
+mod inventory;
+pub use inventory::{capture_indexed_layout, IndexedLayout};
 mod menu;
 mod retail_layout;
 pub use retail_layout::{RetailLayout, RetailLayoutReport, TableCell, TableShape};

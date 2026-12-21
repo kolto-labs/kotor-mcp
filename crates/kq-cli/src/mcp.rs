@@ -989,6 +989,18 @@ same ResRef across installs (`other`).",
             &["left"],
         ),
         tool(
+            "kq_install_layout",
+            "Export indexed installation layout",
+            ToolKind::Write,
+            "Write a names-only JSON layout usable by init-game. Includes physical archive member names without copying payloads; pass dry_run first to preview.",
+            json!({
+                "output": {"type": "string", "description": "Destination layout JSON file."},
+                "dry_run": {"type": "boolean"},
+                "no_backup": {"type": "boolean"}
+            }),
+            &["output"],
+        ),
+        tool(
             "kq_install_diff",
             "Compare two KotOR installations",
             ToolKind::Read,
@@ -1691,6 +1703,12 @@ pub fn build_argv(
             flag(&mut argv, "shadow", a.bool("shadow")?);
             positionals.extend(a.str("left")?.map(str::to_string));
             positionals.extend(a.str("right")?.map(str::to_string));
+        }
+        "kq_install_layout" => {
+            argv.push("install-layout".into());
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
         "kq_install_diff" => {
             argv.push("install-diff".into());
@@ -2491,6 +2509,7 @@ mod tests {
             "kq_add",
             "kq_new",
             "kq_init_game",
+            "kq_install_layout",
             "kq_faction_set_reputation",
             "kq_area_map_set",
             "kq_waypoint_build",
