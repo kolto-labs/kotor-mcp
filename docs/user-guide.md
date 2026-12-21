@@ -403,6 +403,11 @@ The CLI also accepts `@FILE` or `-` in place of the JSON array. The MCP tool `kq
 
 Use `kq export <TARGET> --format typed` and `kq import <FILE>` for full-file round-trips without losing GFF integer widths or `ExoString`/`ResRef` distinctions. For 2DA tables, `--format csv` exports RFC-4180 CSV that `kq import` converts straight back into native `.2da`.
 
+Nonfinite GFF floats use a bits object, such as `{"bits":"0xffc01234"}`.
+This keeps the sign and payload of infinity and NaN. Single-precision
+fields and Position or Orientation components use eight hex digits.
+A Double uses sixteen. Finite values keep their ordinary JSON numbers.
+
 For an Odyssey LIP track, export `kq export signal.lip -o signal.json`, edit the duration and keyframes, and run `kq import signal.json -o signal.lip`. For MCP, use `kq_export` to read the typed JSON and `kq_import` with the path to the edited JSON file.
 
 ```json

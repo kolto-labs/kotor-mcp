@@ -222,8 +222,9 @@ pub(crate) fn field_value_to_json(val: &FieldValue) -> Value {
         FieldValue::Int(v) => json!(v),
         FieldValue::Dword64(bytes) => json!(u64::from_le_bytes(*bytes).to_string()),
         FieldValue::Int64(v) => json!(v),
-        FieldValue::Float(v) => json!(v),
-        FieldValue::Double(v) => json!(v),
+        FieldValue::Float(v) => gff_float_to_json(*v),
+        FieldValue::Double(v) if v.is_finite() => json!(v),
+        FieldValue::Double(v) => json!({ "bits": format!("0x{:016x}", v.to_bits()) }),
         FieldValue::ExoString(s) => json!(s),
         FieldValue::ResRef(s) => json!(s),
         FieldValue::ExoLocString(loc) => {
@@ -241,8 +242,8 @@ pub(crate) fn field_value_to_json(val: &FieldValue) -> Value {
         FieldValue::Void(bytes) => json!(BASE64.encode(bytes)),
         FieldValue::Struct(st) => gff_struct_to_json(st),
         FieldValue::List(items) => json!(items.iter().map(gff_struct_to_json).collect::<Vec<_>>()),
-        FieldValue::Orientation(q) => json!([q[0], q[1], q[2], q[3]]),
-        FieldValue::Position(p) => json!([p[0], p[1], p[2]]),
+        FieldValue::Orientation(q) => json!(q.map(gff_float_to_json)),
+        FieldValue::Position(p) => json!(p.map(gff_float_to_json)),
         FieldValue::StrRef { byte_size, value } => {
             json!({ "byte_size": byte_size, "value": value })
         }
@@ -342,17 +343,16 @@ fn field_value_from_json(ty: GffType, raw: &Value, label: &str) -> Result<FieldV
             };
             Ok(FieldValue::Int64(v))
         }
-        GffType::Float => {
-            let f = raw
-                .as_f64()
-                .ok_or_else(|| EditError::Schema(format!("`{label}` must be a Float number")))?;
-            Ok(FieldValue::Float(f as f32))
-        }
+        GffType::Float => Ok(FieldValue::Float(parse_gff_float(raw, label)?)),
         GffType::Double => {
-            let f = raw
-                .as_f64()
-                .ok_or_else(|| EditError::Schema(format!("`{label}` must be a Double number")))?;
-            Ok(FieldValue::Double(f))
+            if let Some(value) = raw.as_f64() {
+                return Ok(FieldValue::Double(value));
+            }
+            let value = f64::from_bits(nonfinite_bits(raw, 16, label, "Double")?);
+            if value.is_finite() {
+                return Err(float_schema_error(label, "Double"));
+            }
+            Ok(FieldValue::Double(value))
         }
         GffType::ExoString => {
             let s = raw
@@ -804,6 +804,47 @@ fn as_i64_or_u64_u32(raw: &Value, label: &str) -> Result<u32> {
     }
 }
 
+fn gff_float_to_json(value: f32) -> Value {
+    if value.is_finite() {
+        json!(value)
+    } else {
+        json!({ "bits": format!("0x{:08x}", value.to_bits()) })
+    }
+}
+
+fn float_schema_error(label: &str, ty: &str) -> EditError {
+    EditError::Schema(format!(
+        "`{label}` must be a {ty} number or a nonfinite {ty} bits object"
+    ))
+}
+
+fn nonfinite_bits(raw: &Value, width: usize, label: &str, ty: &str) -> Result<u64> {
+    let hex = raw
+        .as_object()
+        .filter(|object| object.len() == 1)
+        .and_then(|object| object.get("bits"))
+        .and_then(Value::as_str)
+        .and_then(|bits| bits.strip_prefix("0x"))
+        .filter(|hex| hex.len() == width && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .ok_or_else(|| float_schema_error(label, ty))?;
+    u64::from_str_radix(hex, 16).map_err(|_| float_schema_error(label, ty))
+}
+
+fn parse_gff_float(raw: &Value, label: &str) -> Result<f32> {
+    if let Some(number) = raw.as_f64() {
+        let value = number as f32;
+        if value.is_finite() {
+            return Ok(value);
+        }
+        return Err(range_err(label, "Float"));
+    }
+    let value = f32::from_bits(nonfinite_bits(raw, 8, label, "Float")? as u32);
+    if value.is_finite() {
+        return Err(float_schema_error(label, "Float"));
+    }
+    Ok(value)
+}
+
 fn parse_float_array<const N: usize>(raw: &Value, label: &str, name: &str) -> Result<[f32; N]> {
     let arr = raw.as_array().ok_or_else(|| {
         EditError::Schema(format!("`{label}` {name} must be an array of {N} floats"))
@@ -816,10 +857,7 @@ fn parse_float_array<const N: usize>(raw: &Value, label: &str, name: &str) -> Re
     }
     let mut out = [0.0f32; N];
     for (slot, item) in out.iter_mut().zip(arr) {
-        *slot = item
-            .as_f64()
-            .ok_or_else(|| EditError::Schema(format!("`{label}` {name} element must be float")))?
-            as f32;
+        *slot = parse_gff_float(item, label)?;
     }
     Ok(out)
 }
