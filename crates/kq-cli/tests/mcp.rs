@@ -1869,6 +1869,47 @@ fn module_layout_preflight_reuses_the_scoped_layout_report() {
     assert!(replies[2]["result"]["structuredContent"]
         .get("layouts")
         .is_none());
+    std::fs::write(
+        root.join("override/atrium.vis"),
+        b"platform 2\n  missing_room\n",
+    )
+    .unwrap();
+    let recovered = session(
+        &root,
+        &[
+            call(
+                5,
+                "kq_module_check",
+                json!({"module":"study","layout":true}),
+            ),
+            call(
+                6,
+                "kq_module_check",
+                json!({"module":"study","layout":true,"layout_compatible":true}),
+            ),
+            call(
+                7,
+                "kq_layout_check",
+                json!({"area":"atrium","module":"study","walkmeshes":true,"compatible":true}),
+            ),
+        ],
+    );
+    let strict = &recovered[0]["result"]["structuredContent"]["layouts"][0];
+    assert!(strict["problem"].as_str().unwrap().contains("invalid VIS"));
+    let compatible = &recovered[1]["result"]["structuredContent"]["layouts"][0];
+    assert_eq!(compatible["valid"], false);
+    assert_eq!(compatible["checked"]["missing"], 1);
+    let source_diagnostics = &compatible["checked"]["source_diagnostics"];
+    assert_eq!(
+        source_diagnostics,
+        &json!([{
+            "source":"override/atrium.vis", "kind":"vis_count_mismatch", "line":1, "declared":2, "observed":1
+        }])
+    );
+    assert_eq!(
+        &recovered[2]["result"]["structuredContent"]["source_diagnostics"],
+        source_diagnostics
+    );
     assert_eq!(std::fs::read(&module).unwrap(), original);
 }
 

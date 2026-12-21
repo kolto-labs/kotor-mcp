@@ -1,6 +1,6 @@
 mod conversations;
 
-use super::layout_check::{check_indexed, IndexedReport};
+use super::layout_check::{check_indexed, IndexedReport, LayoutOptions};
 use super::script_audit::{ScriptAudit, ScriptCheck};
 use anyhow::{bail, Context, Result};
 use conversations::{ConversationAudit, ConversationCheck, Placement};
@@ -33,6 +33,9 @@ pub struct Args {
     /// Audit room placement, visibility, and walkmesh transitions.
     #[arg(long)]
     layout: bool,
+    /// Recover supported retail layout variants and include source diagnostics.
+    #[arg(long, requires = "layout")]
+    layout_compatible: bool,
 }
 
 #[derive(Serialize)]
@@ -71,8 +74,21 @@ struct AreaLayoutCheck {
 }
 
 impl AreaLayoutCheck {
-    fn inspect(index: &kq_index::Index, area: &str, module: Option<&str>) -> Self {
-        match check_indexed(index, area, module, true) {
+    fn inspect(
+        index: &kq_index::Index,
+        area: &str,
+        module: Option<&str>,
+        compatible: bool,
+    ) -> Self {
+        match check_indexed(
+            index,
+            area,
+            module,
+            LayoutOptions {
+                walkmeshes: true,
+                compatible,
+            },
+        ) {
             Ok(checked) => Self {
                 area: area.into(),
                 valid: checked.report.valid(),
@@ -237,6 +253,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 &index,
                 &area,
                 args.module.as_deref(),
+                args.layout_compatible,
             ));
         }
         let (check, area_file) = inspect(&area, "are", "ARE")?;
