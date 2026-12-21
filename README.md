@@ -366,6 +366,17 @@ meshes keep their individual mesh names and materials. Single-mesh tiles use
 the standard mesh node name. Pass `"input_format": "ascii"` for the same
 behavior through MCP.
 
+An unanimated tile can also have one `node aabb` directly under the dummy
+root. Supply its vertex positions, face surface IDs in the last column of
+`faces`, and an explicit `aabb` tree. The tree starts with the root and
+lists each left subtree before its right subtree. The importer accepts both
+the inline first row used by MDLOps and PyKotor’s counted header. Each row gives the
+minimum and maximum XYZ bounds and a zero-based face ID, or `-1` for a
+branch. An optional final column preserves a nondefault split plane.
+`cat --format mdl-ascii` exports this layout for models that recompile
+byte for byte. This node lives in the MDL. Area WOK files use the separate
+walkmesh commands.
+
 Use `ignorefog 1` for a tile that should ignore fog, or `ignorefog 0` for
 one that should receive it. `setanimationscale` sets the scale in the model
 header. Omit the directives for the defaults of `ignorefog 0` and
