@@ -3975,6 +3975,21 @@ def restore_duel_gender_check(s, reference):
     yield replace(out, {"int1": "nGender", "int3": "bMatchesGender"})
 
 
+def restore_early_spawn_utility(s, folder, reference):
+    """Use the earlier plot award and creation helper in the spawn scripts."""
+    header = '#include "k_inc_utility"'
+    if (
+        (folder / "k_inc_util_spawn.nss").is_file()
+        and s.count(header) == 1
+        and "UT_SetPlotBooleanFlag(" in s
+        and reference.startswith(utility_initializers()[: 21 * 22] + b"\x2a\x00", 21)
+        and (b"wp_prey_start" in reference or b"K_WAY_STAR_MAP" in reference)
+    ):
+        yield s.replace(header, '#include "k_inc_util_spawn"').replace(
+            "UT_SetPlotBooleanFlag(", "UT_SetPlotBooleanFlagEarly("
+        )
+
+
 def restore_computer_history(s, folder, reference):
     """Select the observed computer helpers and grenade event operands."""
     utility = '#include "k_inc_utility"'
@@ -4450,6 +4465,8 @@ def proposals(path, folder, reference, profile="stock"):
             yield encode_source(separated_dialog)
         yield encode_source(candidate)
     if profile == "stock":
+        for candidate in restore_early_spawn_utility(s, folder, reference):
+            yield encode_source(candidate)
         for candidate in restore_computer_history(s, folder, reference):
             yield encode_source(candidate)
         for candidate in restore_forge_helpers(s, folder, reference):
