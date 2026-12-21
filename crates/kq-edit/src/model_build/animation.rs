@@ -25,6 +25,8 @@ pub(super) struct Tracks {
     orientation: Option<Orientations>,
     scale: Option<Curve<1, 3>>,
     birth_rate: Option<Vec<Keyframe<1>>>,
+    alpha: Option<Vec<Keyframe<1>>>,
+    self_illumination: Option<Vec<Keyframe<3>>>,
 }
 
 impl Tracks {
@@ -51,6 +53,10 @@ impl Tracks {
             self.birth_rate
                 .as_deref()
                 .map(TileNodeTrack::EmitterBirthRate),
+            self.alpha.as_deref().map(TileNodeTrack::MeshAlpha),
+            self.self_illumination
+                .as_deref()
+                .map(TileNodeTrack::MeshSelfIllumination),
         ]
         .into_iter()
         .flatten()
@@ -215,6 +221,12 @@ fn read_node<'a>(
                 ("birthratekey", count) if tracks.birth_rate.is_none() => {
                     tracks.birth_rate = Some(read_keys(lines, count, key_values::<1>)?);
                 }
+                ("alphakey", count) if tracks.alpha.is_none() => {
+                    tracks.alpha = Some(read_keys(lines, count, key_values::<1>)?);
+                }
+                ("selfillumcolorkey", count) if tracks.self_illumination.is_none() => {
+                    tracks.self_illumination = Some(read_keys(lines, count, key_values::<3>)?);
+                }
                 ("endnode", []) if parent_seen || implicit_parent => return Ok(true),
                 _ => bail!(
                     "unsupported animation node directive or value: {}",
@@ -371,6 +383,8 @@ fn project_node(
             (36, false) => ("scale", 1),
             (36, true) => ("scalebezier", 3),
             (88, false) => ("birthrate", 1),
+            (100, false) => ("selfillumcolor", 3),
+            (132, false) => ("alpha", 1),
             _ => bail!(
                 "unsupported tile animation controller {} or interpolation mode",
                 controller.controller_type
