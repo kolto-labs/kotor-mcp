@@ -119,7 +119,8 @@ pub(super) fn dialogue() -> Result<Vec<u8>> {
     message.add_field(GffField::new("Obj_Parent", F::ExoString(ROOT.into())));
     message.add_field(GffField::new("TEXT", F::Struct(text.clone())));
 
-    let mut replies = control(11, "LB_REPLIES", [32, 46, 736, 96]);
+    // reone routes reply hit coordinates relative to the panel origin.
+    let mut replies = control(11, "LB_REPLIES", [32, 0, 736, 96]);
     replies.add_field(GffField::new("ID", F::Int(2)));
     replies.add_field(GffField::new("Obj_Parent", F::ExoString(ROOT.into())));
     let mut item = control(6, "STUDY_REPLY", [0, 0, 736, 24]);

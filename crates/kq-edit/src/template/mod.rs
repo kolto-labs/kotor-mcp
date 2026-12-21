@@ -139,6 +139,7 @@ pub fn init_game_with_layout(
         files.push("override/nwscript.nss");
     }
     files.extend_from_slice(gui::RETICLES);
+    files.extend(menu::SOUND_PATHS);
     if options.menu {
         files.push(menu::layout_path(game));
         files.extend(menu::asset_paths());
@@ -334,6 +335,7 @@ pub fn init_game_with_layout(
     for path in gui::RETICLES {
         fs::write(root.join(path), &checker)?;
     }
+    menu::write_sounds(&root)?;
     if options.menu {
         menu::write(&root, game)?;
     }
