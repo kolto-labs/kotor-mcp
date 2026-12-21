@@ -257,9 +257,7 @@ pub(super) fn parse_tile(
                     if section == Section::Mesh {
                         inline_vertices = geometry.inline_vertices.is_some();
                         let mesh = mesh_name.take().context("missing mesh node name")?;
-                        let geometry = std::mem::take(&mut geometry)
-                            .into_mesh(name.context("missing model name")?)?;
-                        meshes.push((mesh.to_owned(), geometry));
+                        meshes.push((mesh.to_owned(), std::mem::take(&mut geometry)));
                     }
                     braced_node = false;
                     section = Section::Geometry;
@@ -373,6 +371,11 @@ pub(super) fn parse_tile(
         parse_line().with_context(|| format!("ASCII MDL line {line}"))?;
     }
     ensure!(section == Section::Done, "incomplete static model geometry");
+    let name = name.context("missing model name")?;
+    let meshes = meshes
+        .into_iter()
+        .map(|(node, geometry)| Ok((node, geometry.into_mesh(name)?)))
+        .collect::<Result<_>>()?;
     Ok((meshes, animations, settings))
 }
 
