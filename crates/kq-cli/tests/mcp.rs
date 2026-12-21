@@ -4519,6 +4519,9 @@ fn mcp_cubemap_build_compresses_tga_faces_with_full_mips() {
     let cube = Cubemap::parse(&std::fs::read(output).unwrap()).unwrap();
     assert_eq!((cube.side, cube.format), (4, PixelFormat::Bc3));
     for (index, color) in colors.iter().enumerate() {
-        assert_eq!(&cube.decode_face_mip(index, 2).unwrap().pixels, color);
+        assert_eq!(
+            cube.decode_face_mip(index, 2).unwrap().pixels.as_ref(),
+            color
+        );
     }
 }
