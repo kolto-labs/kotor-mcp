@@ -548,6 +548,16 @@ roll still skips cyan. If the original NCS matches, save the output as
 Keep the K1 and TSL include directories separate. Their earlier treasure
 headers share a filename and contain different code.
 
+For the vanilla 702KOR script `a_open_vash_cage.nss`, also put the shipped
+`a_give_quest_ls.nss` in the include directory. The same emit flag produces
+`k_inc_tres_702.nss` for this caller. Save it under that name and run again
+without the flag. The reference initializes the same 43 globals twice and
+uses separate color rolls for sabers and crystals. The include name is inferred.
+
+For `a_sion_end.nss`, use the NCS from 702KOR. The recovery code reads the
+locations, stored actions and switch cases directly from that reference.
+The waypoint version in the source archive describes a different scene revision.
+
 For older TSL combat scripts, put the reconstructed `k_inc_ai_base.nss`,
 `k_inc_ai_old.nss`, `k_inc_ai_alt.nss` and `k_inc_grenade.nss` alongside the shipped TSL includes
 in a separate working directory. Pass it to `--includes`. The matcher follows

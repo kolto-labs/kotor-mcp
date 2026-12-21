@@ -1393,8 +1393,15 @@ def switch_variants(s, reference=None):
         and "case " in code
     ):
         # A final break is already correct if it jumps to the selector cleanup.
-        ends_in_break = reference.endswith(
-            bytes.fromhex("1d0000000006 1b00fffffffc 2000")
+        # Case locals can add a skipped MOVSP before the selector cleanup.
+        # Main's own locals may need a further MOVSP before RETN.
+        ends_in_break = bool(
+            re.search(
+                rb"(?:\x1d\x00\x00\x00\x00\x06|\x1d\x00\x00\x00\x00\x0c\x1b\x00....)"
+                rb"\x1b\x00\xff\xff\xff\xfc(?:\x1b\x00....)?\x20\x00\Z",
+                reference,
+                re.S,
+            )
         )
         if (last[1] == "break") == ends_in_break:
             last = None
@@ -1471,6 +1478,339 @@ def switch_variants(s, reference=None):
             actions = re.sub(r"(?m)^\t\t", "", s[start:end])
             out = prefix + "\t}\n" + actions + s[end + len("\t\tdefault:\n\t}\n") :]
             yield replace(out, {"int3": "nAnimation", "oPC": "oMechanic"})
+
+
+def location_scene(s, reference):
+    """Read straight-line TSL switch arms, including nested stored actions."""
+    import struct
+
+    if '"sp_pc_end1"' not in s or b"a_sithass_die" not in reference:
+        return
+    # Keep the scope of the two start locations across case labels. The
+    # original second companion jumps to the start location again in case 1.
+    names = iter(
+        "nParam1 oNPC lPC lPM1 lPM2 lStart lStart2 oSion lSionStart lSionEnd lAssassinEnd lSpawn1 lMove1 lSpawn2 lMove2 oAssassin1 oAssassin2 lExit lExit1 lExit2 oSion oAssassin lTarget".split()
+    )
+    actions = {
+        6: "AssignCommand",
+        7: "DelayCommand",
+        9: "ClearAllActions",
+        10: "SetFacing",
+        13: "SetPartyLeader",
+        40: "ActionPlayAnimation",
+        46: "PlaySound",
+        133: "EffectDeath",
+        142: "Vector",
+        200: "GetObjectByTag",
+        214: "ActionJumpToLocation",
+        215: "Location",
+        220: "ApplyEffectToObject",
+        243: "CreateObject",
+        313: "JumpToLocation",
+        382: "ActionForceMoveToLocation",
+        421: "SetLightsaberPowered",
+        548: "GetFirstPC",
+        577: "GetPartyMemberByIndex",
+        719: "SetGlobalFadeIn",
+        768: "GetScriptParameter",
+    }
+
+    def number(raw):
+        value = struct.unpack(">f", raw)[0]
+        for digits in range(1, 11):
+            spelling = f"{value:.{digits}f}"
+            if struct.pack(">f", float(spelling)) == raw:
+                return spelling
+        raise ValueError
+
+    def read(pos, n):
+        if pos < 0 or pos + n > len(reference):
+            raise ValueError
+        return int.from_bytes(reference[pos : pos + n], "big", signed=True)
+
+    out = ["void main() {"]
+    slots = []
+    depth = 1
+
+    def line(text):
+        out.append("\t" * depth + text)
+
+    def statements(i, end, level=0):
+        nonlocal depth
+        if level > 2:
+            raise ValueError
+        stored = level > 0
+        values = []
+        pending = {}
+        deferred = []
+        while i < end:
+            op, ty = reference[i : i + 2]
+            i += 2
+            if op == 2:
+                name = next(names)
+                if name == "oSion":
+                    line("{")
+                    depth += 1
+                pending[name] = {3: "int", 6: "object", 18: "location"}[ty]
+                slots.append(name)
+            elif op == 3:
+                index = (read(i, 4) // 4) + len(values)
+                if index >= 0 or read(i + 4, 2) != 4:
+                    raise ValueError
+                values.append(slots[index])
+                i += 6
+            elif op == 4:
+                if ty == 5:
+                    size = read(i, 2)
+                    if size < 0:
+                        raise ValueError
+                    text = reference[i + 2 : i + 2 + size].decode("ascii")
+                    if not re.fullmatch(r"\w+", text):
+                        raise ValueError
+                    values.append('"' + text + '"')
+                    i += 2 + size
+                elif ty in (3, 4):
+                    values.append(
+                        number(reference[i : i + 4]) if ty == 4 else str(read(i, 4))
+                    )
+                    i += 4
+                else:
+                    raise ValueError
+            elif op == 44:
+                jump = i + 8
+                target = jump + read(jump + 2, 4)
+                if (
+                    target <= jump + 8
+                    or target > end
+                    or reference[jump : jump + 2] != b"\x1d\x00"
+                ):
+                    raise ValueError
+                deferred.append(statements(jump + 6, target - 2, level + 1))
+                i = target
+            elif op == 5:
+                action = read(i, 2)
+                count = reference[i + 2]
+                i += 3
+                args = [values.pop() for _ in range(count - int(action in (6, 7)))]
+                if action in (6, 7):
+                    args.append(deferred.pop())
+                if action == 13 and args == ["-1"]:
+                    args = ["0xFFFFFFFF"]
+                if action == 243 and args[0] == "1":
+                    args[0] = "OBJECT_TYPE_CREATURE"
+                if action == 220 and args[0] == "2":
+                    args[0] = "DURATION_TYPE_PERMANENT"
+                for index in {382: [1], 421: [1, 2, 3], 133: [0, 1, 2]}.get(action, []):
+                    args[index] = {"1": "TRUE", "0": "FALSE"}[args[index]]
+                call = actions[action] + "(" + ", ".join(args) + ")"
+                if action in (133, 142, 200, 215, 243, 548, 577, 768):
+                    values.append(call)
+                elif stored and i == end:
+                    return call
+                else:
+                    line(call + ";")
+                    if action == 13 and reference[i : i + 6] == bytes.fromhex(
+                        "1b00fffffffc"
+                    ):
+                        i += 6
+            elif op == 1 and not stored:
+                name = slots[read(i, 4) // 4 + len(values)]
+                prefix = pending.pop(name) + " " if name in pending else ""
+                line(prefix + name + " = " + values.pop() + ";")
+                if reference[i + 6 : i + 12] != bytes.fromhex("1b00fffffffc"):
+                    raise ValueError
+                i += 12
+            elif op == 27 and not stored and depth == 4:
+                count = -read(i, 4) // 4
+                if not 0 < count < len(slots):
+                    raise ValueError
+                del slots[-count:]
+                depth -= 1
+                line("}")
+                i += 4
+            else:
+                raise ValueError
+        if stored or values or pending or deferred or i != end:
+            raise ValueError
+
+    try:
+        match = re.search(
+            rb"\x03\x01....\x00\x04(?:\x03\x01\xff\xff\xff\xfc\x00\x04\x04\x03....\x0b\x20\x25\x00....){5}\x1d\x00....",
+            reference,
+            re.S,
+        )
+        if not match:
+            return
+        statements(21, match.start())
+        line("switch (" + slots[read(match.start() + 2, 4) // 4] + ") {")
+        slots.append("switch")
+        labels = []
+        for i in range(match.start() + 8, match.end() - 6, 22):
+            labels.append((read(i + 10, 4), i + 16 + read(i + 18, 4)))
+        if labels[0][1] != match.end():
+            return
+        ends = [p for _, p in labels[1:]] + [
+            match.end() - 6 + read(match.end() - 4, 4) - 6
+        ]
+        for (value, start), end in zip(labels, ends):
+            depth = 2
+            line(f"case {value}:")
+            depth = 3
+            if reference[end - 6 : end - 4] != b"\x1d\x00":
+                return
+            statements(start, end - 6)
+            line("break;")
+        yield "\n".join(out + ["\t}", "}"]) + "\n"
+    except (
+        ValueError,
+        IndexError,
+        KeyError,
+        StopIteration,
+        struct.error,
+        OverflowError,
+        RecursionError,
+    ):
+        return
+
+
+def academy_treasure(s, folder, reference):
+    """Recover the academy's earlier reward table and its lightsaber quest caller."""
+    if (
+        '"cage_jedi"' not in s
+        or "sub1(13, 140)" not in mask(s)
+        or len(reference) < 1933
+        or reference[21:977] != reference[977:1933]
+        or not reference.startswith(utility_initializers(), 21)
+        or b"d_tool_" not in reference
+    ):
+        return
+
+    def source(stem):
+        p = folder / (stem + ".nss")
+        return p.read_text("latin1") if p.is_file() else ""
+
+    quest = source("a_give_quest_ls")
+    header = source("k_inc_treas_k2")
+    if (
+        'GetGlobalNumber("G_PC_LEVEL")-2+Random(5)' not in quest
+        or "string GetTreasureSpecific (" not in header
+        or "// determines the exact bundle" not in header
+        or "// generates the base item tag" not in header
+    ):
+        return
+    # The NCS initializes the entire table twice. The second set of names
+    # is inferred, as include guards would otherwise suppress the duplicate.
+    table = []
+    for stem in ("k_inc_utility", "k_inc_treasure"):
+        for name, value in re.findall(r"(?m)^int\s+(\w+)\s*=\s*([^;]+);", source(stem)):
+            table.append(f"int {name}_Early = {value};")
+    if len(table) != 43:
+        return
+    header = header.replace("d_utility_", "d_tool_")
+    header = header[header.index("// generates the base item tag") :]
+    header = (
+        '#include "k_inc_q_crystal"\n#include "k_inc_treasure"\n\n'
+        "// This revision initializes the same 43 globals twice.\n"
+        + "\n".join(table)
+        + "\n\n"
+        + header
+    )
+
+    def selector(name, values):
+        def roll(group):
+            return (
+                "switch (Random(3)) {\n"
+                + "".join(
+                    f'            case {i}: sItemLevel = "{v}"; break;\n'
+                    for i, v in enumerate(group)
+                )
+                + "        }"
+            )
+
+        return f"""string {name}(string sItemLevel) {{
+    int nRoll = Random(100) + 1;
+    if (nRoll <= 50) {{
+        sItemLevel = "0" + IntToString(Random(4) + 1);
+    }}
+    else if (nRoll > 50 && nRoll <= 80) {{
+        {roll(values[:3])}
+    }}
+    else {{
+        {roll(values[3:])}
+    }}
+    return sItemLevel;
+}}
+
+"""
+
+    header = header[: header.index("// determines the exact bundle")]
+    colors = [
+        v.decode("ascii") for v in re.findall(rb"\x04\x05\x00\x02([0-9]{2})", reference)
+    ]
+    if len(colors) != 12:
+        return
+    helper = selector("GetSaberColor", colors[:6]) + selector(
+        "GetCrystalColor", colors[6:]
+    )
+    header = header.replace(
+        "// returns the tag of the item found.",
+        helper + "// returns the tag of the item found.",
+    )
+
+    def case(m):
+        n = int(m[1])
+        s = m[0]
+        if n in (141, 142, 143, 245):
+            fn = "GetCrystalColor" if n == 245 else "GetSaberColor"
+            s = f"case {n}:\n                                      sItemLevel = {fn}(sItemLevel);\n                                      break;"
+        if n in (211, 212, 213, 221, 222, 223, 341, 342, 343, 344):
+            s = s.replace(
+                "sItemLevel = IntToString",
+                "if(nItemLevel<1) nItemLevel = 1;\n                                      sItemLevel = IntToString",
+            )
+        if n in (241, 242, 243):
+            s = s.replace("nItemLevel-6", "nItemLevel-5")
+        if n == 441:
+            s = s.replace("nItemLevel / 2;", "nItemLevel;").replace(
+                "if(nItemLevel < 1) nItemLevel = 1;",
+                "if(nItemLevel < 2) nItemLevel = 2;",
+            )
+        if n == 245:
+            s += """\n                                case 321:
+                                      if(nItemLevel<1) nItemLevel = 1;
+                                      if(nItemLevel == 3) nItemLevel = 2;
+                                      sItemLevel = IntToString(nItemLevel);
+                                      if(nItemLevel < 10) sItemLevel = "0" + sItemLevel;
+                                      break;"""
+        return s
+
+    i = header.index("string GetTreasureSpecific (")
+    header = header[:i] + re.sub(
+        r"case (\d{3}):.*?break;", case, header[i:], flags=re.S
+    )
+    body = quest.partition("void main()")[2].partition("{")[2].rpartition("}")[0]
+    if not body or "\x00" in header + body:
+        return
+    caller = [
+        '#include "k_inc_tres_702"',
+        "",
+        "void main() {",
+        '\tobject oCage = GetObjectByTag("cage_jedi");',
+        "\tif (!GetLocalBoolean(oCage, 40)) {",
+        "\t\tSetLocalBoolean(oCage, 40, TRUE);",
+    ]
+    depth = 2
+    for line in body.splitlines():
+        text = line.strip()
+        if not text:
+            continue
+        if text == "}":
+            depth -= 1
+        caller.append("\t" * depth + text)
+        if text == "{":
+            depth += 1
+    caller.extend(["\t}", "}"])
+    return encode_source(header.expandtabs(4).rstrip()), "\n".join(caller) + "\n"
 
 
 def tsl_treasure_header(folder):
@@ -2978,6 +3318,13 @@ def proposals(path, folder, reference, profile="stock"):
     s = path.read_text("latin1")
     if "\x00" in s:
         raise ValueError("NSS input contains NUL")
+    if profile == "stock":
+        for scene in location_scene(s, reference):
+            yield encode_source(scene)
+        if (folder / "k_inc_tres_702.nss").is_file():
+            academy = academy_treasure(s, folder, reference)
+            if academy and academy[0] == (folder / "k_inc_tres_702.nss").read_bytes():
+                yield encode_source(academy[1])
     if profile == "endgame":
         for scene in early_box_scene(s, reference):
             yield encode_source(scene)
@@ -3217,6 +3564,10 @@ if __name__ == "__main__":
             header, caller = spells_section(s) or (None, None)
         elif sys.argv[5] == "creature":
             header, caller = taris_creature(s) or (None, None)
+        elif sys.argv[5] == "academy":
+            header, caller = academy_treasure(
+                s, folder, Path(sys.argv[3]).read_bytes()
+            ) or (None, None)
         elif sys.argv[5] == "treasure2":
             caller = tsl_treasure_caller(s)
             if not caller and "intGLOB_" in s:
