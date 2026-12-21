@@ -212,6 +212,10 @@ kq texture-convert texture.dds --to tpc -o texture.tpc
 kq texture-convert texture.tpc --to bioware-dds -o compact.dds
 ```
 
+KQ imports raw or RLE-compressed 8-bit grayscale and 24/32-bit true-color
+TGA. Both use the same origin and alpha handling, with no extra flags.
+TGA export writes uncompressed images.
+
 Use `--compression bc1` or `--compression bc3` to encode TGA artwork
 for TPC or either DDS output. Add `--mipmaps` for a complete chain down to
 1×1. KQ uses an alpha-weighted box filter and includes the edges of odd
