@@ -11,16 +11,16 @@ use crate::{exit, Ctx};
 
 #[derive(clap::Args)]
 pub struct FlipbookArgs {
-    /// Compressed DDS frames in playback order, with complete mip chains.
-    #[arg(required_unless_present = "sheet", value_name = "DDS")]
+    /// DDS frames with complete mip chains, or TGA frames with --compression, in playback order.
+    #[arg(required_unless_present = "sheet", value_name = "FRAME")]
     frames: Vec<PathBuf>,
 
     /// Read frames from a TGA sheet, starting at the top left.
     #[arg(long, conflicts_with_all = ["frames", "trim_mip_tail"])]
     sheet: Option<PathBuf>,
 
-    /// Compress TGA sheet frames as BC1 or BC3 (default: BC3).
-    #[arg(long, value_enum, requires = "sheet")]
+    /// Compress TGA frames as BC1 or BC3 (sheet default: BC3).
+    #[arg(long, value_enum)]
     compression: Option<Compression>,
 
     /// Number of frame columns in the animation grid.
@@ -36,7 +36,7 @@ pub struct FlipbookArgs {
     fps: f32,
 
     /// Omit DDS tail mips that Odyssey cannot store in rectangular frames.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "compression")]
     trim_mip_tail: bool,
 
     #[command(flatten)]
@@ -116,7 +116,7 @@ pub fn flipbook(ctx: &Ctx, args: FlipbookArgs) -> Result<i32> {
         }
         (flipbook, 0)
     } else {
-        flipbook_from_dds(&args, txi, frame_count)?
+        flipbook_from_files(&args, txi, frame_count)?
     };
     let mip_count =
         texture_convert::Flipbook::frame_mip_count(flipbook.frame_width, flipbook.frame_height);
@@ -138,19 +138,32 @@ pub fn flipbook(ctx: &Ctx, args: FlipbookArgs) -> Result<i32> {
     args.build.report(ctx, &bytes, &label, details)
 }
 
-fn flipbook_from_dds(
+fn flipbook_from_files(
     args: &FlipbookArgs,
     txi: Vec<u8>,
     frame_count: usize,
 ) -> Result<(texture_convert::Flipbook, usize)> {
+    let format = if args.compression.is_some() {
+        "TGA"
+    } else {
+        "DDS"
+    };
     ensure!(
         args.frames.len() == frame_count,
-        "expected {frame_count} DDS frames for a {} by {} grid, got {}",
+        "expected {frame_count} {format} frames for a {} by {} grid, got {}",
         args.columns,
         args.rows,
         args.frames.len()
     );
-    let mut images = load_images(&args.frames, args.build.alpha_test, load_dds)?;
+    let mut images = load_images(&args.frames, args.build.alpha_test, |path| {
+        if let Some(compression) = args.compression {
+            load_tga(path, |bytes| {
+                texture_convert::compress_flipbook_frame(bytes, compression.into())
+            })
+        } else {
+            load_dds(path)
+        }
+    })?;
     let mip_count = texture_convert::Flipbook::frame_mip_count(images.width, images.height);
     let mut omitted_mip_levels = 0;
     for (path, levels) in args.frames.iter().zip(&mut images.levels) {
@@ -212,9 +225,9 @@ pub fn cubemap(ctx: &Ctx, args: CubemapArgs) -> Result<i32> {
 fn cubemap_from_faces(args: &CubemapArgs) -> Result<texture_convert::Cubemap> {
     let images = load_images(&args.faces, args.build.alpha_test, |path| {
         if let Some(compression) = args.compression {
-            let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-            texture_convert::compress_tga(&bytes, compression.into(), true)
-                .with_context(|| format!("compressing TGA face {}", path.display()))
+            load_tga(path, |bytes| {
+                texture_convert::compress_tga(bytes, compression.into(), true)
+            })
         } else {
             load_dds(path)
         }
@@ -273,6 +286,14 @@ fn load_images(
         alpha_test,
         levels: frames,
     })
+}
+
+fn load_tga(
+    path: &Path,
+    compress: impl FnOnce(&[u8]) -> Result<texture_convert::Texture>,
+) -> Result<texture_convert::Texture> {
+    let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    compress(&bytes).with_context(|| format!("compressing TGA image {}", path.display()))
 }
 
 fn load_dds(path: &Path) -> Result<texture_convert::Texture> {

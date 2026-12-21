@@ -321,6 +321,15 @@ kq flipbook-build --columns 2 --rows 1 --fps 12.5 --txi effect.txi \
   -o effect.tpc frame-0.dds frame-1.dds
 ```
 
+If the frames are already separate TGA files, use the same ordered list
+with `--compression bc1` or `--compression bc3`. KQ generates just the
+native mip levels for each frame. In MCP, pass `frames` and `compression`.
+
+```sh
+kq flipbook-build --compression bc3 --columns 2 --rows 1 --fps 12.5 -o effect.tpc \
+  frame-0.tga frame-1.tga
+```
+
 Odyssey rectangular flipbook frames stop shrinking when either dimension
 would reach zero. For example, an 8×4 frame stores 8×4, 4×2 and 2×1.
 A full DDS chain also has a 1×1 mip. Use `--trim-mip-tail`
