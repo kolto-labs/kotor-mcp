@@ -159,11 +159,12 @@ pub(super) fn parse_model(
         animations,
         settings,
         collision,
+        lights,
         ..
     } = parse_tile(text)?;
     ensure!(
-        collision.is_none(),
-        "mesh-only ASCII import cannot include collision"
+        collision.is_none() && lights.is_empty(),
+        "mesh-only ASCII import cannot include collision or lights"
     );
     let [(_, mesh)] =
         <[_; 1]>::try_from(meshes).map_err(|_| anyhow::anyhow!("expected exactly one mesh"))?;
@@ -176,6 +177,7 @@ pub(super) struct TileAscii {
     pub name: String,
     pub meshes: Vec<NamedMesh>,
     pub collision: Option<super::collision::Collision>,
+    pub lights: Vec<super::light::LightSource>,
     pub animations: Vec<super::animation::Clip>,
     pub settings: TileSettings,
 }
@@ -196,6 +198,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let mut mesh_name = None;
     let mut meshes = Vec::new();
     let mut collision = None;
+    let mut lights = Vec::new();
     let mut inline_vertices = false;
     let mut animations = Vec::new();
     let mut settings = TileSettings::default();
@@ -253,6 +256,15 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 {
                     ensure!(collision.is_none(), "a tile may contain one AABB node");
                     collision = Some(super::collision::read(
+                        node,
+                        name.context("missing model name")?,
+                        &mut lines,
+                    )?);
+                }
+                (Section::Geometry, "node", [kind, node])
+                    if kind.eq_ignore_ascii_case("light") && root_seen =>
+                {
+                    lights.push(super::light::read(
                         node,
                         name.context("missing model name")?,
                         &mut lines,
@@ -364,14 +376,15 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 }
                 (Section::Mesh, "indices_offsets_count", ["1"]) if braced_node => {}
                 (Section::Geometry, "endmodelgeom", [model])
-                    if (!meshes.is_empty() || collision.is_some()) && name == Some(*model) =>
+                    if (!meshes.is_empty() || collision.is_some() || !lights.is_empty())
+                        && name == Some(*model) =>
                 {
                     section = Section::EndGeometry;
                 }
                 (Section::EndGeometry, "newanim", [label, model]) if name == Some(*model) => {
                     ensure!(
-                        collision.is_none(),
-                        "animated tile authoring does not support AABB nodes"
+                        collision.is_none() && lights.is_empty(),
+                        "animated tile authoring does not support AABB nodes or lights"
                     );
                     let [(mesh, _)] = meshes.as_slice() else {
                         bail!("animation authoring requires a single mesh node");
@@ -411,6 +424,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         name: name.into(),
         meshes,
         collision,
+        lights,
         animations,
         settings,
     })
@@ -639,10 +653,10 @@ pub(super) fn export(
         affected_by_fog: model.ignorefog == 0,
         animation_scale: model.animation_scale,
     };
-    if root.children.len() != 1 || root.children[0].kind == NodeKind::Aabb {
+    if root.children.len() != 1 || root.children[0].kind != NodeKind::Trimesh {
         ensure!(
             root.kind == NodeKind::Dummy && !root.children.is_empty(),
-            "tile ASCII export requires a dummy root and at least one trimesh"
+            "tile ASCII export requires a dummy root and at least one child"
         );
         ensure!(
             model.animations.is_empty(),
@@ -770,6 +784,11 @@ fn project_static_tile(
 
     let mut text = tile_header(name, settings);
     for node in nodes {
+        if node.kind == NodeKind::Light {
+            ensure!(node.children.is_empty(), "light node may not have children");
+            super::light::write(&mut text, name, node)?;
+            continue;
+        }
         if node.kind == NodeKind::Aabb {
             ensure!(node.children.is_empty(), "AABB node may not have children");
             super::collision::write(&mut text, name, node, counted_aabb)?;
