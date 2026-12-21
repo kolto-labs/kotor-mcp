@@ -128,7 +128,12 @@ pub(super) fn read<'a>(
     let mut named_flags = false;
     while let Some((line, fields)) = lines.next() {
         let result = (|| -> Result<bool> {
-            let key = fields[0].to_ascii_lowercase();
+            let key = match fields[0].to_ascii_lowercase().as_str() {
+                // Binary inspection uses the native field name. Keep accepting
+                // the ASCII spelling emitted by the reader.
+                "depth_texture" => "m_sdepthtexturename".to_owned(),
+                other => other.to_owned(),
+            };
             let values = &fields[1..];
             ensure!(
                 seen.insert(key.clone()),
