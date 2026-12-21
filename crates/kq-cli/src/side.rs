@@ -91,7 +91,7 @@ fn load_file(ctx: &Ctx, path: &Path, content_only: bool) -> Result<Loaded> {
     let ext = path.extension().and_then(|s| s.to_str());
     let restype = ext.and_then(ResType::from_extension);
     let mdx = if restype.is_some_and(|t| t.extension() == Some("mdl")) {
-        fs::read(path.with_extension("mdx")).ok()
+        read::loose_mdx(path).ok().flatten()
     } else {
         None
     };
