@@ -512,6 +512,81 @@ def scene_helpers(s, folder):
     )
 
 
+def ajunta_pall_sword(s, path, folder):
+    """Restore the statue and dialogue helpers shared by Ajunta Pall's tomb."""
+    if (
+        not path.parent.name.lower().endswith("korr_m37aa")
+        or "#include" in s
+        or not (folder / "k_inc_kor37.nss").is_file()
+        or not re.search(r"\bint intGLOB_(?:28|145) = 24;", s)
+    ):
+        return
+    correct = "GetStatueSwordCorrect"
+    get_spoken = "GetTombTalkedTo"
+    set_correct = "SetStatueSwordCorrect"
+    received = "GetStatueSwordReceived"
+    set_received = "SetStatueSwordReceived"
+    set_flag = "UT_SetPlotBooleanFlag"
+    reveal = "RevealSwordStatue"
+    trigger = ("GetTombTriggerFired", None, "SetTombTriggerFired")
+    maps = {
+        "k37_frd_rightswo": (correct, None, get_spoken),
+        "k37_frd_wrongswd": (correct, None, get_spoken),
+        "k37_frd_spoken": ("SetTombTalkedTo",),
+        "k37_ud_freedon": (correct,),
+        "k37_sta_takefak1": (received, None, set_flag, set_correct, set_received, reveal),
+        "k37_sta_takefak2": (received, None, set_flag, set_correct, set_received, reveal),
+        "k37_sta_taketrue": (received, None, set_correct, set_flag, set_received, reveal),
+        "k37_statue_sword": (get_spoken, None, received, None, set_correct, None, set_received),
+        "k_pkor_ajufirst": (get_spoken,),
+        "k_pkor_dest_tuka": trigger,
+        "k_pkor_spn_shaar": (*trigger, None, "SpawnTombCreature"),
+    }
+    stems = maps.get(path.stem)
+    if stems is None:
+        return
+    code = mask(s)
+    defs = {f: (body, pos) for f, _, body, pos in functions(code)}
+    entry = defs.get("main") or defs.get("StartingConditional")
+    if not entry or any(f"sub{i}" not in defs for i,n in enumerate(stems,1) if n):
+        return
+    names = {f"sub{i}": n for i,n in enumerate(stems,1) if n}
+    names["intGLOB_1"] = "SW_PLOT_BOOLEAN_01"
+    body = s[entry[1]:].strip()
+    if "StartingConditional" in defs:
+        body = replace(body, {"int1": "bResult"})
+    if "SpawnTombCreature" in stems:
+        local, start = defs["sub5"]
+        end = code.index("{", start) + len(local) + 2
+        local = replace(
+            s[start:end].strip(),
+            {"intParam1": "nObjectType", "stringParam2": "sResRef", "locationParam3": "lSpawn", "object1": "oCreature"},
+        )
+        body = local + "\n\n" + body
+    holders = {"oPC": "PC", "oNPC": "FirstCompanion"}
+    for local in re.findall(r"\bobject (object\d+) = GetPartyMemberByIndex\(2\)", body):
+        holders[local] = "SecondCompanion"
+        names[local] = "oSecondCompanion"
+    for local, holder, sword in re.findall(
+        r'\bobject (object\d+) = GetItemPossessedBy\((\w+), "k37_itm_freedn?(f1|f2|t)"\)',
+        body,
+    ):
+        suffix = {"f1": "FirstFalseSword", "f2": "SecondFalseSword", "t": "TrueSword"}[sword]
+        names[local] = "o" + holders.get(holder, "") + suffix
+    if path.stem == "k_pkor_spn_shaar":
+        names["location1"] = "lShaardanSpawn"
+    body = rename_locals(replace(body, names))
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(body)):
+        return
+    prefix = ""
+    if path.stem == "k37_ud_freedon":
+        if not (folder / "k_inc_generic.nss").is_file():
+            return
+        body = replace(body, {"int1": "nEvent"})
+        prefix = '#include "k_inc_generic"\n'
+    return prefix + '#include "k_inc_kor37"\n\n' + body + "\n"
+
+
 def tomb_helpers(s, folder):
     """The tomb's debug strings preserve both names and the original library hint."""
     if not all(
@@ -6083,6 +6158,9 @@ def proposals(path, folder, reference, profile="stock"):
         yield encode_source(ordered)
     for positioned in generic_positions(s):
         yield positioned.replace("\n", "\r\n").encode("latin1")
+    sword = ajunta_pall_sword(s, path, folder)
+    if sword:
+        yield encode_source(sword)
     tomb = tomb_helpers(s, folder)
     if tomb:
         yield encode_source(tomb)
