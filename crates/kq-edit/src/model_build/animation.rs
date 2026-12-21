@@ -1,10 +1,10 @@
 //! Strict flat ASCII input for the animation tracks the PC tile encoder can write.
 
 use anyhow::{bail, ensure, Context, Result};
-use kq_format::mdl::{NodeKind, Quat};
+use kq_format::mdl::{controller_id, controller_name, NodeKind, Quat};
 use odyssey_formats::mdl::{
-    AnimationEvent, AnimationTrack, Keyframe, LightScalarProperty, PackedOrientationKey,
-    TileLightTrack, TileNodeTrack,
+    emitter_animation_columns, AnimationEvent, AnimationTrack, EmitterCurve, Keyframe,
+    LightScalarProperty, PackedOrientationKey, TileLightTrack, TileNodeTrack,
 };
 use std::iter::Peekable;
 
@@ -37,6 +37,11 @@ const LIGHT_SCALAR_KEYS: [(LightScalarProperty, u32, &str, &str); 4] = [
     ),
 ];
 
+enum ParticleCurve {
+    Scalar(Curve<1, 3>),
+    Color(Curve<3, 9>),
+}
+
 enum Orientations {
     Float(Vec<Keyframe<4>>),
     Packed(Vec<PackedOrientationKey>),
@@ -52,6 +57,7 @@ pub(super) struct Tracks {
     self_illumination: Option<Curve<3, 9>>,
     light_color: Option<Curve<3, 9>>,
     light_scalars: Vec<(LightScalarProperty, Curve<1, 3>)>,
+    particles: Vec<(u32, ParticleCurve)>,
 }
 
 impl Tracks {
@@ -101,6 +107,23 @@ impl Tracks {
                 Curve::Bezier(keys) => TileLightTrack::ScalarBezier(*property, keys),
             })
         }))
+        .chain(
+            self.particles
+                .iter()
+                .map(|(kind, curve)| TileNodeTrack::Emitter {
+                    kind: *kind,
+                    curve: match curve {
+                        ParticleCurve::Scalar(Curve::Linear(keys)) => EmitterCurve::Scalar(keys),
+                        ParticleCurve::Scalar(Curve::Bezier(keys)) => {
+                            EmitterCurve::ScalarBezier(keys)
+                        }
+                        ParticleCurve::Color(Curve::Linear(keys)) => EmitterCurve::Color(keys),
+                        ParticleCurve::Color(Curve::Bezier(keys)) => {
+                            EmitterCurve::ColorBezier(keys)
+                        }
+                    },
+                }),
+        )
         .collect()
     }
 }
@@ -209,11 +232,43 @@ fn read_node<'a>(
             "verticaldisplacementbezierkey" if target.inline_render_mesh => {
                 "selfillumcolorbezierkey"
             }
-            "radiuskey" if implicit_parent && target.kind == NodeKind::Emitter => "birthratekey",
             action => action,
         };
         let args = &fields[1..];
         let mut read = || -> Result<bool> {
+            if target.kind == NodeKind::Emitter {
+                if let Some((kind, width, bezier)) = particle_key(action, implicit_parent) {
+                    ensure!(
+                        !tracks.particles.iter().any(|(parsed, _)| *parsed == kind),
+                        "duplicate emitter track {action}"
+                    );
+                    let curve = match (width, bezier) {
+                        (1, false) => ParticleCurve::Scalar(Curve::Linear(read_keys(
+                            lines,
+                            args,
+                            key_values::<1>,
+                        )?)),
+                        (1, true) => ParticleCurve::Scalar(Curve::Bezier(read_keys(
+                            lines,
+                            args,
+                            key_values::<3>,
+                        )?)),
+                        (3, false) => ParticleCurve::Color(Curve::Linear(read_keys(
+                            lines,
+                            args,
+                            key_values::<3>,
+                        )?)),
+                        (3, true) => ParticleCurve::Color(Curve::Bezier(read_keys(
+                            lines,
+                            args,
+                            key_values::<9>,
+                        )?)),
+                        _ => bail!("unsupported emitter controller width"),
+                    };
+                    tracks.particles.push((kind, curve));
+                    return Ok(false);
+                }
+            }
             match (action, args) {
                 ("parent", [name]) if !parent_seen && name.eq_ignore_ascii_case(target.parent) => {
                     parent_seen = true;
@@ -316,6 +371,30 @@ fn read_node<'a>(
         }
     }
     bail!("animation node needs a parent and an endnode")
+}
+
+fn particle_key(action: &str, pykotor: bool) -> Option<(u32, usize, bool)> {
+    let key = action.strip_suffix("key")?;
+    let (name, bezier) = key
+        .strip_suffix("bezier")
+        .map_or((key, false), |name| (name, true));
+    let kind = controller_id(NodeKind::Emitter, name).or_else(|| {
+        // PyKotor writes these names when the animation node's wire type is dummy.
+        if !pykotor {
+            return None;
+        }
+        Some(match name {
+            "radius" => 88,
+            "bounceco" => 92,
+            "shadowradius" => 96,
+            "verticaldisplacement" => 100,
+            "alpha" => 132,
+            "multiplier" => 140,
+            "randombirthrate" => 240,
+            _ => return None,
+        })
+    })?;
+    Some((kind, emitter_animation_columns(kind)?, bezier))
 }
 
 fn light_scalar_key(action: &str) -> Option<(LightScalarProperty, bool)> {
@@ -486,36 +565,51 @@ fn project_node(
         }
         let kind = controller.controller_type;
         let bezier = controller.bezier;
-        let (name, width) = match (kind, bezier, target_kind) {
-            (8, false, _) => ("position", 3),
-            (8, true, _) => ("positionbezier", 9),
-            (20, false, _) => ("orientation", 4),
-            (36, false, _) => ("scale", 1),
-            (36, true, _) => ("scalebezier", 3),
-            (88, false, NodeKind::Emitter) => ("birthrate", 1),
-            (100, false, NodeKind::Trimesh) => ("selfillumcolor", 3),
-            (100, true, NodeKind::Trimesh) => ("selfillumcolorbezier", 9),
-            (132, false, NodeKind::Trimesh) => ("alpha", 1),
-            (132, true, NodeKind::Trimesh) => ("alphabezier", 3),
-            (76, false, NodeKind::Light) => ("color", 3),
-            (76, true, NodeKind::Light) => ("colorbezier", 9),
-            (_, _, NodeKind::Light) => {
-                let (_, _, linear, curve) = LIGHT_SCALAR_KEYS
-                    .iter()
-                    .find(|(_, id, _, _)| *id == kind)
-                    .with_context(|| format!("unsupported light animation controller {kind}"))?;
-                if bezier {
-                    (*curve, 3)
-                } else {
-                    (*linear, 1)
-                }
+        let (name, width) = if let Some(width) =
+            emitter_animation_columns(kind).filter(|_| target_kind == NodeKind::Emitter)
+        {
+            let mut name = controller_name(0x4, kind);
+            if bezier {
+                name.push_str("bezier");
             }
-            _ => bail!("unsupported tile animation controller {kind} or interpolation mode"),
+            (
+                std::borrow::Cow::Owned(name),
+                if bezier { width * 3 } else { width },
+            )
+        } else {
+            let (name, width) = match (kind, bezier, target_kind) {
+                (8, false, _) => ("position", 3),
+                (8, true, _) => ("positionbezier", 9),
+                (20, false, _) => ("orientation", 4),
+                (36, false, _) => ("scale", 1),
+                (36, true, _) => ("scalebezier", 3),
+                (100, false, NodeKind::Trimesh) => ("selfillumcolor", 3),
+                (100, true, NodeKind::Trimesh) => ("selfillumcolorbezier", 9),
+                (132, false, NodeKind::Trimesh) => ("alpha", 1),
+                (132, true, NodeKind::Trimesh) => ("alphabezier", 3),
+                (76, false, NodeKind::Light) => ("color", 3),
+                (76, true, NodeKind::Light) => ("colorbezier", 9),
+                (_, _, NodeKind::Light) => {
+                    let (_, _, linear, curve) = LIGHT_SCALAR_KEYS
+                        .iter()
+                        .find(|(_, id, _, _)| *id == kind)
+                        .with_context(|| {
+                            format!("unsupported light animation controller {kind}")
+                        })?;
+                    if bezier {
+                        (*curve, 3)
+                    } else {
+                        (*linear, 1)
+                    }
+                }
+                _ => bail!("unsupported tile animation controller {kind} or interpolation mode"),
+            };
+            (std::borrow::Cow::Borrowed(name), width)
         };
         writeln!(text, "    {name}key")?;
         for row in &controller.rows {
             write!(text, "      {}", row.time)?;
-            match (name, row.data.as_slice()) {
+            match (name.as_ref(), row.data.as_slice()) {
                 ("orientation", [x, y, z, w]) => {
                     let length = x.hypot(*y).hypot(*z);
                     if length == 0. {

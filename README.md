@@ -467,8 +467,8 @@ Use a single track for each property on a node. For example, choose either
 and an angle in radians. Use `node dummy` in a clip and give it the exact
 name of its geometry node and the same parent. An unkeyed dummy group
 stays in the animation tree when its descendant has keys. Emitters
-also accept linear `birthratekey` rows with a time and non-negative
-particles-per-second value. Render mesh nodes accept linear `alphakey`
+also accept linear and Bézier animation keys for particle properties,
+including birth rate, size, opacity, velocity, and color. Render mesh nodes accept linear `alphakey`
 rows with an opacity and `selfillumcolorkey` rows with RGB values. Their
 `alphabezierkey` and `selfillumcolorbezierkey` forms store the key value
 followed by its two control handles in file order.
