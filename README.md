@@ -1608,6 +1608,13 @@ When a module also has event scripts, run `kq -i ROOT module-check MODULE --all-
 
 Run `kq -i ROOT module-check MODULE --all-areas --blueprints --dialogues` to check conversations named by placed creatures, doors and placeables. The read-only MCP argument is `dialogues: true`. Each finding gives the placement, the resource that supplied the conversation field, the resolved DLG source, and any missing dialogue or dangling links. An inline GIT conversation takes precedence over the blueprint. The check searches the named module and the installation’s shared resources, or only the supplied capsule when checking a standalone module.
 
+Run `kq -i ROOT module-check MODULE --all-areas --audio` after assigning area
+music or ambience. The read-only MCP option is `audio: true`. The report gives
+the GIT field, the zero-based row in `ambientmusic.2da` or `ambientsound.2da`,
+and where the track resolved. An explicit blank resource slot is valid.
+Default zero slots don't require a table in an otherwise silent starter
+template. Missing tracks or malformed references return exit 5.
+
 Add `--layout` (MCP `layout: true`) to include the same room and WOK checks as
 `layout-check --walkmeshes` for the selected areas. Each area reports where its
 LYT and VIS resolved, missing room references and any out-of-range WOK
