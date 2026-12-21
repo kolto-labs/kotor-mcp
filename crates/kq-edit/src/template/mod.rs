@@ -8,7 +8,9 @@ pub use inventory::{
 };
 mod menu;
 mod retail_layout;
-pub use retail_layout::{RetailLayout, RetailLayoutReport, TableCell, TableShape};
+pub use retail_layout::{
+    RetailLayout, RetailLayoutReport, TableCell, TableShape, TalkTableShape, TalkTableText,
+};
 mod scene;
 
 use std::fs;
@@ -23,6 +25,7 @@ use serde::Serialize;
 
 use crate::Result;
 
+const STARTER_TALK_TEXT: [&str; 2] = ["Sky Study", "Reed"];
 const STARTER_CURSOR_BIF: &str = "data/cursors.bif";
 
 // The ERF V1.0 writer stamps the current day. Original fixture archives
@@ -209,12 +212,26 @@ pub fn init_game_with_layout(
         fs::write(dest, bytes)?;
     }
     let mut tlk = TlkFile::new_file();
-    for text in ["Sky Study", "Reed"] {
+    for text in STARTER_TALK_TEXT {
         tlk.add_entry(TlkEntry {
             flags: FLAG_TEXT_PRESENT,
             text: text.into(),
             ..TlkEntry::default()
         })?;
+    }
+    if let Some(layout) = &report.retail_layout {
+        if let Some(count) = layout.dialog_tlk_entry_count {
+            for strref in (STARTER_TALK_TEXT.len() as u32)..count {
+                tlk.add_entry(match layout.dialog_tlk_text.get(&strref) {
+                    Some(text) => TlkEntry {
+                        flags: FLAG_TEXT_PRESENT,
+                        text: text.clone(),
+                        ..TlkEntry::default()
+                    },
+                    None => TlkEntry::default(),
+                })?;
+            }
+        }
     }
     fs::write(root.join("dialog.tlk"), tlk.to_bytes()?)?;
     let tables = [

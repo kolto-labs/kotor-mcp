@@ -30,6 +30,8 @@ pub struct RetailLayout {
     pub bif_table_shapes: BTreeMap<String, TableShape>,
     #[serde(default)]
     pub bif_room_layouts: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub dialog_tlk: Option<TalkTableShape>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -101,6 +103,65 @@ impl TableShape {
     }
 }
 
+/// Preserve the original fixture strings and pad to the requested TLK length.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TalkTableShape {
+    pub entry_count: u32,
+    #[serde(default)]
+    pub entries: Vec<TalkTableText>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TalkTableText {
+    pub strref: u32,
+    pub text: String,
+}
+
+impl TalkTableShape {
+    fn plan(&self) -> Result<BTreeMap<u32, String>> {
+        let mut byte_count = 20u64 + 40u64 * u64::from(self.entry_count);
+        let starter_count = super::STARTER_TALK_TEXT.len() as u32;
+        if self.entry_count < starter_count {
+            return Err(invalid(
+                "dialog.tlk",
+                "entry count must include the starter strings",
+            ));
+        }
+        byte_count += super::STARTER_TALK_TEXT
+            .iter()
+            .map(|text| text.len() as u64)
+            .sum::<u64>();
+        let mut entries = BTreeMap::new();
+        for entry in &self.entries {
+            if !(starter_count..self.entry_count).contains(&entry.strref) {
+                return Err(invalid(
+                    "dialog.tlk",
+                    "authored string reference is outside the padded entries",
+                ));
+            }
+            if entry.text.chars().any(|ch| ch == '\0' || ch > '\u{ff}') {
+                return Err(invalid(
+                    "dialog.tlk",
+                    "authored text must use non-NUL Latin-1",
+                ));
+            }
+            if entries.insert(entry.strref, entry.text.clone()).is_some() {
+                return Err(invalid("dialog.tlk", "duplicate authored string reference"));
+            }
+            byte_count += entry.text.chars().count() as u64;
+        }
+        if byte_count > u64::from(u32::MAX) {
+            return Err(invalid(
+                "dialog.tlk",
+                "talk table exceeds the 32-bit file layout",
+            ));
+        }
+        Ok(entries)
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct RetailLayoutReport {
     pub starter_files: Vec<String>,
@@ -116,6 +177,10 @@ pub struct RetailLayoutReport {
     pub bif_room_layouts: BTreeMap<String, Vec<String>>,
     #[serde(skip)]
     table_shapes: BTreeMap<String, TableShape>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dialog_tlk_entry_count: Option<u32>,
+    #[serde(skip)]
+    pub(super) dialog_tlk_text: BTreeMap<u32, String>,
 }
 
 fn invalid(path: &str, message: &str) -> EditError {
@@ -199,6 +264,13 @@ pub(super) fn plan(
         shaped_bif_tables: Vec::new(),
         bif_room_layouts: BTreeMap::new(),
         table_shapes: BTreeMap::new(),
+        dialog_tlk_entry_count: layout.dialog_tlk.as_ref().map(|shape| shape.entry_count),
+        dialog_tlk_text: layout
+            .dialog_tlk
+            .as_ref()
+            .map(TalkTableShape::plan)
+            .transpose()?
+            .unwrap_or_default(),
     };
     for (key, path) in requested {
         if let Some((actual, true)) = tree.get(&key) {
@@ -601,6 +673,13 @@ mod tests {
                 ),
             ]),
             bif_room_layouts: BTreeMap::from([("Sample".into(), vec!["Example".into()])]),
+            dialog_tlk: Some(TalkTableShape {
+                entry_count: 8,
+                entries: vec![TalkTableText {
+                    strref: 7,
+                    text: "Original caption".into(),
+                }],
+            }),
             bif_table_shapes: BTreeMap::from([(
                 "Fixture.2DA".into(),
                 TableShape {
@@ -620,6 +699,13 @@ mod tests {
                 .retail_layout
                 .unwrap();
         assert_eq!(report.starter_files, ["dialog.tlk"]);
+        assert_eq!(report.dialog_tlk_entry_count, Some(8));
+        let tlk =
+            odyssey_formats::tlk::TlkFile::load(root.join("dialog.tlk").to_str().unwrap()).unwrap();
+        assert_eq!(tlk.count(), 8);
+        assert_eq!(tlk.entry(0).unwrap().text, "Sky Study");
+        assert_eq!(tlk.entry(6).unwrap().flags, 0);
+        assert_eq!(tlk.entry(7).unwrap().text, "Original caption");
         assert_eq!(report.unsupported_files, ["swkotor2.exe"]);
         assert_eq!(report.generated_members["data/models.bif"], ["example.mdl"]);
         assert_eq!(
@@ -771,6 +857,7 @@ mod tests {
                 bif_members: BTreeMap::new(),
                 bif_table_shapes: BTreeMap::new(),
                 bif_room_layouts: BTreeMap::new(),
+                dialog_tlk: None,
             };
             assert!(init_game_with_layout(
                 Game::K1,
