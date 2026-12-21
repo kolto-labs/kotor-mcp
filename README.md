@@ -303,6 +303,17 @@ A full DDS chain also has a 1×1 mip. Use `--trim-mip-tail`
 `--dry-run` to see the total omitted mip levels across all frames.
 All required native mips must still be present.
 
+You can also build directly from an uncompressed or RLE TGA sprite sheet.
+Use `--sheet` in place of the DDS paths. KQ reads the grid left to right
+and top to bottom, then compresses and builds the native mip chain for each
+frame independently. The grid must divide the image evenly. BC3 is the
+default to preserve graded alpha. Use `--compression bc1` for opaque or
+cutout artwork. In MCP, use `sheet` and, optionally, `compression`.
+
+```sh
+kq flipbook-build --sheet sheet.tga --columns 2 --rows 1 --fps 12.5 -o effect.tpc
+```
+
 The same two output choices are available in `kq_texture_convert`. Give an
 indexed DDS resource with its `.dds` extension. A compact DDS with opaque
 trailing bytes can be rewritten as compact DDS or viewed as TGA. Other

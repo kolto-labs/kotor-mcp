@@ -1675,9 +1675,11 @@ same ResRef across installs (`other`).",
             "kq_flipbook_build",
             "Build an Odyssey TPC flipbook",
             ToolKind::Write,
-            "Build a native TPC flipbook from ordered compressed DDS frames with complete mip chains, and pass dry_run first to preview.",
+            "Build a native TPC flipbook from ordered DDS frames with complete mip chains or a TGA sprite sheet. Pass dry_run first to preview.",
             json!({
-                "frames": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "DDS frame paths in playback order." },
+                "frames": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "DDS frame paths in playback order. Supply frames or sheet." },
+                "sheet": { "type": "string", "description": "TGA sprite sheet path. Supply sheet or frames." },
+                "compression": { "type": "string", "enum": ["bc1", "bc3"], "description": "TGA sheet compression (default BC3)." },
                 "columns": { "type": "integer", "minimum": 1, "maximum": 65535 },
                 "rows": { "type": "integer", "minimum": 1, "maximum": 65535 },
                 "fps": { "type": "number", "exclusiveMinimum": 0 },
@@ -1688,7 +1690,7 @@ same ResRef across installs (`other`).",
                 "dry_run": { "type": "boolean", "description": "Preview without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up existing output." }
             }),
-            &["frames", "columns", "rows", "fps", "output"],
+            &["columns", "rows", "fps", "output"],
         ),
         tool(
             "kq_cubemap_build",
@@ -2622,6 +2624,8 @@ pub fn build_argv(
                     .ok_or_else(|| "`fps` must be a number".to_string())?;
                 argv.push(format!("--fps={value}"));
             }
+            opt(&mut argv, "sheet", a.str("sheet")?);
+            opt(&mut argv, "compression", a.str("compression")?);
             texture_build_options(&mut argv, &a)?;
             flag(&mut argv, "trim-mip-tail", a.bool("trim_mip_tail")?);
             positionals.extend(a.strs("frames")?.into_iter().map(str::to_string));

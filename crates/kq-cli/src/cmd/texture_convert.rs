@@ -17,9 +17,18 @@ enum OutputFormat {
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
-enum Compression {
+pub(super) enum Compression {
     Bc1,
     Bc3,
+}
+
+impl From<Compression> for texture_convert::BlockCompression {
+    fn from(compression: Compression) -> Self {
+        match compression {
+            Compression::Bc1 => Self::Bc1,
+            Compression::Bc3 => Self::Bc3,
+        }
+    }
 }
 
 #[derive(clap::Args)]
@@ -136,12 +145,8 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             !is_dds && !microsoft_dds && !matches!(args.to, OutputFormat::Tga),
             "--compression requires a TGA source and a TPC or DDS destination"
         );
-        let compression = match compression {
-            Compression::Bc1 => texture_convert::BlockCompression::Bc1,
-            Compression::Bc3 => texture_convert::BlockCompression::Bc3,
-        };
         (
-            texture_convert::compress_tga(&input, compression, args.mipmaps)?,
+            texture_convert::compress_tga(&input, compression.into(), args.mipmaps)?,
             &[][..],
         )
     } else if args.face.is_some() || args.frame.is_some() {
