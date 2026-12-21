@@ -1510,9 +1510,9 @@ same ResRef across installs (`other`).",
         ),
         tool(
             "kq_model_build",
-            "Build an Odyssey tile model",
+            "Build an Odyssey model",
             ToolKind::Write,
-            "Encode paired PC tile model files in a fresh directory. Use JSON for a single mesh or ASCII MDL for static meshes, lights, emitters, or supported single-mesh animation clips, and pass dry_run first to preview.",
+            "Encode a supported PC Odyssey model in a fresh directory. ASCII MDL preserves its classification and supports static meshes, lights, emitters, collision, and grouped animation clips. Use JSON for a single Tile mesh. For either input, pass dry_run first to preview.",
             json!({
                 "game": { "type": "string", "enum": ["k1", "k2"] },
                 "input": { "type": "string", "description": "Mesh JSON or ASCII MDL path." },
