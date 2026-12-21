@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use kq_index::{index::build_capsule, read_resource, Game, Index, Resource, RootKind, SourceKind};
+use kq_index::{index::native_capsule_entries, read_resource, Game, Index, RootKind, SourceKind};
 use odyssey_formats::twoda::TwoDaFile;
 use serde::Serialize;
 
@@ -32,6 +32,7 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
     }
     let mut files = BTreeMap::new();
     let mut capsule_members = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut indexed_capsules = BTreeSet::new();
     let mut bif_members = BTreeMap::<String, BTreeSet<String>>::new();
     let mut populated_bifs = BTreeSet::new();
     let paths: Vec<String> = index
@@ -55,23 +56,27 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
 
     for resource in &index.resources {
         let kind = index.source(resource).kind;
-        let members = match kind {
+        match kind {
             SourceKind::Chitin => {
                 populated_bifs.insert(resource.source as usize);
-                &mut bif_members
+                let member = inventory_member(resource.filename(), &resource.resref, true)?;
+                bif_members
+                    .entry(paths[resource.file as usize].clone())
+                    .or_default()
+                    .insert(member);
             }
             SourceKind::ModuleMod
             | SourceKind::ModuleRim
             | SourceKind::Lips
             | SourceKind::TexturePack
-            | SourceKind::Rims => &mut capsule_members,
-            _ => continue,
-        };
-        let member = inventory_member(resource, kind == SourceKind::Chitin)?;
-        members
-            .entry(paths[resource.file as usize].clone())
-            .or_default()
-            .insert(member);
+            | SourceKind::Rims => {
+                indexed_capsules.insert(resource.file as usize);
+            }
+            _ => {}
+        }
+    }
+    for id in indexed_capsules {
+        capsule_members.insert(paths[id].clone(), capture_capsule(&index.files[id])?);
     }
 
     for (id, source) in index.sources.iter().enumerate() {
@@ -99,11 +104,7 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
         }
         let relative = portable_path(path)?;
         record_path(&mut files, &relative)?;
-        let capsule = build_capsule(&entry.path())?;
-        let members = capsule_members.entry(relative).or_default();
-        for resource in &capsule.resources {
-            members.insert(inventory_member(resource, false)?);
-        }
+        capsule_members.insert(relative, capture_capsule(&entry.path())?);
     }
 
     Ok(IndexedLayout {
@@ -115,9 +116,15 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
     })
 }
 
-fn inventory_member(resource: &Resource, is_bif: bool) -> Result<String> {
-    let member = resource.filename();
-    if !portable_member(&member, &resource.resref, is_bif) {
+fn capture_capsule(path: &Path) -> Result<BTreeSet<String>> {
+    native_capsule_entries(path)?
+        .into_iter()
+        .map(|entry| inventory_member(entry.filename(), &entry.resref, false))
+        .collect()
+}
+
+fn inventory_member(member: String, resref: &str, is_bif: bool) -> Result<String> {
+    if !portable_member(&member, resref, is_bif) {
         return Err(invalid(
             &member,
             "expected a portable Odyssey resource name",

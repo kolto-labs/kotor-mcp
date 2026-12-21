@@ -284,7 +284,7 @@ fn install_layout_round_trips_indexed_names_and_physical_copies() {
         r#"{"game":"k2","files":["data/items.bif","modules/inventory.rim","patch.erf"],
           "bif_members":{"data/items.bif":["inventory.uti"]},
           "capsule_members":{"modules/inventory.rim":["inventory.uti","inventorycopy.uti","fixture.mdx"],
-                             "patch.erf":["fixture.mdl","voice.lip","voice.wav"]}}"#,
+                             "patch.erf":["Fixture.mdl","Voice.lip","voice.wav"]}}"#,
     )
     .unwrap();
     let creation = session(
@@ -339,7 +339,7 @@ fn install_layout_round_trips_indexed_names_and_physical_copies() {
     );
     assert_eq!(
         projected["capsule_members"]["patch.erf"],
-        json!(["fixture.mdl", "voice.lip", "voice.wav"])
+        json!(["Fixture.mdl", "Voice.lip", "voice.wav"])
     );
     let cli = Command::new(env!("CARGO_BIN_EXE_kq"))
         .args(["--no-cache", "-i"])

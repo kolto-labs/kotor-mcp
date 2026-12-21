@@ -115,7 +115,9 @@ fn module_header(path: &str, name: &str, areas: &[&str]) -> Result<GffFile> {
 }
 
 pub(super) fn fixture_ifo(path: &str, areas: &[&str]) -> Result<Vec<u8>> {
-    Ok(module_header(path, "Fixture module", areas)?.to_bytes()?)
+    let names: Vec<_> = areas.iter().map(|area| area.to_ascii_lowercase()).collect();
+    let references: Vec<_> = names.iter().map(String::as_str).collect();
+    Ok(module_header(path, "Fixture module", &references)?.to_bytes()?)
 }
 
 fn ifo() -> Result<Vec<u8>> {

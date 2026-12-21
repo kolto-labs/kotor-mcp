@@ -305,7 +305,11 @@ fn capsule_plans<T: Clone>(
         let mut normalized = BTreeMap::new();
         for (member, entry) in entries {
             let name = member.to_ascii_lowercase();
-            if extension(&name) != ext || members.binary_search(&name).is_err() {
+            if extension(&name) != ext
+                || !members
+                    .iter()
+                    .any(|candidate| candidate.eq_ignore_ascii_case(&name))
+            {
                 return Err(invalid(
                     member,
                     &format!("expected a generated {ext} member in this capsule"),
@@ -577,7 +581,12 @@ pub(super) fn plan(
                 if is_bif {
                     generated_bif_names.insert(name.clone());
                 }
-                supported.push(name);
+                if is_bif {
+                    supported.push(name);
+                } else {
+                    let (native_resref, _) = crate::doc::split_resref_ext(member)?;
+                    supported.push(format!("{native_resref}.{ext}"));
+                }
             } else {
                 unsupported.push(name);
             }
@@ -585,7 +594,7 @@ pub(super) fn plan(
         if starter.is_some() {
             continue;
         }
-        supported.sort();
+        supported.sort_by_cached_key(|name| name.to_ascii_lowercase());
         unsupported.sort();
         if report
             .generated_members
@@ -860,12 +869,14 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
             let mut archive = ErfFile::create(path, kind);
             for member in members {
                 let (resref, ext) = crate::doc::split_resref_ext(member)?;
+                let normalized = member.to_ascii_lowercase();
+                let (normalized_resref, _) = crate::doc::split_resref_ext(&normalized)?;
                 let kind = ResType::from_extension(ext)
                     .ok_or_else(|| invalid(member, "planned resource type is unknown"))?;
                 let data = if let Some(dialogue) = report
                     .capsule_dialogues
                     .get(path)
-                    .and_then(|dialogues| dialogues.get(member))
+                    .and_then(|dialogues| dialogues.get(&normalized))
                 {
                     dialogue.clone()
                 } else {
@@ -874,7 +885,7 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                             let rooms = report
                                 .capsule_area_rooms
                                 .get(path)
-                                .and_then(|areas| areas.get(member))
+                                .and_then(|areas| areas.get(&normalized))
                                 .map_or(&[][..], Vec::as_slice);
                             scene::are(game, member, "Fixture area", rooms)?
                         }
@@ -882,19 +893,19 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                             let instances = report
                                 .capsule_git_instances
                                 .get(path)
-                                .and_then(|areas| areas.get(member));
+                                .and_then(|areas| areas.get(&normalized));
                             scene::fixture_git(game, member, instances)?
                         }
-                        "mdl" => scene::fixture_model(game, resref)?.mdl,
-                        "mdx" => scene::fixture_model(game, resref)?.mdx,
-                        "ifo" if resref == "module" => {
+                        "mdl" => scene::fixture_model(game, normalized_resref)?.mdl,
+                        "mdx" => scene::fixture_model(game, normalized_resref)?.mdx,
+                        "ifo" if normalized_resref == "module" => {
                             let areas: Vec<_> = members
                                 .iter()
                                 .filter_map(|name| name.strip_suffix(".are"))
                                 .collect();
                             scene::fixture_ifo(member, &areas)?
                         }
-                        _ => resource(member)?
+                        _ => resource(&normalized)?
                             .ok_or_else(|| invalid(member, "planned resource has no writer"))?,
                     }
                 };
@@ -1207,7 +1218,7 @@ mod tests {
             areas[0].field("Area_Name").map(|field| &field.value),
             Some(FieldValue::ResRef(area)) if area == "sample"
         ));
-        assert_eq!(members[1].resref, "sample");
+        assert_eq!(members[1].resref, "Sample");
         let crate::Doc::Gff(area) =
             crate::Doc::parse(&members[1].data, "are", "sample.are").unwrap()
         else {
@@ -1279,7 +1290,7 @@ mod tests {
             [
                 "conversation.dlg",
                 "module.ifo",
-                "sample.are",
+                "Sample.are",
                 "sample.git",
                 "sample.ncs",
                 "sample.nss"
