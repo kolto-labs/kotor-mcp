@@ -1133,9 +1133,10 @@ same ResRef across installs (`other`).",
                 "nwscript": {"type":"string"},
                 "game": {"type":"string","enum":["1","2"]},
                 "counterpart": {"type":"string","description":"Same-name NSS from another archive to verify against the supplied reference."},
+                "emit_spells_include": {"type":"boolean"},
                 "emit_creature_include": {"type":"boolean"},
                 "emit_treasure_include": {"type":"boolean"},
-                "profile": {"type":"string","enum":["stock","conversation","party-gui","party-object","join","bark","module","pazaak","conversation-5","alignment"]},
+                "profile": {"type":"string","enum":["stock","conversation","party-gui","party-object","nw-dialog","nw-spells","join","bark","module","pazaak","conversation-5","alignment"]},
             }),
             &["source", "reference", "includes", "nwscript", "game"],
         ),
@@ -1752,6 +1753,11 @@ pub fn build_argv(
                 &mut argv,
                 "emit-creature-include",
                 a.bool("emit_creature_include")?,
+            );
+            flag(
+                &mut argv,
+                "emit-spells-include",
+                a.bool("emit_spells_include")?,
             );
             for key in ["game", "reference", "includes", "nwscript", "profile", "counterpart"] {
                 opt(&mut argv, key, a.str(key)?);

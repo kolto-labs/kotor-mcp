@@ -2630,10 +2630,50 @@ def taris_creature(s):
     return encode_source(header), caller
 
 
+def spells_section(s):
+    """Use the shipped section banner and retain the author's introductory note."""
+    if "\0" in s or "#include" in s or s.count("//:: NW_I0_SPELLS") != 1:
+        return
+    start = s.find("//::////")
+    end = mask(s).find("void main()")
+    if not 0 <= start < s.index("//:: NW_I0_SPELLS") < end:
+        return
+    header = s[start:end].rstrip() + "\n"
+    if "int MyResistSpell(" not in mask(header):
+        return
+    main = s[end:]
+    old = "ApplyEffectToObject(DURATION_TYPE_TEMPORARY,eLightning,oTarget,2.0);"
+    if mask(main).count(old) != 1:
+        return
+    at = mask(main).index(old)
+    # The BIF source says two seconds. The archived NCS pushes 3.0f.
+    main = main[:at] + old.replace("2.0", "3.0") + main[at + len(old) :]
+    return (
+        encode_source(header),
+        s[:start].rstrip() + '\n\n#include "nw_i0_spells"\n\n' + main,
+    )
+
+
 def proposals(path, folder, reference, profile="stock"):
     s = path.read_text("latin1")
     if "\x00" in s:
         raise ValueError("NSS input contains NUL")
+    if profile == "nw-dialog":
+        if re.fullmatch(
+            r"\s*void main\(\)\s*\{\s*StartConversation\(\);\s*\}\s*", mask(s)
+        ):
+            yield path.read_bytes()
+        return
+    if profile == "nw-spells":
+        section = spells_section(s)
+        include = folder / "nw_i0_spells.nss"
+        if (
+            section
+            and include.is_file()
+            and section[0] == encode_source(include.read_text("latin1"))
+        ):
+            yield encode_source(section[1])
+        return
     if profile == "party-object":
         # Only verify intact source. Never substitute the names of the
         # unrelated retail actions at these positions.
@@ -2650,6 +2690,20 @@ def proposals(path, folder, reference, profile="stock"):
             (folder / "k_inc_tar_cre.nss").read_text("latin1")
         ):
             yield encode_source(creature[1])
+    # A two-argument utility call cannot set a flag on the assigned creature.
+    # The generic AI setter reads the flag global, not an integer literal.
+    bad = "AssignCommand(oCalo, UT_SetPlotBooleanFlag(62, TRUE));"
+    if mask(s).count(bad) == 1 and '#include "k_inc_generic"' in s:
+        at = mask(s).index(bad)
+        tail = s[at + len(bad) :]
+        tail = re.sub(
+            r"^ // 62 = SW_FLAG_AI_OFF\. Function assigned incorrectly,[^\n]*", "", tail
+        )
+        yield encode_source(
+            s[:at]
+            + "AssignCommand(oCalo, GN_SetSpawnInCondition(SW_FLAG_AI_OFF, TRUE));"
+            + tail
+        )
     upgrades = droid_upgrades(s)
     if upgrades:
         yield encode_source(upgrades)
@@ -2813,7 +2867,9 @@ if __name__ == "__main__":
     if len(sys.argv) > 5:
         path, folder = Path(sys.argv[1]), Path(sys.argv[2])
         s = path.read_text("latin1")
-        if sys.argv[5] == "creature":
+        if sys.argv[5] == "spells":
+            header, caller = spells_section(s) or (None, None)
+        elif sys.argv[5] == "creature":
             header, caller = taris_creature(s) or (None, None)
         elif sys.argv[5] == "treasure2":
             caller = tsl_treasure_caller(s)

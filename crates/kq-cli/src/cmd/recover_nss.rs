@@ -12,7 +12,7 @@ pub struct Args {
     #[arg(long, default_value = "1", value_parser = ["1","2"])]
     game: String,
     /// Historical declaration to test in a temporary copy of nwscript.
-    #[arg(long, default_value = "stock", value_parser = ["stock","conversation","party-gui","party-object","join","bark","module","pazaak","conversation-5","alignment"])]
+    #[arg(long, default_value = "stock", value_parser = ["stock","conversation","party-gui","party-object","nw-dialog","nw-spells","join","bark","module","pazaak","conversation-5","alignment"])]
     profile: String,
     /// Print the reconstructed K1 or TSL treasure include after verifying its caller.
     #[arg(long)]
@@ -20,6 +20,9 @@ pub struct Args {
     /// Print the module's K1 Taris creature include after verifying its caller.
     #[arg(long, conflicts_with_all = ["emit_treasure_include", "counterpart"])]
     emit_creature_include: bool,
+    /// Extract the marked NW_I0_SPELLS section with --profile nw-spells.
+    #[arg(long, conflicts_with_all = ["emit_treasure_include", "emit_creature_include", "counterpart"])]
+    emit_spells_include: bool,
     /// Test a same-name NSS from another archive against the original reference.
     #[arg(long, conflicts_with = "emit_treasure_include")]
     counterpart: Option<PathBuf>,
@@ -39,6 +42,44 @@ pub struct Args {
 /// Build a temporary declaration table. The early party profile has different
 /// action indices, so its table ends at the last reconstructed declaration.
 fn declarations(game: &str, profile: &str, mut bytes: Vec<u8>) -> anyhow::Result<Vec<u8>> {
+    if (game, profile) == ("1", "nw-spells") {
+        // Preserve action indices 169 and 469. These are the names and
+        // argument types used by the surviving lightning source.
+        for (stock, old) in [
+            (
+                "int ResistForce(object oSource, object oTarget);",
+                "int ResistSpell(object oSource, object oTarget);",
+            ),
+            (
+                "effect EffectBlasterDeflectionIncrease(int nChange);",
+                "int GetIsReactionTypeFriendly(object oTarget, object oSource=OBJECT_SELF);",
+            ),
+        ] {
+            let mut hits = bytes.windows(stock.len()).enumerate().filter(|(i, line)| {
+                *line == stock.as_bytes() && (*i == 0 || bytes[*i - 1] == b'\n')
+            });
+            let (at, _) = hits.next().context("expected K1 spell declaration")?;
+            ensure!(hits.next().is_none(), "ambiguous K1 spell declaration");
+            bytes.splice(at..at + stock.len(), old.bytes());
+        }
+        // Immediate arguments to EffectBeam, EffectVisualEffect, EventSpellCastAt,
+        // the metamagic checks and the reflex save in the archived NCS.
+        for (symbol, value) in [
+            ("VFX_BEAM_LIGHTNING", 73),
+            ("VFX_IMP_LIGHTNING_S", 75),
+            ("SPELL_LIGHTNING_BOLT", 101),
+            ("METAMAGIC_MAXIMIZE", 4),
+            ("METAMAGIC_EMPOWER", 1),
+            ("SAVING_THROW_TYPE_ELECTRICITY", 8),
+            ("VFX_IMP_MAGIC_RESISTANCE_USE", 250),
+            ("VFX_IMP_GLOBE_USE", 251),
+            ("VFX_IMP_SPELL_MANTLE_USE", 254),
+        ] {
+            bytes.extend_from_slice(format!("\r\nint {symbol} = {value};").as_bytes());
+        }
+        bytes.extend_from_slice(b"\r\n");
+        return Ok(bytes);
+    }
     if (game, profile) == ("1", "party-object") {
         // The shipped k_act_* sources and their references agree on two
         // adjacent one-object calls. No later action positions are assumed.
@@ -69,6 +110,11 @@ fn declarations(game: &str, profile: &str, mut bytes: Vec<u8>) -> anyhow::Result
         return Ok(bytes);
     }
     let (prefix, suffix, replacement) = match (game, profile) {
+        ("1", "nw-dialog") => (
+            "int BeginConversation(",
+            r#"int BeginConversation(string sResRef="", object oObjectToDialog=OBJECT_INVALID);"#,
+            "int StartConversation();",
+        ),
         ("1", "conversation-5") => (
             "void ActionStartConversation(",
             r#", string sNameObjectToIgnore1 = "", string sNameObjectToIgnore2 = "", string sNameObjectToIgnore3 = "", string sNameObjectToIgnore4 = "", string sNameObjectToIgnore5 = "", string sNameObjectToIgnore6 = "", int bUseLeader = FALSE);"#,
@@ -127,7 +173,9 @@ fn declarations(game: &str, profile: &str, mut bytes: Vec<u8>) -> anyhow::Result
 }
 
 pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
-    let include = if a.emit_creature_include {
+    let include = if a.emit_spells_include {
+        Some("nw_i0_spells.nss")
+    } else if a.emit_creature_include {
         ensure!(a.game == "1", "Taris creature recovery requires K1");
         Some("k_inc_tar_cre.nss")
     } else if a.emit_treasure_include {
@@ -137,8 +185,13 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
     };
     if let Some(name) = include {
         ensure!(
-            a.profile == "stock",
-            "include recovery requires stock declarations"
+            a.profile
+                == if a.emit_spells_include {
+                    "nw-spells"
+                } else {
+                    "stock"
+                },
+            "spell extraction requires nw-spells, other includes require stock declarations"
         );
         ensure!(
             !a.includes.join(name).exists(),
@@ -146,8 +199,11 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
         );
     }
     ensure!(
-        a.profile != "party-object" || a.counterpart.is_none(),
-        "party-object verifies the original source only"
+        !matches!(
+            a.profile.as_str(),
+            "party-object" | "nw-dialog" | "nw-spells"
+        ) || a.counterpart.is_none(),
+        "this profile requires the original source"
     );
     let reference = fs::read(&a.reference)?;
     ensure!(
@@ -181,6 +237,7 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
         .arg(&a.profile)
         .args(a.counterpart.as_ref().map(|_| "counterpart"))
         .args(&a.counterpart)
+        .args(a.emit_spells_include.then_some("spells"))
         .args(a.emit_creature_include.then_some("creature"))
         .args(a.emit_treasure_include.then_some(if a.game == "2" {
             "treasure2"

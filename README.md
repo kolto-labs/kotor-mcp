@@ -1051,6 +1051,8 @@ alternative changes declarations in a temporary copy of the specified
 | `conversation` | K1 | ActionStartConversation without bUseLeader |
 | `conversation-5` | K1 | ActionStartConversation through bIgnoreStartRange, before the six ignored objects and bUseLeader |
 | `party-gui` | K1 | ShowPartySelectionGUI with the exit script only |
+| `nw-dialog` | K1 | StartConversation with no arguments at action 255 |
+| `nw-spells` | K1 | ResistSpell, GetIsReactionTypeFriendly and nine spell constants |
 | `party-object` | K1 | AddPartyMember and RemovePartyMember at actions 569 and 570, each taking one object |
 | `join` | K1 | AddPartyMember with one creature argument |
 | `module` | K1 | StartNewModule with a waypoint and two movie arguments |
@@ -1070,6 +1072,17 @@ and GetHasInventory. This profile ends the temporary table after those two
 reconstructed party calls. It prints the input unchanged on an exact match.
 Use it for archival comparison only. The retail engine still uses its own
 action table.
+
+The `nw-dialog` profile verifies the unchanged `nw_g0_conversat` source.
+For `nw_s0_lghtnbolt`, start with the original BIF source and run
+`recover-nss --profile nw-spells --emit-spells-include`. In Kotor MCP use
+`profile` set to `nw-spells` and `emit_spells_include` set to `true`.
+Save the verified output as `nw_i0_spells.nss` in the include directory,
+then rerun with the same profile and omit the emit flag. The section
+banner identifies the include. The BIF source uses a two-second beam,
+while the NCS stores 3.0. Recovery keeps the three-second duration.
+These profiles reconstruct only the declarations needed for comparison.
+The retail engine assigns different functions to some of these slots.
 
 For the historical K1 layouts, copy `k_inc_plot_old.nss`, `k_inc_util_old.nss`
 `k_inc_tat_old.nss` and `k_inc_man_old.nss` from the scripts checkout into the working include
