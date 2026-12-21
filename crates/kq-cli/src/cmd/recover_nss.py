@@ -2389,6 +2389,29 @@ def utility_prefix(reference):
     return any(reference.startswith(code, offset) for offset in (21, 23))
 
 
+def restore_flattened_utility(s, folder, reference):
+    """Map a complete flattened utility table back to shipped declarations."""
+    library = folder / "k_inc_utility.nss"
+    if "#include" in s or not utility_prefix(reference) or not library.is_file():
+        return
+    code = mask(s)
+    globals_ = list(GLOBAL.finditer(code))
+    names = list(GLOBAL.finditer(mask(library.read_text("latin1"))))[:27]
+    if len(globals_) != len(names) or len(names) != 27:
+        return
+    for i, (flat, stock) in enumerate(zip(globals_, names), 1):
+        if flat[1] != f"intGLOB_{i}" or flat[2] != stock[2]:
+            return
+    end = globals_[-1].end()
+    if GLOBAL.sub("", code[:end]).strip():
+        return
+    binding = {flat[1]: stock[1] for flat, stock in zip(globals_, names)}
+    body = replace(s[end:].lstrip(), binding)
+    if re.search(r"\b\w+GLOB_\d+\b", mask(body)):
+        return
+    return '#include "k_inc_utility"\n\n' + body
+
+
 def ordered_globals(s, reference, folder=None):
     """Try K1 generic layouts, including utility pulled in by another include."""
     if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(s)):
@@ -7507,6 +7530,9 @@ def proposals(path, folder, reference, profile="stock"):
             historical = tsl_treasure_caller(out)
             if historical:
                 yield encode_source(historical)
+    utility = restore_flattened_utility(s, folder, reference)
+    if utility:
+        yield encode_source(utility)
     if repaired and repaired != out:
         if len(list(HEADER.finditer(mask(repaired)))) == 1:
             repaired = rename_locals(repaired)
