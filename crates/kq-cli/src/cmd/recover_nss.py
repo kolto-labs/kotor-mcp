@@ -644,6 +644,86 @@ def ajunta_pall_actors(s, path, folder):
     return prefix + body + "\n"
 
 
+def telos_b4d4(s, path, folder):
+    """Match the two B-4D4 switch helpers shared across Citadel Station modules."""
+    include = "k_inc_tel_b4d4"
+    header = folder / (include + ".nss")
+    if not path.parent.name.upper().startswith(("203TEL_", "208TEL_", "209TEL_")):
+        return
+    if not header.is_file() or "#include" in s:
+        return
+    code = mask(s)
+    parsed = list(functions(code))
+    if len(parsed) != 2 or parsed[1][:2] != ("main", ("void", ())):
+        return
+    helper, sig, body, start = parsed[0]
+    if not re.fullmatch(r"sub\d+", helper) or sig != ("void", ()):
+        return
+    if not re.fullmatch(r"\s*void\s+" + helper + r"\s*\(\s*\)\s*;\s*", code[:start]):
+        return
+    offset = code.index("{", start) + 1
+    original = replace(s[offset:offset + len(body)], {"o203_b4d4": "oB4D4"})
+
+    def tokens(text):
+        return re.findall(r'"(?:\\.|[^"\\])*"|\w+|\S', text)
+
+    text = header.read_text("latin1")
+    target = mask(text)
+    for name, signature, candidate, position in functions(target):
+        if signature != sig:
+            continue
+        offset = target.index("{", position) + 1
+        if tokens(original) != tokens(text[offset:offset + len(candidate)]):
+            continue
+        main = s[parsed[1][3]:].strip()
+        main = replace(main, {helper: name, "nParam1": "nDatapadAction"})
+        return f'#include "{include}"\n\n' + main + "\n"
+
+
+def telos_west_b4d4(s, path, folder):
+    """Restore shipped party helpers in the later Telos B-4D4 scripts."""
+    if (
+        not path.parent.name.upper().startswith("204TEL_")
+        or "#include" in s
+        or '"204_B4D4_PARTY_1"' not in s
+        or not (folder / "k_inc_glob_party.nss").is_file()
+    ):
+        return
+    names_by_script = {
+        "a_b4d4control": (
+            "SwitchToB4D4", "GetNPCConstant", "ClearPlayerParty",
+        ),
+        "a_czerkapad": (
+            "RestorePlayerAndParty", "SetPlayerParty", "ClearPlayerParty",
+            "SpawnIndividualPartyMember", "GetNPCTag",
+        ),
+    }
+    shared = names_by_script.get(path.stem)
+    if not shared:
+        return
+    code = mask(s)
+    defs = {
+        name: s[start:code.index("{", start) + len(body) + 2].strip()
+        for name, _, body, start in functions(code)
+    }
+    bindings = {f"sub{i}": name for i, name in enumerate(shared, 1)}
+    if "main" not in defs or defs.keys() - {"main"} != bindings.keys():
+        return
+    if path.stem == "a_b4d4control":
+        bindings.update({
+            "oNPC": "oFirstCompanion", "object3": "oSecondCompanion",
+            "int3": "nFirstCompanion", "int6": "nSecondCompanion",
+            "o204_b4d4": "oB4D4", "o204_habat": "oHabat",
+        })
+    else:
+        bindings.update({
+            "nGlobal": "nFirstCompanion", "int4": "nSecondCompanion",
+            "nParam1": "nDatapadAction",
+        })
+    text = replace("\n\n".join([defs["sub1"], defs["main"]]), bindings)
+    return '#include "k_inc_glob_party"\n\n' + text + "\n"
+
+
 def academy_entrance(s, path, folder):
     """Recover the shared Mekel and Belaya routines at the Academy entrance."""
     if not path.parent.name.lower().endswith("korr_m33ab") or "#include" in s:
@@ -6322,6 +6402,9 @@ def proposals(path, folder, reference, profile="stock"):
     tomb_actor = ajunta_pall_actors(s, path, folder)
     if tomb_actor:
         yield encode_source(tomb_actor)
+    switch = telos_b4d4(s, path, folder) or telos_west_b4d4(s, path, folder)
+    if switch:
+        yield encode_source(switch)
     entrance = academy_entrance(s, path, folder) or academy_entrance_combat(s, path, folder)
     if entrance:
         yield encode_source(entrance)
