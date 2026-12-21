@@ -39,6 +39,23 @@ pub struct Quat {
     pub w: f32,
 }
 
+impl Quat {
+    /// Convert a flat Odyssey orientation axis and angle in radians.
+    pub fn from_axis_angle([x, y, z]: [f32; 3], angle: f32) -> Self {
+        let length = x.hypot(y).hypot(z);
+        if length == 0. {
+            return Self::default();
+        }
+        let (sin, cos) = (angle * 0.5).sin_cos();
+        Self {
+            x: x / length * sin,
+            y: y / length * sin,
+            z: z / length * sin,
+            w: cos,
+        }
+    }
+}
+
 impl Default for Quat {
     fn default() -> Self {
         Self {
@@ -417,94 +434,184 @@ pub fn classification_from_byte(model_type: u8) -> &'static str {
     }
 }
 
+const COMMON_CONTROLLERS: &[(u32, &str)] = &[
+    (8, "position"),
+    (20, "orientation"),
+    (36, "scale"),
+    (132, "alpha"),
+];
+const MESH_CONTROLLERS: &[(u32, &str)] = &[(100, "selfillumcolor")];
+
+const LIGHT_CONTROLLERS: &[(u32, &str)] = &[
+    (76, "color"),
+    (88, "radius"),
+    (96, "shadowradius"),
+    (100, "verticaldisplacement"),
+    (140, "multiplier"),
+];
+
+const EMITTER_CONTROLLERS: &[(u32, &str)] = &[
+    (80, "alphaEnd"),
+    (84, "alphaStart"),
+    (88, "birthrate"),
+    (92, "bounce_co"),
+    (96, "combinetime"),
+    (100, "drag"),
+    (104, "fps"),
+    (108, "frameEnd"),
+    (112, "frameStart"),
+    (116, "grav"),
+    (120, "lifeExp"),
+    (124, "mass"),
+    (128, "p2p_bezier2"),
+    (132, "p2p_bezier3"),
+    (136, "particleRot"),
+    (140, "randvel"),
+    (144, "sizeStart"),
+    (148, "sizeEnd"),
+    (152, "sizeStart_y"),
+    (156, "sizeEnd_y"),
+    (160, "spread"),
+    (164, "threshold"),
+    (168, "velocity"),
+    (172, "xsize"),
+    (176, "ysize"),
+    (180, "blurlength"),
+    (184, "lightningDelay"),
+    (188, "lightningRadius"),
+    (192, "lightningScale"),
+    (196, "lightningSubDiv"),
+    (200, "lightningzigzag"),
+    (216, "alphaMid"),
+    (220, "percentStart"),
+    (224, "percentMid"),
+    (228, "percentEnd"),
+    (232, "sizeMid"),
+    (236, "sizeMid_y"),
+    (240, "m_fRandomBirthRate"),
+    (252, "targetsize"),
+    (256, "numcontrolpts"),
+    (260, "controlptradius"),
+    (264, "controlptdelay"),
+    (268, "tangentspread"),
+    (272, "tangentlength"),
+    (284, "colorMid"),
+    (380, "colorEnd"),
+    (392, "colorStart"),
+    (502, "detonate"),
+];
+
+fn find_controller_name(table: &[(u32, &'static str)], type_id: u32) -> Option<&'static str> {
+    table
+        .iter()
+        .find(|&&(id, _)| id == type_id)
+        .map(|&(_, name)| name)
+}
+
 pub fn controller_name(node_flags: u16, type_id: u32) -> String {
     const LIGHT: u16 = 0x0002;
     const EMITTER: u16 = 0x0004;
     const MESH: u16 = 0x0020;
-    if node_flags & EMITTER != 0 {
-        if let Some(n) = emitter_controller(type_id) {
-            return n.to_string();
+    for (flag, table) in [
+        (EMITTER, EMITTER_CONTROLLERS),
+        (LIGHT, LIGHT_CONTROLLERS),
+        (MESH, MESH_CONTROLLERS),
+    ] {
+        if node_flags & flag != 0 {
+            if let Some(name) = find_controller_name(table, type_id) {
+                return name.into();
+            }
         }
     }
-    if node_flags & LIGHT != 0 {
-        if let Some(n) = light_controller(type_id) {
-            return n.to_string();
+    find_controller_name(COMMON_CONTROLLERS, type_id)
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("controller_{type_id}"))
+}
+
+fn controllers_for_kind(kind: NodeKind) -> &'static [(u32, &'static str)] {
+    match kind {
+        NodeKind::Light => LIGHT_CONTROLLERS,
+        NodeKind::Emitter => EMITTER_CONTROLLERS,
+        NodeKind::Trimesh
+        | NodeKind::Skin
+        | NodeKind::Danglymesh
+        | NodeKind::Aabb
+        | NodeKind::Lightsaber => MESH_CONTROLLERS,
+        _ => &[],
+    }
+}
+
+pub(super) fn controller_name_for_kind(kind: NodeKind, type_id: u32) -> String {
+    find_controller_name(controllers_for_kind(kind), type_id)
+        .or_else(|| find_controller_name(COMMON_CONTROLLERS, type_id))
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("controller_{type_id}"))
+}
+
+pub(super) fn controller_id(kind: NodeKind, name: &str) -> Option<u32> {
+    if let Some(id) = name.strip_prefix("controller_") {
+        return id.parse().ok();
+    }
+    let table = controllers_for_kind(kind);
+    table
+        .iter()
+        .find(|&&(_, label)| label.eq_ignore_ascii_case(name))
+        .or_else(|| {
+            // A node-specific controller may reuse a common ID with a different meaning.
+            COMMON_CONTROLLERS.iter().find(|&&(id, label)| {
+                label.eq_ignore_ascii_case(name) && find_controller_name(table, id).is_none()
+            })
+        })
+        .map(|&(id, _)| id)
+}
+
+// Odyssey can store controllers in dummy animation nodes even if they target
+// lights, emitters, or meshes. Leave ambiguous or absent targets unresolved.
+pub(super) fn bind_dummy_animation_controllers(
+    root: Option<&Node>,
+    animations: &mut [Animation],
+    mut resolve: impl FnMut(NodeKind, &mut Controller),
+) {
+    fn collect(node: &Node, kinds: &mut BTreeMap<String, Option<NodeKind>>) {
+        if !node.name.is_empty() {
+            kinds
+                .entry(node.name.to_ascii_lowercase())
+                .and_modify(|kind| {
+                    if *kind != Some(node.kind) {
+                        *kind = None;
+                    }
+                })
+                .or_insert(Some(node.kind));
+        }
+        for child in &node.children {
+            collect(child, kinds);
         }
     }
-    if node_flags & MESH != 0 && type_id == 100 {
-        return "selfillumcolor".into();
-    }
-    match type_id {
-        8 => "position",
-        20 => "orientation",
-        36 => "scale",
-        132 => "alpha",
-        _ => return format!("controller_{type_id}"),
-    }
-    .into()
-}
 
-fn light_controller(id: u32) -> Option<&'static str> {
-    Some(match id {
-        76 => "color",
-        88 => "radius",
-        96 => "shadowradius",
-        100 => "verticaldisplacement",
-        140 => "multiplier",
-        _ => return None,
-    })
-}
+    fn visit(
+        node: &mut Node,
+        kinds: &BTreeMap<String, Option<NodeKind>>,
+        resolve: &mut impl FnMut(NodeKind, &mut Controller),
+    ) {
+        if node.kind == NodeKind::Dummy && !node.controllers.is_empty() {
+            if let Some(Some(kind)) = kinds.get(&node.name.to_ascii_lowercase()) {
+                for controller in &mut node.controllers {
+                    resolve(*kind, controller);
+                }
+            }
+        }
+        for child in &mut node.children {
+            visit(child, kinds, resolve);
+        }
+    }
 
-fn emitter_controller(id: u32) -> Option<&'static str> {
-    Some(match id {
-        80 => "alphaEnd",
-        84 => "alphaStart",
-        88 => "birthrate",
-        92 => "bounce_co",
-        96 => "combinetime",
-        100 => "drag",
-        104 => "fps",
-        108 => "frameEnd",
-        112 => "frameStart",
-        116 => "grav",
-        120 => "lifeExp",
-        124 => "mass",
-        128 => "p2p_bezier2",
-        132 => "p2p_bezier3",
-        136 => "particleRot",
-        140 => "randvel",
-        144 => "sizeStart",
-        148 => "sizeEnd",
-        152 => "sizeStart_y",
-        156 => "sizeEnd_y",
-        160 => "spread",
-        164 => "threshold",
-        168 => "velocity",
-        172 => "xsize",
-        176 => "ysize",
-        180 => "blurlength",
-        184 => "lightningDelay",
-        188 => "lightningRadius",
-        192 => "lightningScale",
-        196 => "lightningSubDiv",
-        200 => "lightningzigzag",
-        216 => "alphaMid",
-        220 => "percentStart",
-        224 => "percentMid",
-        228 => "percentEnd",
-        232 => "sizeMid",
-        236 => "sizeMid_y",
-        240 => "m_fRandomBirthRate",
-        252 => "targetsize",
-        256 => "numcontrolpts",
-        260 => "controlptradius",
-        264 => "controlptdelay",
-        268 => "tangentspread",
-        272 => "tangentlength",
-        284 => "colorMid",
-        380 => "colorEnd",
-        392 => "colorStart",
-        502 => "detonate",
-        _ => return None,
-    })
+    if let Some(root) = root.filter(|_| !animations.is_empty()) {
+        let mut kinds = BTreeMap::new();
+        collect(root, &mut kinds);
+        for animation in animations {
+            for node in &mut animation.nodes {
+                visit(node, &kinds, &mut resolve);
+            }
+        }
+    }
 }

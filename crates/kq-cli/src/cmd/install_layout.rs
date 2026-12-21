@@ -1,0 +1,55 @@
+//! Export an indexed names-only layout that init-game can consume directly.
+use std::path::PathBuf;
+
+use anyhow::Result;
+use kq_edit::install;
+use kq_edit::template::{capture_indexed_layout, capture_indexed_layout_with_table_shapes};
+use serde_json::json;
+
+use crate::{edit_target, exit, Ctx};
+
+#[derive(clap::Args)]
+pub struct Args {
+    /// Include BIF 2DA column names and row labels.
+    #[arg(long)]
+    table_shapes: bool,
+    /// Layout JSON destination. Omit to print the layout on stdout.
+    #[arg(short, long, value_name = "JSON")]
+    output: Option<PathBuf>,
+    /// Report the destination and counts without writing the layout.
+    #[arg(long, requires = "output")]
+    dry_run: bool,
+    /// Skip the backup when the destination already exists.
+    #[arg(long, requires = "output")]
+    no_backup: bool,
+}
+
+pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
+    let index = ctx.index()?;
+    let layout = if args.table_shapes {
+        capture_indexed_layout_with_table_shapes(&index)?
+    } else {
+        capture_indexed_layout(&index)?
+    };
+    if args.dry_run {
+        ctx.out.json_value(&json!({
+            "dry_run": true,
+            "game": layout.game,
+            "output": args.output,
+            "files": layout.files.len(),
+            "capsules": layout.capsule_members.len(),
+            "bifs": layout.bif_members.len(),
+            "table_shapes": layout.bif_table_shapes.len(),
+            "members": layout.capsule_members.values().chain(layout.bif_members.values())
+                .map(|members| members.len()).sum::<usize>(),
+        }))?;
+    } else if let Some(path) = args.output {
+        let mut bytes = serde_json::to_vec_pretty(&layout)?;
+        bytes.push(b'\n');
+        let report = install::write_to_file(&path, &bytes, args.no_backup)?;
+        edit_target::print_write_report(ctx, &report)?;
+    } else {
+        ctx.out.json_value(&layout)?;
+    }
+    Ok(exit::OK)
+}

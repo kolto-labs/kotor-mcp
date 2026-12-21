@@ -9,6 +9,7 @@ use odyssey_formats::erf::{ErfFile, Resource};
 use odyssey_formats::{
     ltr::{Alphabet, Context, LtrFile, Position},
     lyt::{LytFile, Placement},
+    text::string_to_resref,
     twoda,
     vis::VisFile,
 };
@@ -49,17 +50,17 @@ pub struct RetailLayout {
     pub dialog_tlk: Option<TalkTableShape>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TableShape {
     pub columns: Vec<String>,
     pub row_labels: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cells: Vec<TableCell>,
 }
 
 /// One authored value at a zero-based row index and a named column.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TableCell {
     pub row: usize,
@@ -68,6 +69,21 @@ pub struct TableCell {
 }
 
 impl TableShape {
+    pub(super) fn validate(&self, name: &str) -> Result<()> {
+        if self.columns.is_empty()
+            || self.columns.iter().any(|column| {
+                column.is_empty() || column.bytes().any(|b| b.is_ascii_control() || b == b' ')
+            })
+            || self
+                .row_labels
+                .iter()
+                .any(|label| label.bytes().any(|b| b.is_ascii_control()))
+        {
+            return Err(invalid(name, "invalid 2DA column or row labels"));
+        }
+        Ok(())
+    }
+
     fn encode(&self, name: &str) -> Result<Vec<u8>> {
         let columns: Vec<_> = self.columns.iter().map(String::as_str).collect();
         let rows: Vec<_> = self
@@ -234,7 +250,7 @@ fn override_model_name(path: &str) -> Option<&str> {
     .then_some(name)
 }
 
-fn portable_segment(segment: &str) -> bool {
+pub(super) fn portable_segment(segment: &str) -> bool {
     let base = segment.split('.').next().unwrap_or("").to_ascii_uppercase();
     let reserved_device = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
         || (base.len() == 4
@@ -246,6 +262,15 @@ fn portable_segment(segment: &str) -> bool {
         && segment
             .bytes()
             .all(|b| (32..127).contains(&b) && !b"<>:\"\\|?*".contains(&b))
+}
+
+pub(super) fn portable_member(member: &str, resref: &str, is_bif: bool) -> bool {
+    portable_segment(member)
+        && !member.contains('/')
+        && member.trim() == member
+        && !resref.is_empty()
+        && resref.len() <= 16
+        && (!is_bif || string_to_resref(resref) == resref)
 }
 
 fn extension(path: &str) -> String {
@@ -465,6 +490,11 @@ pub(super) fn plan(
             return Err(invalid(area, "duplicate visibility resource"));
         }
     }
+    let starters: BTreeMap<_, _> = report
+        .starter_files
+        .iter()
+        .map(|path| (path.to_ascii_lowercase(), path))
+        .collect();
     let mut seen_bif_members = BTreeSet::new();
     let mut generated_bif_names = BTreeSet::new();
     let mut bif_tables = BTreeSet::new();
@@ -479,8 +509,10 @@ pub(super) fn plan(
                 .map(|(path, members)| (path, members, true)),
         );
     for (archive, members, is_bif) in archives {
-        let Some(path) = generated.get(&archive.to_ascii_lowercase()) else {
-            return Err(invalid(archive, "expected a generated archive in files"));
+        let key = archive.to_ascii_lowercase();
+        let starter = starters.get(&key);
+        let Some(path) = starter.or_else(|| generated.get(&key)) else {
+            return Err(invalid(archive, "expected an archive listed in files"));
         };
         let ext = extension(path);
         if is_bif && ext != "bif" {
@@ -495,13 +527,7 @@ pub(super) fn plan(
         for member in members {
             let name = member.to_ascii_lowercase();
             let (resref, ext) = crate::doc::split_resref_ext(&name)?;
-            if member.contains('/')
-                || !portable_segment(member)
-                || !resref
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_+-!".contains(&b))
-                || resref.len() > 16
-            {
+            if !portable_member(member, resref, is_bif) {
                 return Err(invalid(member, "expected a flat Odyssey resource name"));
             }
             let kind = ResType::from_extension(ext);
@@ -511,6 +537,13 @@ pub(super) fn plan(
                 kind.is_none().then_some(ext.to_string()),
             )) {
                 return Err(invalid(member, "duplicate archive resource"));
+            }
+            if starter.is_some() {
+                continue;
+            }
+            if !is_bif && resref.ends_with([' ', '.']) {
+                unsupported.push(name);
+                continue;
             }
             let companion = match ext {
                 "mdl" => Some("mdx"),
@@ -550,6 +583,9 @@ pub(super) fn plan(
             } else {
                 unsupported.push(name);
             }
+        }
+        if starter.is_some() {
+            continue;
         }
         supported.sort();
         unsupported.sort();
@@ -678,17 +714,7 @@ pub(super) fn plan(
         if !bif_tables.contains(&normalized) {
             return Err(invalid(name, "expected a generated BIF 2DA resource"));
         }
-        if shape.columns.is_empty()
-            || shape.columns.iter().any(|column| {
-                column.is_empty() || column.bytes().any(|b| b.is_ascii_control() || b == b' ')
-            })
-            || shape
-                .row_labels
-                .iter()
-                .any(|label| label.bytes().any(|b| b.is_ascii_control()))
-        {
-            return Err(invalid(name, "invalid 2DA column or row labels"));
-        }
+        shape.validate(name)?;
         if !shape.cells.is_empty() {
             shape.encode(name)?;
         }
@@ -814,12 +840,14 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
 pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Result<()> {
     for path in &report.generated_files {
         // BIF files are published with their KEY directory by the template.
-        if extension(path) == "bif" {
+        let ext = extension(path);
+        if ext == "bif" {
             continue;
         }
-        let bytes = if let Some(members) = report.generated_members.get(path) {
-            let kind = crate::doc::archive_kind(&extension(path))
-                .ok_or_else(|| invalid(path, "planned archive has no writer"))?;
+        let archive_kind = crate::doc::archive_kind(&ext);
+        let mut bytes = if let Some(members) = report.generated_members.get(path) {
+            let kind =
+                archive_kind.ok_or_else(|| invalid(path, "planned archive has no writer"))?;
             let mut archive = ErfFile::create(path, kind);
             for member in members {
                 let (resref, ext) = crate::doc::split_resref_ext(member)?;
@@ -859,7 +887,7 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                             .ok_or_else(|| invalid(member, "planned resource has no writer"))?,
                     }
                 };
-                archive.upsert_resource(Resource {
+                archive.upsert_exact_resource(Resource {
                     resref: resref.into(),
                     res_type: kind.0,
                     reserved_erf: 0,
@@ -876,6 +904,9 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
         } else {
             resource(path)?.ok_or_else(|| invalid(path, "planned resource has no writer"))?
         };
+        if let Some(kind) = archive_kind {
+            super::clear_archive_build_date(&mut bytes, kind);
+        }
         let dest = root.join(path);
         fs::create_dir_all(dest.parent().unwrap())?;
         fs::write(dest, bytes)?;
@@ -1109,6 +1140,7 @@ mod tests {
             .windows(b"KQ_FIXTURE_PLACEHOLDER".len())
             .any(|w| w == b"KQ_FIXTURE_PLACEHOLDER"));
         let module = fs::read(root.join("modules/sample.mod")).unwrap();
+        assert_eq!(&module[32..40], &[0; 8]);
         let module = crate::Doc::parse(&module, "mod", "sample.mod").unwrap();
         let members = module.archive_members().unwrap();
         assert_eq!(members.len(), 6);

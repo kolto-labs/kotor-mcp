@@ -3,6 +3,10 @@ mod encounter;
 mod fixture_files;
 mod font;
 mod gui;
+mod inventory;
+pub use inventory::{
+    capture_indexed_layout, capture_indexed_layout_with_table_shapes, IndexedLayout,
+};
 mod menu;
 mod retail_layout;
 pub use retail_layout::{
@@ -15,6 +19,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub use kq_index::Game;
+use odyssey_formats::erf::ArchiveKind;
 use odyssey_formats::keybif::{self, BifArchive, BifResource};
 use odyssey_formats::tlk::{TlkEntry, TlkFile, FLAG_TEXT_PRESENT};
 use odyssey_formats::twoda;
@@ -22,7 +27,16 @@ use serde::Serialize;
 
 use crate::Result;
 
+const STARTER_CURSOR_BIF: &str = "data/cursors.bif";
 const STARTER_TALK_TEXT: [&str; 2] = ["Sky Study", "Reed"];
+
+// The ERF V1.0 writer stamps the current day. Original fixture archives
+// use zero for both build-date fields to keep outputs reproducible.
+fn clear_archive_build_date(bytes: &mut [u8], kind: ArchiveKind) {
+    if !kind.is_rim() {
+        bytes[32..40].fill(0);
+    }
+}
 
 /// Paths relative to the new root and the module to open in an Odyssey editor.
 #[derive(Debug, Serialize)]
@@ -86,7 +100,7 @@ pub fn init_game_with_layout(
     };
     let mut files = vec![
         "chitin.key",
-        "data/cursors.bif",
+        STARTER_CURSOR_BIF,
         "dialog.tlk",
         "modules/study.mod",
         "override/appearance.2da",
@@ -211,7 +225,7 @@ pub fn init_game_with_layout(
         .collect();
     let keybif = cursor_archive(&archives)?;
     fs::write(root.join("chitin.key"), keybif.key)?;
-    fs::write(root.join("data/cursors.bif"), &keybif.bifs[0])?;
+    fs::write(root.join(STARTER_CURSOR_BIF), &keybif.bifs[0])?;
     for (path, bytes) in extra_bifs.into_iter().zip(keybif.bifs.iter().skip(1)) {
         let dest = root.join(path);
         fs::create_dir_all(dest.parent().unwrap())?;
@@ -355,7 +369,7 @@ fn cursor_archive(extra_bifs: &[BifArchive<'_>]) -> Result<keybif::KeyBif> {
         });
     }
     let mut archives = vec![BifArchive {
-        path: "data/cursors.bif",
+        path: STARTER_CURSOR_BIF,
         resources: &resources,
     }];
     archives.extend_from_slice(extra_bifs);
