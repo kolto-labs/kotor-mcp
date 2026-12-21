@@ -13,6 +13,7 @@ enum OutputFormat {
     Tpc,
     Dds,
     BiowareDds,
+    Txi,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -30,13 +31,17 @@ pub struct Args {
     #[arg(long)]
     from: Option<String>,
 
-    /// Output container. Both DDS variants require pre-compressed BC1/BC3 blocks.
+    /// Output format. TXI extracts metadata from a native TPC.
     #[arg(long, value_enum)]
     to: OutputFormat,
 
     /// Output file path.
     #[arg(short = 'o', long)]
     output: PathBuf,
+
+    /// Embed a TXI sidecar in a 2D TPC output.
+    #[arg(long)]
+    txi: Option<PathBuf>,
 
     /// Compress a TGA source for TPC or DDS output.
     #[arg(long, value_enum, conflicts_with_all = ["face", "frame", "sheet", "level"])]
@@ -77,11 +82,37 @@ pub struct Args {
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     ensure!(
+        args.txi.is_none() || matches!(args.to, OutputFormat::Tpc),
+        "--txi requires a TPC destination"
+    );
+    ensure!(
         !args.compatible || args.frame.is_some() || args.sheet,
         "--compatible applies only to flipbook frame and sheet exports"
     );
     let (input, is_dds) = load(ctx, &args)?;
     let microsoft_dds = input.starts_with(b"DDS ");
+    if matches!(args.to, OutputFormat::Txi) {
+        ensure!(
+            !is_dds
+                && !microsoft_dds
+                && args.compression.is_none()
+                && args.face.is_none()
+                && args.frame.is_none()
+                && !args.sheet
+                && args.level.is_none(),
+            "TXI export requires a native TPC without a face, frame, sheet, or mip selection"
+        );
+        let (bytes, mip_levels) = texture_convert::embedded_txi(&input)?;
+        ensure!(!bytes.is_empty(), "the source TPC has no embedded TXI");
+        let info = ConversionInfo {
+            level: None,
+            mip_levels,
+            txi_bytes: bytes.len(),
+            embedded_txi_bytes: None,
+            frame_grid: None,
+        };
+        return write_conversion(ctx, args, bytes, info);
+    }
     if args.sheet {
         ensure!(
             !is_dds && !microsoft_dds && matches!(args.to, OutputFormat::Tga),
@@ -94,12 +125,13 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             level: Some(level),
             mip_levels: texture.frames[0].len(),
             txi_bytes: texture.txi.len(),
+            embedded_txi_bytes: None,
             frame_grid: Some(texture.grid()?),
         };
         return write_conversion(ctx, args, bytes, info);
     }
     let mut frame_grid = None;
-    let (texture, trailing) = if let Some(compression) = args.compression {
+    let (mut texture, trailing) = if let Some(compression) = args.compression {
         ensure!(
             !is_dds && !microsoft_dds && !matches!(args.to, OutputFormat::Tga),
             "--compression requires a TGA source and a TPC or DDS destination"
@@ -172,6 +204,14 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         );
         None
     };
+    let source_txi_bytes = texture.txi.len();
+    let embedded_txi_bytes = if let Some(path) = &args.txi {
+        texture.txi =
+            fs::read(path).with_context(|| format!("cannot read TXI {}", path.display()))?;
+        Some(texture.txi.len())
+    } else {
+        None
+    };
     let bytes = match args.to {
         OutputFormat::Tga => {
             // Standard DDS rows start at the top. TPC and compact DDS use the
@@ -187,11 +227,13 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         }
         OutputFormat::Dds => texture_convert::to_dds(&texture, trailing)?,
         OutputFormat::BiowareDds => texture_convert::to_bioware_dds(&texture, trailing)?,
+        OutputFormat::Txi => unreachable!("TXI export handled before reading pixels"),
     };
     let info = ConversionInfo {
         level,
         mip_levels: texture.levels.len(),
-        txi_bytes: texture.txi.len(),
+        txi_bytes: source_txi_bytes,
+        embedded_txi_bytes,
         frame_grid,
     };
     write_conversion(ctx, args, bytes, info)
@@ -209,6 +251,7 @@ struct ConversionInfo {
     level: Option<usize>,
     mip_levels: usize,
     txi_bytes: usize,
+    embedded_txi_bytes: Option<usize>,
     frame_grid: Option<texture_convert::FrameGrid>,
 }
 
@@ -233,6 +276,9 @@ fn write_conversion(ctx: &Ctx, args: Args, bytes: Vec<u8>, info: ConversionInfo)
         }
         if let Some(face) = args.face {
             println!("Source cubemap face {face} in native file order.");
+        }
+        if let Some(bytes) = info.embedded_txi_bytes {
+            println!("TXI sidecar contains {bytes} bytes.");
         }
         if let Some(grid) = info.frame_grid {
             let output = match args.frame {
@@ -264,6 +310,9 @@ fn write_conversion(ctx: &Ctx, args: Args, bytes: Vec<u8>, info: ConversionInfo)
             "source_txi_bytes": info.txi_bytes,
             "exported_level": info.level
         });
+        if let Some(bytes) = info.embedded_txi_bytes {
+            report["embedded_txi_bytes"] = bytes.into();
+        }
         if args.compression.is_some() {
             report["source_mip_levels"] = 1.into();
             report["generated_mip_levels"] = info.mip_levels.into();
