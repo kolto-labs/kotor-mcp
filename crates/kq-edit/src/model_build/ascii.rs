@@ -29,6 +29,8 @@ struct Geometry {
     lightmap_texcoords: Option<Vec<[f32; 2]>>,
     lightmap_indices: Option<Vec<[usize; 3]>>,
     dangly: Option<DanglyInput>,
+    skin: bool,
+    weights: Option<Vec<kq_format::mdl::Weight>>,
 }
 
 #[derive(Default)]
@@ -174,6 +176,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
     let TileAscii {
         meshes,
         dangly,
+        skins,
         animations,
         header,
         supermodel,
@@ -195,6 +198,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
     ensure!(
         collision.is_none()
             && dangly.is_empty()
+            && skins.is_empty()
             && lights.is_empty()
             && emitters.is_empty()
             && groups.is_empty()
@@ -220,6 +224,7 @@ pub(super) struct TileAscii {
     pub supermodel: Option<String>,
     pub meshes: Vec<NamedMesh>,
     pub dangly: Vec<(usize, Dangly)>,
+    pub skins: Vec<(usize, Vec<kq_format::mdl::Weight>)>,
     pub collision: Option<super::collision::Collision>,
     pub lights: Vec<super::light::LightSource>,
     pub emitters: Vec<super::emitter::EmitterSource>,
@@ -325,9 +330,11 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 (Section::Geometry, "node", [kind, mesh])
                     if root_seen
                         && (kind.eq_ignore_ascii_case("trimesh")
-                            || kind.eq_ignore_ascii_case("danglymesh")) =>
+                            || kind.eq_ignore_ascii_case("danglymesh")
+                            || kind.eq_ignore_ascii_case("skin")) =>
                 {
                     mesh_name = Some(*mesh);
+                    geometry.skin = kind.eq_ignore_ascii_case("skin");
                     if kind.eq_ignore_ascii_case("danglymesh") {
                         geometry.dangly = Some(DanglyInput::default());
                     }
@@ -485,6 +492,22 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                         Ok(value)
                     })?);
                 }
+                (Section::Mesh, "weights", [count]) if geometry.skin => {
+                    geometry.weights = Some(rows(&mut lines, count, |row| {
+                        ensure!(
+                            matches!(row.len(), 2 | 4 | 6 | 8),
+                            "skin weights require one to four bone and weight pairs"
+                        );
+                        let influences = row
+                            .chunks_exact(2)
+                            .map(|pair| {
+                                let [weight] = numbers(&pair[1..])?;
+                                Ok((pair[0].to_owned(), weight))
+                            })
+                            .collect::<Result<_>>()?;
+                        Ok(kq_format::mdl::Weight { influences })
+                    })?);
+                }
                 (Section::Mesh, "indices_counts", [count]) if braced_node => {
                     geometry.index_count = Some(count.parse()?);
                 }
@@ -575,11 +598,14 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let name = name.context("missing model name")?;
     let mut encoded_meshes = Vec::with_capacity(meshes.len());
     let mut deformations = Vec::new();
+    let mut skins = Vec::new();
     for (index, (node, geometry)) in meshes.into_iter().enumerate() {
-        let (mesh, dangly) = geometry.into_mesh(name)?;
+        let (mesh, deformation) = geometry.into_mesh(name)?;
         encoded_meshes.push((node, mesh));
-        if let Some(dangly) = dangly {
-            deformations.push((index, dangly));
+        match deformation {
+            Some(Deformation::Dangly(dangly)) => deformations.push((index, dangly)),
+            Some(Deformation::Skin(weights)) => skins.push((index, weights)),
+            None => {}
         }
     }
     header.subclass = subclass.unwrap_or_else(|| header.class.default_subclass());
@@ -588,6 +614,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         supermodel,
         meshes: encoded_meshes,
         dangly: deformations,
+        skins,
         collision,
         lights,
         emitters,
@@ -604,17 +631,30 @@ enum Smoothing {
     Group(u32),
 }
 
+enum Deformation {
+    Dangly(Dangly),
+    Skin(Vec<kq_format::mdl::Weight>),
+}
+
 impl Geometry {
-    fn into_mesh(mut self, name: &str) -> Result<(StaticMesh, Option<Dangly>)> {
+    fn into_mesh(mut self, name: &str) -> Result<(StaticMesh, Option<Deformation>)> {
         let source_vertices = self
             .inline_vertices
             .as_ref()
             .map_or(self.positions.len(), Vec::len);
-        let mut dangly = self
-            .dangly
-            .take()
-            .map(|deform| deform.finish(source_vertices))
-            .transpose()?;
+        let mut deformation = if self.skin {
+            let weights = self.weights.take().context("skin needs weights")?;
+            ensure!(
+                weights.len() == source_vertices,
+                "skin needs one weight row per source vertex"
+            );
+            Some(Deformation::Skin(weights))
+        } else {
+            self.dangly
+                .take()
+                .map(|deform| deform.finish(source_vertices).map(Deformation::Dangly))
+                .transpose()?
+        };
         let texture = self.texture.context("missing diffuse texture")?;
         ensure!(!self.faces.is_empty(), "missing triangle faces");
         if let Some(lightmapped) = self.lightmapped {
@@ -680,7 +720,7 @@ impl Geometry {
                         triangles,
                         lightmap,
                     },
-                    dangly,
+                    deformation,
                 ));
             }
             self.positions = vertices.iter().map(|vertex| vertex.position).collect();
@@ -801,11 +841,21 @@ impl Geometry {
             let mut indexed: Vec<_> = positions.into_iter().zip(vertices).collect();
             indexed.sort_unstable_by_key(|(position, _)| *position);
             vertices = indexed.into_iter().map(|(_, vertex)| vertex).collect();
-        } else if let Some(dangly) = &mut dangly {
-            dangly.constraints = positions
-                .iter()
-                .map(|&index| dangly.constraints[index])
-                .collect();
+        } else if let Some(deformation) = &mut deformation {
+            match deformation {
+                Deformation::Dangly(dangly) => {
+                    dangly.constraints = positions
+                        .iter()
+                        .map(|&index| dangly.constraints[index])
+                        .collect();
+                }
+                Deformation::Skin(weights) => {
+                    *weights = positions
+                        .iter()
+                        .map(|&index| weights[index].clone())
+                        .collect();
+                }
+            }
         }
         Ok((
             StaticMesh {
@@ -818,7 +868,7 @@ impl Geometry {
                     coordinates: lightmap_uvs,
                 }),
             },
-            dangly,
+            deformation,
         ))
     }
 }
@@ -893,14 +943,14 @@ pub(super) fn export_with_supermodel(
             root.kind == NodeKind::Dummy && !root.children.is_empty(),
             "tile ASCII export requires a dummy root and at least one child"
         );
-        let project = |weld_dangly| {
+        let project = |weld_deformation| {
             project_flat_tile(
                 &model.name,
                 &root.children,
                 &animations,
                 header_text.clone(),
                 pykotor,
-                weld_dangly,
+                weld_deformation,
             )
         };
         let text = project(false)?;
@@ -910,7 +960,7 @@ pub(super) fn export_with_supermodel(
         if !pykotor
             && super::hierarchy::ordered_nodes(&model.name, &root.children)
                 .iter()
-                .any(|(_, node)| node.kind == NodeKind::Danglymesh)
+                .any(|(_, node)| matches!(node.kind, NodeKind::Danglymesh | NodeKind::Skin))
         {
             let welded = project(true)?;
             if matches_input(&welded)? {
@@ -1002,7 +1052,7 @@ fn project(
         mesh,
         positions,
         indices,
-        None,
+        (MeshRows::Plain, &[]),
     )?;
     writeln!(text, "endmodelgeom {name}")?;
     text.push_str(animations);
@@ -1034,7 +1084,7 @@ fn project_flat_tile(
     animations: &str,
     mut text: String,
     pykotor: bool,
-    weld_dangly: bool,
+    weld_deformation: bool,
 ) -> Result<String> {
     use kq_format::mdl::NodeKind;
     use std::fmt::Write;
@@ -1068,40 +1118,62 @@ fn project_flat_tile(
             continue;
         }
         ensure!(
-            matches!(node.kind, NodeKind::Trimesh | NodeKind::Danglymesh)
-                && node.children.is_empty(),
+            matches!(
+                node.kind,
+                NodeKind::Trimesh | NodeKind::Danglymesh | NodeKind::Skin
+            ) && node.children.is_empty(),
             "tile export supports only leaf render meshes"
         );
-        let dangly = node.kind == NodeKind::Danglymesh;
-        ensure!(
-            !pykotor || !dangly,
-            "danglymesh constraints require native mdl-ascii for an exact export"
-        );
         let mesh = node.mesh.as_ref().context("model has no mesh geometry")?;
-        if dangly && weld_dangly {
-            let (positions, indices, constraints) = weld_dangly_vertices(mesh)?;
-            write_flat_mesh(
-                &mut text,
-                parent,
-                &node.name,
-                mesh,
-                &positions,
-                &indices,
-                Some(&constraints),
-            )?;
+        let rows = match node.kind {
+            NodeKind::Danglymesh => {
+                ensure!(
+                    mesh.verts.len() == mesh.constraints.len(),
+                    "danglymesh constraints disagree with vertex count"
+                );
+                MeshRows::Constraints(&mesh.constraints)
+            }
+            NodeKind::Skin => {
+                ensure!(
+                    mesh.verts.len() == mesh.weights.len(),
+                    "skin weights disagree with vertex count"
+                );
+                MeshRows::Weights(&mesh.weights)
+            }
+            _ => MeshRows::Plain,
+        };
+        ensure!(
+            !pykotor || matches!(rows, MeshRows::Plain),
+            "deformed meshes require native mdl-ascii for an exact export"
+        );
+        let (positions, indices, source_rows) = if weld_deformation {
+            match rows {
+                MeshRows::Constraints(constraints) => {
+                    weld_vertices(mesh, constraints.iter().map(|value| value.to_bits()))
+                }
+                MeshRows::Weights(weights) => weld_vertices(
+                    mesh,
+                    weights.iter().map(|row| {
+                        row.influences
+                            .iter()
+                            .map(|(bone, weight)| (bone, weight.to_bits()))
+                            .collect::<Vec<_>>()
+                    }),
+                ),
+                MeshRows::Plain => direct_vertices(mesh),
+            }
         } else {
-            let positions: Vec<_> = mesh.verts.iter().map(|v| v.position).collect();
-            let indices: Vec<_> = (0..positions.len()).collect();
-            write_flat_mesh(
-                &mut text,
-                parent,
-                &node.name,
-                mesh,
-                &positions,
-                &indices,
-                dangly.then_some(mesh.constraints.as_slice()),
-            )?;
-        }
+            direct_vertices(mesh)
+        };
+        write_flat_mesh(
+            &mut text,
+            parent,
+            &node.name,
+            mesh,
+            &positions,
+            &indices,
+            (rows, &source_rows),
+        )?;
     }
     writeln!(text, "endmodelgeom {name}")?;
     text.push_str(animations);
@@ -1109,37 +1181,46 @@ fn project_flat_tile(
     Ok(text)
 }
 
-type WeldedDangly = (Vec<kq_format::mdl::Vec3>, Vec<usize>, Vec<f32>);
+#[derive(Clone, Copy)]
+enum MeshRows<'a> {
+    Plain,
+    Constraints(&'a [f32]),
+    Weights(&'a [kq_format::mdl::Weight]),
+}
 
-fn weld_dangly_vertices(mesh: &kq_format::mdl::Mesh) -> Result<WeldedDangly> {
-    ensure!(
-        mesh.verts.len() == mesh.constraints.len(),
-        "danglymesh constraints disagree with vertex count"
-    );
+type VertexProjection = (Vec<kq_format::mdl::Vec3>, Vec<usize>, Vec<usize>);
+
+fn direct_vertices(mesh: &kq_format::mdl::Mesh) -> VertexProjection {
+    let positions: Vec<_> = mesh.verts.iter().map(|v| v.position).collect();
+    let indices: Vec<_> = (0..positions.len()).collect();
+    (positions, indices.clone(), indices)
+}
+
+fn weld_vertices<T: Eq + std::hash::Hash>(
+    mesh: &kq_format::mdl::Mesh,
+    attributes: impl Iterator<Item = T>,
+) -> VertexProjection {
     let mut positions = Vec::new();
-    let mut constraints = Vec::new();
+    let mut source_rows = Vec::new();
     let mut shared = HashMap::new();
     let bits = |v: kq_format::mdl::Vec3| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()];
     let indices = mesh
         .verts
         .iter()
-        .zip(&mesh.constraints)
-        .map(|(vertex, constraint)| {
+        .zip(attributes)
+        .enumerate()
+        .map(|(source, (vertex, attributes))| {
             *shared
-                .entry((
-                    bits(vertex.position),
-                    vertex.normal.map(bits),
-                    constraint.to_bits(),
-                ))
+                .entry((bits(vertex.position), vertex.normal.map(bits), attributes))
                 .or_insert_with(|| {
                     let index = positions.len();
                     positions.push(vertex.position);
-                    constraints.push(*constraint);
+                    source_rows.push(source);
                     index
                 })
         })
         .collect();
-    Ok((positions, indices, constraints))
+    (positions, indices, source_rows)
 }
 
 fn write_flat_mesh(
@@ -1149,15 +1230,15 @@ fn write_flat_mesh(
     mesh: &kq_format::mdl::Mesh,
     positions: &[kq_format::mdl::Vec3],
     indices: &[usize],
-    constraints: Option<&[f32]>,
+    (rows, source_rows): (MeshRows<'_>, &[usize]),
 ) -> Result<()> {
     use std::fmt::Write;
 
     let lightmapped = !mesh.tverts1.is_empty();
-    let kind = if constraints.is_some() {
-        "danglymesh"
-    } else {
-        "trimesh"
+    let kind = match rows {
+        MeshRows::Plain => "trimesh",
+        MeshRows::Constraints(_) => "danglymesh",
+        MeshRows::Weights(_) => "skin",
     };
     writeln!(
         text,
@@ -1205,18 +1286,27 @@ fn write_flat_mesh(
             face.material
         )?;
     }
-    if let Some(constraints) = constraints {
-        ensure!(
-            constraints.len() == positions.len(),
-            "danglymesh constraints disagree with vertex count"
-        );
-        writeln!(text, "  displacement {}", mesh.displacement)?;
-        writeln!(text, "  tightness {}", mesh.tightness)?;
-        writeln!(text, "  period {}", mesh.period)?;
-        writeln!(text, "  constraints {}", constraints.len())?;
-        for value in constraints {
-            writeln!(text, "    {value}")?;
+    match rows {
+        MeshRows::Constraints(constraints) => {
+            writeln!(text, "  displacement {}", mesh.displacement)?;
+            writeln!(text, "  tightness {}", mesh.tightness)?;
+            writeln!(text, "  period {}", mesh.period)?;
+            writeln!(text, "  constraints {}", source_rows.len())?;
+            for &source in source_rows {
+                writeln!(text, "    {}", constraints[source])?;
+            }
         }
+        MeshRows::Weights(weights) => {
+            writeln!(text, "  weights {}", source_rows.len())?;
+            for &source in source_rows {
+                write!(text, "   ")?;
+                for (bone, weight) in &weights[source].influences {
+                    write!(text, " {bone} {weight}")?;
+                }
+                writeln!(text)?;
+            }
+        }
+        MeshRows::Plain => {}
     }
     writeln!(text, "endnode")?;
     Ok(())
@@ -1325,6 +1415,32 @@ donemodel sample
                 pair.mdl
             );
             assert!(export(&pair.mdl, &pair.mdx, path, true, true).is_err());
+        }
+    }
+
+    #[test]
+    fn preserves_skin_weights_and_bind_poses_across_a_uv_seam() {
+        let source = INPUT
+            .replace(
+                "node trimesh mesh",
+                "node dummy bone\nparent sample\nposition 0 0 1\nendnode\nnode skin mesh",
+            )
+            .replace(
+                "endnode\nendmodelgeom",
+                "weights 4\nbone 1\nsample 1\nbone 0.25 sample 0.75\nsample 1\nendnode\nendmodelgeom",
+            );
+        let tile = parse_tile(&source).unwrap();
+        let weights = &tile.skins[0].1;
+        assert_eq!(weights.len(), 5);
+        assert_eq!(weights[0], weights[3]);
+        assert_ne!(weights[0], weights[1]);
+        let path = std::path::Path::new("sample.mdl");
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let pair = super::super::encode_tile(game, &tile).unwrap();
+            let text = export(&pair.mdl, &pair.mdx, path, true, false).unwrap();
+            let rebuilt = super::super::encode_tile(game, &parse_tile(&text).unwrap()).unwrap();
+            assert_eq!(rebuilt.mdl, pair.mdl);
+            assert_eq!(rebuilt.mdx, pair.mdx);
         }
     }
 

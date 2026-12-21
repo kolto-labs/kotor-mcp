@@ -538,6 +538,13 @@ source vertex. If a UV seam splits a vertex, kq copies its constraint to each
 encoded vertex. Export with `cat --format mdl-ascii` or the matching MCP
 format. PyKotor's ASCII constraint table has a different layout.
 
+Use `node skin` with a `weights` table to bind a render mesh to named bones
+in the same model hierarchy. Give each source vertex one row of up to four
+bone and weight pairs, such as `thigh 0.75 shin 0.25`. Weights must sum to 1.
+kq copies each row to any vertices split at UV seams and derives inverse
+bind poses from the bones' rest transforms. Use `cat --format mdl-ascii` for
+supported binary models whose weights and bind poses can be rebuilt exactly.
+
 Use `node emitter` directly under the root for a static particle emitter.
 The importer accepts MDLOps fields and PyKotor's brace-delimited nodes with
 single, time-zero controller rows. Use `m_sDepthTextureName` for the resource
