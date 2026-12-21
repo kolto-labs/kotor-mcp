@@ -15,6 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub use kq_index::Game;
+use odyssey_formats::erf::ArchiveKind;
 use odyssey_formats::keybif::{self, BifArchive, BifResource};
 use odyssey_formats::tlk::{TlkEntry, TlkFile, FLAG_TEXT_PRESENT};
 use odyssey_formats::twoda;
@@ -23,6 +24,14 @@ use serde::Serialize;
 use crate::Result;
 
 const STARTER_CURSOR_BIF: &str = "data/cursors.bif";
+
+// The ERF V1.0 writer stamps the current day. Original fixture archives
+// use zero for both build-date fields to keep outputs reproducible.
+fn clear_archive_build_date(bytes: &mut [u8], kind: ArchiveKind) {
+    if !kind.is_rim() {
+        bytes[32..40].fill(0);
+    }
+}
 
 /// Paths relative to the new root and the module to open in an Odyssey editor.
 #[derive(Debug, Serialize)]

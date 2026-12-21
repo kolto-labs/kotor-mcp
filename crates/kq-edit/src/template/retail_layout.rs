@@ -394,12 +394,14 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
 pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Result<()> {
     for path in &report.generated_files {
         // BIF files are published with their KEY directory by the template.
-        if extension(path) == "bif" {
+        let ext = extension(path);
+        if ext == "bif" {
             continue;
         }
-        let bytes = if let Some(members) = report.generated_members.get(path) {
-            let kind = crate::doc::archive_kind(&extension(path))
-                .ok_or_else(|| invalid(path, "planned archive has no writer"))?;
+        let archive_kind = crate::doc::archive_kind(&ext);
+        let mut bytes = if let Some(members) = report.generated_members.get(path) {
+            let kind =
+                archive_kind.ok_or_else(|| invalid(path, "planned archive has no writer"))?;
             let mut archive = ErfFile::create(path, kind);
             for member in members {
                 let (resref, ext) = crate::doc::split_resref_ext(member)?;
@@ -430,6 +432,9 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
         } else {
             resource(path)?.ok_or_else(|| invalid(path, "planned resource has no writer"))?
         };
+        if let Some(kind) = archive_kind {
+            super::clear_archive_build_date(&mut bytes, kind);
+        }
         let dest = root.join(path);
         fs::create_dir_all(dest.parent().unwrap())?;
         fs::write(dest, bytes)?;
@@ -559,6 +564,7 @@ mod tests {
             .windows(b"KQ_FIXTURE_PLACEHOLDER".len())
             .any(|w| w == b"KQ_FIXTURE_PLACEHOLDER"));
         let module = fs::read(root.join("modules/sample.mod")).unwrap();
+        assert_eq!(&module[32..40], &[0; 8]);
         let module = crate::Doc::parse(&module, "mod", "sample.mod").unwrap();
         let members = module.archive_members().unwrap();
         assert_eq!(members.len(), 3);
