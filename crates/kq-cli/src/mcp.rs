@@ -1696,9 +1696,10 @@ same ResRef across installs (`other`).",
             "kq_cubemap_build",
             "Build an Odyssey TPC cubemap",
             ToolKind::Write,
-            "Build a native TPC cubemap from six compressed DDS faces in Odyssey file order, and pass dry_run first to preview.",
+            "Build a native TPC cubemap from six DDS or TGA faces in Odyssey file order, and pass dry_run first to preview.",
             json!({
-                "faces": { "type": "array", "items": { "type": "string" }, "minItems": 6, "maxItems": 6, "description": "DDS face paths in native file order." },
+                "faces": { "type": "array", "items": { "type": "string" }, "minItems": 6, "maxItems": 6, "description": "Six DDS face paths, or six TGA face paths with compression, in native file order." },
+                "compression": { "type": "string", "enum": ["bc1", "bc3"], "description": "Compress TGA faces and generate their mip chains." },
                 "alpha_test": { "type": "number", "description": "Optional common alpha-test value." },
                 "txi": { "type": "string", "description": "Optional TXI sidecar for other texture settings." },
                 "output": { "type": "string", "description": "Destination .tpc file." },
@@ -2608,6 +2609,7 @@ pub fn build_argv(
         }
         "kq_cubemap_build" => {
             argv.push("cubemap-build".into());
+            opt(&mut argv, "compression", a.str("compression")?);
             texture_build_options(&mut argv, &a)?;
             positionals.extend(a.strs("faces")?.into_iter().map(str::to_string));
         }

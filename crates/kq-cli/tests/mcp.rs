@@ -4480,3 +4480,45 @@ fn mcp_cubemap_build_preserves_native_face_order() {
     let result = Cubemap::parse(&std::fs::read(output).unwrap()).unwrap();
     assert_eq!(result.faces, faces);
 }
+
+#[test]
+fn mcp_cubemap_build_compresses_tga_faces_with_full_mips() {
+    use odyssey_formats::tpc::{Cubemap, PixelFormat};
+
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("reflection.tpc");
+    let colors = [
+        [255, 0, 0, 64],
+        [0, 255, 0, 128],
+        [0, 0, 255, 192],
+        [255, 255, 255, 255],
+        [255, 255, 0, 128],
+        [255, 0, 255, 64],
+    ];
+    let paths: Vec<_> = colors
+        .iter()
+        .enumerate()
+        .map(|(index, &[r, g, b, a])| {
+            let path = dir.path().join(format!("face-{index}.tga"));
+            let mut tga = vec![0; 18];
+            tga[2] = 10;
+            tga[12] = 4;
+            tga[14] = 4;
+            tga[16] = 32;
+            tga[17] = 0x28;
+            tga.extend_from_slice(&[0x8f, b, g, r, a]);
+            std::fs::write(&path, tga).unwrap();
+            path
+        })
+        .collect();
+
+    let request = json!({"output":output,"faces":paths,"compression":"bc3"});
+    let replies = session(dir.path(), &[call(1, "kq_cubemap_build", request)]);
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(replies[0]["result"]["structuredContent"]["mip_levels"], 3);
+    let cube = Cubemap::parse(&std::fs::read(output).unwrap()).unwrap();
+    assert_eq!((cube.side, cube.format), (4, PixelFormat::Bc3));
+    for (index, color) in colors.iter().enumerate() {
+        assert_eq!(&cube.decode_face_mip(index, 2).unwrap().pixels, color);
+    }
+}
