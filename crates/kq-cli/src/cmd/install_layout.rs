@@ -3,13 +3,16 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use kq_edit::install;
-use kq_edit::template::capture_indexed_layout;
+use kq_edit::template::{capture_indexed_layout, capture_indexed_layout_with_table_shapes};
 use serde_json::json;
 
 use crate::{edit_target, exit, Ctx};
 
 #[derive(clap::Args)]
 pub struct Args {
+    /// Include BIF 2DA column names and row labels.
+    #[arg(long)]
+    table_shapes: bool,
     /// Layout JSON destination. Omit to print the layout on stdout.
     #[arg(short, long, value_name = "JSON")]
     output: Option<PathBuf>,
@@ -22,7 +25,12 @@ pub struct Args {
 }
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
-    let layout = capture_indexed_layout(&ctx.index()?)?;
+    let index = ctx.index()?;
+    let layout = if args.table_shapes {
+        capture_indexed_layout_with_table_shapes(&index)?
+    } else {
+        capture_indexed_layout(&index)?
+    };
     if args.dry_run {
         ctx.out.json_value(&json!({
             "dry_run": true,
@@ -31,6 +39,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             "files": layout.files.len(),
             "capsules": layout.capsule_members.len(),
             "bifs": layout.bif_members.len(),
+            "table_shapes": layout.bif_table_shapes.len(),
             "members": layout.capsule_members.values().chain(layout.bif_members.values())
                 .map(|members| members.len()).sum::<usize>(),
         }))?;

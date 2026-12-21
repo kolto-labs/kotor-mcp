@@ -992,9 +992,10 @@ same ResRef across installs (`other`).",
             "kq_install_layout",
             "Export indexed installation layout",
             ToolKind::Write,
-            "Write a names-only JSON layout usable by init-game. Includes physical archive member names without copying payloads; pass dry_run first to preview.",
+            "Write a JSON layout usable by init-game. Captures physical archive member names and optional BIF 2DA labels. Resource payloads and table cells are excluded; pass dry_run first to preview.",
             json!({
                 "output": {"type": "string", "description": "Destination layout JSON file."},
+                "table_shapes": {"type": "boolean", "description": "Include BIF 2DA column names and row labels."},
                 "dry_run": {"type": "boolean"},
                 "no_backup": {"type": "boolean"}
             }),
@@ -1706,6 +1707,7 @@ pub fn build_argv(
         }
         "kq_install_layout" => {
             argv.push("install-layout".into());
+            flag(&mut argv, "table-shapes", a.bool("table_shapes")?);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);

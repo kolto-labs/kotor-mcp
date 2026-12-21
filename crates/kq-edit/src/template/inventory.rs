@@ -2,12 +2,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use kq_index::{Game, Index, RootKind, SourceKind};
+use kq_index::{read_resource, Game, Index, RootKind, SourceKind};
+use odyssey_formats::twoda::TwoDaFile;
 use serde::Serialize;
 
 use crate::{EditError, Result};
 
-use super::retail_layout::{portable_member, portable_segment};
+use super::retail_layout::{portable_member, portable_segment, TableShape};
+use super::STARTER_CURSOR_BIF;
 
 /// The names-only subset accepted by `init-game --layout`.
 #[derive(Debug, Serialize)]
@@ -16,6 +18,8 @@ pub struct IndexedLayout {
     pub files: Vec<String>,
     pub capsule_members: BTreeMap<String, BTreeSet<String>>,
     pub bif_members: BTreeMap<String, BTreeSet<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub bif_table_shapes: BTreeMap<String, TableShape>,
 }
 
 /// Capture indexed file paths and physical archive members. No payloads are read.
@@ -89,7 +93,42 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
         files: files.into_values().collect(),
         capsule_members,
         bif_members,
+        bif_table_shapes: BTreeMap::new(),
     })
+}
+
+/// Capture physical KEY/BIF 2DA headers and row labels without exporting cells.
+pub fn capture_indexed_layout_with_table_shapes(index: &Index) -> Result<IndexedLayout> {
+    let mut layout = capture_indexed_layout(index)?;
+    for resource in &index.resources {
+        if index.source(resource).kind != SourceKind::Chitin
+            || resource.restype.extension() != Some("2da")
+            || index
+                .rel_file(resource)
+                .eq_ignore_ascii_case(STARTER_CURSOR_BIF)
+        {
+            continue;
+        }
+        let name = resource.filename();
+        let locator = index.virt_path(resource);
+        let bytes = read_resource(index, resource)?;
+        let tabbed = kq_format::twoda::nul_separators_as_tabs(&bytes);
+        let table = TwoDaFile::parse(tabbed.as_deref().unwrap_or(&bytes), &locator)?;
+        let shape = TableShape {
+            columns: (0..table.column_count())
+                .map(|i| table.column_label(i).map(str::to_owned))
+                .collect::<std::result::Result<_, _>>()?,
+            row_labels: (0..table.row_count())
+                .map(|i| table.row_label(i).map(str::to_owned))
+                .collect::<std::result::Result<_, _>>()?,
+            cells: Vec::new(),
+        };
+        shape.validate(&locator)?;
+        if layout.bif_table_shapes.insert(name, shape).is_some() {
+            return Err(invalid(&locator, "duplicate KEY/BIF 2DA identity"));
+        }
+    }
+    Ok(layout)
 }
 
 fn portable_path(path: &Path) -> Result<String> {
