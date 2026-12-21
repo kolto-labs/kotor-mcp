@@ -12,6 +12,7 @@ to choose how to check the next change.
 | [xoreos](https://github.com/xoreos/xoreos) | Consult its Aurora/Odyssey resource loading and format implementations when diagnosing an interoperability difference. |
 | [reone](https://github.com/OpenKotOR/reone) | Run the original [Sky Study scene](sky-study-runtime.md) in both editions to exercise loading, rendering, collision, movement, and script execution together. |
 | [PyKotor](https://github.com/OpenKotOR/PyKotor) and [Holocron Toolset](https://github.com/OpenKotOR/PyKotor/wiki/Holocron-Toolset-Getting-Started) | Check resource edits with an independent reader. Use Module Designer and Indoor Map Builder to verify that room kits can be used in the visual workflow. |
+| [MDLOps](https://github.com/ndixUR/mdlops) | Independently compile or decompile Odyssey model and walkmesh ASCII. Compare native fields and geometry when checking an interchange change. |
 | [KotorBlender](https://github.com/ndixUR/kotorblender) | Import and export the Odyssey MDL/MDX pair when verifying the handoff between editable Blender geometry and the native asset. |
 
 xoreos-tools 0.0.6 listed the generated KEY and all 13 entries in
@@ -44,6 +45,27 @@ for original K1 and K2 roots.
 | [Unity prefabs](https://docs.unity.com/en-us/engine/6000.0/manual/working-with-gameobjects/prefabs) and [Godot PackedScene](https://docs.godotengine.org/en/stable/classes/class_packedscene.html) | Author an object blueprint once and place instances by reference. Check the blueprint and the instance in the GIT independently. |
 | [Unreal cooking and packaging](https://dev.epicgames.com/documentation/unreal-engine/build-operations-cooking-packaging-deploying-and-running-projects-in-unreal-engine) | Compile editable input to the edition-specific asset, package it in the intended archive, and verify that the installer and engine resolve that copy. |
 | [Roblox Studio with Rojo](https://create.roblox.com/docs/projects/rojo) and [Godot command-line builds](https://docs.godotengine.org/en/stable/tutorials/editor/command_line_tutorial.html) | Keep authoring inputs on disk so the editor, CLI, and CI can build from the same project. Compare CLI and MCP output using the same inputs and edition. |
+
+## Choose the check that matches the edit
+
+Start with the [KQ project and scene workflow](../README.md#project-and-scene-workflow).
+The [Sky Study walkthrough](sky-study-runtime.md#inspect-and-edit-the-study-module)
+shows the same inspect, preview, apply, and readback sequence in CLI and MCP.
+If you already use PyKotor, see [Moving from PyKotor CLI](../README.md#moving-from-pykotor-cli)
+for the corresponding commands.
+
+| Change | What to verify |
+| --- | --- |
+| Place a blueprint or change a module entry point | Check the saved GIT or IFO with an independent GFF reader. Compare the CLI and MCP archive members, then enter the module in the runtime to check the placement. [K1 and K2 entry-point checks](https://github.com/kolto-labs/kotor-mcp/pull/49) |
+| Edit model geometry, collision, or lights | Keep the original MDL/MDX pair. Use KQ's `mdl-ascii` for its checked exact-rebuild path and `mdl-ascii-pykotor` when sending a supported model to PyKotor. Compare model and collision data with MDLOps. For lights, check the light radius and flare radius separately. PyKotor's ASCII writer can omit dynamic-light fields. [K1 and K2 light-radius checks](https://github.com/kolto-labs/kotor-mcp/pull/144) |
+| Convert a texture | Check dimensions, orientation, alpha, and the intended mip level with an independent decoder. Select `dds` for standard DDS interchange or `bioware-dds` for the native compact variant. [K1, K2, and NWN EE texture checks](https://github.com/kolto-labs/kotor-mcp/pull/44) |
+| Edit saved state or a module journal | Read the changed values and native types with PyKotor. Compare the backup and untouched archive members with the original. [Save and inventory checks](https://github.com/kolto-labs/kotor-mcp/pull/137) · [Journal checks](https://github.com/kolto-labs/kotor-mcp/pull/138) |
+| Ship an installer patch | Apply it to a clean copy and compare the resulting resource data with the edited source. For multi-module patches, include two modules that reuse a ResRef and check each destination independently. [Multi-module patch checks](https://github.com/kolto-labs/kotor-mcp/pull/53) |
+
+The model writer's accepted ASCII subset is listed under
+[model authoring](../README.md#build-a-static-odyssey-model). Existing particle emitters
+can be inspected in a native model. The ASCII tile authoring workflow described
+there does not write them.
 
 File paths and archive members call for separate checks. A file tree can
 match expected retail paths while an empty archive is still missing the
