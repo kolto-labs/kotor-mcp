@@ -2,7 +2,7 @@
 
 use anyhow::{ensure, Context, Result as AnyResult};
 pub use odyssey_formats::bioware_dds::BlockCompression;
-use odyssey_formats::{bioware_dds, dds};
+use odyssey_formats::{bioware_dds, dds, tpc::DecodedMip};
 
 pub use odyssey_formats::tpc::{Cubemap, Flipbook, FrameGrid, PixelFormat, Texture, TpcError};
 
@@ -218,7 +218,51 @@ pub fn flipbook_from_tga_sheet(
     compression: BlockCompression,
     txi: Vec<u8>,
 ) -> AnyResult<Flipbook> {
+    let grid = compress_tga_grid(from_tga(bytes)?, columns, rows, compression)?;
+    Ok(Flipbook::new(
+        grid.width,
+        grid.height,
+        compressed_format(compression),
+        grid.tiles,
+        txi,
+    ))
+}
+
+/// Encode six square TGA tiles in native face order, horizontally or vertically.
+pub fn cubemap_from_tga_strip(bytes: &[u8], compression: BlockCompression) -> AnyResult<Cubemap> {
     let sheet = from_tga(bytes)?;
+    let (width, height) = (u32::from(sheet.width), u32::from(sheet.height));
+    let (columns, rows) = if width == height * 6 {
+        (6, 1)
+    } else if height == width * 6 {
+        (1, 6)
+    } else {
+        anyhow::bail!("cubemap TGA strip must contain six squares in one row or column");
+    };
+    let grid = compress_tga_grid(sheet, columns, rows, compression)?;
+    let faces = grid
+        .tiles
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("cubemap strip requires six faces"))?;
+    Ok(Cubemap::new(
+        grid.width,
+        compressed_format(compression),
+        faces,
+    ))
+}
+
+struct CompressedGrid {
+    width: u16,
+    height: u16,
+    tiles: Vec<Vec<Vec<u8>>>,
+}
+
+fn compress_tga_grid(
+    sheet: Texture,
+    columns: u16,
+    rows: u16,
+    compression: BlockCompression,
+) -> AnyResult<CompressedGrid> {
     ensure!(
         columns > 0 && rows > 0 && sheet.width % columns == 0 && sheet.height % rows == 0,
         "TGA sheet dimensions must be divisible by the positive grid dimensions"
@@ -229,7 +273,7 @@ pub fn flipbook_from_tga_sheet(
     let tile_height = usize::from(height);
     let mip_count = Flipbook::frame_mip_count(width, height);
     let pixels = into_rgba(sheet)?;
-    let mut frames = Vec::new();
+    let mut tiles = Vec::new();
     let mut tile = Vec::with_capacity(tile_height * tile_stride);
     // TGA decoding normalizes the entire image to bottom-origin rows.
     // Walk the tiles from the top, keeping each tile's native row order.
@@ -241,16 +285,14 @@ pub fn flipbook_from_tga_sheet(
                 tile.extend_from_slice(&pixels[offset..offset + tile_stride]);
             }
             let frame = compress_rgba(&tile, width, height, compression, mip_count)?;
-            frames.push(frame.levels);
+            tiles.push(frame.levels);
         }
     }
-    Ok(Flipbook::new(
+    Ok(CompressedGrid {
         width,
         height,
-        compressed_format(compression),
-        frames,
-        txi,
-    ))
+        tiles,
+    })
 }
 
 fn into_rgba(image: Texture) -> AnyResult<Vec<u8>> {
@@ -371,33 +413,47 @@ pub fn flipbook_sheet_to_tga(flipbook: &Flipbook, level: usize) -> Result<Vec<u8
     if flipbook.frames.len() != usize::from(grid.columns) * usize::from(grid.rows) {
         return Err(TpcError("flipbook frame count does not match sheet grid"));
     }
-    let initial = flipbook.decode_frame_mip(0, level)?;
+    tile_grid_to_tga(grid.columns, grid.rows, |frame| {
+        flipbook.decode_frame_mip(frame, level)
+    })
+}
+
+/// Export six native-order cubemap faces as a top-origin vertical TGA strip.
+pub fn cubemap_strip_to_tga(cubemap: &Cubemap, level: usize) -> Result<Vec<u8>, TpcError> {
+    tile_grid_to_tga(1, 6, |face| cubemap.decode_face_mip(face, level))
+}
+
+fn tile_grid_to_tga<'a>(
+    columns: u16,
+    rows: u16,
+    mut read: impl FnMut(usize) -> Result<DecodedMip<'a>, TpcError>,
+) -> Result<Vec<u8>, TpcError> {
+    let initial = read(0)?;
     if initial.format != PixelFormat::Rgba {
-        return Err(TpcError("flipbook sheet requires decoded RGBA frames"));
+        return Err(TpcError("texture sheet requires decoded RGBA tiles"));
     }
     let (tile_width, tile_height) = (initial.width, initial.height);
     let sheet_axis = |frame: u16, tiles: u16| {
         frame
             .checked_mul(tiles)
-            .ok_or(TpcError("flipbook sheet dimensions exceed TGA range"))
+            .ok_or(TpcError("texture sheet dimensions exceed TGA range"))
     };
-    let width = sheet_axis(tile_width, grid.columns)?;
-    let height = sheet_axis(tile_height, grid.rows)?;
+    let width = sheet_axis(tile_width, columns)?;
+    let height = sheet_axis(tile_height, rows)?;
     let (mut bytes, _) = tga_header(width, height, PixelFormat::Rgba, true)?;
     let image_bytes = PixelFormat::Rgba.level_size(width, height)?;
     let total = TGA_HEADER_SIZE
         .checked_add(image_bytes)
-        .ok_or(TpcError("flipbook sheet size exceeds addressable memory"))?;
+        .ok_or(TpcError("texture sheet size exceeds addressable memory"))?;
     bytes
         .try_reserve_exact(image_bytes)
-        .map_err(|_| TpcError("could not allocate flipbook sheet"))?;
+        .map_err(|_| TpcError("could not allocate texture sheet"))?;
     bytes.resize(total, 0);
     let tile_stride = usize::from(tile_width) * 4;
     let tile_height = usize::from(tile_height);
     let sheet_stride = usize::from(width) * 4;
-    let columns = usize::from(grid.columns);
-    let tiles = std::iter::once(Ok(initial))
-        .chain((1..flipbook.frames.len()).map(|frame| flipbook.decode_frame_mip(frame, level)));
+    let columns = usize::from(columns);
+    let tiles = std::iter::once(Ok(initial)).chain((1..columns * usize::from(rows)).map(read));
     for (frame, mip) in tiles.enumerate() {
         let mip = mip?;
         let column = frame % columns;

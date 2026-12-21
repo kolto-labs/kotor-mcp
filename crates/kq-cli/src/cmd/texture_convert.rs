@@ -53,7 +53,7 @@ pub struct Args {
     txi: Option<PathBuf>,
 
     /// Compress a TGA source for TPC or DDS output.
-    #[arg(long, value_enum, conflicts_with_all = ["face", "frame", "sheet", "level"])]
+    #[arg(long, value_enum, conflicts_with_all = ["face", "frame", "sheet", "cube_strip", "level"])]
     compression: Option<Compression>,
 
     /// Generate every level through 1×1 from the TGA source.
@@ -71,6 +71,10 @@ pub struct Args {
     /// Export every flipbook frame as a top-origin TGA sheet.
     #[arg(long, conflicts_with_all = ["frame", "face"])]
     sheet: bool,
+
+    /// Export every cubemap face as a native-order vertical TGA strip.
+    #[arg(long, conflicts_with_all = ["face", "frame", "sheet"])]
+    cube_strip: bool,
 
     /// Recover a missing fps value from the legacy TXI spelling fp.
     #[arg(long)]
@@ -108,8 +112,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 && args.face.is_none()
                 && args.frame.is_none()
                 && !args.sheet
+                && !args.cube_strip
                 && args.level.is_none(),
-            "TXI export requires a native TPC without a face, frame, sheet, or mip selection"
+            "TXI export requires a native TPC without a face, frame, sheet, strip, or mip selection"
         );
         let (bytes, mip_levels) = texture_convert::embedded_txi(&input)?;
         ensure!(!bytes.is_empty(), "the source TPC has no embedded TXI");
@@ -136,6 +141,23 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             txi_bytes: texture.txi.len(),
             embedded_txi_bytes: None,
             frame_grid: Some(texture.grid()?),
+        };
+        return write_conversion(ctx, args, bytes, info);
+    }
+    if args.cube_strip {
+        ensure!(
+            !is_dds && !microsoft_dds && matches!(args.to, OutputFormat::Tga),
+            "--cube-strip requires a native TPC cubemap source and a TGA destination"
+        );
+        let texture = texture_convert::Cubemap::parse(&input)?;
+        let level = args.level.unwrap_or(0);
+        let bytes = texture_convert::cubemap_strip_to_tga(&texture, level)?;
+        let info = ConversionInfo {
+            level: Some(level),
+            mip_levels: texture.faces[0].len(),
+            txi_bytes: texture.txi.len(),
+            embedded_txi_bytes: None,
+            frame_grid: None,
         };
         return write_conversion(ctx, args, bytes, info);
     }
@@ -282,6 +304,9 @@ fn write_conversion(ctx: &Ctx, args: Args, bytes: Vec<u8>, info: ConversionInfo)
         if let Some(face) = args.face {
             println!("Source cubemap face {face} in native file order.");
         }
+        if args.cube_strip {
+            println!("Source cubemap strip contains six faces in native file order.");
+        }
         if let Some(bytes) = info.embedded_txi_bytes {
             println!("TXI sidecar contains {bytes} bytes.");
         }
@@ -330,6 +355,9 @@ fn write_conversion(ctx: &Ctx, args: Args, bytes: Vec<u8>, info: ConversionInfo)
         }
         if args.sheet {
             report["exported_sheet"] = true.into();
+        }
+        if args.cube_strip {
+            report["exported_cube_strip"] = true.into();
         }
         if let Some(grid) = info.frame_grid {
             report["source_frame_grid"] = serde_json::json!({

@@ -269,6 +269,18 @@ kq cubemap-build --compression bc3 -o reflection.tpc \
   face-0.tga face-1.tga face-2.tga face-3.tga face-4.tga face-5.tga
 ```
 
+Use `texture-convert --cube-strip --to tga` to export all six faces as
+one vertical strip. Face zero is at the top, and each tile uses the same
+orientation as its standalone `--face` export. Use `--level` to choose
+a mip across all six faces. `cubemap-build --sheet` accepts six square
+tiles in a row or column in Odyssey file order and defaults to BC3.
+In MCP, use `cube_strip: true` on export and `sheet` on import.
+
+```sh
+kq texture-convert reflection.tpc --cube-strip --to tga -o faces.tga
+kq cubemap-build --sheet faces.tga -o rebuilt.tpc
+```
+
 For a native animated TPC, use `--frame N` to export a frame in file order,
 starting at zero. TGA exports one mip. Either DDS format exports the frame's
 full compressed mip chain as a 2D texture. `kq_texture_convert` accepts
