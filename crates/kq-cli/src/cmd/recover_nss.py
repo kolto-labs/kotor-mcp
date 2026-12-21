@@ -861,6 +861,72 @@ def telos_b4d4(s, path, folder):
         return f'#include "{include}"\n\n' + main + "\n"
 
 
+def dxun_clear_player_party(s, path, folder):
+    """Restore the shipped party cleanup helper in the Dxun transition scripts."""
+    if (
+        not path.parent.name.upper().startswith("403DXN_")
+        or "#include" in s
+        or not (folder / "k_inc_glob_party.nss").is_file()
+    ):
+        return
+    names_by_script = {
+        "a_second_visit": {
+            "sub2": "StageSecondVisitParty", "oNpc_kelborn": "oCompanion",
+            "oWp_end_kelborn": "oDestination",
+        },
+        "a_to_tomb": {
+            "sub4": "TravelToFreedonNaddTomb", "sub2": "ClearSpawnedCompanions",
+            "int1": "nNPC", "int2": "bIsXbox", "string1": "sCompanionTag",
+            "object1": "oCompanion", "effect1": "eParalyze", "oNPC": "oLeader",
+            "nParam1": "nTransition", "nGlobal": "nFirstCompanion",
+            "int5": "nSecondCompanion", "int7": "nThirdCompanion", "int9": "nNPC",
+        },
+    }
+    names = names_by_script.get(path.stem)
+    if not names:
+        return
+    code = mask(s)
+    for helper, sig, body, start in functions(code):
+        if not re.fullmatch(r"sub\d+", helper) or sig != ("void", ()):
+            continue
+        if not re.fullmatch(
+            r"SetPartyLeader\(0xFFFFFFFF\);int(\w+)=0;"
+            r"while\(\(\1<12\)\)\{if\(IsNPCPartyMember\(\1\)\)"
+            r"\{RemoveNPCFromPartyToBase\(\1\);\}\(\1\+\+\);\}",
+            re.sub(r"\s+", "", body),
+        ):
+            continue
+        prefix, count = re.subn(
+            rf"(?m)^void\s+{helper}\s*\(\s*\)\s*;[^\S\n]*\n", "", s[:start],
+        )
+        if count != 1:
+            return
+        end = code.index("{", start) + len(body) + 2
+        source = prefix.rstrip() + '\n\n#include "k_inc_glob_party"\n\n' + s[end:].lstrip()
+        if path.stem == "a_to_tomb":
+            expected_tags = (
+                "atton", "baodur", "mand", "disciple", "g0t0", "handmaiden",
+                "hanharr", "hk47", "kreia", "mira", "t3m4", "visasmarr",
+            )
+            expected_cases = list(zip("0 1 2 11 3 4 10 5 6 7 8 9".split(), expected_tags))
+            source_code = mask(source)
+            for name, signature, tag_body, tag_start in functions(source_code):
+                if not re.fullmatch(r"sub\d+", name) or signature != ("string", ("int",)):
+                    continue
+                body_start = source_code.index("{", tag_start) + 1
+                raw = source[body_start:body_start + len(tag_body)]
+                cases = re.findall(r'case (\d+):\s*return "(\w+)";\s*break;', raw)
+                if cases != expected_cases:
+                    return
+                header = '#include "k_inc_glob_party"\n\n'
+                source = source[:tag_start] + source[body_start + len(tag_body) + 1:].lstrip("\n")
+                source = re.sub(rf"(?m)^string {name}\(int \w+\);\n", "", source)
+                source = header + source.replace(header, "")
+                names = {**names, name: "GetNPCTag"}
+                break
+        return replace(source, {**names, helper: "ClearPlayerParty"})
+
+
 def telos_west_b4d4(s, path, folder):
     """Restore shipped party helpers in the later Telos B-4D4 scripts."""
     if (
@@ -7249,6 +7315,9 @@ def proposals(path, folder, reference, profile="stock"):
     academy = telos_academy_scene(s, path, folder) or telos_dojo_events(s, path, folder)
     if academy:
         yield encode_source(academy)
+    party = dxun_clear_player_party(s, path, folder)
+    if party:
+        yield encode_source(party)
     switch = telos_b4d4(s, path, folder) or telos_west_b4d4(s, path, folder)
     if switch:
         yield encode_source(switch)
