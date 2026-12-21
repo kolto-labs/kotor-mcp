@@ -469,6 +469,15 @@ If the AI globals come first, the generated script includes the AI library
 first too. Some encounters need `k_inc_gen_early.nss`. Use the matching
 module NCS even when the script name starts with a different area prefix.
 
+For K1 Gamorrean and rakghoul scripts, use a separate include directory per
+Taris module. Start with the K1 includes and add `k_inc_gen_early.nss` for
+Lower City combat scripts. Run `recover-nss --emit-creature-include` with the
+flattened source and its module NCS. In Kotor MCP, set `emit_creature_include`
+to `true`. Save the verified output outside the include directory, then move
+it there as `k_inc_tar_cre.nss` and rerun without the flag to get the caller.
+The four modules use different tags, distances or idle actions. If the header
+doesn't match the caller's version, the Taris rule skips it.
+
 For K1 treasure containers, put the stock treasure include and the reconstructed
 `k_inc_util_old.nss` in a working directory. Run the original caller through
 `recover-nss` with `--emit-treasure-include` to print the earlier loot table.

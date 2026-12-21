@@ -10,6 +10,7 @@ from recover_nss import (
     scene_scopes,
     swoop_vectors,
     repair_treasure,
+    taris_creature,
     treasure_header,
     tsl_treasure_header,
     treasure_caller,
@@ -40,6 +41,32 @@ from recover_nss import (
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_taris_dispatch_preserves_module_tags_and_role_order(self):
+        source = "".join(f"int intGLOB_{i+1} = {i};\n" for i in range(4))
+        source += """
+void sub5() {}
+void sub4() { GetObjectByTag("tar04_alphaghoul"); }
+void sub3() {}
+void sub2() { GetObjectByTag("tar04_vulkarenf"); }
+void sub1(int intParam1) {
+    switch (intParam1) {
+        case 0: sub2(); break;
+        case 1: sub3(); break;
+        case 2: sub4(); break;
+        case 3: sub5(); break;
+    }
+    ActionDoCommand(sub1(intParam1));
+}
+void main() { sub1(intGLOB_3); }
+"""
+        header, caller = taris_creature(source)
+        self.assertIn(b'GetObjectByTag("tar04_vulkarenf")', header)
+        self.assertIn(b"case 1: TAR_RaiderLeaderActions();", header)
+        self.assertIn("TAR_CreatureActions(TAR_RAKGHOUL)", caller)
+        self.assertIsNone(taris_creature(caller))
+        self.assertIsNone(taris_creature(source.replace("case 3: sub5", "case 3: sub2")))
+        self.assertIsNone(taris_creature(source.replace("intGLOB_3 = 2", "intGLOB_3 = 1")))
+
     def test_same_name_counterpart_is_idempotent(self):
         import tempfile
 
