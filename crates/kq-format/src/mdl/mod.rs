@@ -89,6 +89,22 @@ pub fn model_references(bytes: &[u8]) -> ModelReferences {
     references
 }
 
+/// Read the declared MDX byte count and direct dependencies of a native PC MDL.
+pub fn read_binary_dependencies(bytes: &[u8], path: &Path) -> Result<(u32, ModelReferences)> {
+    if !sniff_binary(bytes) {
+        return Err(FormatError::Malformed {
+            path: path.to_path_buf(),
+            message: "expected a binary PC Odyssey MDL".into(),
+        });
+    }
+    // The 12-byte preamble is followed by a geometry header and its root pointer.
+    // sniff_binary has already checked that these preamble bytes exist.
+    let mdx_size = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+    let mut references = binary::model_references_at(bytes, path)?;
+    references.normalize();
+    Ok((mdx_size, references))
+}
+
 /// Collect all names for the existing resource graph.
 pub fn texture_refs(bytes: &[u8]) -> Vec<String> {
     let ModelReferences {

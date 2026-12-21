@@ -935,6 +935,7 @@ fn all_tool_definitions() -> Vec<Value> {
                 "scripts": {"type":"boolean", "description":"Check compiled scripts bound to module, area and placed-object events. With dialogues enabled, also check scripts bound to referenced dialogue."},
                 "dialogues": {"type":"boolean", "description":"Check conversation references and link targets for placed creatures, doors and placeables."},
                 "layout": {"type":"boolean", "description":"Check room placement, visibility references and area walkmesh transitions."},
+                "layout_models": {"type":"boolean", "description":"With layout enabled, audit model pairs and direct material dependencies."},
                 "layout_compatible": {"type":"boolean", "description":"With layout enabled, recover supported retail layout variants and report source diagnostics."}
             }),
             &[],
@@ -949,6 +950,7 @@ fn all_tool_definitions() -> Vec<Value> {
                 "area": {"type": "string", "description": "Indexed area ResRef, for example atrium"},
                 "module": {"type": "string", "description": "Limit indexed lookup to this module"},
                 "walkmeshes": {"type": "boolean", "description": "Check indexed walkmesh transitions and report unmatched reverse edges."},
+                "models": {"type": "boolean", "description": "Check indexed LYT model pairs and their direct material dependencies."},
                 "lyt": {"type": "string", "description": "Local LYT file path"},
                 "vis": {"type": "string", "description": "Local VIS file path"}
             }),
@@ -1926,12 +1928,14 @@ pub fn build_argv(
             flag(&mut argv, "dialogues", a.bool("dialogues")?);
             flag(&mut argv, "layout", a.bool("layout")?);
             flag(&mut argv, "layout-compatible", a.bool("layout_compatible")?);
+            flag(&mut argv, "layout-models", a.bool("layout_models")?);
             flag(&mut argv, "scripts", a.bool("scripts")?);
             positionals.extend(a.str("module")?.map(str::to_owned));
         }
         "kq_layout_check" => {
             argv.push("layout-check".into());
             flag(&mut argv, "walkmeshes", a.bool("walkmeshes")?);
+            flag(&mut argv, "models", a.bool("models")?);
             flag(&mut argv, "compatible", a.bool("compatible")?);
             opt(&mut argv, "area", a.str("area")?);
             opt(&mut argv, "module", a.str("module")?);
