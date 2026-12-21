@@ -122,6 +122,21 @@ pub fn read_with_mdx(mdl: &[u8], mdx: &[u8], path: &Path) -> Result<Model> {
     }
 }
 
+/// Raw compressed orientation rows keyed by clip index and node ID.
+pub type PackedAnimationOrientations =
+    std::collections::BTreeMap<(usize, i32), Vec<odyssey_formats::mdl::PackedOrientationKey>>;
+
+/// Decode a binary MDL/MDX pair and retain the original packed orientation words.
+pub fn read_with_packed_orientations(
+    mdl: &[u8],
+    mdx: &[u8],
+    path: &Path,
+) -> Result<(Model, PackedAnimationOrientations)> {
+    let mut packed = PackedAnimationOrientations::new();
+    let model = binary::read_capturing(mdl, Some(mdx), path, Some(&mut packed))?;
+    Ok((model, packed))
+}
+
 pub fn read_ascii(data: &[u8], path: &Path) -> Result<Model> {
     ascii::read(data, path)
 }

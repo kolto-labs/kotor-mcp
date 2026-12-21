@@ -209,6 +209,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let mut inline_vertices = false;
     let mut animations = Vec::new();
     let mut settings = TileSettings::default();
+    let mut compress_quaternions = None;
     let mut section = Section::Header;
     let mut seen = HashSet::new();
     let mut braced_node = false;
@@ -231,7 +232,12 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     if name == Some(*model) && supermodel.eq_ignore_ascii_case("null") => {}
                 (Section::Header, "classification", [kind])
                     if kind.eq_ignore_ascii_case("tile") => {}
-                (Section::Header, "classification_unk1" | "compress_quaternions", ["0"]) => {}
+                (Section::Header, "classification_unk1", ["0"]) => {}
+                (Section::Header, "compress_quaternions", [value @ ("0" | "1")])
+                    if compress_quaternions.is_none() =>
+                {
+                    compress_quaternions = Some(*value == "1")
+                }
                 (Section::Header, "ignorefog", [value @ ("0" | "1")]) => {
                     ensure!(seen.insert(key.clone()), "duplicate directive {key}");
                     settings.affected_by_fog = *value == "0";
@@ -437,6 +443,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                         model,
                         &geometry,
                         inline_vertices,
+                        compress_quaternions.unwrap_or(false),
                     )?);
                 }
                 (Section::EndGeometry, "donemodel", [model]) if name == Some(*model) => {
@@ -686,7 +693,11 @@ pub(super) fn export(
 ) -> Result<String> {
     use kq_format::mdl::{self, NodeKind};
     ensure!(mdl::sniff_binary(mdl), "expected a PC binary MDL");
-    let model = mdl::read_with_mdx(mdl, mdx, path)?;
+    let (model, packed) = mdl::read_with_packed_orientations(mdl, mdx, path)?;
+    ensure!(
+        !pykotor || packed.is_empty(),
+        "compressed orientations require native mdl-ascii for an exact export"
+    );
     let game = kq_index::Game::parse(&model.game).context("unknown model edition")?;
     let root = model.root.as_deref().context("model has no root node")?;
     let settings = TileSettings {
@@ -697,7 +708,7 @@ pub(super) fn export(
         allow_animations || model.animations.is_empty(),
         "static ASCII export requires an unanimated model"
     );
-    let animations = super::animation::project_clips(&model, &root.children)?;
+    let animations = super::animation::project_clips(&model, &root.children, &packed)?;
     if !matches!(root.children.as_slice(), [node] if node.kind == NodeKind::Trimesh
         && node.name == mesh_node_name(&model.name))
     {
@@ -1155,6 +1166,37 @@ donemodel sample
             "node dummy steam\nparent room",
         );
         assert!(parse_tile(&wrong_parent).is_err());
+    }
+
+    #[test]
+    fn native_ascii_preserves_packed_and_plain_orientation_tracks() {
+        let geometry =
+            "newmodel room\nbeginmodelgeom room\nnode dummy room\nparent NULL\nendnode\n\
+            node dummy hinge\nparent room\nendnode\nendmodelgeom room\n";
+        let clip = "newanim turn room\nlength 1\nanimroot room\n\
+            node dummy room\nparent NULL\norientationkey 2\n0 0 0 1 0\n1 0 0 1 1.25\nendnode\n\
+            node dummy hinge\nparent room\norientationpackedkey 2\n0 0x7fdffbff\n1 0xd01ffbff\nendnode\n\
+            doneanim turn room\ndonemodel room";
+        let path = std::path::Path::new("room.mdl");
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let source = format!("{geometry}{clip}");
+            let pair = super::super::encode_tile(game, &parse_tile(&source).unwrap()).unwrap();
+            let text = super::super::ascii_from_pair(&pair.mdl, &pair.mdx, path).unwrap();
+            assert!(text.contains("orientationkey"));
+            assert!(text.contains("orientationpackedkey"));
+            assert!(text.contains("0xd01ffbff"));
+            let rebuilt = super::super::encode_tile(game, &parse_tile(&text).unwrap()).unwrap();
+            assert_eq!(pair.mdl, rebuilt.mdl);
+            assert_eq!(pair.mdx, rebuilt.mdx);
+            assert!(super::super::pykotor_ascii_from_pair(&pair.mdl, &pair.mdx, path).is_err());
+
+            let compressed = format!("compress_quaternions 1\n{source}");
+            let pair = super::super::encode_tile(game, &parse_tile(&compressed).unwrap()).unwrap();
+            let (_, words) =
+                kq_format::mdl::read_with_packed_orientations(&pair.mdl, &pair.mdx, path).unwrap();
+            assert_eq!(words.len(), 2);
+            assert_eq!(words[&(0, 0)][0].word, 0x7fdffbff);
+        }
     }
 
     #[test]

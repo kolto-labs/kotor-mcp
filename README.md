@@ -469,6 +469,12 @@ name of its geometry node and the same parent. An unkeyed dummy group
 stays in the animation tree when its descendant has keys. Emitters
 also accept linear `birthratekey` rows with a time and non-negative
 particles-per-second value. AABB collision stays static.
+Set `compress_quaternions 1` to pack animation orientation keys in the
+native PC format. Omit the directive to keep full-precision keys. When
+`mdl-ascii` exports a packed track, it writes `orientationpackedkey`
+rows with a time and a 32-bit hexadecimal word. This also preserves
+models that mix packed and floating-point tracks. The exact
+`mdl-ascii-pykotor` projection requires floating-point orientations.
 Unsupported directives produce an error before the output directory is created.
 For a door that uses the first open state, name the clips `opening1` and
 `closing1` so the normal open and close actions can find them.
