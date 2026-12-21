@@ -232,8 +232,11 @@ either, kq still shows the disassembly with numeric routine IDs.
 kq grep proceduretype -t tpc -l
 ```
 
-TPC output is header metadata plus the trailing TXI text. Pixels are not
-decoded.
+TPC output includes header metadata and the embedded TXI. For a native
+flipbook, `kq cat texture.tpc` also shows the frame dimensions, frames per
+second, grid, and mip levels per frame under `flipbook`. The top-level
+`mipmaps` still reports the header value. When the texture uses the legacy
+`fp` spelling, `uses_legacy_rate` is true.
 
 ### What does the game never reach?
 
