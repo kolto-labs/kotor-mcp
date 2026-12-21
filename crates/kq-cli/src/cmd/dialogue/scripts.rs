@@ -2,7 +2,7 @@ use anyhow::{bail, Result};
 use kq_index::{Index, RootKind};
 use odyssey_formats::gff::{FieldValue, GffFile, GffStruct};
 
-use crate::cmd::script_audit::{ScriptAudit, ScriptCheck};
+use crate::cmd::script_audit::ScriptAudit;
 
 pub(super) fn check_scope(index: &Index, module: Option<&str>) -> Result<()> {
     match (index.kind, module) {
@@ -32,13 +32,7 @@ fn list<'a>(parent: &'a GffStruct, name: &str) -> &'a [GffStruct] {
     }
 }
 
-pub(super) fn audit(
-    index: &Index,
-    module: Option<&str>,
-    owner: &str,
-    file: &GffFile,
-) -> Result<Vec<ScriptCheck>> {
-    let mut audit = ScriptAudit::new(index, module);
+pub(in crate::cmd) fn scan(audit: &mut ScriptAudit<'_>, owner: &str, file: &GffFile) -> Result<()> {
     audit.scan_fields(
         owner,
         "",
@@ -68,5 +62,5 @@ pub(super) fn audit(
             }
         }
     }
-    Ok(audit.checks)
+    Ok(())
 }
