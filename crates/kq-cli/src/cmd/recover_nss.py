@@ -3975,6 +3975,33 @@ def restore_duel_gender_check(s, reference):
     yield replace(out, {"int1": "nGender", "int3": "bMatchesGender"})
 
 
+def restore_elder_conversation(s, folder, reference):
+    """Restore the earlier Lehon party-leader and conversation calls."""
+    include = '#include "k_inc_unk_elder"'
+    setup = "SetPartyLeader(NPC_PLAYER);"
+    speaker = "object oPC = GetFirstPC();"
+    call = "ActionStartConversation(oPC,"
+    if (
+        include in s
+        or not (folder / "k_inc_unk_elder.nss").is_file()
+        or not all(
+            mark in reference for mark in (b"setting leader 1", b"unk42_redelder")
+        )
+        or not all(s.count(line) == 1 for line in ("void main()", setup, speaker, call))
+    ):
+        return
+    body = s[s.index("void main()") :]
+    body = re.sub(r"(?m)^\s*" + re.escape(speaker) + r"[^\S\n]*\n", "\n", body)
+    indent = re.search(r"(?m)^([ \t]*)" + re.escape(setup), body)[1]
+    body = body.replace(
+        setup,
+        'Db_PostString("setting leader 1");\n'
+        + indent
+        + "Db_PrintInteger(SetPartyLeader(-1));",
+    ).replace(call, "ActionStartConversation(GetFirstPC(),")
+    yield include + "\n\n" + body
+
+
 def restore_utility_triggers(s, reference):
     """Restore utility globals and the surviving bodies of three K1 triggers."""
     if "#include" in s or not utility_prefix(reference):
@@ -4547,6 +4574,9 @@ def proposals(path, folder, reference, profile="stock"):
             body = s[s.index("void main()") :] if "void main()" in s else s
             yield encode_source(body.replace(old, 'StartCreditSequence(FALSE, "");'))
         return
+    # This header pulls in the generic globals in the verified order.
+    if '#include "k_inc_unk_elder"' in s and (folder / "k_inc_unk_elder.nss").is_file():
+        return
     # The reconstructed include owns the generic helpers in these callers.
     # Adding a shipped generic include would define the same functions twice.
     if (
@@ -4781,6 +4811,8 @@ def proposals(path, folder, reference, profile="stock"):
     for precise in delay_precision(s, reference):
         yield encode_source(precise)
     if profile == "conversation":
+        for candidate in restore_elder_conversation(s, folder, reference):
+            yield encode_source(candidate)
         for logic in encounter_conditions(s, reference):
             yield encode_source(logic)
     for logic in short_circuit_variants(s):
