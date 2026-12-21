@@ -63,9 +63,10 @@ for the corresponding commands.
 | Ship an installer patch | Apply it to a clean copy and compare the resulting resource data with the edited source. For multi-module patches, include two modules that reuse a ResRef and check each destination independently. [Multi-module patch checks](https://github.com/kolto-labs/kotor-mcp/pull/53) |
 
 The model writer's accepted ASCII subset is listed under
-[model authoring](../README.md#build-a-static-odyssey-model). Existing particle emitters
-can be inspected in a native model. The ASCII tile authoring workflow described
-there does not write them.
+[model authoring](../README.md#build-a-static-odyssey-model). For a static
+particle emitter, verify the depth texture name and its flag separately.
+Keep the KQ export when the emitter uses unknown flag bits or a nonzero
+reserved byte.
 
 File paths and archive members call for separate checks. A file tree can
 match expected retail paths while an empty archive is still missing the

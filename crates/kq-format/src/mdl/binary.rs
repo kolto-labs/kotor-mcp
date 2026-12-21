@@ -959,9 +959,12 @@ impl<'a> Ctx<'a> {
         put_i(&mut fields, "renderorder", r.u16()? as i32);
         put_i(&mut fields, "frameBlending", r.u8()? as i32);
         put_s(&mut fields, "depth_texture", r.fixed_string_cased(32)?);
-        let _pad = r.u8()?;
+        let reserved_byte = r.u8()?;
         put_i(&mut fields, "flags", r.u32()? as i32);
-        Ok(Emitter { fields })
+        Ok(Emitter {
+            fields,
+            reserved_byte,
+        })
     }
 
     fn read_reference(&self, r: &mut Reader<'_>) -> Result<Reference> {
