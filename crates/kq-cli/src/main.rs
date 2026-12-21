@@ -247,7 +247,7 @@ enum Command {
     ModuleEntry(cmd::module_entry::Args),
     /// Build an Odyssey navigation path graph (.pth) from typed JSON.
     PathBuild(cmd::path_build::Args),
-    /// Build a static PC Odyssey MDL and MDX pair from typed JSON.
+    /// Build a PC Odyssey MDL and MDX pair from JSON or flat ASCII.
     ModelBuild(cmd::model_build::Args),
     /// Build an Odyssey area or object walkmesh from typed JSON.
     WalkmeshBuild(cmd::walkmesh_build::Args),

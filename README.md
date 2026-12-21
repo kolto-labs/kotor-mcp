@@ -358,7 +358,8 @@ The ASCII importer accepts a dummy root named after the model and one
 untransformed, textured tile mesh. It splits UV seams and hard edges and
 computes area-weighted normals within each smoothing group. It accepts
 single-bit smoothing groups and material 1. To include a lightmap, give
-its texture with `bitmap2` or `lightmap` and its UVs with `tverts1`. Use
+its texture with `lightmap` and its UVs with `tverts1`. The importer also
+accepts `bitmap2` in existing files. Use
 `texindices1` for a separate UV index triplet per face. Without that table,
 both UV channels use the indices in `faces`. The generated pair uses the
 standard mesh node name. Pass `"input_format": "ascii"` for the same behavior
@@ -366,8 +367,13 @@ through MCP.
 
 To add clips, place `newanim` blocks between `endmodelgeom` and `donemodel`.
 Give each clip a length in seconds. You can add timed events, a transition time,
-and linear `positionkey`, `orientationkey`, and `scalekey` tracks. Orientation
-rows use an axis and an angle in radians. Name the two animation targets after
+and linear `positionkey`, `orientationkey`, and `scalekey` tracks. For
+`positionbezierkey` and `scalebezierkey`, each row gives the time, the value,
+and both handles in Odyssey file order. A position row has 10 numbers (time
+and three XYZ tuples). A scale row has four numbers (time and three scalars).
+Use a single track for each property on a node. For example, choose either
+`scalekey` or `scalebezierkey` for the mesh scale. Orientation rows use an axis
+and an angle in radians. Name the two animation targets after
 the model root and `mesh` (`geometry` if the model itself is named `mesh`).
 Unsupported directives produce an error before the output directory is created.
 For a door that uses the first open state, name the clips `opening1` and
@@ -390,13 +396,12 @@ an error. MCP `kq_cat` accepts
 To inspect an exported tile in a PyKotor script, read the ASCII file with
 `read_mdl("floor-ascii.mdl", file_format=ToolsetFormat.MDL_ASCII)`.
 For an editable round trip, keep that ASCII file and pass it back to
-`kq model-build --input-format ascii`. KQ also reads the flat tile
-layout written by PyKotor when it includes one indexed position, normal
-and diffuse UV per vertex. If the mesh has a lightmap, include a second
-UV pair on every vertex and name the lightmap texture. Select the same
-`--input-format ascii`.
-An importer can only work with the data in the ASCII file. Keep the
-original pair if you need its exact bytes after using an external exporter.
+`kq model-build --input-format ascii`. The same command accepts PyKotor's
+flat tile export with indexed positions and diffuse UVs. If the export omits
+normals, kq computes them from the faces and smoothing groups. If the mesh
+has a lightmap, include a second UV pair on every vertex and name the
+lightmap texture. Keep the original pair if you need to recover custom
+normals or other data omitted by an external exporter.
 
 ## Build KEY/BIF archives
 
