@@ -3966,6 +3966,27 @@ def proposals(path, folder, reference, profile="stock"):
     s = path.read_text("latin1")
     if "\x00" in s:
         raise ValueError("NSS input contains NUL")
+    if profile == "destroy-object":
+        if (
+            (folder / "k_inc_man_area0.nss").is_file()
+            and b"\x05\x00\x00\xf1\x02" in reference
+            and '"man28_inssel"' in s
+            and "intGLOB_45" in s
+            and s.count("void main()") == 1
+        ):
+            body = replace(
+                s[s.index("void main()") :],
+                {
+                    "int3": "nSpawnIndex",
+                    "oMan28_inssel": "oSelkath",
+                    "intGLOB_45": "SW_PLOT_BOOLEAN_10",
+                    "sub1": "UT_GetPlotBooleanFlag",
+                    "sub2": "UT_SetPlotBooleanFlag",
+                    "sub3": "RemoveSuits",
+                },
+            )
+            yield encode_source('#include "k_inc_man_area0"\n\n' + body.rstrip() + "\n")
+        return
     if profile == "credits":
         old = "StartCreditSequence(FALSE);"
         if b"\x05\x00\x02\x06\x02" in reference and s.count(old) == 1:
