@@ -3987,3 +3987,38 @@ fn mcp_texture_conversion_places_flipbook_frames_in_top_origin_sheet() {
         .concat()
     );
 }
+
+#[test]
+fn mcp_texture_conversion_compresses_tga_with_odd_mip_dimensions() {
+    use odyssey_formats::tpc::{PixelFormat, Texture};
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("artwork.tga");
+    let output = dir.path().join("artwork.tpc");
+    let mut tga = vec![0; 18];
+    tga[2] = 2;
+    tga[12..18].copy_from_slice(&[7, 0, 5, 0, 32, 8]);
+    tga.extend_from_slice(&[0, 0, 255, 218].repeat(35));
+    std::fs::write(&input, &tga).unwrap();
+    let request = json!({
+        "input":input,"output":output,"to":"tpc","compression":"bc3","mipmaps":true
+    });
+    let mut preview = request.clone();
+    preview["dry_run"] = json!(true);
+    let replies = session(dir.path(), &[call(1, "kq_texture_convert", preview)]);
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["generated_mip_levels"],
+        3
+    );
+    assert!(!output.exists());
+    let replies = session(dir.path(), &[call(2, "kq_texture_convert", request)]);
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    let texture = Texture::parse(&std::fs::read(output).unwrap()).unwrap();
+    assert_eq!(texture.format, PixelFormat::Bc3);
+    for (level, (width, height)) in [(7, 5), (3, 2), (1, 1)].into_iter().enumerate() {
+        let mip = texture.decode_mip(level).unwrap();
+        assert_eq!((mip.width, mip.height), (width, height));
+        assert!(mip.pixels.chunks_exact(4).all(|p| p == [255, 0, 0, 218]));
+    }
+    assert_eq!(std::fs::read(input).unwrap(), tga);
+}

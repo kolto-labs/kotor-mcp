@@ -1,7 +1,8 @@
 //! Texture conversion for Odyssey TPC, uncompressed Targa, and BC1/BC3 DDS.
 
 use anyhow::{ensure, Context, Result as AnyResult};
-use odyssey_formats::{bioware_dds, bioware_dds::BlockCompression, dds};
+pub use odyssey_formats::bioware_dds::BlockCompression;
+use odyssey_formats::{bioware_dds, dds};
 
 pub use odyssey_formats::tpc::{Cubemap, Flipbook, FrameGrid, PixelFormat, Texture, TpcError};
 
@@ -129,6 +130,82 @@ pub fn from_tga(bytes: &[u8]) -> Result<Texture, TpcError> {
         }
     }
     Ok(Texture::new(width, height, format, normalized))
+}
+
+/// Encode TGA artwork as BC1 or BC3 in native TPC row order.
+pub fn compress_tga(
+    bytes: &[u8],
+    compression: BlockCompression,
+    mipmaps: bool,
+) -> AnyResult<Texture> {
+    let image = from_tga(bytes)?;
+    let format = match compression {
+        BlockCompression::Bc1 => PixelFormat::Bc1,
+        BlockCompression::Bc3 => PixelFormat::Bc3,
+    };
+    let mut decoded = image.levels.into_iter();
+    let base = decoded.next().context("TGA has no pixels")?;
+    let mut pixels = match image.format {
+        PixelFormat::Gray => base.into_iter().flat_map(|v| [v, v, v, 255]).collect(),
+        PixelFormat::Rgb => base
+            .chunks_exact(3)
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
+        PixelFormat::Rgba => base,
+        _ => anyhow::bail!("TGA input must contain uncompressed pixels"),
+    };
+    let (mut width, mut height) = (image.width, image.height);
+    let base = compression.encode_rgba(&pixels, width.into(), height.into())?;
+    let mut texture = Texture::new(width, height, format, base);
+    while mipmaps && (width, height) != (1, 1) {
+        let (next_width, next_height) = ((width / 2).max(1), (height / 2).max(1));
+        pixels = downsample_rgba(&pixels, (width, height), (next_width, next_height));
+        (width, height) = (next_width, next_height);
+        texture
+            .levels
+            .push(compression.encode_rgba(&pixels, width.into(), height.into())?);
+    }
+    Ok(texture)
+}
+
+/// Box filter in stored row order. Proportional bounds include the last
+/// texel of odd-sized axes. Alpha weighting avoids bleeding invisible RGB.
+fn downsample_rgba(
+    pixels: &[u8],
+    (width, height): (u16, u16),
+    (next_width, next_height): (u16, u16),
+) -> Vec<u8> {
+    let (width, height) = (usize::from(width), usize::from(height));
+    let (next_width, next_height) = (usize::from(next_width), usize::from(next_height));
+    let mut output = Vec::with_capacity(next_width * next_height * 4);
+    for y in 0..next_height {
+        let rows = (y * height / next_height)..((y + 1) * height / next_height);
+        for x in 0..next_width {
+            let cols = (x * width / next_width)..((x + 1) * width / next_width);
+            let mut sums = [0u32; 4];
+            for row in rows.clone() {
+                for col in cols.clone() {
+                    let at = (row * width + col) * 4;
+                    let pixel = &pixels[at..at + 4];
+                    let alpha = u32::from(pixel[3]);
+                    for channel in 0..3 {
+                        sums[channel] += u32::from(pixel[channel]) * alpha;
+                    }
+                    sums[3] += alpha;
+                }
+            }
+            let total = (rows.len() * cols.len()) as u32;
+            for &sum in &sums[..3] {
+                output.push(if sums[3] == 0 {
+                    0
+                } else {
+                    ((sum + sums[3] / 2) / sums[3]) as u8
+                });
+            }
+            output.push(((sums[3] + total / 2) / total) as u8);
+        }
+    }
+    output
 }
 
 /// Export one 2D texture level to an uncompressed TGA image.
