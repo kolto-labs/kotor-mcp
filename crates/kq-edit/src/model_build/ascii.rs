@@ -139,21 +139,6 @@ enum Section {
 }
 
 pub(super) fn parse(text: &str) -> Result<StaticMesh> {
-    let (mesh, animations, settings) = parse_model(text)?;
-    ensure!(
-        animations.is_empty(),
-        "static ASCII requires an unanimated model"
-    );
-    ensure!(
-        settings == TileSettings::default(),
-        "mesh-only ASCII import requires default fog and animation scale"
-    );
-    Ok(mesh)
-}
-
-pub(super) fn parse_model(
-    text: &str,
-) -> Result<(StaticMesh, Vec<super::animation::Clip>, TileSettings)> {
     let TileAscii {
         meshes,
         animations,
@@ -164,12 +149,20 @@ pub(super) fn parse_model(
         ..
     } = parse_tile(text)?;
     ensure!(
+        animations.is_empty(),
+        "static ASCII requires an unanimated model"
+    );
+    ensure!(
+        settings == TileSettings::default(),
+        "mesh-only ASCII import requires default fog and animation scale"
+    );
+    ensure!(
         collision.is_none() && lights.is_empty() && emitters.is_empty(),
         "mesh-only ASCII import cannot include collision, lights, or emitters"
     );
     let [(_, mesh)] =
         <[_; 1]>::try_from(meshes).map_err(|_| anyhow::anyhow!("expected exactly one mesh"))?;
-    Ok((mesh, animations, settings))
+    Ok(mesh)
 }
 
 pub(super) type NamedMesh = (String, StaticMesh);
@@ -397,23 +390,11 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     section = Section::EndGeometry;
                 }
                 (Section::EndGeometry, "newanim", [label, model]) if name == Some(*model) => {
-                    ensure!(
-                        collision.is_none() && lights.is_empty() && emitters.is_empty(),
-                        "animated tile authoring does not support AABB nodes, lights, or emitters"
-                    );
-                    let [(mesh, _)] = meshes.as_slice() else {
-                        bail!("animation authoring requires a single mesh node");
-                    };
-                    let canonical = mesh_node_name(model);
-                    ensure!(
-                        mesh.eq_ignore_ascii_case(canonical),
-                        "animated tile mesh must be named {canonical}"
-                    );
                     animations.push(super::animation::read_clip(
                         &mut lines,
                         label,
                         model,
-                        mesh,
+                        meshes.iter().map(|(name, _)| name.as_str()),
                         inline_vertices,
                     )?);
                 }
@@ -669,18 +650,21 @@ pub(super) fn export(
         affected_by_fog: model.ignorefog == 0,
         animation_scale: model.animation_scale,
     };
-    if root.children.len() != 1 || root.children[0].kind != NodeKind::Trimesh {
+    ensure!(
+        allow_animations || model.animations.is_empty(),
+        "static ASCII export requires an unanimated model"
+    );
+    let animations = super::animation::project_clips(&model, &root.children)?;
+    if !matches!(root.children.as_slice(), [node] if node.kind == NodeKind::Trimesh
+        && node.name == mesh_node_name(&model.name))
+    {
         ensure!(
             root.kind == NodeKind::Dummy && !root.children.is_empty(),
             "tile ASCII export requires a dummy root and at least one child"
         );
-        ensure!(
-            model.animations.is_empty(),
-            "multi-mesh ASCII export requires a static tile"
-        );
-        let text = project_static_tile(&model.name, &root.children, settings, pykotor)?;
+        let text = project_flat_tile(&model.name, &root.children, &animations, settings, pykotor)?;
         let tile = parse_tile(&text)?;
-        let compiled = super::encode_static_meshes(game, &tile)?;
+        let compiled = super::encode_tile(game, &tile)?;
         ensure!(
             compiled.mdl == mdl && compiled.mdx == mdx,
             "this MDL/MDX pair cannot round-trip through the tile ASCII compiler"
@@ -692,11 +676,6 @@ pub(super) fn export(
         root.kind == NodeKind::Dummy && node.kind == NodeKind::Trimesh,
         "tile ASCII export requires a dummy root and trimesh"
     );
-    ensure!(
-        allow_animations || model.animations.is_empty(),
-        "static ASCII export requires an unanimated model"
-    );
-    let animations = super::animation::project_clips(&model, mesh_node_name(&model.name))?;
     let mesh = node.mesh.as_ref().context("model has no mesh geometry")?;
     ensure!(
         mesh.verts.len() == mesh.tverts.len(),
@@ -712,8 +691,7 @@ pub(super) fn export(
     let project =
         |positions, indices| project(&model.name, mesh, positions, indices, &animations, settings);
     let matches_input = |text: &str| -> Result<bool> {
-        let (mesh, clips, settings) = parse_model(text)?;
-        let compiled = super::encode_clips(game, &mesh, &clips, settings)?;
+        let compiled = super::encode_tile(game, &parse_tile(text)?)?;
         Ok(compiled.mdl == mdl && compiled.mdx == mdx)
     };
     let text = project(&positions, &indices)?;
@@ -789,9 +767,10 @@ fn tile_header(name: &str, settings: TileSettings) -> String {
     )
 }
 
-fn project_static_tile(
+fn project_flat_tile(
     name: &str,
     nodes: &[kq_format::mdl::Node],
+    animations: &str,
     settings: TileSettings,
     pykotor: bool,
 ) -> Result<String> {
@@ -827,7 +806,9 @@ fn project_static_tile(
         let indices: Vec<_> = (0..positions.len()).collect();
         write_flat_mesh(&mut text, name, &node.name, mesh, &positions, &indices)?;
     }
-    writeln!(text, "endmodelgeom {name}\ndonemodel {name}")?;
+    writeln!(text, "endmodelgeom {name}")?;
+    text.push_str(animations);
+    writeln!(text, "donemodel {name}")?;
     Ok(text)
 }
 
@@ -1020,8 +1001,8 @@ donemodel sample
         assert_eq!(clip.nodes[0].children[0].controllers[0].rows[1].data, [0.5]);
 
         let ascii = super::super::ascii_from_pair(&mdl_bytes, &mdx_bytes, &mdl_path).unwrap();
-        let (mesh, clips, settings) = parse_model(&ascii).unwrap();
-        let rebuilt = super::super::encode_clips(game, &mesh, &clips, settings).unwrap();
+        let tile = parse_tile(&ascii).unwrap();
+        let rebuilt = super::super::encode_tile(game, &tile).unwrap();
         assert_eq!(rebuilt.mdl, mdl_bytes);
         assert_eq!(rebuilt.mdx, mdx_bytes);
         assert!(super::super::static_ascii_from_pair(&mdl_bytes, &mdx_bytes, &mdl_path).is_err());
@@ -1035,6 +1016,35 @@ donemodel sample
         let invalid = source.replace("positionkey 2", "positionkey 3");
         assert!(super::super::model_build_ascii(game, &invalid, &target, false).is_err());
         assert!(!target.exists());
+    }
+
+    #[test]
+    fn binds_multi_mesh_animation_keys_by_name() {
+        let mesh = "node trimesh {name}\nparent room\nbitmap stone\nverts 3\n0 0 0\n1 0 0\n0 1 0\nfaces 1\n0 1 2 1 0 1 2 1\ntverts 3\n0 0\n1 0\n0 1\nendnode\n";
+        let source = format!(
+            "newmodel room\nbeginmodelgeom room\nnode dummy room\nparent NULL\nendnode\n{}{}\
+             endmodelgeom room\nnewanim lift room\nlength 1\nanimroot room\n\
+             node dummy back\nparent room\npositionkey 1\n1 0 0 2\nendnode\n\
+             node dummy front\nparent room\nscalekey 1\n1 0.5\nendnode\n\
+             doneanim lift room\ndonemodel room",
+            mesh.replace("{name}", "front"),
+            mesh.replace("{name}", "back"),
+        );
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let pair = super::super::encode_tile(game, &parse_tile(&source).unwrap()).unwrap();
+            let path = std::path::Path::new("room.mdl");
+            let model = kq_format::mdl::read_with_mdx(&pair.mdl, &pair.mdx, path).unwrap();
+            let nodes = &model.animations[0].nodes[0].children;
+            assert_eq!(nodes[0].name, "front");
+            assert_eq!(nodes[0].controllers[0].rows[0].data, [0.5]);
+            assert_eq!(nodes[1].name, "back");
+            assert_eq!(nodes[1].controllers[0].rows[0].data, [0., 0., 2.]);
+            let text = super::super::ascii_from_pair(&pair.mdl, &pair.mdx, path).unwrap();
+            let rebuilt = super::super::encode_tile(game, &parse_tile(&text).unwrap()).unwrap();
+            assert_eq!(pair.mdl, rebuilt.mdl);
+            assert_eq!(pair.mdx, rebuilt.mdx);
+        }
+        assert!(parse_tile(&source.replace("node dummy back", "node dummy missing")).is_err());
     }
 
     #[test]

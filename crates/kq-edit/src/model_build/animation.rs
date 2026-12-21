@@ -43,7 +43,7 @@ pub(super) struct Clip {
     pub length: f32,
     pub transition_time: f32,
     pub root: Tracks,
-    pub mesh: Tracks,
+    pub meshes: Vec<(String, Tracks)>,
     events: Vec<(f32, String)>,
 }
 
@@ -56,17 +56,18 @@ impl Clip {
     }
 }
 
-pub(super) fn read_clip<'a>(
+pub(super) fn read_clip<'a, 'mesh>(
     lines: &mut Peekable<impl Iterator<Item = Line<'a>>>,
     label: &str,
     model: &str,
-    mesh: &str,
+    meshes: impl Iterator<Item = &'mesh str> + Clone,
     implicit_parents: bool,
 ) -> Result<Clip> {
     let mut length = None;
     let mut transition = None;
     let mut root = None;
-    let mut targets: [Option<Tracks>; 2] = [None, None];
+    let mut root_tracks = None;
+    let mut mesh_tracks = std::collections::HashMap::new();
     let mut events = Vec::new();
     while let Some((line, fields)) = lines.next() {
         let action = fields[0].to_ascii_lowercase();
@@ -80,16 +81,19 @@ pub(super) fn read_clip<'a>(
                 }
                 ("event", [time, name]) => events.push((number(time)?, (*name).into())),
                 ("node", [kind, name]) if kind.eq_ignore_ascii_case("dummy") => {
-                    let index = if name.eq_ignore_ascii_case(model) {
-                        0
-                    } else if name.eq_ignore_ascii_case(mesh) {
-                        1
+                    let (seen, parent) = if name.eq_ignore_ascii_case(model) {
+                        (&mut root_tracks, "NULL")
                     } else {
-                        bail!("animation node {name} is not the model root or mesh");
+                        let mesh = meshes
+                            .clone()
+                            .find(|mesh| name.eq_ignore_ascii_case(mesh))
+                            .with_context(|| {
+                                format!("animation node {name} is not the root or a render mesh")
+                            })?;
+                        (mesh_tracks.entry(mesh).or_insert(None), model)
                     };
-                    ensure!(targets[index].is_none(), "duplicate animation node {name}");
-                    let parent = if index == 0 { "NULL" } else { model };
-                    targets[index] = Some(read_node(lines, parent, implicit_parents)?);
+                    ensure!(seen.is_none(), "duplicate animation node {name}");
+                    *seen = Some(read_node(lines, parent, implicit_parents)?);
                 }
                 ("doneanim", [end_label, end_model])
                     if end_label.eq_ignore_ascii_case(label)
@@ -105,13 +109,19 @@ pub(super) fn read_clip<'a>(
             Ok(false)
         };
         if read().with_context(|| format!("ASCII MDL line {line}"))? {
-            let [root_tracks, mesh_tracks] = targets;
             return Ok(Clip {
                 name: label.into(),
                 length: length.context("animation needs a length directive")?,
                 transition_time: transition.unwrap_or_default(),
                 root: root_tracks.unwrap_or_default(),
-                mesh: mesh_tracks.unwrap_or_default(),
+                meshes: meshes
+                    .filter_map(|name| {
+                        mesh_tracks
+                            .remove(name)
+                            .flatten()
+                            .map(|tracks| (name.to_owned(), tracks))
+                    })
+                    .collect(),
                 events,
             });
         }
@@ -221,7 +231,10 @@ fn number(value: &str) -> Result<f32> {
     Ok(value)
 }
 
-pub(super) fn project_clips(model: &kq_format::mdl::Model, mesh_name: &str) -> Result<String> {
+pub(super) fn project_clips(
+    model: &kq_format::mdl::Model,
+    geometry: &[kq_format::mdl::Node],
+) -> Result<String> {
     use std::fmt::Write;
     let mut text = String::new();
     for clip in &model.animations {
@@ -241,12 +254,16 @@ pub(super) fn project_clips(model: &kq_format::mdl::Model, mesh_name: &str) -> R
             writeln!(text, "  event {} {}", event.time, event.name)?;
         }
         project_node(&mut text, root, "NULL")?;
-        match root.children.as_slice() {
-            [] => {}
-            [mesh] if mesh.name == mesh_name && mesh.children.is_empty() => {
-                project_node(&mut text, mesh, &model.name)?;
-            }
-            _ => bail!("tile animation can target only the root and its mesh child"),
+        for child in &root.children {
+            ensure!(
+                child.children.is_empty()
+                    && geometry
+                        .iter()
+                        .any(|node| node.kind == kq_format::mdl::NodeKind::Trimesh
+                            && node.name == child.name),
+                "tile animation child must match a direct render mesh"
+            );
+            project_node(&mut text, child, &model.name)?;
         }
         writeln!(text, "doneanim {} {}", clip.name, model.name)?;
     }

@@ -403,12 +403,11 @@ single-bit smoothing groups and material 1. To include a lightmap, give
 its texture with `lightmap` and its UVs with `tverts1`. The importer also
 accepts `bitmap2` in existing files. Use
 `texindices1` for a separate UV index triplet per face. Without that table,
-both UV channels use the indices in `faces`. Static tiles with multiple
-meshes keep their individual mesh names and materials. Single-mesh tiles use
-the standard mesh node name. Pass `"input_format": "ascii"` for the same
+both UV channels use the indices in `faces`. Named ASCII meshes keep
+their individual names and materials. Pass `"input_format": "ascii"` for the same
 behavior through MCP.
 
-An unanimated tile can also have one `node aabb` directly under the dummy
+A tile can also have one static `node aabb` directly under the dummy
 root. Supply its vertex positions, face surface IDs in the last column of
 `faces`, and an explicit `aabb` tree. The tree starts with the root and
 lists each left subtree before its right subtree. The importer accepts both
@@ -422,7 +421,7 @@ For an exact rebuild, keep the original KQ export. PyKotor’s ASCII
 writer omits split-plane metadata. This node lives in the MDL. Area WOK files use the separate
 walkmesh commands.
 
-An unanimated tile can also include `node light` children directly under
+A tile can also include static `node light` children directly under
 the root. Use `position`, `color`, `radius`, `shadowradius`,
 `verticaldisplacement`, or `multiplier` for static controllers. Flare
 textures, sizes, positions, and color shifts must have matching counts.
@@ -449,8 +448,7 @@ header. Omit the directives for the defaults of `ignorefog 0` and
 `setanimationscale 1`. ASCII export writes both values so another editor
 can preserve them.
 
-For a tile with one mesh, place `newanim` blocks between `endmodelgeom` and
-`donemodel` to add clips.
+Place `newanim` blocks between `endmodelgeom` and `donemodel` to add clips.
 Give each clip a length in seconds. You can add timed events, a transition time,
 and linear `positionkey`, `orientationkey`, and `scalekey` tracks. For
 `positionbezierkey` and `scalebezierkey`, each row gives the time, the value,
@@ -458,8 +456,10 @@ and both handles in Odyssey file order. A position row has 10 numbers (time
 and three XYZ tuples). A scale row has four numbers (time and three scalars).
 Use a single track for each property on a node. For example, choose either
 `scalekey` or `scalebezierkey` for the mesh scale. Orientation rows use an axis
-and an angle in radians. Name the two animation targets after
-the model root and `mesh` (`geometry` if the model itself is named `mesh`).
+and an angle in radians. Use `node dummy` in a clip and give it the exact
+name of the model root or a render mesh. A clip can key any subset of the
+render meshes. AABB, light, and emitter nodes can share the tile as
+static siblings.
 Unsupported directives produce an error before the output directory is created.
 For a door that uses the first open state, name the clips `opening1` and
 `closing1` so the normal open and close actions can find them.

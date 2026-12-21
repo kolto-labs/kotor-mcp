@@ -370,7 +370,7 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node, pykotor: bool) ->
 
 #[cfg(test)]
 mod tests {
-    use super::super::{ascii, encode_static_meshes};
+    use super::super::{ascii, encode_tile};
     use kq_index::Game;
 
     #[test]
@@ -396,7 +396,7 @@ donemodel fx
 ";
         for game in [Game::K1, Game::K2] {
             let tile = ascii::parse_tile(text).unwrap();
-            let first = encode_static_meshes(game, &tile).unwrap();
+            let first = encode_tile(game, &tile).unwrap();
             let exported = ascii::export(
                 &first.mdl,
                 &first.mdx,
@@ -407,12 +407,11 @@ donemodel fx
             .unwrap();
             assert!(exported.contains("emitterflags 2147485696"));
             assert!(exported.contains("emitterreserved 63"));
-            let second =
-                encode_static_meshes(game, &ascii::parse_tile(&exported).unwrap()).unwrap();
+            let second = encode_tile(game, &ascii::parse_tile(&exported).unwrap()).unwrap();
             assert_eq!((first.mdl, first.mdx), (second.mdl, second.mdx));
             let standard = text.replace("orientationquat 0 0 0.6 0.8", "orientation 0 0 0 0");
             let tile = ascii::parse_tile(&standard).unwrap();
-            let first = encode_static_meshes(game, &tile).unwrap();
+            let first = encode_tile(game, &tile).unwrap();
             let exported = ascii::export(
                 &first.mdl,
                 &first.mdx,
@@ -423,8 +422,7 @@ donemodel fx
             .unwrap();
             assert!(exported.contains("positionkey\n    0 1.25 2.5 3.75"));
             assert!(exported.contains("orientationkey\n    0 0 0 0 0"));
-            let rebuilt =
-                encode_static_meshes(game, &ascii::parse_tile(&exported).unwrap()).unwrap();
+            let rebuilt = encode_tile(game, &ascii::parse_tile(&exported).unwrap()).unwrap();
             assert_eq!((first.mdl, first.mdx), (rebuilt.mdl, rebuilt.mdx));
         }
     }
