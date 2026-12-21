@@ -36,6 +36,10 @@ pub struct Args {
     #[arg(long)]
     face: Option<usize>,
 
+    /// Export one TPC flipbook frame, numbered from zero in file order.
+    #[arg(long, conflicts_with = "face")]
+    frame: Option<usize>,
+
     /// Source mip level to export as TGA, numbered from zero.
     #[arg(long)]
     level: Option<usize>,
@@ -52,22 +56,49 @@ pub struct Args {
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let (input, is_dds) = load(ctx, &args)?;
     let microsoft_dds = input.starts_with(b"DDS ");
-    let (texture, trailing) = if let Some(face) = args.face {
+    let mut frame_grid = None;
+    let (texture, trailing) = if args.face.is_some() || args.frame.is_some() {
         ensure!(
             !is_dds && !microsoft_dds && !matches!(args.to, OutputFormat::Tpc),
-            "--face requires a TPC cubemap source and a TGA or DDS destination"
+            "--face and --frame require a native TPC source and a TGA or DDS destination"
         );
-        let cubemap = texture_convert::Cubemap::parse(&input)?;
-        let levels = cubemap
-            .faces
-            .into_iter()
-            .nth(face)
-            .context("cubemap face must be between 0 and 5")?;
-        let mut texture =
-            texture_convert::Texture::new(cubemap.side, cubemap.side, cubemap.format, Vec::new());
+        let (width, height, format, alpha_test, txi, levels) = if let Some(frame) = args.frame {
+            let texture = texture_convert::Flipbook::parse(&input)?;
+            let grid = texture.grid()?;
+            let count = texture.frames.len();
+            let levels = texture.frames.into_iter().nth(frame).with_context(|| {
+                format!("flipbook frame {frame} is outside the {count}-frame animation")
+            })?;
+            frame_grid = Some(grid);
+            (
+                texture.frame_width,
+                texture.frame_height,
+                texture.format,
+                texture.alpha_test,
+                texture.txi,
+                levels,
+            )
+        } else {
+            let face = args.face.context("select a cubemap face")?;
+            let texture = texture_convert::Cubemap::parse(&input)?;
+            let levels = texture
+                .faces
+                .into_iter()
+                .nth(face)
+                .context("cubemap face must be between 0 and 5")?;
+            (
+                texture.side,
+                texture.side,
+                texture.format,
+                texture.alpha_test,
+                texture.txi,
+                levels,
+            )
+        };
+        let mut texture = texture_convert::Texture::new(width, height, format, Vec::new());
         texture.levels = levels;
-        texture.alpha_test = cubemap.alpha_test;
-        texture.txi = cubemap.txi;
+        texture.alpha_test = alpha_test;
+        texture.txi = txi;
         (texture, &[][..])
     } else if is_dds || microsoft_dds {
         texture_convert::from_dds(&input)?
@@ -120,6 +151,12 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         if let Some(face) = args.face {
             println!("Source cubemap face {face} in native file order.");
         }
+        if let (Some(frame), Some(grid)) = (args.frame, frame_grid) {
+            println!(
+                "Source flipbook frame {frame} in a {} by {} grid at {} frames per second.",
+                grid.columns, grid.rows, grid.frames_per_second
+            );
+        }
         if let Some(level) = level {
             println!(
                 "Source mip level {level}. The source contains {} levels and {} bytes of TXI metadata.",
@@ -139,6 +176,14 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         });
         if let Some(face) = args.face {
             report["exported_face"] = face.into();
+        }
+        if let (Some(frame), Some(grid)) = (args.frame, frame_grid) {
+            report["exported_frame"] = frame.into();
+            report["source_frame_grid"] = serde_json::json!({
+                "columns": grid.columns,
+                "rows": grid.rows,
+                "frames_per_second": grid.frames_per_second,
+            });
         }
         ctx.out.json_value(&report)?;
     }

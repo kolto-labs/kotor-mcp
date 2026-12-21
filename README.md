@@ -222,6 +222,16 @@ orientation. Use the same options as `face` and `level` in
 kq texture-convert reflection.tpc --face 0 --level 1 --to tga -o face-0.tga
 ```
 
+For a native animated TPC, use `--frame N` to export a frame in file order,
+starting at zero. TGA exports one mip. Either DDS format exports the frame's
+full compressed mip chain as a 2D texture. `kq_texture_convert` accepts
+`frame` and reports the source grid and playback rate.
+
+```sh
+kq texture-convert door_field.tpc --frame 2 --to tga -o frame-2.tga
+```
+
+
 
 The same two output choices are available in `kq_texture_convert`. Give an
 indexed DDS resource with its `.dds` extension. A compact DDS with opaque

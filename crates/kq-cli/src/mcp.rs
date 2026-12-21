@@ -1635,7 +1635,7 @@ same ResRef across installs (`other`).",
             "kq_texture_convert",
             "Convert a texture",
             ToolKind::Write,
-            "Convert TGA to TPC, export a TGA mip, or interchange compressed TPC and DDS. Use face to export one native cubemap face, and pass dry_run first to preview.",
+            "Convert TGA to TPC, export a TGA mip, or interchange compressed TPC and DDS. Select one native cubemap face or flipbook frame, and pass dry_run first to preview.",
             json!({
                 "input": { "type": "string", "description": "Source file or indexed texture resource." },
                 "from": { "type": "string", "description": "Container to read the indexed texture from." },
@@ -1643,6 +1643,7 @@ same ResRef across installs (`other`).",
                 "output": { "type": "string", "description": "Output file." },
                 "level": { "type": "integer", "minimum": 0, "description": "Source mip level to export as TGA, default 0." },
                 "face": { "type": "integer", "minimum": 0, "maximum": 5, "description": "TPC cubemap face in native file order." },
+                "frame": { "type": "integer", "minimum": 0, "description": "TPC flipbook frame in native file order. Use this or face." },
                 "dry_run": { "type": "boolean", "description": "Preview without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up existing output." }
             }),
@@ -2497,6 +2498,9 @@ pub fn build_argv(
             }
             if let Some(face) = a.uint("face")? {
                 argv.push(format!("--face={face}"));
+            }
+            if let Some(frame) = a.uint("frame")? {
+                argv.push(format!("--frame={frame}"));
             }
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
