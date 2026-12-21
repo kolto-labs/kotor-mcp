@@ -34,6 +34,7 @@ mod cmd {
     pub mod encounter_build;
     pub mod export;
     pub mod faction;
+    pub mod flipbook_build;
     pub mod generate_patch;
     pub mod get;
     pub mod graph;
@@ -276,6 +277,8 @@ enum Command {
     ModuleCheck(cmd::module_check::Args),
     /// Convert a loose or indexed Odyssey texture between TGA, TPC and DDS
     TextureConvert(cmd::texture_convert::Args),
+    /// Build a native TPC flipbook from ordered compressed DDS frames.
+    FlipbookBuild(cmd::flipbook_build::Args),
     /// Resize an Odyssey GUI layout and its nested controls.
     GuiResize(cmd::gui_resize::Args),
     /// Resize multiple Odyssey GUI layouts to one or more resolutions.
@@ -414,6 +417,7 @@ fn main() -> ExitCode {
         Command::LayoutCheck(a) => cmd::layout_check::run(&ctx, a),
         Command::ModuleCheck(a) => cmd::module_check::run(&ctx, a),
         Command::TextureConvert(a) => cmd::texture_convert::run(&ctx, a),
+        Command::FlipbookBuild(a) => cmd::flipbook_build::run(&ctx, a),
         Command::GuiResize(a) => cmd::gui_resize::run(&ctx, a),
         Command::GuiResizeBatch(a) => cmd::gui_resize_batch::run(&ctx, a),
         Command::Info(a) => cmd::info::run(&ctx, a),

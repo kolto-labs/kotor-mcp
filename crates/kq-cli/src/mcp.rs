@@ -1632,6 +1632,24 @@ same ResRef across installs (`other`).",
             &["file", "output"],
         ),
         tool(
+            "kq_flipbook_build",
+            "Build an Odyssey TPC flipbook",
+            ToolKind::Write,
+            "Build a native TPC flipbook from ordered compressed DDS frames with complete mip chains, and pass dry_run first to preview.",
+            json!({
+                "frames": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "DDS frame paths in playback order." },
+                "columns": { "type": "integer", "minimum": 1, "maximum": 65535 },
+                "rows": { "type": "integer", "minimum": 1, "maximum": 65535 },
+                "fps": { "type": "number", "exclusiveMinimum": 0 },
+                "alpha_test": { "type": "number", "description": "Optional common alpha-test value." },
+                "txi": { "type": "string", "description": "Optional TXI sidecar for other texture settings." },
+                "output": { "type": "string", "description": "Destination .tpc file." },
+                "dry_run": { "type": "boolean", "description": "Preview without writing." },
+                "no_backup": { "type": "boolean", "description": "Skip backing up existing output." }
+            }),
+            &["frames", "columns", "rows", "fps", "output"],
+        ),
+        tool(
             "kq_texture_convert",
             "Convert a texture",
             ToolKind::Write,
@@ -2489,6 +2507,27 @@ pub fn build_argv(
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             positionals.extend(file.map(str::to_string));
         }
+        "kq_flipbook_build" => {
+            argv.push("flipbook-build".into());
+            for key in ["columns", "rows"] {
+                if let Some(value) = a.uint(key)? {
+                    argv.push(format!("--{key}={value}"));
+                }
+            }
+            for (key, option) in [("fps", "fps"), ("alpha_test", "alpha-test")] {
+                if let Some(value) = args.get(key).filter(|value| !value.is_null()) {
+                    let value = value
+                        .as_f64()
+                        .ok_or_else(|| format!("`{key}` must be a number"))?;
+                    argv.push(format!("--{option}={value}"));
+                }
+            }
+            opt(&mut argv, "txi", a.str("txi")?);
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.strs("frames")?.into_iter().map(str::to_string));
+        }
         "kq_texture_convert" => {
             argv.push("texture-convert".into());
             opt(&mut argv, "from", a.str("from")?);
@@ -2902,6 +2941,7 @@ mod tests {
             "kq_model_material_set",
             "kq_walkmesh_build",
             "kq_texture_convert",
+            "kq_flipbook_build",
             "kq_import",
             "kq_pack",
             "kq_unpack",

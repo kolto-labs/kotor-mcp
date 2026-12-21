@@ -236,6 +236,20 @@ kq texture-convert door_field.tpc --frame 2 --to tga -o frame-2.tga
 
 
 
+Use `flipbook-build` or `kq_flipbook_build` to assemble a new TPC from
+ordered compressed DDS frames. Supply a complete mip chain in each frame,
+with matching dimensions and BC1 or BC3 compression. KQ keeps the supplied
+block order, so prepare each image in Odyssey row order. DDS frames exported
+by `texture-convert --frame` already use that order. The optional TXI supplies
+extra texture settings. The command writes `proceduretype`, `numx`, `numy`
+and `fps` from the requested grid and rate. It retains a shared alpha-test
+value, or you can choose one explicitly with `--alpha-test`.
+
+```sh
+kq flipbook-build --columns 2 --rows 1 --fps 12.5 --txi effect.txi \
+  -o effect.tpc frame-0.dds frame-1.dds
+```
+
 The same two output choices are available in `kq_texture_convert`. Give an
 indexed DDS resource with its `.dds` extension. A compact DDS with opaque
 trailing bytes can be rewritten as compact DDS or viewed as TGA. Other
