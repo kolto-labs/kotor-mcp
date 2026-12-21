@@ -3807,6 +3807,13 @@ def party_literals(s, reference):
         and bytes.fromhex("040300000001 1903 0500000d01") not in reference
     ):
         literal = clean
+    # The Ruins party selection passes the engine's signed constant directly.
+    if (
+        code.count("NPC_PLAYER") == 1
+        and 'ShowPartySelectionGUI("", NPC_BASTILA, NPC_PLAYER)' in clean
+        and bytes.fromhex("0403ffffffff 040300000000 04050000 050002c803") in reference
+    ):
+        literal = clean
     for candidate in dict.fromkeys([clean, literal]):
         if candidate != s:
             yield candidate
@@ -3973,6 +3980,41 @@ def restore_duel_gender_check(s, reference):
         return
     out = s.removeprefix("// Byte code does not match\n\n").replace("\tint3;\n", "")
     yield replace(out, {"int1": "nGender", "int3": "bMatchesGender"})
+
+
+def restore_dantooine_training(s, folder, reference):
+    """Group the Enclave training callers with their surviving globals."""
+    header = '#include "k_inc_dan_train"'
+    if (
+        header in s
+        or not (folder / "k_inc_dan_train.nss").is_file()
+        or b"dan_train_store" not in reference
+        or s.count("void main()") != 1
+    ):
+        return
+    if '#include "k_inc_dan"' in s and "void UnequipWeapons()" in s:
+        yield s.replace('#include "k_inc_dan"', header)
+    elif 'stringGLOB_8 = "dan_train_store";' in s:
+        main = s[s.index("void main()") :]
+        if 'SetGlobalBoolean("DAN_CORT_START", 1);' in main and "sub1();" in main:
+            body = main.replace("sub1();", "StartTraining();").replace(
+                'SetGlobalBoolean("DAN_CORT_START", 1);',
+                'SetGlobalBoolean("DAN_CORT_START", TRUE);',
+            )
+            yield header + "\n\nvoid StartTraining()\n{\n}\n\n" + body
+        elif '"dan13_practice"' in main and "object object3 = sub1();" in main:
+            body = replace(
+                main,
+                {
+                    "object3": "oBastila",
+                    "object5": "oPCSword",
+                    "object7": "oBastilaSword",
+                },
+            )
+            body = body.replace("sub1()", "GetBastila()").replace(
+                ", 4, 1)", ", INVENTORY_SLOT_RIGHTWEAPON, TRUE)"
+            )
+            yield header + "\n\n" + body
 
 
 def restore_small_scene_calls(s, folder, reference, profile):
@@ -4691,6 +4733,8 @@ def proposals(path, folder, reference, profile="stock"):
             yield encode_source(separated_dialog)
         yield encode_source(candidate)
     if profile == "stock":
+        for candidate in restore_dantooine_training(s, folder, reference):
+            yield encode_source(candidate)
         for candidate in restore_utility_triggers(s, reference):
             yield encode_source(candidate)
         for candidate in restore_galaxy_transit(s, folder, reference):
@@ -4835,6 +4879,24 @@ def proposals(path, folder, reference, profile="stock"):
         renamed = caller_locals(s)
         if renamed != s:
             yield encode_source(renamed)
+    if (
+        profile == "stock"
+        and path.stem.startswith("k_pdan_")
+        and re.search(r"_danm[0-9]+[a-z]*$", path.parent.name.lower())
+        and "#include" not in mask(s)
+        and (folder / "k_inc_dan.nss").is_file()
+        and not re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(s))
+    ):
+        # The shipped Dantooine globals survive even in engine-only callers.
+        candidate = '#include "k_inc_dan"\n\n' + s
+        yield encode_source(candidate)
+        if b"DAN_STARMAP_DONE" in reference:
+            yield encode_source(
+                candidate.replace(
+                    'ShowPartySelectionGUI("", NPC_BASTILA, -1)',
+                    'ShowPartySelectionGUI("", NPC_BASTILA, NPC_PLAYER)',
+                )
+            )
     if path.parent.name.lower().endswith("tat_m20aa"):
         for candidate in tusken_container(s, folder):
             yield encode_source(candidate)
@@ -4904,6 +4966,8 @@ def proposals(path, folder, reference, profile="stock"):
         yield encode_source(scoped)
     for precise in delay_precision(s, reference):
         yield encode_source(precise)
+        for ordered in ordered_globals(precise, reference):
+            yield encode_source(caller_locals(ordered))
     if profile == "conversation":
         for candidate in restore_elder_conversation(s, folder, reference):
             yield encode_source(candidate)
