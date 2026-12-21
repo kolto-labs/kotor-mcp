@@ -1547,7 +1547,7 @@ Open the output directory as a kit folder. It contains a manifest and the
 room MDL, MDX, WOK, textures, lightmaps, and any TXI sidecars. The kit stores collision in room-local
 coordinates so Indoor Builder can place the component at a new origin.
 Holocron can generate the preview from each WOK. Kit export supports standalone rooms
-without door hooks, room transitions, or animation parent models. Texture
+without door hooks, room transitions, animation parents, or attached models. Texture
 inputs can be TGA or uncompressed TPC. The destination must be new, and
 the source installation is read without changing its assets.
 
@@ -1564,7 +1564,8 @@ kq kit-build ./bridge-kit --offset 16,-8,2 --output ./bridge-resources
 
 The build emits LYT, VIS, baked WOK, MDL, MDX, and material resources for use
 in a module. The kit preserves room indices, including one-way links. Both
-commands require a new output directory.
+commands require a new output directory. Models named by reference nodes travel
+with the kit, together with their own model and material dependencies.
 
 The kit also carries LYT door hooks, native GIT door instances, and their
 referenced UTD blueprints. Build applies the same offset to the hooks and
@@ -1804,8 +1805,8 @@ edge are also listed for inspection.
 
 Add `--layout-models` to `module-check --layout` (MCP `layout_models: true`)
 to check the MDL and MDX resources used by LYT rooms, tracks and obstacles.
-The audit also reports direct texture, lightmap and supermodel references and
-flags an MDX shorter than its MDL declares. To check one area on its own, use
+The audit also reports direct textures, lightmaps, supermodels and attached
+models named by reference nodes. It flags an MDX shorter than its MDL declares. To check one area on its own, use
 `layout-check --area AREA --models` or `kq_layout_check` with `models: true`.
 
 For stock layouts with text after `donelayout` or an inaccurate VIS observer

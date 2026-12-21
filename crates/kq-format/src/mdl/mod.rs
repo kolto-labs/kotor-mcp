@@ -30,12 +30,13 @@ pub fn sniff_binary(data: &[u8]) -> bool {
     binary::sniff(data)
 }
 
-/// Material assets and the animation parent named by an Odyssey MDL.
+/// Material assets and direct model dependencies named by an Odyssey MDL.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ModelReferences {
     pub textures: Vec<String>,
     pub lightmaps: Vec<String>,
     pub supermodels: Vec<String>,
+    pub attached_models: Vec<String>,
 }
 
 impl ModelReferences {
@@ -44,6 +45,7 @@ impl ModelReferences {
             &mut self.textures,
             &mut self.lightmaps,
             &mut self.supermodels,
+            &mut self.attached_models,
         ] {
             names.sort_unstable();
             names.dedup();
@@ -63,16 +65,17 @@ pub fn model_references(bytes: &[u8]) -> ModelReferences {
         let mut references = ModelReferences::default();
         let input = String::from_utf8_lossy(bytes);
         for line in input.lines() {
-            let Some((directive, rest)) = line.trim().split_once(' ') else {
+            let mut tokens = line.split_ascii_whitespace();
+            let Some(directive) = tokens.next() else {
                 continue;
             };
-            let mut tokens = rest.split_whitespace();
-            let (names, name) = match directive {
+            let (names, name) = match directive.to_ascii_lowercase().as_str() {
                 "setsupermodel" => (&mut references.supermodels, tokens.last()),
                 "bitmap" | "texture0" | "texture1" | "texture2" => {
                     (&mut references.textures, tokens.next())
                 }
                 "lightmap" => (&mut references.lightmaps, tokens.next()),
+                "refmodel" => (&mut references.attached_models, tokens.next()),
                 _ => continue,
             };
             if let Some(name) = name {
@@ -111,6 +114,7 @@ pub fn texture_refs(bytes: &[u8]) -> Vec<String> {
         mut textures,
         lightmaps,
         supermodels,
+        ..
     } = model_references(bytes);
     textures.extend(lightmaps);
     textures.extend(supermodels);
@@ -390,6 +394,28 @@ donemodel fixture
     }
 
     #[test]
+    fn binary_dependencies_read_reference_nodes() {
+        // Geometry header, dummy root, one child pointer, and a reference node.
+        let mut mdl = vec![0; 12 + 168 + 80 + 4 + 116];
+        mdl[12..16].copy_from_slice(&4_273_776u32.to_le_bytes());
+        let geom = &mut mdl[12..];
+        geom[40..44].copy_from_slice(&168u32.to_le_bytes());
+        let root = &mut geom[168..248];
+        root[0..2].copy_from_slice(&1u16.to_le_bytes());
+        root[44..48].copy_from_slice(&248u32.to_le_bytes());
+        root[48..52].copy_from_slice(&1u32.to_le_bytes());
+        geom[248..252].copy_from_slice(&252u32.to_le_bytes());
+        let reference = &mut geom[252..];
+        reference[0..2].copy_from_slice(&0x11u16.to_le_bytes());
+        reference[80..89].copy_from_slice(b"Accessory");
+
+        let (_, dependencies) = read_binary_dependencies(&mdl, Path::new("test.mdl")).unwrap();
+        assert_eq!(dependencies.attached_models, ["accessory"]);
+        assert!(dependencies.supermodels.is_empty());
+        assert!(dependencies.textures.is_empty());
+    }
+
+    #[test]
     fn texture_refs_ascii_reads_bitmap_without_mdx() {
         let ascii = br#"
 newmodel test
@@ -402,12 +428,17 @@ beginmodelgeom test
     texture1 NULL
     lightmap m01aa_lm
   }
+  node reference model_attachment
+  {
+    RefModel	Accessory
+  }
 endmodelgeom test
 "#;
         let references = model_references(ascii);
         assert_eq!(references.textures, ["cm_baremetal"]);
         assert_eq!(references.lightmaps, ["m01aa_lm"]);
         assert_eq!(references.supermodels, ["s_male02"]);
+        assert_eq!(references.attached_models, ["accessory"]);
         assert_eq!(
             texture_refs(ascii),
             ["cm_baremetal", "m01aa_lm", "s_male02"]

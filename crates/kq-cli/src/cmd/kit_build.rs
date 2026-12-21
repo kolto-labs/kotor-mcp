@@ -138,8 +138,12 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             "expected binary Odyssey model {filename}"
         );
         let references = mdl::model_references(&data);
-        for parent in references.supermodels {
-            models.push(resref(&parent)?);
+        for dependency in references
+            .supermodels
+            .into_iter()
+            .chain(references.attached_models)
+        {
+            models.push(resref(&dependency)?);
         }
         for texture in references.textures.into_iter().chain(references.lightmaps) {
             let texture = resref(&texture)?;
