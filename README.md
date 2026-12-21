@@ -212,6 +212,17 @@ kq texture-convert texture.dds --to tpc -o texture.tpc
 kq texture-convert texture.tpc --to bioware-dds -o compact.dds
 ```
 
+Use `--compression bc1` or `--compression bc3` to encode TGA artwork
+for TPC or either DDS output. Add `--mipmaps` for a complete chain down to
+1×1. KQ uses an alpha-weighted box filter and includes the edges of odd
+image dimensions. BC1 stores binary alpha and BC3 fits an alpha palette.
+KQ honors the TGA origin flag when arranging the compressed rows in
+Odyssey order.
+
+```sh
+kq texture-convert artwork.tga --to tpc --compression bc3 --mipmaps -o artwork.tpc
+```
+
 For a native TPC cubemap, `--face` selects one face in file order (0 through
 5). Use `--level` to pick a mip for TGA. DDS export carries the selected face's
 compressed mip chain as a 2D texture. This is the stored Odyssey face
@@ -269,6 +280,13 @@ value, or you can choose one explicitly with `--alpha-test`.
 kq flipbook-build --columns 2 --rows 1 --fps 12.5 --txi effect.txi \
   -o effect.tpc frame-0.dds frame-1.dds
 ```
+
+Odyssey rectangular flipbook frames stop shrinking when either dimension
+would reach zero. For example, an 8×4 frame stores 8×4, 4×2 and 2×1.
+A full DDS chain also has a 1×1 mip. Use `--trim-mip-tail`
+(`trim_mip_tail: true` in MCP) to omit these extra levels. Preview with
+`--dry-run` to see the total omitted mip levels across all frames.
+All required native mips must still be present.
 
 The same two output choices are available in `kq_texture_convert`. Give an
 indexed DDS resource with its `.dds` extension. A compact DDS with opaque
@@ -365,6 +383,19 @@ kq --install ./sky-study area-lighting-set atrium.are '{"sun_ambient":[40,64,96]
 
 Remove `--dry-run` to save the ARE. In MCP, use `kq_area_lighting_set` and pass
 the same `lighting` object with the usual write options.
+
+The area's GIT holds music and ambient-audio settings. For example, to assign
+day and night music to different rows in `ambientmusic.2da`:
+
+```bash
+kq --install ./sky-study area-audio-set atrium.git '{"music_day":1,"music_night":2}' --from study.mod --to module:study --dry-run
+```
+
+Use rows that exist in the target installation and supply their audio assets
+before playing the area. You can also set `music_battle`, `music_delay`,
+`ambient_day`, `ambient_day_volume`, `ambient_night`, `ambient_night_volume`,
+or `environment`. Only supplied fields are edited. Remove `--dry-run` to
+write the GIT. MCP accepts the same `audio` object in `kq_area_audio_set`.
 
 ## Place an area waypoint
 
