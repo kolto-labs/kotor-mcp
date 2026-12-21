@@ -894,7 +894,8 @@ fn all_tool_definitions() -> Vec<Value> {
                 "links": {"type":"boolean", "description":"Audit linked destination modules and entry-area tags."},
                 "blueprints": {"type":"boolean", "description":"Check the native blueprints referenced by area placements."},
                 "scripts": {"type":"boolean", "description":"Check compiled scripts bound to module, area and placed-object events. With dialogues enabled, also check scripts bound to referenced dialogue."},
-                "dialogues": {"type":"boolean", "description":"Check conversation references and link targets for placed creatures, doors and placeables."}
+                "dialogues": {"type":"boolean", "description":"Check conversation references and link targets for placed creatures, doors and placeables."},
+                "layout": {"type":"boolean", "description":"Check room placement, visibility references and area walkmesh transitions."}
             }),
             &[],
         ),
@@ -1801,6 +1802,7 @@ pub fn build_argv(
             flag(&mut argv, "links", a.bool("links")?);
             flag(&mut argv, "blueprints", a.bool("blueprints")?);
             flag(&mut argv, "dialogues", a.bool("dialogues")?);
+            flag(&mut argv, "layout", a.bool("layout")?);
             flag(&mut argv, "scripts", a.bool("scripts")?);
             positionals.extend(a.str("module")?.map(str::to_owned));
         }

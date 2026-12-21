@@ -30,110 +30,34 @@ pub struct Args {
 }
 
 #[derive(Serialize)]
-struct Report {
+pub(super) struct Report {
     #[serde(flatten)]
     layout: LayoutCheck,
     #[serde(skip_serializing_if = "Option::is_none")]
     walkmeshes: Option<WalkmeshCheck>,
 }
 
-pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
-    let mut graph_context = None;
-    let ((lyt_source, lyt), (vis_source, vis)) = if let Some(area) = args.area {
-        let index = ctx.index()?;
-        let module = args.module.as_deref();
-        let area = area.to_ascii_lowercase();
-        let load = |ext: &str| {
-            let kind = ResType::from_extension(ext).expect("registered layout resource type");
-            let resource = if args.walkmeshes && matches!(index.kind, kq_index::RootKind::Install) {
-                container::find_module_dependency(&index, module, &area, &[kind])
-                    .with_context(|| format!("no {area}.{ext} in the requested resource scope"))?
-            } else if let Some(module) = module {
-                container::find_in_module(&index, &area, Some(kind), module)?
-                    .with_context(|| format!("no {area}.{ext} in module {module}"))?
-            } else {
-                index
-                    .resolve(&area, Some(kind))
-                    .with_context(|| format!("no indexed resource {area}.{ext}"))?
-            };
-            Ok::<_, anyhow::Error>((index.virt_path(resource), read::read(&index, resource)?))
-        };
-        let inputs = (load("lyt")?, load("vis")?);
-        if args.walkmeshes {
-            if let Some(module) = module {
-                ensure!(
-                    index
-                        .module_roots()
-                        .iter()
-                        .any(|root| root.eq_ignore_ascii_case(module)),
-                    "module {module} is not indexed"
-                );
-            }
-            graph_context = Some(index);
-        }
-        inputs
-    } else if let (Some(lyt), Some(vis)) = (args.lyt, args.vis) {
-        let load = |path: PathBuf| {
-            let source = path.display().to_string();
-            let bytes = fs::read(&path).with_context(|| source.clone())?;
-            Ok::<_, anyhow::Error>((source, bytes))
-        };
-        (load(lyt)?, load(vis)?)
-    } else {
-        bail!("specify LYT and VIS paths or --area RESREF");
-    };
+impl Report {
+    pub(super) fn valid(&self) -> bool {
+        self.layout.missing == 0
+            && self
+                .walkmeshes
+                .as_ref()
+                .is_none_or(|walkmeshes| walkmeshes.invalid_transitions == 0)
+    }
 
-    let layout = LytFile::parse(&lyt).with_context(|| format!("invalid LYT {lyt_source}"))?;
-    let vis = VisFile::parse(&vis).with_context(|| format!("invalid VIS {vis_source}"))?;
-    let walkmeshes = graph_context
-        .map(|index| -> Result<_> {
-            let kind = ResType::from_extension("wok").expect("registered Odyssey WOK type");
-            let walkmeshes = layout
-                .rooms
-                .iter()
-                .map(|room| {
-                    let resource = if matches!(index.kind, kq_index::RootKind::Install) {
-                        container::find_module_dependency(
-                            &index,
-                            args.module.as_deref(),
-                            &room.model,
-                            &[kind],
-                        )
-                    } else {
-                        index.resolve(&room.model, Some(kind))
-                    };
-                    resource
-                        .map(|resource| {
-                            let label = index.virt_path(resource);
-                            let bytes = read::read(&index, resource)
-                                .with_context(|| format!("reading {label}"))?;
-                            let mesh =
-                                bwm::read_for_layout_audit(&bytes, std::path::Path::new(&label))?;
-                            ensure!(mesh.walkmesh_type == 1, "{label} is not an area walkmesh");
-                            Ok(mesh)
-                        })
-                        .transpose()
-                })
-                .collect::<Result<Vec<_>>>()?;
-            Ok(check_walkmeshes(&layout, &walkmeshes))
-        })
-        .transpose()?;
-    let report = Report {
-        layout: check(&layout, &vis),
-        walkmeshes,
-    };
-    if ctx.out.text {
+    pub(super) fn print(&self) {
         println!(
             "{} room placements, {} missing references",
-            report.layout.rooms, report.layout.missing
+            self.layout.rooms, self.layout.missing
         );
-        for d in &report.layout.diagnostics {
+        for d in &self.layout.diagnostics {
             println!(
                 "{} {} refers to missing room {}",
                 d.reference, d.owner, d.room
             );
         }
-        if let Some(walkmeshes) = &report.walkmeshes {
+        if let Some(walkmeshes) = &self.walkmeshes {
             println!(
                 "{} WOK transitions, {} invalid, {} without a matching reverse edge",
                 walkmeshes.transitions.len(),
@@ -159,19 +83,123 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 }
             }
         }
+    }
+}
+
+#[derive(Serialize)]
+pub(super) struct IndexedReport {
+    pub(super) lyt_source: String,
+    pub(super) vis_source: String,
+    #[serde(flatten)]
+    pub(super) report: Report,
+}
+
+pub(super) fn check_indexed(
+    index: &kq_index::Index,
+    area: &str,
+    module: Option<&str>,
+    walkmeshes: bool,
+) -> Result<IndexedReport> {
+    let load = |ext: &str| {
+        let kind = ResType::from_extension(ext).expect("registered layout resource type");
+        let resource = if walkmeshes && index.kind == kq_index::RootKind::Install {
+            container::find_module_dependency(index, module, area, &[kind])
+                .with_context(|| format!("no {area}.{ext} in the requested resource scope"))?
+        } else if let Some(module) = module {
+            container::find_in_module(index, area, Some(kind), module)?
+                .with_context(|| format!("no {area}.{ext} in module {module}"))?
+        } else {
+            index
+                .resolve(area, Some(kind))
+                .with_context(|| format!("no indexed resource {area}.{ext}"))?
+        };
+        let source = index.virt_path(resource);
+        let bytes = read::read(index, resource).with_context(|| format!("reading {source}"))?;
+        Ok::<_, anyhow::Error>((source, bytes))
+    };
+    let lyt = load("lyt")?;
+    let vis = load("vis")?;
+    if let Some(module) = module.filter(|_| walkmeshes) {
+        ensure!(
+            index
+                .module_roots()
+                .iter()
+                .any(|root| root.eq_ignore_ascii_case(module)),
+            "module {module} is not indexed"
+        );
+    }
+    let report = check_pair(&lyt, &vis, walkmeshes.then_some((index, module)))?;
+    Ok(IndexedReport {
+        lyt_source: lyt.0,
+        vis_source: vis.0,
+        report,
+    })
+}
+
+fn check_pair(
+    (lyt_source, lyt): &(String, Vec<u8>),
+    (vis_source, vis): &(String, Vec<u8>),
+    graph_context: Option<(&kq_index::Index, Option<&str>)>,
+) -> Result<Report> {
+    let layout = LytFile::parse(lyt).with_context(|| format!("invalid LYT {lyt_source}"))?;
+    let vis = VisFile::parse(vis).with_context(|| format!("invalid VIS {vis_source}"))?;
+    let walkmeshes = graph_context
+        .map(|(index, module)| -> Result<_> {
+            let kind = ResType::from_extension("wok").expect("registered Odyssey WOK type");
+            let walkmeshes = layout
+                .rooms
+                .iter()
+                .map(|room| {
+                    container::find_module_dependency(index, module, &room.model, &[kind])
+                        .map(|resource| {
+                            let label = index.virt_path(resource);
+                            let bytes = read::read(index, resource)
+                                .with_context(|| format!("reading {label}"))?;
+                            let mesh =
+                                bwm::read_for_layout_audit(&bytes, std::path::Path::new(&label))
+                                    .with_context(|| format!("invalid WOK {label}"))?;
+                            ensure!(mesh.walkmesh_type == 1, "{label} is not an area walkmesh");
+                            Ok(mesh)
+                        })
+                        .transpose()
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Ok(check_walkmeshes(&layout, &walkmeshes))
+        })
+        .transpose()?;
+    Ok(Report {
+        layout: check(&layout, &vis),
+        walkmeshes,
+    })
+}
+
+pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
+    let report = if let Some(area) = args.area {
+        check_indexed(
+            &ctx.index()?,
+            &area.to_ascii_lowercase(),
+            args.module.as_deref(),
+            args.walkmeshes,
+        )?
+        .report
+    } else if let (Some(lyt), Some(vis)) = (args.lyt, args.vis) {
+        let load = |path: PathBuf| {
+            let source = path.display().to_string();
+            let bytes = fs::read(&path).with_context(|| source.clone())?;
+            Ok::<_, anyhow::Error>((source, bytes))
+        };
+        check_pair(&load(lyt)?, &load(vis)?, None)?
+    } else {
+        bail!("specify LYT and VIS paths or --area RESREF");
+    };
+    if ctx.out.text {
+        report.print();
     } else {
         ctx.out.json_value(&report)?;
     }
-    Ok(
-        if report.layout.missing == 0
-            && report
-                .walkmeshes
-                .as_ref()
-                .is_none_or(|walkmeshes| walkmeshes.invalid_transitions == 0)
-        {
-            exit::OK
-        } else {
-            exit::DIFFER
-        },
-    )
+    Ok(if report.valid() {
+        exit::OK
+    } else {
+        exit::DIFFER
+    })
 }
