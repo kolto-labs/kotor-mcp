@@ -12,7 +12,7 @@ pub struct Args {
     #[arg(long, default_value = "1", value_parser = ["1","2"])]
     game: String,
     /// Historical declaration to test in a temporary copy of nwscript.
-    #[arg(long, default_value = "stock", value_parser = ["stock","conversation","party-gui","join","bark","module","pazaak"])]
+    #[arg(long, default_value = "stock", value_parser = ["stock","conversation","party-gui","join","bark","module","pazaak","conversation-5"])]
     profile: String,
     /// Print the reconstructed K1 treasure include after verifying its caller.
     #[arg(long)]
@@ -34,6 +34,11 @@ pub struct Args {
 /// comments and the exact position of each engine routine in the action table.
 fn declarations(game: &str, profile: &str, mut bytes: Vec<u8>) -> anyhow::Result<Vec<u8>> {
     let (prefix, suffix, replacement) = match (game, profile) {
+        ("1", "conversation-5") => (
+            "void ActionStartConversation(",
+            r#", string sNameObjectToIgnore1 = "", string sNameObjectToIgnore2 = "", string sNameObjectToIgnore3 = "", string sNameObjectToIgnore4 = "", string sNameObjectToIgnore5 = "", string sNameObjectToIgnore6 = "", int bUseLeader = FALSE);"#,
+            ");",
+        ),
         ("1", "conversation") => (
             "void ActionStartConversation(",
             ", int bUseLeader = FALSE);",

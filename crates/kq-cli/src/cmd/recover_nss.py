@@ -1570,6 +1570,97 @@ def order_scene_actions(s, reference):
         yield "\n".join(out) + "\n"
 
 
+def conversation_revisions(s, folder, reference, profile):
+    """Try only source revisions supported by the conversation ACTION arity."""
+    if profile == "conversation-5" and b"\x05\x00\x00\xcc\x05" in reference:
+        if (
+            "EffectResurrection(" in s
+            and "intGLOB_11" in s
+            and (folder / "k_inc_conv_early.nss").is_file()
+        ):
+            main = re.search(r"(?ms)^void main\(\) \{.*?\}\s*\Z", s)
+            if (
+                main
+                and "sub1(OBJECT_SELF)" in main[0]
+                and "sub2(OBJECT_SELF, 1)" in main[0]
+                and 'sub3("' in main[0]
+            ):
+                body = replace(
+                    main[0],
+                    {
+                        "sub1": "UT_GetTalkedToBooleanFlag",
+                        "sub2": "UT_SetTalkedToBooleanFlag",
+                        "sub3": "UT_NPC_InitConversation",
+                    },
+                )
+                body = body.replace(
+                    "UT_SetTalkedToBooleanFlag(OBJECT_SELF, 1)",
+                    "UT_SetTalkedToBooleanFlag(OBJECT_SELF, TRUE)",
+                )
+                yield '#include "k_inc_conv_early"\n\n' + body
+        if "ActionStartConversation(" not in mask(s) or "intGLOB_" in mask(s):
+            return
+        out = s.removeprefix("// Byte code does not match\n\n")
+        out = out.replace(
+            "GetNearestCreature(1, 1, OBJECT_SELF, 1, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF)",
+            "GetNearestCreature(CREATURE_TYPE_PLAYER_CHAR, PLAYER_CHAR_IS_PC)",
+        )
+        out = re.sub(
+            r'(?m)^(.*\bActionStartConversation\(.*?, "[^"]*", )0, ([01]), ([01])(\)+;)$',
+            lambda m: m[1]
+            + "FALSE, CONVERSATION_TYPE_"
+            + ("COMPUTER" if m[2] == "1" else "CINEMATIC")
+            + ", "
+            + ("TRUE" if m[3] == "1" else "FALSE")
+            + m[4],
+            out,
+        )
+        if out != s:
+            yield out
+        return
+    if profile != "conversation" or b"\x05\x00\x00\xcc\x0b" not in reference:
+        return
+    out = re.sub(r"^// Byte code does not match\.?[^\n]*\n\n", "", s)
+    out = out.replace(
+        "Manual reconstruction. Partial binary match.", "Manual reconstruction."
+    )
+    out = re.sub(
+        r'(?m)^#include "k_inc_utility"\s*#include "k_inc_generic"',
+        '#include "k_inc_generic"\n#include "k_inc_utility"',
+        out,
+    )
+    out = re.sub(r"(?m)^ (?=\S|\t)", "", out)
+    if out != s and '#include "k_inc_generic"' in out:
+        yield out
+    if b"\x04\x04\x3e\xb3\x33\x34" in reference and "vDrink1.z + 0.35)" in s:
+        out = re.sub(
+            r"Bytecode match for main function and added subroutine, except original used an earlier version\n// of ActionStartConversation with one less input variable\.",
+            "Uses an earlier ActionStartConversation declaration.",
+            out,
+        )
+        yield out.replace("vDrink1.z + 0.35)", "vDrink1.z + 0.35000002)")
+    for before, after in [
+        ("SW_PLOT_BOOLEAN_01 == FALSE))", "SW_PLOT_BOOLEAN_01) == FALSE)"),
+        (
+            "AssignCommand(oCellDoor, ActionOpenDoor(oPtyDoor))",
+            "AssignCommand(oPtyDoor, ActionOpenDoor(oPtyDoor))",
+        ),
+        (
+            "GetIsPC(oOpener) || (oOpener == OBJECT_SELF && !UT_GetTalkedToBooleanFlag(OBJECT_SELF))",
+            "(GetIsPC(oOpener) || oOpener == OBJECT_SELF) && !UT_GetTalkedToBooleanFlag(OBJECT_SELF)",
+        ),
+    ]:
+        if before in out:
+            yield out.replace(before, after)
+    # One dialog can be a computer interaction even in a cinematic scene.
+    for call in re.finditer(
+        r"\bActionStartConversation\([^;\n]*?\bCONVERSATION_TYPE_CINEMATIC\b", mask(out)
+    ):
+        start = call.end() - len("CONVERSATION_TYPE_CINEMATIC")
+        if s != out:
+            yield out[:start] + "CONVERSATION_TYPE_COMPUTER" + out[call.end() :]
+
+
 def early_plot_sources(s, folder, reference, profile):
     """Match the eleven early plot globals before choosing the getter revision."""
     prefix = utility_initializers()[: 11 * 22] + b"\x2a\x00"
@@ -1667,6 +1758,8 @@ def proposals(path, folder, reference, profile="stock"):
     s = path.read_text("latin1")
     if "\x00" in s:
         raise ValueError("NSS input contains NUL")
+    for candidate in conversation_revisions(s, folder, reference, profile):
+        yield encode_source(candidate)
     for candidate in early_plot_sources(s, folder, reference, profile):
         yield encode_source(candidate)
     for candidate in utility_layouts(s, reference):

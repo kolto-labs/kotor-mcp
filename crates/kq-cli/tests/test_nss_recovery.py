@@ -15,6 +15,7 @@ from recover_nss import (
     short_circuit_variants,
     delay_precision,
     early_plot_sources,
+    conversation_revisions,
     switch_variants,
     utility_initializers,
     scope_case_vectors,
@@ -183,6 +184,30 @@ class RecoveryTests(unittest.TestCase):
                     )
                 )
             )
+
+    def test_early_conversation_keeps_the_outer_scope(self):
+        import tempfile
+
+        source = """int intGLOB_11 = 10;
+void sub4() { EffectResurrection(); }
+void main() {
+    if (!sub1(OBJECT_SELF)) {
+        sub2(OBJECT_SELF, 1);
+        sub3("npc", "");
+    }
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "k_inc_conv_early.nss").touch()
+            ref = bytes.fromhex("05 00 00 cc 05")
+            [out] = conversation_revisions(source, root, ref, "conversation-5")
+            self.assertEqual(out.count("{"), out.count("}"))
+            self.assertIn('UT_NPC_InitConversation("npc", "")', out)
+            self.assertFalse(
+                list(conversation_revisions(out, root, ref, "conversation-5"))
+            )
+            self.assertFalse(list(conversation_revisions(source, root, ref, "stock")))
 
     def test_swoop_stack_order(self):
         source = (

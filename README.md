@@ -1042,6 +1042,7 @@ alternative changes one declaration in a temporary copy of the specified
 | Profile | Game | Declaration used for the comparison |
 | --- | --- | --- |
 | `conversation` | K1 | ActionStartConversation without bUseLeader |
+| `conversation-5` | K1 | ActionStartConversation through bIgnoreStartRange, before the six ignored objects and bUseLeader |
 | `party-gui` | K1 | ShowPartySelectionGUI with the exit script only |
 | `join` | K1 | AddPartyMember with one creature argument |
 | `module` | K1 | StartNewModule with a waypoint and two movie arguments |
