@@ -1191,12 +1191,14 @@ same ResRef across installs (`other`).",
             "kq_dialogue_graph",
             "Inspect dialogue links",
             ToolKind::Read,
-            "List dialogue links, mark dangling targets, and optionally check static camera references against an area GIT.",
+            "List dialogue links, mark dangling targets, and optionally check static cameras or compiled scripts.",
             json!({
                 "target": { "type": "string", "description": "DLG resource name or file path." },
                 "from": { "type": "string", "description": "Container to read the resource from." },
                 "camera_area": { "type": "string", "description": "Area GIT file or ResRef." },
                 "camera_from": { "type": "string", "description": "Container to read an indexed GIT from." },
+                "scripts": { "type": "boolean", "description": "Check compiled NCS bindings for actions, conditions, end and abort events." },
+                "script_module": { "type": "string", "description": "Module where the dialogue runs. Defaults to the indexed DLG's module." },
             }),
             &["target"],
         ),
@@ -1999,6 +2001,8 @@ pub fn build_argv(
             opt(&mut argv, "from", a.str("from")?);
             opt(&mut argv, "camera-area", a.str("camera_area")?);
             opt(&mut argv, "camera-from", a.str("camera_from")?);
+            flag(&mut argv, "scripts", a.bool("scripts")?);
+            opt(&mut argv, "script-module", a.str("script_module")?);
             positionals.extend(a.str("target")?.map(str::to_string));
         }
         "kq_dialogue_twine_export" => {

@@ -58,6 +58,7 @@ pub struct LoadedDoc {
     pub filename: String,
     pub doc: Doc,
     pub origin: TargetOrigin,
+    pub module_root: Option<String>,
 }
 
 /// Publish a new native blueprint using the normal write destinations.
@@ -102,6 +103,7 @@ pub fn load_doc(ctx: &Ctx, target: &str, from: Option<&str>) -> Result<LoadedDoc
             filename: name,
             doc,
             origin: TargetOrigin::File(as_path.to_path_buf()),
+            module_root: None,
         });
     }
 
@@ -132,6 +134,7 @@ pub fn load_doc(ctx: &Ctx, target: &str, from: Option<&str>) -> Result<LoadedDoc
         filename: resource.filename(),
         doc,
         origin: TargetOrigin::Indexed { install_root },
+        module_root: index.source(resource).module_root.clone(),
     })
 }
 
