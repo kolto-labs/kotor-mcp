@@ -484,6 +484,12 @@ export for exact rebuilds. Use `mdl-ascii-pykotor` to keep radius and flare
 radius distinct in PyKotor. PyKotor can still omit dynamic-light fields
 when it rewrites ASCII.
 
+Use `node danglymesh` for a flexible render mesh. Include `displacement`,
+`tightness`, `period`, and a `constraints` table with one numeric value per
+source vertex. If a UV seam splits a vertex, kq copies its constraint to each
+encoded vertex. Export with `cat --format mdl-ascii` or the matching MCP
+format. PyKotor's ASCII constraint table has a different layout.
+
 Use `node emitter` directly under the root for a static particle emitter.
 The importer accepts MDLOps fields and PyKotor's brace-delimited nodes with
 single, time-zero controller rows. Use `m_sDepthTextureName` for the resource
