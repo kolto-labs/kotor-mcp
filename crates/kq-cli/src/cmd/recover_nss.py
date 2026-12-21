@@ -846,6 +846,115 @@ def telos_west_b4d4(s, path, folder):
     return '#include "k_inc_glob_party"\n\n' + text + "\n"
 
 
+def taris_upper_city_scene(s, path, folder):
+    """Restore shipped movement, dialogue and actor-cleanup calls in Upper City scenes."""
+    area = path.parent.name.lower()
+    if not area.endswith(("tar_m02ab", "tar_m02ac")) or "#include" in s:
+        return
+    stem = path.stem
+    cleanup = "TAR_SetActorForCleanup"
+    move = "TAR_PlotMoveObject"
+    set_flag = "UT_SetPlotBooleanFlag"
+    get_flag = "UT_GetPlotBooleanFlag"
+    debug = "Db_PostString"
+    conversation = "UT_NPC_InitConversation"
+    revive = "UT_RestorePartyToOneHealth"
+    cleanup_move = (cleanup, set_flag, move)
+    dispatch = {
+        "k_ptar_bulmerc01": (cleanup_move, ()),
+        "k_ptar_bulmerc05": ((move,) if area.endswith("tar_m02ab") else cleanup_move, ()),
+        "k_ptar_drunkesc2": ((move,), ()),
+        "k_ptar_ithbruesc": (cleanup_move, ()),
+        "k_ptar_ithbrut03": ((debug, *cleanup_move), ()),
+        "k_ptar_ithbrut04": ((debug, *cleanup_move), ()),
+        "k_ptar_gana_ud": ((debug, *cleanup_move), ()),
+        "k_ptar_zelkarmxx": ((move,), ()),
+        "k_ptar_incdrd_hb": ((debug, get_flag, set_flag, "PlayDisabledDroidAnimation"), ("sub4",)),
+        "k_ptar_killt3h8": ((
+            "UT_TeleportWholeParty", revive, "UT_TeleportPartyMember", "PlayDroidDestruction",
+        ), ("sub4",)),
+        "k_ptar_drunk_ud": ((
+            get_flag, set_flag, "PlayDrunkIdle", conversation, revive, move,
+        ), ("sub3",)),
+        "k_ptar_gorton_ud": ((
+            get_flag, set_flag, debug, "PlayGortonIdle", conversation, revive,
+        ), ("sub4",)),
+        "k_ptar_ithori_ud": ((
+            get_flag, set_flag, "PlayIthorianIdle", "GN_SetSpawnInCondition",
+        ), ("sub3",)),
+        "k_ptar_racist_ud": ((get_flag, set_flag, "PlayBullyIdle"), ("sub3",)),
+        "k_ptar_bulmer_ud": ((get_flag, set_flag, cleanup, debug, move), ()),
+    }.get(stem)
+    if not dispatch:
+        return
+    symbols, keep = dispatch
+    code = mask(s)
+    defs = {
+        f: s[pos:code.index("{",pos)+len(body)+2].strip()
+        for f, _, body, pos in functions(code)
+    }
+    bindings = {f"sub{i}": name for i, name in enumerate(symbols,1)}
+    if "main" not in defs or defs.keys() - {"main"} != bindings.keys():
+        return
+    includes = ["k_inc_tar"] if move in symbols else ["k_inc_utility"]
+    if "int intGLOB_138 = 1100;" in code:
+        includes.insert(0, "k_inc_generic")
+    if cleanup in symbols:
+        includes.append("k_inc_tar_scene")
+    if debug in symbols and move not in symbols:
+        includes.append("k_inc_debug")
+    if not all((folder / (name + ".nss")).is_file() for name in includes):
+        return
+    names = {
+        "intGLOB_1": "SW_PLOT_BOOLEAN_01", "intGLOB_118": "SW_PLOT_BOOLEAN_01",
+        "intGLOB_119": "SW_PLOT_BOOLEAN_02", "intGLOB_120": "SW_PLOT_BOOLEAN_03",
+        "intGLOB_82": "SW_FLAG_EVENT_ON_HEARTBEAT",
+    }
+    if "GetUserDefinedEventNumber(" in defs["main"]:
+        names["int1"] = "nEvent"
+    if stem == "k_ptar_bulmer_ud":
+        names["int6"] = "nPartyIndex"
+    if stem == "k_ptar_drunkesc2":
+        names.update(oTar02_wpdrunk3="oExitWaypoint", oDrunk023="oDrunk")
+    if stem == "k_ptar_drunk_ud":
+        names["string1"] = "sDrunkTag"
+    if stem == "k_ptar_gana_ud":
+        names["object1"] = "oGana"
+    if stem == "k_ptar_bulmerc01":
+        names["oBulliedmer021"] = "oActor"
+    body = caller_locals(rename_locals(replace(
+        "\n\n".join([*(defs[f] for f in keep), defs["main"]]), bindings | names
+    )))
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(body)):
+        return
+    return "".join(f'#include "{inc}"\n' for inc in includes) + "\n" + body + "\n"
+
+
+def taris_bounty_hunter_combat(s, path, folder):
+    """Restore the older combat include used by the South City bounty hunters."""
+    if (
+        not path.parent.name.lower().endswith("tar_m02ac")
+        or path.stem != "k_ptar_bulmerc02"
+        or "#include" in s
+        or "int intGLOB_21 = 1100;" not in s
+    ):
+        return
+    code = mask(s)
+    defs = {f: s[pos:code.index("{",pos)+len(body)+2].strip()
+            for f, _, body, pos in functions(code)}
+    main = defs.get("main", "")
+    if '"BAD PC"' not in main or "START DETERMINE COMBAT ROUND" not in defs.get("sub4", ""):
+        return
+    body = replace(main, {
+        "sub1": "Db_PostString", "sub2": "TAR_SetActorForCleanup",
+        "sub4": "GN_DetermineCombatRound",
+    })
+    for variant in ("k_inc_gen_early", "k_inc_gen_mid", "k_inc_generic"):
+        includes = ("k_inc_debug", "k_inc_tar_scene", variant)
+        if all((folder / (name + ".nss")).is_file() for name in includes):
+            yield "".join(f'#include "{inc}"\n' for inc in includes) + "\n" + body + "\n"
+
+
 def taris_estate_scene(s, path, folder):
     """Recover the effect, console and scene includes used in Davik's Estate."""
     if not path.parent.name.lower().endswith("tar_m08aa") or "#include" in s:
@@ -6924,6 +7033,11 @@ def proposals(path, folder, reference, profile="stock"):
         caller = treasure_caller(s) or tsl_treasure_caller(s)
         if caller:
             yield encode_source(caller)
+    upper_city = taris_upper_city_scene(s, path, folder)
+    if upper_city:
+        yield encode_source(upper_city)
+    for variant in taris_bounty_hunter_combat(s, path, folder):
+        yield encode_source(variant)
     estate = taris_estate_scene(s, path, folder) or taris_estate_effect_caller(s, path, folder)
     if estate:
         yield encode_source(estate)
