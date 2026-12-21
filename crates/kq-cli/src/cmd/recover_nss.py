@@ -2568,6 +2568,118 @@ def recover_tsl_scene_helpers(s, path, folder):
         return generic + detonate + "\n\n" + main + "\n"
 
 
+def restore_palace_execution(s, path, folder):
+    """Recover the execution helper shared by two Royal Palace callers."""
+    if path.parent.name != "506OND_Onderon_Royal_Palace" or "#include" in s:
+        return
+    if not (folder / "k_inc_exec.nss").is_file():
+        return
+    helpers = {
+        "a_execution": ("sub2", "sub1"),
+        "a_throne_cs": ("sub9", "sub8"),
+    }.get(path.stem)
+    if not helpers:
+        return
+
+    perform, queue = helpers
+    code = mask(s)
+    definitions = {
+        name: (signature, body, start, code.index("{", start) + len(body) + 2)
+        for name, signature, body, start in functions(code)
+    }
+    attack = definitions.get(perform)
+    schedule = definitions.get(queue)
+    if (
+        not attack or not schedule
+        or attack[0] != ("void", ("object", "talent", "int"))
+        or schedule[0] != ("void", ("object", "object", "talent", "int"))
+        or "EffectAssuredHit()" not in attack[1]
+        or f"ActionDoCommand({perform}(" not in schedule[1]
+        or code[attack[3]:schedule[2]].strip()
+        or attack[3] > schedule[2]
+    ):
+        return
+
+    prototypes = s.find("// Prototypes\n")
+    if prototypes < 0 or prototypes >= attack[2]:
+        return
+    source = s[prototypes:attack[2]].rstrip() + "\n\n" + s[schedule[3]:].lstrip()
+    source = re.sub(rf"(?m)^void (?:{perform}|{queue})\([^\n]*\);\n", "", source)
+    includes = '#include "k_inc_exec"\n\n'
+    names = {perform: "PerformExecution", queue: "QueueExecution", "nParam1": "nScene"}
+    if path.stem == "a_execution":
+        source = source.removeprefix("// Prototypes\n").lstrip()
+        names.update({
+            "int3": "nSoldier", "int4": "nSoldier", "object13": "oVaklu",
+            "object15": "oKadron", "object17": "oSoldier",
+            "oRo_sold_gunThrone": "oSoldier",
+        })
+    else:
+        if (
+            not (folder / "k_inc_generic.nss").is_file()
+            or "intGLOB_114 = 87;" not in code[:prototypes]
+            or set(re.findall(r"\b\w+GLOB_\d+\b", mask(source))) != {"intGLOB_114"}
+        ):
+            return
+        includes = '#include "k_inc_generic"\n' + includes
+        names.update({
+            "sub7": "GetThroneCombatVisual", "sub6": "StageHeavyTrooperCombat",
+            "sub5": "StageRifleTrooperCombat", "sub4": "ChooseAttackAnimation",
+            "sub3": "RollSceneAttackResult", "sub2": "QueueCombatExchange",
+            "sub1": "SpawnThroneActor", "intGLOB_114": "SW_FLAG_AI_OFF",
+            "nGlobal": "bSideWithVaklu",
+            "int5": "nTrooper", "int6": "nTrooper", "int7": "nTrooper",
+            "int8": "nTrooper", "int12": "nVisualEffect", "int14": "nLethalAttacks",
+            "int15": "nTrooper", "int16": "nTrooper", "int17": "nTrooper",
+            "int18": "nTrooper", "object19": "oRoyalRifleTrooper",
+            "object23": "oVakluRifleTrooper", "object33": "oVakluReinforcement",
+            "object37": "oRoyalReinforcement", "object47": "oFirstCompanion",
+            "object49": "oSecondCompanion", "object55": "oPC",
+            "object57": "oFirstCompanion", "object59": "oSecondCompanion",
+            "object71": "oRoyalHeavyTrooper", "object75": "oVakluHeavyTrooper",
+            "object77": "oVakluHeavyTrooper", "object78": "oVakluRifleTrooper",
+            "object79": "oRoyalHeavyTrooper", "object80": "oRoyalRifleTrooper",
+            "object85": "oVakluHeavyTrooper", "object86": "oVakluRifleTrooper",
+            "object87": "oRoyalHeavyTrooper", "object88": "oRoyalRifleTrooper",
+            "oVa_sold_hvyThrone": "oVakluHeavyTrooper",
+            "oVa_sold_gunThrone": "oVakluRifleTrooper",
+            "oRo_sold_hvyThrone": "oRoyalHeavyTrooper",
+            "oRo_sold_gunThrone": "oRoyalRifleTrooper",
+            "oVa_sold_gun002": "oVakluRifleTrooper",
+            "oRo_sold_gun001": "oRoyalRifleTrooper",
+            "oRo_sold_hvy001": "oRoyalHeavyTrooper",
+            "oVa_speaker_004": "oVakluReinforcement",
+        })
+
+        # DeNCS reuses the same local names in different functions.
+        troopers = {"intParam1": "nExchanges", "intParam2": "bSideWithVaklu", "int1": "nTrooper"}
+        locals_by_function = {
+            "sub7": {"int1": "nVisualEffect"},
+            "sub6": troopers,
+            "sub5": troopers,
+            "sub4": {"intParam1": "bHeavyWeapon"},
+            "sub3": {"int1": "nAttackResult"},
+            "sub2": {
+                "objectParam1": "oFirstCombatant", "objectParam2": "oSecondCombatant",
+                "intParam3": "nExchanges", "intParam4": "bHeavyWeapon",
+                "int1": "nExchange", "float1": "fDelay",
+            },
+            "sub1": {"stringParam1": "sTemplate", "intParam2": "nSpawnPoint", "string1": "sWaypoint"},
+        }
+        code = mask(source)
+        for name, _, body, start in reversed(list(functions(code))):
+            if name in locals_by_function:
+                end = code.index("{", start) + len(body) + 2
+                source = source[:start] + replace(source[start:end], locals_by_function[name]) + source[end:]
+        for name, local_names in locals_by_function.items():
+            source = re.sub(
+                rf"(?m)^\w+ {name}\([^\n]*\);$",
+                lambda match: replace(match[0], local_names),
+                source,
+            )
+    return includes + replace(source, names)
+
+
 def restore_manaan_worker_route(s, path, folder):
     """Restore the repeated waypoint getters used by the two kolto work crews."""
     source_name = re.fullmatch(r"k_pman_(kolr|kols)_d[12]", path.stem)
@@ -8044,6 +8156,7 @@ def proposals(path, folder, reference, profile="stock"):
         yield encode_source(tomb_actor)
     scene = (
         recover_tsl_scene_helpers(s, path, folder)
+        or restore_palace_execution(s, path, folder)
         or restore_manaan_worker_route(s, path, folder)
         or restore_manaan_calo_encounter(s, path, folder)
         or restore_manaan_encounters(s, path, folder)
