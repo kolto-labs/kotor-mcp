@@ -856,6 +856,74 @@ def taris_party_movement(s, path, folder):
     return "".join(f'#include "{inc}"\n' for inc in includes) + "\n" + body + "\n"
 
 
+def korriban_valley_scene(s, path, folder):
+    """Restore the Valley's academy flags, return route and spawn helpers."""
+    include = "k_inc_kor36"
+    if (
+        not path.parent.name.lower().endswith("korr_m36aa")
+        or "#include" in s
+        or not (folder / (include + ".nss")).is_file()
+        or "int intGLOB_27 = 0;" not in s
+    ):
+        return
+    saved = ("GetAcademyTriggerFiredLocal", "UT_GetPlotBooleanFlag")
+    spawn = "SpawnValleyCreature"
+    mark = "SetAcademyTriggerFiredLocal"
+    routes = {
+        "k_pkor_2ndchal01": ("GetTestState",),
+        "k_pkor_cantina": ("GetDakLeaveGlobal",),
+        "k_pkor_dakleave": ("SetDakLeaveGlobal", "LeaveForSithAcademy"),
+        "k_pkor_guard01": ("GetYuthuraState1", "GetJoinSith"),
+        "k_pkor_lashleave": ("LeaveForSithAcademy",),
+        "k_pkor_sithally": ("GetYuthuraState1",),
+        "k_pkor_sithenemy": ("GetYuthuraState1",),
+        "k_pkor_tddfcell": ("SetKnowsDFCellGlobal",),
+        "k_pkor_endacadem": (*saved, spawn, mark, "UT_SetPlotBooleanFlag"),
+        "k_pkor_init_end": (
+            *saved, mark, "UT_SetPlotBooleanFlag", "UT_NPC_InitConversation",
+            "UT_RestorePartyToOneHealth",
+        ),
+        "k_pkor_shywyrm": (
+            "SpawnShyrackEncounter", "UT_GetPlotBooleanFlag", "UT_SetPlotBooleanFlag",
+            "Db_PostString", spawn,
+        ),
+    }
+    symbols = routes.get(path.stem)
+    if not symbols:
+        return
+    code = mask(s)
+    defs = {f: s[pos:code.index("{", pos) + len(body) + 2].strip()
+            for f, _, body, pos in functions(code)}
+    entry = defs.get("main") or defs.get("StartingConditional")
+    names = {f"sub{i}": name for i, name in enumerate(symbols, 1)}
+    if not entry or defs.keys() - {"main", "StartingConditional"} != names.keys():
+        return
+    locals_ = {}
+    local = []
+    includes = [include]
+    if "StartingConditional" in defs:
+        locals_["int1"] = "bResult"
+    if path.stem == "k_pkor_guard01":
+        locals_["object3"] = "oSithPass"
+    if path.stem in ("k_pkor_endacadem", "k_pkor_init_end", "k_pkor_shywyrm"):
+        locals_["oNPC"] = "oLeader"
+    if path.stem == "k_pkor_endacadem":
+        locals_.update(location1="lFirstSith", location3="lSecondSith", location5="lThirdSith")
+    if path.stem == "k_pkor_shywyrm":
+        includes.insert(0, "k_inc_debug")
+        local.append(defs["sub1"])
+        locals_.update({
+            "intGLOB_1": "SW_PLOT_BOOLEAN_01",
+            "stringParam1": "sEncounterResRef", "stringParam2": "sFirstWaypoint",
+            "stringParam3": "sSecondWaypoint", "object5": "oFirstWaypoint",
+            "object7": "oSecondWaypoint", "location1": "lFirstSpawn", "location3": "lSecondSpawn",
+        })
+    body = caller_locals(rename_locals(replace("\n\n".join([*local, entry]), names | locals_)))
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(body)):
+        return
+    return "".join(f'#include "{name}"\n' for name in includes) + "\n" + body + "\n"
+
+
 def endar_scene(s, path, folder):
     """Restore shipped helpers used by Endar Spire tutorial scenes."""
     include = folder / "k_inc_end.nss"
@@ -6697,6 +6765,9 @@ def proposals(path, folder, reference, profile="stock"):
     )
     if taris:
         yield encode_source(taris)
+    valley = korriban_valley_scene(s, path, folder)
+    if valley:
+        yield encode_source(valley)
     endar = endar_scene(s, path, folder) or endar_door_feedback(s, path, folder)
     if endar:
         yield encode_source(endar)
