@@ -4017,6 +4017,43 @@ def restore_dantooine_training(s, folder, reference):
             yield header + "\n\n" + body
 
 
+def restore_tatooine_combat(s, folder, reference):
+    """Use the common earlier combat include for the Tatooine combat callers."""
+    header = '#include "k_inc_tat_combat"'
+    generic = '#include "k_inc_generic"'
+    ambush = all(
+        mark in reference for mark in (b"tat17_darkjedi02", b"tat17_darkjedi03")
+    )
+    heart = b"tat18_tuskanfac" in reference and b"tat17_sandperdis" in reference
+    if (
+        header in s
+        or not (folder / "k_inc_tat_combat.nss").is_file()
+        or not (ambush or heart)
+        or b"GENERIC DEBUG *************** START DETERMINE COMBAT ROUND"
+        not in reference
+    ):
+        return
+    if generic in s and "GN_DetermineCombatRound(" in s:
+        yield s.replace(generic, header)
+    elif ambush and s.count("void main()") == 1:
+        main = s[s.index("void main()") :]
+        if main.count("sub1(OBJECT_INVALID)") == 3:
+            main = replace(
+                main,
+                {
+                    "oTat17_darkjedi02": "oDarkJedi02",
+                    "oTat17_darkjedi03": "oDarkJedi03",
+                    "sub1": "GN_DetermineCombatRound",
+                },
+            )
+            main = re.sub(
+                r"(ChangeToStandardFaction\([^,]+), 1\);",
+                r"\1, STANDARD_FACTION_HOSTILE_1);",
+                main,
+            )
+            yield header + "\n\n" + main
+
+
 def restore_earlier_module_calls(s, folder, reference, profile):
     """Recover call order and early include dependencies from K1 module bytecode."""
     if profile == "conversation":
@@ -4846,6 +4883,8 @@ def proposals(path, folder, reference, profile="stock"):
             yield encode_source(separated_dialog)
         yield encode_source(candidate)
     if profile == "stock":
+        for candidate in restore_tatooine_combat(s, folder, reference):
+            yield encode_source(candidate)
         for candidate in restore_dantooine_training(s, folder, reference):
             yield encode_source(candidate)
         for candidate in restore_utility_triggers(s, reference):
