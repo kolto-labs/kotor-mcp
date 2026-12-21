@@ -478,6 +478,12 @@ Light animation nodes accept linear and Bézier keys for color, radius,
 shadow radius, vertical displacement, and multiplier. PyKotor ASCII
 can call an emitter's birth-rate track `radiuskey`. Kq interprets
 that spelling by node type. AABB collision stays static.
+ASCII can specify Other, Effect, Tile, Character, Door, Lightsaber,
+Placeable, or Flyer. These classifications preserve the header on the same
+supported geometry and animation subset. An omitted classification
+defaults to Tile. `classification_unk1` can set the separate header byte
+explicitly. It defaults to 4 for Placeable and 0 for the other classes.
+
 Set `compress_quaternions 1` to pack animation orientation keys in the
 native PC format. Omit the directive to keep full-precision keys. When
 `mdl-ascii` exports a packed track, it writes `orientationpackedkey`

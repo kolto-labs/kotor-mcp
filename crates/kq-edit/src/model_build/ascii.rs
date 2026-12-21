@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{bail, ensure, Context, Result};
-use odyssey_formats::mdl::TileSettings;
+use odyssey_formats::mdl::{ModelClassification, TileSettings};
 
 use super::{MeshLightmap, MeshVertex, StaticMesh};
 
@@ -142,7 +142,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
     let TileAscii {
         meshes,
         animations,
-        settings,
+        header,
         collision,
         lights,
         emitters,
@@ -155,8 +155,8 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
         "static ASCII requires an unanimated model"
     );
     ensure!(
-        settings == TileSettings::default(),
-        "mesh-only ASCII import requires default fog and animation scale"
+        header == AsciiHeader::default(),
+        "mesh-only ASCII import requires default model header settings"
     );
     ensure!(
         collision.is_none()
@@ -173,6 +173,13 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
 
 pub(super) type NamedMesh = (String, StaticMesh);
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct AsciiHeader {
+    pub settings: TileSettings,
+    pub class: ModelClassification,
+    pub subclass: u8,
+}
+
 pub(super) struct TileAscii {
     pub name: String,
     pub meshes: Vec<NamedMesh>,
@@ -180,7 +187,7 @@ pub(super) struct TileAscii {
     pub lights: Vec<super::light::LightSource>,
     pub emitters: Vec<super::emitter::EmitterSource>,
     pub animations: Vec<super::animation::Clip>,
-    pub settings: TileSettings,
+    pub header: AsciiHeader,
     pub groups: Vec<super::hierarchy::Group>,
     pub attachments: Vec<(String, String)>,
 }
@@ -208,7 +215,8 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let mut emitters = Vec::new();
     let mut inline_vertices = false;
     let mut animations = Vec::new();
-    let mut settings = TileSettings::default();
+    let mut header = AsciiHeader::default();
+    let mut subclass = None;
     let mut compress_quaternions = None;
     let mut section = Section::Header;
     let mut seen = HashSet::new();
@@ -230,9 +238,19 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 (Section::Header, "filedependancy" | "filedependency", [_, "NULL.mlk"]) => {}
                 (Section::Header, "setsupermodel", [model, supermodel])
                     if name == Some(*model) && supermodel.eq_ignore_ascii_case("null") => {}
-                (Section::Header, "classification", [kind])
-                    if kind.eq_ignore_ascii_case("tile") => {}
-                (Section::Header, "classification_unk1", ["0"]) => {}
+                (Section::Header, "classification", [kind]) => {
+                    ensure!(seen.insert(key.clone()), "duplicate directive {key}");
+                    header.class = ModelClassification::parse(kind)
+                        .context("unknown Odyssey model classification")?;
+                }
+                (Section::Header, "classification_unk1", [value]) => {
+                    ensure!(subclass.is_none(), "duplicate directive {key}");
+                    subclass = Some(
+                        value
+                            .parse()
+                            .context("expected a byte for classification_unk1")?,
+                    );
+                }
                 (Section::Header, "compress_quaternions", [value @ ("0" | "1")])
                     if compress_quaternions.is_none() =>
                 {
@@ -240,12 +258,12 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 }
                 (Section::Header, "ignorefog", [value @ ("0" | "1")]) => {
                     ensure!(seen.insert(key.clone()), "duplicate directive {key}");
-                    settings.affected_by_fog = *value == "0";
+                    header.settings.affected_by_fog = *value == "0";
                 }
                 (Section::Header, "setanimationscale", values) => {
                     ensure!(seen.insert(key.clone()), "duplicate directive {key}");
                     let [scale] = numbers(values)?;
-                    settings.animation_scale = scale;
+                    header.settings.animation_scale = scale;
                 }
                 (Section::Header, "beginmodelgeom", [model]) if name == Some(*model) => {
                     section = Section::Geometry;
@@ -490,6 +508,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         .into_iter()
         .map(|(node, geometry)| Ok((node, geometry.into_mesh(name)?)))
         .collect::<Result<_>>()?;
+    header.subclass = subclass.unwrap_or_else(|| header.class.default_subclass());
     Ok(TileAscii {
         name: name.into(),
         meshes,
@@ -497,7 +516,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         lights,
         emitters,
         animations,
-        settings,
+        header,
         groups,
         attachments,
     })
@@ -726,9 +745,17 @@ pub(super) fn export(
     );
     let game = kq_index::Game::parse(&model.game).context("unknown model edition")?;
     let root = model.root.as_deref().context("model has no root node")?;
-    let settings = TileSettings {
-        affected_by_fog: model.ignorefog == 0,
-        animation_scale: model.animation_scale,
+    let header = AsciiHeader {
+        class: ModelClassification::parse(&model.classification)
+            .context("unknown Odyssey model classification")?,
+        subclass: model
+            .classification_unk1
+            .try_into()
+            .context("invalid classification byte")?,
+        settings: TileSettings {
+            affected_by_fog: model.ignorefog == 0,
+            animation_scale: model.animation_scale,
+        },
     };
     ensure!(
         allow_animations || model.animations.is_empty(),
@@ -742,7 +769,7 @@ pub(super) fn export(
             root.kind == NodeKind::Dummy && !root.children.is_empty(),
             "tile ASCII export requires a dummy root and at least one child"
         );
-        let text = project_flat_tile(&model.name, &root.children, &animations, settings, pykotor)?;
+        let text = project_flat_tile(&model.name, &root.children, &animations, header, pykotor)?;
         let tile = parse_tile(&text)?;
         let compiled = super::encode_tile(game, &tile)?;
         ensure!(
@@ -769,7 +796,7 @@ pub(super) fn export(
     let positions: Vec<_> = mesh.verts.iter().map(|v| v.position).collect();
     let indices: Vec<_> = (0..positions.len()).collect();
     let project =
-        |positions, indices| project(&model.name, mesh, positions, indices, &animations, settings);
+        |positions, indices| project(&model.name, mesh, positions, indices, &animations, header);
     let matches_input = |text: &str| -> Result<bool> {
         let compiled = super::encode_tile(game, &parse_tile(text)?)?;
         Ok(compiled.mdl == mdl && compiled.mdx == mdx)
@@ -820,11 +847,11 @@ fn project(
     positions: &[kq_format::mdl::Vec3],
     indices: &[usize],
     animations: &str,
-    settings: TileSettings,
+    header: AsciiHeader,
 ) -> Result<String> {
     use std::fmt::Write;
 
-    let mut text = tile_header(name, settings);
+    let mut text = model_header(name, header);
     write_flat_mesh(
         &mut text,
         name,
@@ -839,11 +866,21 @@ fn project(
     Ok(text)
 }
 
-fn tile_header(name: &str, settings: TileSettings) -> String {
+fn model_header(name: &str, header: AsciiHeader) -> String {
+    let class = if header.class == ModelClassification::Tile {
+        "Tile"
+    } else {
+        header.class.as_str()
+    };
+    let subclass = if header.subclass == header.class.default_subclass() {
+        String::new()
+    } else {
+        format!("classification_unk1 {}\n", header.subclass)
+    };
     format!(
-        "newmodel {name}\nsetsupermodel {name} NULL\nclassification Tile\nignorefog {}\nsetanimationscale {}\nbeginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\n",
-        u8::from(!settings.affected_by_fog),
-        settings.animation_scale
+        "newmodel {name}\nsetsupermodel {name} NULL\nclassification {class}\n{subclass}ignorefog {}\nsetanimationscale {}\nbeginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\n",
+        u8::from(!header.settings.affected_by_fog),
+        header.settings.animation_scale
     )
 }
 
@@ -851,13 +888,13 @@ fn project_flat_tile(
     name: &str,
     nodes: &[kq_format::mdl::Node],
     animations: &str,
-    settings: TileSettings,
+    header: AsciiHeader,
     pykotor: bool,
 ) -> Result<String> {
     use kq_format::mdl::NodeKind;
     use std::fmt::Write;
 
-    let mut text = tile_header(name, settings);
+    let mut text = model_header(name, header);
     let ordered = super::hierarchy::ordered_nodes(name, nodes);
     for &(parent, node) in &ordered {
         if node.kind == NodeKind::Dummy {
@@ -1436,6 +1473,37 @@ donemodel room"#;
             assert_eq!(words.len(), 2);
             assert_eq!(words[&(0, 0)][0].word, 0x7fdffbff);
         }
+    }
+
+    #[test]
+    fn preserves_non_tile_classification_and_subclass_across_ascii_round_trip() {
+        let source = INPUT.replace(
+            "beginmodelgeom sample",
+            "classification Flyer\nclassification_unk1 9\nbeginmodelgeom sample",
+        );
+        assert!(parse(&source).is_err());
+        let path = std::path::Path::new("sample.mdl");
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let pair = super::super::encode_tile(game, &parse_tile(&source).unwrap()).unwrap();
+            let default = super::super::encode_tile(game, &parse_tile(INPUT).unwrap()).unwrap();
+            let mut expected = default.mdl;
+            expected[92] = 64;
+            expected[93] = 9;
+            assert_eq!(pair.mdl, expected);
+            assert_eq!(pair.mdx, default.mdx);
+            let text = super::super::ascii_from_pair(&pair.mdl, &pair.mdx, path).unwrap();
+            assert!(text.contains("classification flyer\nclassification_unk1 9"));
+            let rebuilt = super::super::encode_tile(game, &parse_tile(&text).unwrap()).unwrap();
+            assert_eq!(pair.mdl, rebuilt.mdl);
+            assert_eq!(pair.mdx, rebuilt.mdx);
+        }
+        let duplicate = source.replace(
+            "classification Flyer",
+            "classification Character\nclassification Flyer",
+        );
+        assert!(parse_tile(&duplicate).is_err());
+        let invalid_byte = source.replace("classification_unk1 9", "classification_unk1 256");
+        assert!(parse_tile(&invalid_byte).is_err());
     }
 
     #[test]
