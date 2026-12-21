@@ -99,11 +99,7 @@ impl<'a> ScriptAudit<'a> {
             return Ok(target.clone());
         }
         let kind = ResType::from_extension("ncs").expect("registered NCS type");
-        let resource = if self.module.is_some() {
-            container::find_module_dependency(self.index, self.module, &name, &[kind])
-        } else {
-            self.index.resolve(&name, Some(kind))
-        };
+        let resource = container::find_module_dependency(self.index, self.module, &name, &[kind]);
         let target = if let Some(resource) = resource {
             let source = self.index.virt_path(resource);
             let bytes =

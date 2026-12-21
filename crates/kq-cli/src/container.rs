@@ -6,7 +6,7 @@
 //! to type instead.
 
 use kq_format::ResType;
-use kq_index::{Index, Resource, SourceKind};
+use kq_index::{Index, Resource, RootKind, SourceKind};
 
 /// Find `name` (of type `want`, when given) inside the container `from`.
 ///
@@ -75,7 +75,7 @@ pub fn find_in_module<'a>(
     Ok(matches.into_iter().next())
 }
 
-/// Resolve a module dependency using the selected module and the shared sources.
+/// Resolve a dependency within a standalone index or the selected module and shared sources.
 pub fn find_module_dependency<'a>(
     index: &'a Index,
     module: Option<&str>,
@@ -89,12 +89,14 @@ pub fn find_module_dependency<'a>(
         .find(|resource| {
             let source = index.source(resource);
             kinds.contains(&resource.restype)
-                && (matches!(
-                    source.kind,
-                    SourceKind::Override | SourceKind::TexturePack | SourceKind::Chitin
-                ) || module
-                    .zip(source.module_root.as_deref())
-                    .is_some_and(|(requested, root)| root.eq_ignore_ascii_case(requested)))
+                && (index.kind != RootKind::Install
+                    || matches!(
+                        source.kind,
+                        SourceKind::Override | SourceKind::TexturePack | SourceKind::Chitin
+                    )
+                    || module
+                        .zip(source.module_root.as_deref())
+                        .is_some_and(|(requested, root)| root.eq_ignore_ascii_case(requested)))
         })
 }
 
