@@ -2,7 +2,9 @@
 
 use anyhow::{bail, ensure, Context, Result};
 use kq_format::mdl::Quat;
-use odyssey_formats::mdl::{AnimationEvent, AnimationTrack, Keyframe, TileNodeTrack};
+use odyssey_formats::mdl::{
+    AnimationEvent, AnimationTrack, Keyframe, PackedOrientationKey, TileNodeTrack,
+};
 use std::iter::Peekable;
 
 type Line<'a> = (usize, Vec<&'a str>);
@@ -12,10 +14,15 @@ enum Curve<const N: usize, const B: usize> {
     Bezier(Vec<Keyframe<B>>),
 }
 
+enum Orientations {
+    Float(Vec<Keyframe<4>>),
+    Packed(Vec<PackedOrientationKey>),
+}
+
 #[derive(Default)]
 pub(super) struct Tracks {
     position: Option<Curve<3, 9>>,
-    orientation: Option<Vec<Keyframe<4>>>,
+    orientation: Option<Orientations>,
     scale: Option<Curve<1, 3>>,
     birth_rate: Option<Vec<Keyframe<1>>>,
 }
@@ -23,24 +30,30 @@ pub(super) struct Tracks {
 impl Tracks {
     pub(super) fn as_tracks(&self) -> Vec<TileNodeTrack<'_>> {
         [
-            self.position.as_ref().map(|curve| match curve {
-                Curve::Linear(keys) => AnimationTrack::Position(keys),
-                Curve::Bezier(keys) => AnimationTrack::PositionBezier(keys),
+            self.position.as_ref().map(|curve| {
+                TileNodeTrack::Transform(match curve {
+                    Curve::Linear(keys) => AnimationTrack::Position(keys),
+                    Curve::Bezier(keys) => AnimationTrack::PositionBezier(keys),
+                })
             }),
-            self.orientation.as_deref().map(AnimationTrack::Orientation),
-            self.scale.as_ref().map(|curve| match curve {
-                Curve::Linear(keys) => AnimationTrack::Scale(keys),
-                Curve::Bezier(keys) => AnimationTrack::ScaleBezier(keys),
+            self.orientation.as_ref().map(|keys| match keys {
+                Orientations::Float(keys) => {
+                    TileNodeTrack::Transform(AnimationTrack::Orientation(keys))
+                }
+                Orientations::Packed(keys) => TileNodeTrack::PackedOrientation(keys),
             }),
-        ]
-        .into_iter()
-        .flatten()
-        .map(TileNodeTrack::Transform)
-        .chain(
+            self.scale.as_ref().map(|curve| {
+                TileNodeTrack::Transform(match curve {
+                    Curve::Linear(keys) => AnimationTrack::Scale(keys),
+                    Curve::Bezier(keys) => AnimationTrack::ScaleBezier(keys),
+                })
+            }),
             self.birth_rate
                 .as_deref()
                 .map(TileNodeTrack::EmitterBirthRate),
-        )
+        ]
+        .into_iter()
+        .flatten()
         .collect()
     }
 }
@@ -68,6 +81,7 @@ pub(super) fn read_clip<'a>(
     model: &str,
     geometry: &[(&str, &str)],
     implicit_parents: bool,
+    compress_quaternions: bool,
 ) -> Result<Clip> {
     let mut length = None;
     let mut transition = None;
@@ -94,7 +108,10 @@ pub(super) fn read_clip<'a>(
                             format!("animation node {name} is not an animatable tile node")
                         })?;
                     ensure!(seen.insert(node), "duplicate animation node {name}");
-                    nodes.push((node.to_owned(), read_node(lines, parent, implicit_parents)?));
+                    nodes.push((
+                        node.to_owned(),
+                        read_node(lines, parent, implicit_parents, compress_quaternions)?,
+                    ));
                 }
                 ("doneanim", [end_label, end_model])
                     if end_label.eq_ignore_ascii_case(label)
@@ -126,6 +143,7 @@ fn read_node<'a>(
     lines: &mut Peekable<impl Iterator<Item = Line<'a>>>,
     parent: &str,
     implicit_parent: bool,
+    compress_quaternions: bool,
 ) -> Result<Tracks> {
     let mut tracks = Tracks::default();
     let mut parent_seen = false;
@@ -146,15 +164,47 @@ fn read_node<'a>(
                         Some(Curve::Bezier(read_keys(lines, count, key_values::<9>)?));
                 }
                 ("orientationkey", count) if tracks.orientation.is_none() => {
-                    tracks.orientation = Some(read_keys(lines, count, |values| {
-                        let (time, [x, y, z, angle]) = key_values::<4>(values)?;
+                    let keys = read_keys(lines, count, |values| {
+                        let Keyframe {
+                            time,
+                            value: [x, y, z, angle],
+                        } = key_values::<4>(values)?;
                         ensure!(
                             angle == 0. || x != 0. || y != 0. || z != 0.,
                             "nonzero orientation angle needs an axis"
                         );
                         let q = Quat::from_axis_angle([x, y, z], angle);
-                        Ok((time, [q.x, q.y, q.z, q.w]))
-                    })?);
+                        Ok(Keyframe {
+                            time,
+                            value: [q.x, q.y, q.z, q.w],
+                        })
+                    })?;
+                    tracks.orientation = Some(if compress_quaternions {
+                        Orientations::Packed(
+                            keys.into_iter()
+                                .map(|key| {
+                                    PackedOrientationKey::from_quaternion(key.time, key.value)
+                                })
+                                .collect::<std::io::Result<_>>()?,
+                        )
+                    } else {
+                        Orientations::Float(keys)
+                    });
+                }
+                ("orientationpackedkey", count) if tracks.orientation.is_none() => {
+                    tracks.orientation =
+                        Some(Orientations::Packed(read_keys(lines, count, |values| {
+                            let [time, word] = values else {
+                                bail!("packed orientation needs a time and one hexadecimal word");
+                            };
+                            let word = word
+                                .strip_prefix("0x")
+                                .context("packed orientation needs a 0x word")?;
+                            Ok(PackedOrientationKey {
+                                time: number(time)?,
+                                word: u32::from_str_radix(word, 16)?,
+                            })
+                        })?));
                 }
                 ("scalekey", count) if tracks.scale.is_none() => {
                     tracks.scale = Some(Curve::Linear(read_keys(lines, count, key_values::<1>)?));
@@ -180,11 +230,11 @@ fn read_node<'a>(
     bail!("animation node needs a parent and an endnode")
 }
 
-fn read_keys<'a, const N: usize>(
+fn read_keys<'a, Key>(
     lines: &mut Peekable<impl Iterator<Item = Line<'a>>>,
     count: &[&str],
-    read_row: impl Fn(&[&str]) -> Result<(f32, [f32; N])>,
-) -> Result<Vec<Keyframe<N>>> {
+    read_row: impl Fn(&[&str]) -> Result<Key>,
+) -> Result<Vec<Key>> {
     let count: Option<u16> = match count {
         [] => None,
         [count] => Some(count.parse().context("invalid animation key count")?),
@@ -196,9 +246,9 @@ fn read_keys<'a, const N: usize>(
         if count.is_none() && is_endlist(&fields) {
             break;
         }
-        let (time, value) =
-            read_row(&fields).with_context(|| format!("invalid animation key on line {line}"))?;
-        keys.push(Keyframe { time, value });
+        keys.push(
+            read_row(&fields).with_context(|| format!("invalid animation key on line {line}"))?,
+        );
     }
     if count.is_some() && lines.peek().is_some_and(|(_, fields)| is_endlist(fields)) {
         lines.next();
@@ -211,14 +261,17 @@ fn is_endlist(fields: &[&str]) -> bool {
     matches!(fields, [end] if end.eq_ignore_ascii_case("endlist"))
 }
 
-fn key_values<const N: usize>(fields: &[&str]) -> Result<(f32, [f32; N])> {
+fn key_values<const N: usize>(fields: &[&str]) -> Result<Keyframe<N>> {
     let (time, fields) = fields.split_first().context("missing animation key time")?;
     ensure!(fields.len() == N, "expected {N} animation key components");
     let mut values = [0.; N];
     for (value, field) in values.iter_mut().zip(fields) {
         *value = number(field)?;
     }
-    Ok((number(time)?, values))
+    Ok(Keyframe {
+        time: number(time)?,
+        value: values,
+    })
 }
 
 fn number(value: &str) -> Result<f32> {
@@ -230,6 +283,7 @@ fn number(value: &str) -> Result<f32> {
 pub(super) fn project_clips(
     model: &kq_format::mdl::Model,
     geometry: &[kq_format::mdl::Node],
+    packed: &kq_format::mdl::PackedAnimationOrientations,
 ) -> Result<String> {
     use std::fmt::Write;
     let geometry: std::collections::HashMap<_, _> =
@@ -239,7 +293,7 @@ pub(super) fn project_clips(
             .map(|(parent, node)| (node.name.as_str(), parent))
             .collect();
     let mut text = String::new();
-    for clip in &model.animations {
+    for (index, clip) in model.animations.iter().enumerate() {
         ensure!(
             clip.root_model == model.name,
             "tile animation root must match the model"
@@ -255,7 +309,9 @@ pub(super) fn project_clips(
         for event in &clip.events {
             writeln!(text, "  event {} {}", event.time, event.name)?;
         }
-        project_node(&mut text, root, "NULL")?;
+        let words =
+            |node: &kq_format::mdl::Node| packed.get(&(index, node.node_id)).map(Vec::as_slice);
+        project_node(&mut text, root, "NULL", words(root))?;
         let mut pending: Vec<_> = root
             .children
             .iter()
@@ -267,7 +323,7 @@ pub(super) fn project_clips(
                 geometry.get(child.name.as_str()).copied() == Some(parent),
                 "tile animation node must match its geometry name and parent"
             );
-            project_node(&mut text, child, parent)?;
+            project_node(&mut text, child, parent, words(child))?;
             pending.extend(
                 child
                     .children
@@ -281,7 +337,12 @@ pub(super) fn project_clips(
     Ok(text)
 }
 
-fn project_node(text: &mut String, node: &kq_format::mdl::Node, parent: &str) -> Result<()> {
+fn project_node(
+    text: &mut String,
+    node: &kq_format::mdl::Node,
+    parent: &str,
+    packed: Option<&[PackedOrientationKey]>,
+) -> Result<()> {
     use kq_format::mdl::NodeKind;
     use std::fmt::Write;
     ensure!(
@@ -291,6 +352,18 @@ fn project_node(text: &mut String, node: &kq_format::mdl::Node, parent: &str) ->
     writeln!(text, "  node dummy {}", node.name)?;
     writeln!(text, "    parent {parent}")?;
     for controller in &node.controllers {
+        if let (20, Some(keys)) = (controller.controller_type, packed) {
+            ensure!(
+                keys.len() == controller.rows.len(),
+                "invalid packed orientation rows"
+            );
+            writeln!(text, "    orientationpackedkey")?;
+            for key in keys {
+                writeln!(text, "      {} 0x{:08x}", key.time, key.word)?;
+            }
+            writeln!(text, "    endlist")?;
+            continue;
+        }
         let (name, width) = match (controller.controller_type, controller.bezier) {
             (8, false) => ("position", 3),
             (8, true) => ("positionbezier", 9),
