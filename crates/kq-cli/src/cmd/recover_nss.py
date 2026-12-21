@@ -4017,6 +4017,82 @@ def restore_dantooine_training(s, folder, reference):
             yield header + "\n\n" + body
 
 
+def restore_earlier_module_calls(s, folder, reference, profile):
+    """Recover call order and early include dependencies from K1 module bytecode."""
+    if profile == "conversation":
+        if (
+            all(
+                mark in reference
+                for mark in (b"UNK_BASTILA_CS", b"bastilae", b"playerwp")
+            )
+            and "SetPartyLeader(NPC_PLAYER);" in s
+            and '#include "k_inc_utility"' in s
+            and '#include "k_inc_debug"' in s
+            and (folder / "k_inc_unk.nss").is_file()
+        ):
+            out = (
+                s.removeprefix("// Byte code does not match\n")
+                .replace(
+                    '#include "k_inc_utility"\n#include "k_inc_debug"',
+                    '#include "k_inc_unk"',
+                )
+                .replace("SetPartyLeader(NPC_PLAYER);", "SetPartyLeader(-1);")
+            )
+            yield from delay_precision(out, reference)
+        return
+    if profile != "stock":
+        return
+    generic = '#include "k_inc_generic"'
+    if (
+        generic in s
+        and s.count("GN_WalkWayPoints();") == 1
+        and b"GEN_I_WAS_ATTACKED" in reference
+        and b"GEN_CALL_TO_ARMS" in reference
+    ):
+        yield s.replace("GN_WalkWayPoints();", "GN_SetListeningPatterns();")
+    if (
+        generic in s
+        and '#include "k_inc_utility"' not in s
+        and s.count("GN_WalkWayPoints();") == 1
+        and 'Db_PostString("WALKING", 5, 5, 5.0);' in s
+        and b"WALKING" in reference
+        and (folder / "k_inc_utility.nss").is_file()
+    ):
+        yield s.replace(generic, '#include "k_inc_utility"\n' + generic).replace(
+            "GN_WalkWayPoints();", "DelayCommand(0.1, GN_WalkWayPoints());"
+        )
+    locals_order = "object oNPC;\n\t\t\tint nCount;"
+    if (
+        generic in s
+        and '"k_inc_tar"' in s
+        and locals_order in s
+        and b"HENDAR SAFE" in reference
+        and (folder / "k_inc_gen_early.nss").is_file()
+    ):
+        out = s.replace(generic, '#include "k_inc_gen_early"').replace(
+            locals_order, "int nCount;\n\t\t\tobject oNPC;"
+        )
+        yield re.sub(
+            r"(?m)^\s*else if \(nUser == 1011\)[^\n]*\n\s*\{\s*\}\n", "\n", out
+        )
+    if (
+        '#include "k_inc_unk"' in s
+        and "UNK_SetRedRakataHostile();" in s
+        and all(
+            mark in reference for mark in (b"rakspawn1", b"rakspawn2", b"g_rakatan05")
+        )
+        and (folder / "k_inc_unk_early.nss").is_file()
+    ):
+        lookup = r'(?m)^\s*object (oRak[12]) = (GetObjectByTag\("rakspawn[12]", 0\));\n'
+        names = dict(re.findall(lookup, s))
+        if len(names) == 2:
+            out = re.sub(lookup, "\n", s)
+            out = replace(out, names).replace(
+                '#include "k_inc_unk"', '#include "k_inc_unk_early"'
+            )
+            yield re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", out)
+
+
 def restore_small_scene_calls(s, folder, reference, profile):
     """Restore calls and local slots seen in the original K1 scene bytecode."""
     if (
@@ -4753,6 +4829,8 @@ def proposals(path, folder, reference, profile="stock"):
         and (folder / "k_inc_tat_dialog.nss").is_file()
     ):
         return
+    for candidate in restore_earlier_module_calls(s, folder, reference, profile):
+        yield encode_source(candidate)
     for candidate in restore_small_scene_calls(s, folder, reference, profile):
         yield encode_source(candidate)
     for candidate in restore_early_triggers(s, folder, reference, profile):
