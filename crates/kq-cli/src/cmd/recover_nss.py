@@ -4003,21 +4003,51 @@ def grenade_check(s, reference):
     )
 
 
+TAT_DIALOG_NAMES = {
+    "sub1": "GN_GetSpawnInCondition",
+    "sub2": "GN_MyPrintString",
+    "sub3": "GN_RespondToShout",
+    "sub4": "GN_MyPrintShoutString",
+    "sub5": "GN_ReturnDebugName",
+    "sub6": "GN_DetermineCombatRound",
+    "intGLOB_80": "SW_FLAG_EVENT_ON_DIALOGUE",
+    "intGLOB_103": "SW_FLAG_AI_OFF",
+}
+
+
+def tat_dialog_include(s, folder):
+    """Replace an identical flattened Tatooine dialogue include."""
+    header = folder / "k_inc_tat_dialog.nss"
+    if not header.is_file() or s.count("void main()") != 1:
+        return
+    start = s.index("void main()")
+    expected = header.read_text("latin1").partition("\n\n")[2]
+    if encode_source(replace(s[:start], TAT_DIALOG_NAMES).rstrip()) != encode_source(
+        expected.rstrip()
+    ):
+        return
+    names = {**TAT_DIALOG_NAMES, "int1": "nShoutIndex"}
+    return '#include "k_inc_tat_dialog"\n\n' + replace(s[start:], names)
+
+
 def dialog_scope(s, reference):
+    """Restore the local inside the shared shout setup block."""
     if b"GENERIC SHOUT DEBUG *************** Clear 2200" not in reference:
         return
-    if "int int1;\n\t{\n\t\tint nStyle = GetPartyAIStyle();" in s:
-        yield s.replace(
-            "int int1;\n\t{\n\t\tint nStyle = GetPartyAIStyle();",
-            "{\n\t\tint int1;\n\t\tint nStyle = GetPartyAIStyle();",
-            1,
-        )
-    if "int int1;\n\t\t{\n\t\t\tint nStyle = GetPartyAIStyle();" in s:
-        yield s.replace(
-            "int int1;\n\t\t{\n\t\t\tint nStyle = GetPartyAIStyle();",
-            "{\n\t\t\tint int1;\n\t\t\tint nStyle = GetPartyAIStyle();",
-            1,
-        )
+    pattern = (
+        r"(?m)^(?P<indent>[ \t]+)int int1;\n(?P=indent)\{\n"
+        r"(?P=indent)\tint nStyle = GetPartyAIStyle\(\);"
+    )
+    sites = list(re.finditer(pattern, s))
+    if len(sites) != 1:
+        return
+    site = sites[0]
+    indent = site["indent"]
+    block = (
+        f"{indent}{{\n{indent}\tint int1;\n{indent}\tint nStyle = GetPartyAIStyle();"
+    )
+    out = s[: site.start()] + block + s[site.end() :]
+    yield re.sub(r"(?m)^ +(?=[\t}])", "", out)
 
 
 def proposals(path, folder, reference, profile="stock"):
@@ -4051,7 +4081,20 @@ def proposals(path, folder, reference, profile="stock"):
             body = s[s.index("void main()") :] if "void main()" in s else s
             yield encode_source(body.replace(old, 'StartCreditSequence(FALSE, "");'))
         return
+    # The reconstructed include owns the generic helpers in these callers.
+    # Adding a shipped generic include would define the same functions twice.
+    if (
+        '#include "k_inc_tat_dialog"' in s
+        and (folder / "k_inc_tat_dialog.nss").is_file()
+    ):
+        return
+    separated_dialog = tat_dialog_include(s, folder)
+    if separated_dialog:
+        yield encode_source(separated_dialog)
     for candidate in dialog_scope(s, reference):
+        separated_dialog = tat_dialog_include(candidate, folder)
+        if separated_dialog:
+            yield encode_source(separated_dialog)
         yield encode_source(candidate)
     if profile == "stock":
         for candidate in restore_area_order(s, reference):
