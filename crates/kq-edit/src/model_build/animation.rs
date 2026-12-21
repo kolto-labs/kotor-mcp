@@ -583,12 +583,18 @@ fn project_node(
                 (20, false, _) => ("orientation", 4),
                 (36, false, _) => ("scale", 1),
                 (36, true, _) => ("scalebezier", 3),
-                (100, false, NodeKind::Trimesh | NodeKind::Danglymesh) => ("selfillumcolor", 3),
-                (100, true, NodeKind::Trimesh | NodeKind::Danglymesh) => {
+                (100, false, NodeKind::Trimesh | NodeKind::Danglymesh | NodeKind::Skin) => {
+                    ("selfillumcolor", 3)
+                }
+                (100, true, NodeKind::Trimesh | NodeKind::Danglymesh | NodeKind::Skin) => {
                     ("selfillumcolorbezier", 9)
                 }
-                (132, false, NodeKind::Trimesh | NodeKind::Danglymesh) => ("alpha", 1),
-                (132, true, NodeKind::Trimesh | NodeKind::Danglymesh) => ("alphabezier", 3),
+                (132, false, NodeKind::Trimesh | NodeKind::Danglymesh | NodeKind::Skin) => {
+                    ("alpha", 1)
+                }
+                (132, true, NodeKind::Trimesh | NodeKind::Danglymesh | NodeKind::Skin) => {
+                    ("alphabezier", 3)
+                }
                 (76, false, NodeKind::Light) => ("color", 3),
                 (76, true, NodeKind::Light) => ("colorbezier", 9),
                 (_, _, NodeKind::Light) => {
