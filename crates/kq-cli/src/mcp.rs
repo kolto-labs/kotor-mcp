@@ -1645,6 +1645,7 @@ same ResRef across installs (`other`).",
                 "face": { "type": "integer", "minimum": 0, "maximum": 5, "description": "TPC cubemap face in native file order." },
                 "frame": { "type": "integer", "minimum": 0, "description": "TPC flipbook frame in native file order. Use this or face." },
                 "compatible": { "type": "boolean", "description": "For flipbooks, recover a missing fps value from legacy fp metadata." },
+                "sheet": { "type": "boolean", "description": "Export all flipbook frames to one TGA sheet. Use instead of frame or face." },
                 "dry_run": { "type": "boolean", "description": "Preview without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up existing output." }
             }),
@@ -2504,6 +2505,7 @@ pub fn build_argv(
                 argv.push(format!("--frame={frame}"));
             }
             flag(&mut argv, "compatible", a.bool("compatible")?);
+            flag(&mut argv, "sheet", a.bool("sheet")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             positionals.extend(a.str("input")?.map(str::to_string));
