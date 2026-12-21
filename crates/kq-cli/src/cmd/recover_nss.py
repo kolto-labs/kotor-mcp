@@ -3975,6 +3975,42 @@ def restore_duel_gender_check(s, reference):
     yield replace(out, {"int1": "nGender", "int3": "bMatchesGender"})
 
 
+def restore_computer_history(s, folder, reference):
+    """Select the observed computer helpers and grenade event operands."""
+    utility = '#include "k_inc_utility"'
+    debug = '#include "k_inc_debug"'
+    if utility in s and debug in s and (folder / "k_inc_util_old.nss").is_file():
+        old_prefix = utility_initializers()[: 21 * 22]
+        if (
+            (folder / "k_inc_debug_raw.nss").is_file()
+            and "Db_MyPrintString(" in s
+            and "SKILL_COMPUTER_USE" in s
+            and any(reference.startswith(old_prefix + b"\x2a\x00", i) for i in (21, 23))
+        ):
+            yield s.replace(debug, '#include "k_inc_debug_raw"').replace(
+                utility, '#include "k_inc_util_old"'
+            )
+        if (
+            (folder / "k_inc_gen_com_early.nss").is_file()
+            and '#include "k_inc_generic"' in s
+            and "UT_RemoveRepairParts(nAmount);" in s
+            and "SW_PLOT_REPAIR_ACTIVATE_PATROL_ROUTE" in s
+            and reference.startswith(old_prefix, 21)
+            and b"Skill Total " in reference
+        ):
+            yield s.replace(utility, '#include "k_inc_util_old"').replace(
+                '#include "k_inc_generic"', '#include "k_inc_gen_com_early"'
+            )
+    flag = "GetSpellId(), SWFP_HARMFUL"
+    if (
+        '#include "k_inc_force"' in s
+        and "GR_GetGrenadeDC(" in s
+        and s.count(flag) == 9
+        and reference.count(bytes.fromhex("040300000001 050000f800")) == 9
+    ):
+        yield s.replace(flag, "GetSpellId(), TRUE")
+
+
 def restore_forge_helpers(s, folder, reference):
     """Select the reconstructed captive and spawner helpers."""
     if s.count("void main()") != 1:
@@ -4414,6 +4450,8 @@ def proposals(path, folder, reference, profile="stock"):
             yield encode_source(separated_dialog)
         yield encode_source(candidate)
     if profile == "stock":
+        for candidate in restore_computer_history(s, folder, reference):
+            yield encode_source(candidate)
         for candidate in restore_forge_helpers(s, folder, reference):
             yield encode_source(candidate)
         for candidate in restore_scene_lookups(s, reference):
