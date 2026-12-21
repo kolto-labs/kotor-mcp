@@ -1615,6 +1615,7 @@ same ResRef across installs (`other`).",
                 "dir": { "type": "string", "description": "Source directory of resource files." },
                 "output": { "type": "string", "description": "Output archive path (`.mod`, `.erf`, `.rim`, `.sav`)." },
                 "kind": { "type": "string", "enum": ["erf", "mod", "sav", "hak", "rim"], "description": "Explicit archive header kind. Defaults to the output extension." },
+                "preserve_names": { "type": "boolean", "description": "Store valid filename stems as exact archive names, including internal spaces and original case." },
                 "dry_run": { "type": "boolean", "description": "Preview packed count without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up an existing archive." },
             }),
@@ -1630,6 +1631,7 @@ same ResRef across installs (`other`).",
                 "output": { "type": "string", "description": "Destination directory for extracted files." },
                 "key_file": { "type": "string", "description": "KEY file to resolve member names when extracting one BIF." },
                 "filter": { "type": "string", "description": "Case-insensitive member ResRef or filename pattern. Use * and ? as wildcards, or plain text for a substring." },
+                "preserve_names": { "type": "boolean", "description": "Keep exact member name spelling when extracting an ERF-family or RIM archive." },
                 "dry_run": { "type": "boolean", "description": "List entries without extracting." },
             }),
             &["archive", "output"],
@@ -2430,6 +2432,7 @@ pub fn build_argv(
             argv.push("pack".into());
             opt(&mut argv, "output", a.str("output")?);
             opt(&mut argv, "kind", a.str("kind")?);
+            flag(&mut argv, "preserve-names", a.bool("preserve_names")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             positionals.extend(a.str("dir")?.map(str::to_string));
@@ -2439,6 +2442,7 @@ pub fn build_argv(
             opt(&mut argv, "output", a.str("output")?);
             opt(&mut argv, "key-file", a.str("key_file")?);
             opt(&mut argv, "filter", a.str("filter")?);
+            flag(&mut argv, "preserve-names", a.bool("preserve_names")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             positionals.extend(a.str("archive")?.map(str::to_string));
         }

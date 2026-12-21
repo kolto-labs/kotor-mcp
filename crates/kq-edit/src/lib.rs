@@ -32,7 +32,10 @@ pub mod typed_json;
 pub mod walkmesh;
 pub mod waypoint;
 
-pub use doc::{archive_kind, new_doc, pack_directory, pack_directory_as, Doc, GffType};
+pub use doc::{
+    archive_kind, new_doc, pack_directory, pack_directory_as, pack_directory_with_names, Doc,
+    GffType,
+};
 pub use error::{EditError, Result};
 pub use install::{
     remove_from_override, resolve_module_mod_path, write_resource_to_install, write_to_file,

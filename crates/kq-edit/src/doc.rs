@@ -396,25 +396,42 @@ pub fn archive_kind(name: &str) -> Option<ArchiveKind> {
 
 /// Pack a directory using the archive kind inferred from the output extension.
 pub fn pack_directory(dir: &Path, archive_path: &Path) -> Result<(Vec<u8>, usize, Vec<String>)> {
-    let ext = archive_path
-        .extension()
-        .and_then(|s| s.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-    let kind = archive_kind(&ext).ok_or_else(|| EditError::InvalidPath {
-        path: archive_path.display().to_string(),
-        message: format!("archive output `{ext}` must end in .mod, .erf, .rim, .sav, or .hak"),
-    })?;
-    pack_directory_as(dir, archive_path, kind)
+    pack_directory_with_names(dir, archive_path, None, false)
 }
 
 /// Pack regular files using an explicit archive header kind.
-/// Returns warnings for skipped subdirectories and unrecognized extensions.
 pub fn pack_directory_as(
     dir: &Path,
     archive_path: &Path,
     kind: ArchiveKind,
 ) -> Result<(Vec<u8>, usize, Vec<String>)> {
+    pack_directory_with_names(dir, archive_path, Some(kind), false)
+}
+
+/// Pack regular files with canonical or exact resource names.
+/// Returns warnings for skipped subdirectories and unrecognized extensions.
+pub fn pack_directory_with_names(
+    dir: &Path,
+    archive_path: &Path,
+    kind: Option<ArchiveKind>,
+    preserve_names: bool,
+) -> Result<(Vec<u8>, usize, Vec<String>)> {
+    let kind = match kind {
+        Some(kind) => kind,
+        None => {
+            let ext = archive_path
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_default();
+            archive_kind(&ext).ok_or_else(|| EditError::InvalidPath {
+                path: archive_path.display().to_string(),
+                message: format!(
+                    "archive output `{ext}` must end in .mod, .erf, .rim, .sav, or .hak"
+                ),
+            })?
+        }
+    };
     if !dir.is_dir() {
         return Err(EditError::InvalidPath {
             path: dir.display().to_string(),
@@ -450,14 +467,37 @@ pub fn pack_directory_as(
             warnings.push(format!("skipped unrecognized file `{file_name}`"));
             continue;
         };
-        let (resref, _) = split_resref_ext(file_name)?;
-        erf.upsert_resource(ErfResource {
+        let resref = if preserve_names {
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or_default()
+        } else {
+            split_resref_ext(file_name)?.0
+        };
+        let resource = ErfResource {
             resref: resref.to_string(),
             res_type: res_type.0,
             reserved_erf: 0,
             reserved_rim: 0,
             data: std::fs::read(&path)?,
-        })?;
+        };
+        if preserve_names {
+            erf.upsert_exact_resource(resource)?;
+        } else {
+            erf.upsert_resource(resource)?;
+        }
+        if erf.resources().len() == packed {
+            return Err(EditError::InvalidPath {
+                path: path.display().to_string(),
+                message: if preserve_names {
+                    "archive already has a resource with this name and type (ignoring ASCII case)"
+                        .into()
+                } else {
+                    "canonical resource name collides with another input; use --preserve-names to retain distinct archive names"
+                        .into()
+                },
+            });
+        }
         packed += 1;
     }
 
