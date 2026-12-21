@@ -644,6 +644,128 @@ def ajunta_pall_actors(s, path, folder):
     return prefix + body + "\n"
 
 
+def telos_academy_scene(s, path, folder):
+    """Restore the shared Traya spawn and name the remaining Atris scene helpers."""
+    if not path.parent.name.upper().startswith("262TEL_"):
+        return
+    stem = path.stem
+    include = "k_inc_atris"
+    maps = {
+        "a_atrend1": {"sub1": "StartAtrisFight", "objectParam1": "oFighter"},
+        "a_atrend3": {
+            "sub1": "StartAtrisFight", "objectParam1": "oFighter",
+            "object14": "oMedChamber", "object18": "oFirstCompanion",
+            "object20": "oSecondCompanion", "int3": "nHolocron",
+            "object28": "oLeader", "object30": "oFirstCompanion",
+            "object32": "oSecondCompanion", "object37": "oMedChamber",
+        },
+        "a_kreatris": {"sub1": "SwitchToHandmaiden", "sub2": "StageSisters", "sub3": "SpawnTraya"},
+        "a_shutdowncells": {"sub1": "StartBaoDurCageConversation"},
+        "a_sisend": {"sub1": "SpawnTrayaAtAtrisWaypoint"},
+        "c_inf_dif_vh": {
+            "sub1": "GetInfluenceDifference", "intParam1": "nFirstNPC",
+            "intParam2": "nSecondNPC", "int1": "nFirstInfluence", "int3": "nSecondInfluence",
+        },
+        "a_atrend2": {},
+    }
+    names = maps.get(stem)
+    if names is None:
+        return
+    code = mask(s)
+    parsed = list(functions(code))
+    keep = []
+    shared = stem in ("a_kreatris", "a_atrend2")
+    if shared and (not (folder / (include + ".nss")).is_file() or f'#include "{include}"' in s):
+        return
+    if not shared and "sub1" not in {name for name, _, _, _ in parsed}:
+        return
+    for f, _, body, start in parsed:
+        raw = s[start:code.index("{", start) + len(body) + 2].strip()
+        if shared and f == ("sub3" if stem == "a_kreatris" else "SpawnTraya"):
+            if '"n_darthtraya001"' not in raw or '"sp_traya"' not in raw:
+                return
+            continue
+        keep.append(raw)
+    if not keep:
+        return
+    directives = re.findall(r'(?m)^\s*(#include\s+"[^"]+")', s)
+    if shared:
+        directives.append(f'#include "{include}"')
+    body = "\n\n".join(keep)
+    body = replace(body, names | {"nParam1": "nScene"})
+    if stem == "c_inf_dif_vh":
+        body = body.replace("GetInfluenceDifference(9, 4)", "GetInfluenceDifference(NPC_VISAS, NPC_HANDMAIDEN)")
+    if stem == "a_kreatris":
+        body = body.replace("SwitchPlayerCharacter(4)", "SwitchPlayerCharacter(NPC_HANDMAIDEN)")
+        body = body.replace("SetNPCSelectability(4, 1)", "SetNPCSelectability(NPC_HANDMAIDEN, 1)")
+    if stem in ("a_atrend1", "a_atrend3"):
+        body = body.replace("ChangeToStandardFaction(oFighter, 1)",
+                            "ChangeToStandardFaction(oFighter, STANDARD_FACTION_HOSTILE_1)")
+    prefix = "\n".join(directives) + "\n\n" if directives else ""
+    return prefix + caller_locals(rename_locals(body)) + "\n"
+
+
+def telos_dojo_events(s, path, folder):
+    """Recover the Secret Academy dojo and Atris event include boundaries."""
+    if (
+        not path.parent.name.upper().startswith("262TEL_")
+        or "#include" in s
+        or not (folder / "k_inc_262.nss").is_file()
+    ):
+        return
+    shared = (
+        "FinishDojoFight", "ResetDojoSister", "RestoreCircleParty",
+        "GN_SetSpawnInCondition",
+    )
+    configs = {
+        "k_262_ud": (("k_inc_switch", "k_inc_262"), shared, ()),
+        "k_dojo_ud": (
+            ("k_inc_utility", "k_inc_262"),
+            ("Circle_Lose", *shared, "Circle_Win", "UT_ReturnToBase"),
+            (),
+        ),
+        "tr_dojo_out": (("k_inc_262",), (*shared, "Circle_Lose", "Circle_Win"), ()),
+        "k_traya2_ud": (
+            ("k_inc_generic", "k_inc_utility"),
+            ("EndAtrisFight", "GN_SetSpawnInCondition", "RestorePlayer",
+             "StartAtrisEndingDialogue", "StartAtrisEscapeDialogue", "UT_ReturnToBase"),
+            ("sub1", "sub3", "sub4", "sub5"),
+        ),
+    }
+    config = configs.get(path.stem)
+    if not config:
+        return
+    includes, symbols, locals_to_keep = config
+    if not all((folder / (name + ".nss")).is_file() for name in includes):
+        return
+    code = mask(s)
+    defs = {f: s[pos:code.index("{", pos) + len(body) + 2].strip()
+            for f, _, body, pos in functions(code)}
+    bindings = {f"sub{i}": name for i, name in enumerate(symbols, 1)}
+    if "main" not in defs or defs.keys() - {"main"} != bindings.keys():
+        return
+    locals_ = {
+        "k_262_ud": {"int1": "nEvent", "object3": "oOpponent"},
+        "k_dojo_ud": {"int1": "nEvent", "intGLOB_21": "HOSTILE_RETREAT"},
+        "tr_dojo_out": {"object3": "oOpponent"},
+        "k_traya2_ud": {
+            "int1": "nEvent", "int9": "nHealthRatio", "intGLOB_114": "SW_FLAG_AI_OFF",
+            "intGLOB_149": "HOSTILE_RETREAT", "effect3": "efAtrisHeal",
+            "effect5": "efLeaderHeal",
+        },
+    }[path.stem]
+    if path.stem == "k_traya2_ud":
+        defs["sub4"] = replace(defs["sub4"], {"object3": "oHandmaiden"})
+        defs["main"] = replace(defs["main"], {"object3": "oLeader"})
+    main = caller_locals(rename_locals(replace(
+        "\n\n".join([*(defs[f] for f in locals_to_keep), defs["main"]]),
+        bindings | locals_,
+    )))
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(main)):
+        return
+    return "".join(f'#include "{name}"\n' for name in includes) + "\n" + main + "\n"
+
+
 def telos_b4d4(s, path, folder):
     """Match the two B-4D4 switch helpers shared across Citadel Station modules."""
     include = "k_inc_tel_b4d4"
@@ -6755,6 +6877,9 @@ def proposals(path, folder, reference, profile="stock"):
     tomb_actor = ajunta_pall_actors(s, path, folder)
     if tomb_actor:
         yield encode_source(tomb_actor)
+    academy = telos_academy_scene(s, path, folder) or telos_dojo_events(s, path, folder)
+    if academy:
+        yield encode_source(academy)
     switch = telos_b4d4(s, path, folder) or telos_west_b4d4(s, path, folder)
     if switch:
         yield encode_source(switch)
