@@ -1517,6 +1517,7 @@ same ResRef across installs (`other`).",
                 "game": { "type": "string", "enum": ["k1", "k2"] },
                 "input": { "type": "string", "description": "Mesh JSON or ASCII MDL path." },
                 "input_format": { "type": "string", "enum": ["json", "ascii"], "default": "json" },
+                "supermodel": { "type": "string", "description": "PC binary MDL named by the ASCII input's setsupermodel directive." },
                 "output": { "type": "string", "description": "Fresh directory under an existing parent." },
                 "dry_run": { "type": "boolean", "description": "Validate and report encoded sizes without writing." },
                 "no_backup": { "type": "boolean", "description": "Compatibility flag for fresh output." }
@@ -2376,6 +2377,7 @@ pub fn build_argv(
             opt(&mut argv, "game", game);
             opt(&mut argv, "input", a.str("input")?);
             opt(&mut argv, "input-format", a.str("input_format")?);
+            opt(&mut argv, "supermodel", a.str("supermodel")?);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);

@@ -1,6 +1,6 @@
 use crate::{exit, Ctx};
 use anyhow::{Context, Result};
-use kq_edit::model_build::{model_build, model_build_ascii, StaticMesh};
+use kq_edit::model_build::{model_build, model_build_ascii_with_supermodel, StaticMesh};
 use kq_index::Game;
 use std::{fs, path::PathBuf};
 
@@ -15,6 +15,9 @@ pub struct Args {
     /// Input format. ASCII preserves model classification and supports grouped geometry and animation.
     #[arg(long, value_enum, default_value = "json")]
     input_format: InputFormat,
+    /// PC binary MDL named by the ASCII input's setsupermodel directive.
+    #[arg(long, value_name = "FILE")]
+    supermodel: Option<PathBuf>,
     /// New directory for the MDL and MDX, under an existing parent.
     #[arg(long, value_name = "DIR")]
     output: PathBuf,
@@ -38,17 +41,29 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         fs::read(&args.input).with_context(|| format!("opening {}", args.input.display()))?;
     let report = match args.input_format {
         InputFormat::Json => {
+            anyhow::ensure!(
+                args.supermodel.is_none(),
+                "--supermodel requires ASCII input"
+            );
             let mesh: StaticMesh = serde_json::from_slice(&bytes)
                 .with_context(|| format!("reading mesh JSON from {}", args.input.display()))?;
             model_build(game, &mesh, &args.output, args.dry_run)?
         }
-        InputFormat::Ascii => model_build_ascii(
-            game,
-            std::str::from_utf8(&bytes)?,
-            &args.output,
-            args.dry_run,
-        )
-        .with_context(|| format!("compiling ASCII MDL from {}", args.input.display()))?,
+        InputFormat::Ascii => {
+            let parent = args
+                .supermodel
+                .as_ref()
+                .map(|path| fs::read(path).with_context(|| format!("opening {}", path.display())))
+                .transpose()?;
+            model_build_ascii_with_supermodel(
+                game,
+                std::str::from_utf8(&bytes)?,
+                parent.as_deref(),
+                &args.output,
+                args.dry_run,
+            )
+            .with_context(|| format!("compiling ASCII MDL from {}", args.input.display()))?
+        }
     };
     if ctx.out.text {
         println!(
