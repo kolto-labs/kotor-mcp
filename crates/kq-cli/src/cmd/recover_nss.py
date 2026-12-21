@@ -1318,6 +1318,40 @@ def delay_precision(s, reference):
                     break
 
 
+def encounter_conditions(s, reference):
+    """Recover multiline party alternatives and paired validity/death checks."""
+    if (
+        not s.startswith("// Byte code does not match")
+        or b"\x05\x00\x00\xcc\x0b" not in reference
+    ):
+        return
+    clean = re.sub(r"^// Byte code does not match[^\n]*\n+", "", s)
+    clean = re.sub(r"(?m)^ (?=\S|\t)", "", clean)
+    # Leave strings and comments alone. Match only the consecutive predicates.
+    pattern = r"&&\s+(IsNPCPartyMember\(\w+\) == TRUE(?:\s+\|\|\s+IsNPCPartyMember\(\w+\) == TRUE)+)"
+    for m in re.finditer(pattern, mask(clean)):
+        yield clean[: m.start(1)] + "(" + clean[m.start(1) : m.end(1)] + ")" + clean[
+            m.end(1) :
+        ]
+    pair = r"!GetIsObjectValid\((\w+)\) \|\|\s+GetIsDead\(\1\)"
+    matches = list(re.finditer(pair, mask(clean)))
+    if len(matches) < 2 or any(
+        clean[a.end() : b.start()].strip() != "&&" for a, b in zip(matches, matches[1:])
+    ):
+        return
+    checks = " &&\n\t\t".join(
+        f"(!GetIsObjectValid({m[1]}) || GetIsDead({m[1]}))" for m in matches
+    )
+    grouped = clean[: matches[0].start()] + checks + clean[matches[-1].end() :]
+    yield grouped
+    # A literal flag and a negated integer have different encodings from a
+    # global read and NPC_PLAYER. Verify both in the same candidate.
+    if "UT_SetPlotBooleanFlag(OBJECT_SELF, SW_PLOT_BOOLEAN_08, TRUE);" in mask(
+        grouped
+    ) and "SetPartyLeader(NPC_PLAYER);" in mask(grouped):
+        yield replace(grouped, {"SW_PLOT_BOOLEAN_08": "7", "NPC_PLAYER": "-1"})
+
+
 def short_circuit_variants(s):
     """Restore OR groups lost when a decompiler prints mixed boolean tests."""
     for line in re.finditer(r"(?m)^[ \t]*(?:if \(|int \w+ = )([^;\n]+)(?:;|$)", s):
@@ -1395,11 +1429,13 @@ def switch_variants(s, reference=None):
         # A final break is already correct if it jumps to the selector cleanup.
         # Case locals can add a skipped MOVSP before the selector cleanup.
         # Main's own locals may need a further MOVSP before RETN.
+        # A reachable helper may have its own switch after main's RETN.
+        _, main_end = scan_main(reference)
         ends_in_break = bool(
             re.search(
                 rb"(?:\x1d\x00\x00\x00\x00\x06|\x1d\x00\x00\x00\x00\x0c\x1b\x00....)"
                 rb"\x1b\x00\xff\xff\xff\xfc(?:\x1b\x00....)?\x20\x00\Z",
-                reference,
+                reference[:main_end],
                 re.S,
             )
         )
@@ -2346,18 +2382,18 @@ def swoop_vectors(s):
     return replace(s.split("\n", 1)[1].lstrip("\n"), names)
 
 
-def direct_actions(reference):
+def scan_main(reference):
     """Index the main routine's ACTION instructions, skipping stored commands."""
     if reference[:9] != b"NCS V1.0B" or reference[13:19] != bytes.fromhex(
         "1e 00 00 00 00 08"
     ):
-        return {}
+        return {}, None
     i = 21
     actions = defaultdict(list)
     while i + 2 <= len(reference):
         op, ty = reference[i : i + 2]
         if op == 0x20:
-            return actions
+            return actions, i + 2
         if op == 0x2A and reference[i + 2 : i + 8] == bytes.fromhex(
             "1e 00 00 00 00 10"
         ):
@@ -2367,10 +2403,10 @@ def direct_actions(reference):
             # STORE_STATE followed by JMP over the deferred action body.
             jump = i + 10
             if reference[jump : jump + 2] != b"\x1d\x00":
-                return {}
+                return {}, None
             size = int.from_bytes(reference[jump + 2 : jump + 6], "big", signed=True)
             if size < 8 or reference[jump + size - 2 : jump + size] != b"\x20\x00":
-                return {}
+                return {}, None
             i = jump + size
         elif op == 5:
             actions[reference[i + 2 : i + 5]].append(i)
@@ -2386,8 +2422,12 @@ def direct_actions(reference):
         elif op == 2 or 6 <= op <= 0x1A or op in (0x22, 0x2B, 0x2D):
             i += 2
         else:
-            return {}
-    return {}
+            return {}, None
+    return {}, None
+
+
+def direct_actions(reference):
+    return scan_main(reference)[0]
 
 
 def order_scene_actions(s, reference):
@@ -3157,6 +3197,38 @@ def repeated_tag_lookups(s, reference):
     yield re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", out)
 
 
+def obelisk_setup(s, reference):
+    """The setup retains the two locals also used by the destruction script."""
+    music = (
+        "\tMusicBackgroundStop(oArea);\n\tDelayCommand(0.1, MusicBattlePlay(oArea));\n"
+    )
+    obelisk = '\tobject oTherObel = GetObjectByTag("kor37_therangen", 0);\n'
+    # DelayCommand, RSADDEFF, two integer constants, EffectVisualEffect.
+    prefix = bytes.fromhex("0500000702 0210 040300000000 040300000bc2 050000b402")
+    lookup = b"kor37_therangen" + bytes.fromhex(
+        "050000c802 0101fffffff80004 1b00fffffffc 0212 0301fffffff80004 050000d501"
+    )
+    if (
+        prefix not in reference
+        or lookup not in reference
+        or "effect eVFX" in mask(s)
+        or s.count(obelisk) != 1
+        or mask(s).count(music) != 1
+        or s.index(obelisk) > mask(s).index(music)
+    ):
+        return
+    start = mask(s).index(music)
+    out = s[:start] + s[start + len(music) :]
+    out = out.replace(
+        obelisk,
+        music
+        + "\n\teffect eVFX = EffectVisualEffect(VFX_FNF_GRENADE_PLASMA);\n"
+        + obelisk
+        + "\tlocation lTherObel = GetLocation(oTherObel);\n",
+    )
+    yield re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", out)
+
+
 def ajunta_pall(s, folder, reference):
     """Identify the utility table followed by the tomb's droid animation."""
     if not (folder / "k_inc_kor37.nss").is_file() or '#include "k_inc_kor37"' in s:
@@ -3230,6 +3302,12 @@ def party_literals(s, reference):
     clean = re.sub(r"^// Byte code does not match[^\n]*\n+", "", s)
     clean = re.sub(r"(?m)^ (?=\S|\t)", "", clean)
     literal = replace(clean, {"NPC_PLAYER": "-1"})
+    if (
+        code.count("NPC_PLAYER") == code.count("SetPartyLeader(NPC_PLAYER)")
+        and bytes.fromhex("0403ffffffff 0500000d01") in reference
+        and bytes.fromhex("040300000001 1903 0500000d01") not in reference
+    ):
+        literal = clean
     for candidate in dict.fromkeys([clean, literal]):
         if candidate != s:
             yield candidate
@@ -3389,6 +3467,8 @@ def proposals(path, folder, reference, profile="stock"):
             yield encode_source(candidate)
     for candidate in repeated_tag_lookups(s, reference):
         yield encode_source(candidate)
+    for candidate in obelisk_setup(s, reference):
+        yield encode_source(candidate)
     for candidate in ajunta_pall(s, folder, reference):
         yield encode_source(candidate)
     for candidate in party_literals(s, reference):
@@ -3464,6 +3544,9 @@ def proposals(path, folder, reference, profile="stock"):
         yield encode_source(scoped)
     for precise in delay_precision(s, reference):
         yield encode_source(precise)
+    if profile == "conversation":
+        for logic in encounter_conditions(s, reference):
+            yield encode_source(logic)
     for logic in short_circuit_variants(s):
         yield encode_source(logic)
     for scene_order in order_scene_actions(s, reference):

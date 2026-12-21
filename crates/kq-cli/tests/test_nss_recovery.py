@@ -21,6 +21,7 @@ from recover_nss import (
     pillar_variants,
     order_scene_actions,
     short_circuit_variants,
+    encounter_conditions,
     delay_precision,
     early_plot_sources,
     conversation_revisions,
@@ -48,12 +49,19 @@ from recover_nss import (
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_switch_in_helper_does_not_supply_main_break(self):
+        code = "void main() {\n\tswitch (1) {\n\tcase 0:\n\t\tbreak;\n\t}\n}\n"
+        loader = b"NCS V1.0B" + bytes(4) + bytes.fromhex("1e0000000008 2000")
+        cleanup = bytes.fromhex("1b00fffffffc 2000")
+        helper = bytes.fromhex("1d0000000006") + cleanup
+        [candidate] = switch_variants(code, loader + cleanup + helper)
+        self.assertNotIn("break;", candidate)
+
     def test_switch_break_across_case_and_frame_cleanup(self):
         code = "void main() {\n\tswitch (1) {\n\tcase 0:\n\t\tbreak;\n\t}\n}\n"
         tail = bytes.fromhex("1d000000000c 1b00ffffffec 1b00fffffffc 1b00ffffffec 2000")
         self.assertFalse(list(switch_variants(code, tail)))
         self.assertTrue(list(switch_variants(code, tail[6:])))
-
 
     def test_academy_scene_requires_complete_switch(self):
         source = 'GetObjectByTag("sp_pc_end1");'
@@ -94,6 +102,11 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(out.count('Use(GetObjectByTag("gate", 0))'), 2)
         self.assertIn("// oGate", out)
         self.assertFalse(list(repeated_tag_lookups(out, call * 2)))
+
+    def test_party_leader_constant_is_already_correct(self):
+        source = "SetPartyLeader(NPC_PLAYER);"
+        ref = bytes.fromhex("0403ffffffff 0500000d01")
+        self.assertFalse(list(party_literals(source, ref)))
 
     def test_party_literals_preserve_strings_and_comments(self):
         source = 'SetPartyLeader(NPC_PLAYER); // NPC_PLAYER\nPrintString("NPC_PLAYER");'
@@ -314,6 +327,14 @@ void main() { sub1(intGLOB_3); }
         self.assertFalse(list(delay_precision(out, ref)))
         self.assertFalse(list(delay_precision(source, ref[:-1])))
         self.assertFalse(list(delay_precision(source.replace("0.9", "0.8"), ref)))
+
+    def test_multiline_encounter(self):
+        raw = "// Byte code does not match\nif (a && IsNPCPartyMember(b) == TRUE\n || IsNPCPartyMember(c) == TRUE)"
+        ref = bytes.fromhex("050000cc0b")
+        [out] = encounter_conditions(raw, ref)
+        self.assertIn("a && (IsNPCPartyMember(b)", out)
+        self.assertFalse(list(encounter_conditions(out, ref)))
+        self.assertFalse(list(encounter_conditions(raw, ref[:-1])))
 
     def test_short_circuit_grouping(self):
         for raw, expected in [
