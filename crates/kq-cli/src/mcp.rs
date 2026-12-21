@@ -931,6 +931,7 @@ fn all_tool_definitions() -> Vec<Value> {
                 "links": {"type":"boolean", "description":"Audit linked destination modules and entry-area tags."},
                 "blueprints": {"type":"boolean", "description":"Check the native blueprints referenced by area placements."},
                 "audio": {"type":"boolean", "description":"Check area music and ambient-sound table rows and audio asset references."},
+                "sound_emitters": {"type":"boolean", "description":"Check clips referenced in placed sound emitters and UTS blueprints."},
                 "scripts": {"type":"boolean", "description":"Check compiled scripts bound to module, area and placed-object events. With dialogues enabled, also check scripts bound to referenced dialogue."},
                 "dialogues": {"type":"boolean", "description":"Check conversation references and link targets for placed creatures, doors and placeables."},
                 "layout": {"type":"boolean", "description":"Check room placement, visibility references and area walkmesh transitions."},
@@ -1921,6 +1922,7 @@ pub fn build_argv(
             flag(&mut argv, "links", a.bool("links")?);
             flag(&mut argv, "blueprints", a.bool("blueprints")?);
             flag(&mut argv, "audio", a.bool("audio")?);
+            flag(&mut argv, "sound-emitters", a.bool("sound_emitters")?);
             flag(&mut argv, "dialogues", a.bool("dialogues")?);
             flag(&mut argv, "layout", a.bool("layout")?);
             flag(&mut argv, "layout-compatible", a.bool("layout_compatible")?);
