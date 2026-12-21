@@ -88,7 +88,7 @@ impl Clip {
 pub(super) struct AnimationTarget<'a> {
     pub name: &'a str,
     pub parent: &'a str,
-    pub render_mesh: bool,
+    pub inline_render_mesh: bool,
 }
 
 pub(super) fn read_clip<'a>(
@@ -131,7 +131,7 @@ pub(super) fn read_clip<'a>(
                             target.parent,
                             implicit_parents,
                             compress_quaternions,
-                            implicit_parents && target.render_mesh,
+                            target.inline_render_mesh,
                         )?,
                     ));
                 }

@@ -427,20 +427,20 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     let geometry: Vec<_> = std::iter::once(AnimationTarget {
                         name: model,
                         parent: "NULL",
-                        render_mesh: false,
+                        inline_render_mesh: false,
                     })
                     .chain(groups.iter().map(|group| {
                         let group = group.as_wire();
                         AnimationTarget {
                             name: group.name,
                             parent: group.parent,
-                            render_mesh: false,
+                            inline_render_mesh: false,
                         }
                     }))
-                    .chain(meshes.iter().map(|(name, _)| AnimationTarget {
+                    .chain(meshes.iter().map(|(name, geometry)| AnimationTarget {
                         name,
                         parent: leaf_parent(name),
-                        render_mesh: true,
+                        inline_render_mesh: geometry.inline_vertices.is_some(),
                     }))
                     .chain(
                         lights
@@ -450,7 +450,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                             .map(|name| AnimationTarget {
                                 name,
                                 parent: leaf_parent(name),
-                                render_mesh: false,
+                                inline_render_mesh: false,
                             }),
                     )
                     .collect();
@@ -1294,6 +1294,14 @@ donemodel room"#;
             let flat_alias =
                 text.replace("selfillumcolorbezierkey", "verticaldisplacementbezierkey");
             assert!(parse_tile(&flat_alias).is_err());
+            let inline_extra = pykotor[mesh..pykotor.find("endmodelgeom").unwrap()].replacen(
+                "node trimesh panel",
+                "node trimesh extra",
+                1,
+            );
+            let mixed = flat_alias.replace("endmodelgeom", &format!("{inline_extra}endmodelgeom"));
+            assert!(parse_tile(&mixed).is_err());
+
             let wrong_alias = pykotor.replace(
                 "node dummy room\n    parent NULL\n  endnode\n  node dummy panel\n    parent room",
                 "node dummy room\n    parent NULL",
