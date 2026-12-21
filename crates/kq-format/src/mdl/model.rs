@@ -300,6 +300,7 @@ pub struct Light {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Emitter {
     /// Wire byte after the fixed-width depth texture name.
+    #[serde(default)]
     pub reserved_byte: u8,
     #[serde(default, skip_serializing_if = "skip_empty_map")]
     pub fields: BTreeMap<String, Property>,

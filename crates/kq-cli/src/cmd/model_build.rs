@@ -1,6 +1,8 @@
 use crate::{exit, Ctx};
 use anyhow::{Context, Result};
-use kq_edit::model_build::{model_build, model_build_ascii_with_supermodel, StaticMesh};
+use kq_edit::model_build::{
+    model_build, model_build_ascii_with_supermodel, model_build_document, StaticMesh,
+};
 use kq_index::Game;
 use std::{fs, path::PathBuf};
 
@@ -9,13 +11,13 @@ pub struct Args {
     /// PC Odyssey edition.
     #[arg(long, value_parser = ["k1", "k2"])]
     game: String,
-    /// Mesh JSON or an ASCII MDL.
+    /// Path to the JSON or ASCII input.
     #[arg(long, value_name = "FILE")]
     input: PathBuf,
-    /// Input format. ASCII preserves model classification and supports grouped geometry and animation.
+    /// Use json for a single mesh, ascii for Odyssey source, or model-json for a decoded MDL.
     #[arg(long, value_enum, default_value = "json")]
     input_format: InputFormat,
-    /// PC binary MDL named by the ASCII input's setsupermodel directive.
+    /// PC binary parent named by the ASCII or model-json input.
     #[arg(long, value_name = "FILE")]
     supermodel: Option<PathBuf>,
     /// New directory for the MDL and MDX, under an existing parent.
@@ -33,6 +35,7 @@ pub struct Args {
 enum InputFormat {
     Json,
     Ascii,
+    ModelJson,
 }
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
@@ -43,7 +46,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         InputFormat::Json => {
             anyhow::ensure!(
                 args.supermodel.is_none(),
-                "--supermodel requires ASCII input"
+                "--supermodel requires ascii or model-json input"
             );
             let mesh: StaticMesh = serde_json::from_slice(&bytes)
                 .with_context(|| format!("reading mesh JSON from {}", args.input.display()))?;
@@ -63,6 +66,27 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 args.dry_run,
             )
             .with_context(|| format!("compiling ASCII MDL from {}", args.input.display()))?
+        }
+        InputFormat::ModelJson => {
+            let value: serde_json::Value = serde_json::from_slice(&bytes)
+                .with_context(|| format!("reading model JSON from {}", args.input.display()))?;
+            let model_value = match value {
+                serde_json::Value::Object(mut fields) if fields.contains_key("content") => {
+                    fields.remove("content").unwrap()
+                }
+                bare => bare,
+            };
+            let model: kq_format::mdl::Model =
+                serde_json::from_value(model_value).with_context(|| {
+                    format!("reading decoded MDL document from {}", args.input.display())
+                })?;
+            let parent = args
+                .supermodel
+                .as_ref()
+                .map(|path| fs::read(path).with_context(|| format!("opening {}", path.display())))
+                .transpose()?;
+            model_build_document(game, &model, parent.as_deref(), &args.output, args.dry_run)
+                .with_context(|| format!("compiling model JSON from {}", args.input.display()))?
         }
     };
     if ctx.out.text {
