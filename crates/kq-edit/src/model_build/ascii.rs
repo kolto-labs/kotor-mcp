@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{bail, ensure, Context, Result};
+use odyssey_formats::mdl::TileSettings;
 
 use super::{MeshLightmap, MeshVertex, StaticMesh};
 
@@ -138,15 +139,21 @@ enum Section {
 }
 
 pub(super) fn parse(text: &str) -> Result<StaticMesh> {
-    let (mesh, animations) = parse_model(text)?;
+    let (mesh, animations, settings) = parse_model(text)?;
     ensure!(
         animations.is_empty(),
         "static ASCII requires an unanimated model"
     );
+    ensure!(
+        settings == TileSettings::default(),
+        "mesh-only ASCII import requires default fog and animation scale"
+    );
     Ok(mesh)
 }
 
-pub(super) fn parse_model(text: &str) -> Result<(StaticMesh, Vec<super::animation::Clip>)> {
+pub(super) fn parse_model(
+    text: &str,
+) -> Result<(StaticMesh, Vec<super::animation::Clip>, TileSettings)> {
     let mut lines = text
         .trim_start_matches('\u{feff}')
         .lines()
@@ -161,6 +168,7 @@ pub(super) fn parse_model(text: &str) -> Result<(StaticMesh, Vec<super::animatio
     let mut root_seen = false;
     let mut mesh_name = None;
     let mut animations = Vec::new();
+    let mut settings = TileSettings::default();
     let mut section = Section::Header;
     let mut seen = HashSet::new();
     let mut braced_node = false;
@@ -183,12 +191,15 @@ pub(super) fn parse_model(text: &str) -> Result<(StaticMesh, Vec<super::animatio
                     if name == Some(*model) && supermodel.eq_ignore_ascii_case("null") => {}
                 (Section::Header, "classification", [kind])
                     if kind.eq_ignore_ascii_case("tile") => {}
-                (
-                    Section::Header,
-                    "classification_unk1" | "ignorefog" | "compress_quaternions",
-                    ["0"],
-                ) => {}
-                (Section::Header, "setanimationscale", values) if numbers::<1>(values)? == [1.] => {
+                (Section::Header, "classification_unk1" | "compress_quaternions", ["0"]) => {}
+                (Section::Header, "ignorefog", [value @ ("0" | "1")]) => {
+                    ensure!(seen.insert(key.clone()), "duplicate directive {key}");
+                    settings.affected_by_fog = *value == "0";
+                }
+                (Section::Header, "setanimationscale", values) => {
+                    ensure!(seen.insert(key.clone()), "duplicate directive {key}");
+                    let [scale] = numbers(values)?;
+                    settings.animation_scale = scale;
                 }
                 (Section::Header, "beginmodelgeom", [model]) if name == Some(*model) => {
                     section = Section::Geometry;
@@ -341,7 +352,7 @@ pub(super) fn parse_model(text: &str) -> Result<(StaticMesh, Vec<super::animatio
     }
     ensure!(section == Section::Done, "incomplete static model geometry");
     let mesh = geometry.into_mesh(name.context("missing model name")?)?;
-    Ok((mesh, animations))
+    Ok((mesh, animations, settings))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -586,10 +597,15 @@ pub(super) fn export(
 
     let positions: Vec<_> = mesh.verts.iter().map(|v| v.position).collect();
     let indices: Vec<_> = (0..positions.len()).collect();
-    let project = |positions, indices| project(&model.name, mesh, positions, indices, &animations);
+    let settings = TileSettings {
+        affected_by_fog: model.ignorefog == 0,
+        animation_scale: model.animation_scale,
+    };
+    let project =
+        |positions, indices| project(&model.name, mesh, positions, indices, &animations, settings);
     let matches_input = |text: &str| -> Result<bool> {
-        let (mesh, clips) = parse_model(text)?;
-        let compiled = super::encode_clips(game, &mesh, &clips)?;
+        let (mesh, clips, settings) = parse_model(text)?;
+        let compiled = super::encode_clips(game, &mesh, &clips, settings)?;
         Ok(compiled.mdl == mdl && compiled.mdx == mdx)
     };
     let text = project(&positions, &indices)?;
@@ -638,13 +654,16 @@ fn project(
     positions: &[kq_format::mdl::Vec3],
     indices: &[usize],
     animations: &str,
+    settings: TileSettings,
 ) -> Result<String> {
     use std::fmt::Write;
 
     let lightmapped = !mesh.tverts1.is_empty();
     let mesh_name = mesh_node_name(name);
     let mut text = format!(
-        "newmodel {name}\nsetsupermodel {name} NULL\nclassification Tile\nignorefog 0\nsetanimationscale 1\nbeginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\nnode trimesh {mesh_name}\n  parent {name}\n  bitmap {}\n",
+        "newmodel {name}\nsetsupermodel {name} NULL\nclassification Tile\nignorefog {}\nsetanimationscale {}\nbeginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\nnode trimesh {mesh_name}\n  parent {name}\n  bitmap {}\n",
+        u8::from(!settings.affected_by_fog),
+        settings.animation_scale,
         mesh.bitmap
     );
     if lightmapped {
@@ -821,8 +840,8 @@ donemodel sample
         assert_eq!(clip.nodes[0].children[0].controllers[0].rows[1].data, [0.5]);
 
         let ascii = super::super::ascii_from_pair(&mdl_bytes, &mdx_bytes, &mdl_path).unwrap();
-        let (mesh, clips) = parse_model(&ascii).unwrap();
-        let rebuilt = super::super::encode_clips(game, &mesh, &clips).unwrap();
+        let (mesh, clips, settings) = parse_model(&ascii).unwrap();
+        let rebuilt = super::super::encode_clips(game, &mesh, &clips, settings).unwrap();
         assert_eq!(rebuilt.mdl, mdl_bytes);
         assert_eq!(rebuilt.mdx, mdx_bytes);
         assert!(super::super::static_ascii_from_pair(&mdl_bytes, &mdx_bytes, &mdl_path).is_err());
