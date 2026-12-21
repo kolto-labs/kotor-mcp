@@ -212,6 +212,17 @@ kq texture-convert texture.dds --to tpc -o texture.tpc
 kq texture-convert texture.tpc --to bioware-dds -o compact.dds
 ```
 
+Use `--compression bc1` or `--compression bc3` to encode TGA artwork
+for TPC or either DDS output. Add `--mipmaps` for a complete chain down to
+1×1. KQ uses an alpha-weighted box filter and includes the edges of odd
+image dimensions. BC1 stores binary alpha and BC3 fits an alpha palette.
+KQ honors the TGA origin flag when arranging the compressed rows in
+Odyssey order.
+
+```sh
+kq texture-convert artwork.tga --to tpc --compression bc3 --mipmaps -o artwork.tpc
+```
+
 For a native TPC cubemap, `--face` selects one face in file order (0 through
 5). Use `--level` to pick a mip for TGA. DDS export carries the selected face's
 compressed mip chain as a 2D texture. This is the stored Odyssey face
