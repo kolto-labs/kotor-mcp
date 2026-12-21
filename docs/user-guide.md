@@ -407,6 +407,8 @@ Nonfinite GFF floats use a bits object, such as `{"bits":"0xffc01234"}`.
 This keeps the sign and payload of infinity and NaN. Single-precision
 fields and Position or Orientation components use eight hex digits.
 A Double uses sixteen. Finite values keep their ordinary JSON numbers.
+TLK sound lengths use the same eight-digit representation for nonfinite
+values. Missing or null sound lengths still read as zero.
 
 For an Odyssey LIP track, export `kq export signal.lip -o signal.json`, edit the duration and keyframes, and run `kq import signal.json -o signal.lip`. For MCP, use `kq_export` to read the typed JSON and `kq_import` with the path to the edited JSON file.
 

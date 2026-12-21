@@ -288,6 +288,27 @@ fn typed_json_preserves_nonfinite_gff_bits() {
 }
 
 #[test]
+fn typed_json_preserves_nonfinite_tlk_sound_length() {
+    use serde_json::json;
+
+    let mut source = synthetic_tlk().encode().unwrap();
+    source[56..60].copy_from_slice(&0xffc0_1234u32.to_le_bytes());
+    let parsed = Doc::parse(&source, "tlk", "special.tlk").unwrap();
+    let mut typed = to_typed_json(&parsed);
+    assert_eq!(
+        typed["entries"][0]["sound_length"],
+        json!({"bits":"0xffc01234"})
+    );
+    assert_eq!(from_typed_json(&typed).unwrap().encode().unwrap(), source);
+
+    typed["entries"][0]["sound_length"] = json!(null);
+    let legacy = from_typed_json(&typed).unwrap().encode().unwrap();
+    assert_eq!(&legacy[56..60], &0.0f32.to_le_bytes());
+    typed["entries"][0]["sound_length"] = json!({"bits":"0x7f8000000"});
+    assert!(from_typed_json(&typed).is_err());
+}
+
+#[test]
 fn gff_ops_set_missing_requires_type_and_rejects_invalid_values() {
     let mut doc = synthetic_gff();
 
