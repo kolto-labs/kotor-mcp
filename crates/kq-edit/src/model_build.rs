@@ -114,22 +114,7 @@ pub fn model_build_ascii_with_supermodel(
         ascii::parse_tile(source).map_err(|err| crate::EditError::Format(format!("{err:#}")))?;
     let name = &tile.name;
     let output = fresh_root::destination(output)?;
-    let pair = match (tile.supermodel.as_deref(), parent) {
-        (Some(name), Some(parent)) => encode_tile(game, &tile)?
-            .with_supermodel(name, parent)
-            .map_err(|err| crate::EditError::Format(err.to_string()))?,
-        (Some(name), None) => {
-            return Err(crate::EditError::Format(format!(
-                "supply the binary parent {name}.mdl with --supermodel"
-            )));
-        }
-        (None, Some(_)) => {
-            return Err(crate::EditError::Format(
-                "the ASCII model does not name a supermodel".into(),
-            ));
-        }
-        (None, None) => encode_tile(game, &tile)?,
-    };
+    let pair = encode_tile_with_supermodel(game, &tile, parent)?;
     let report = ModelReport {
         game,
         output,
@@ -158,6 +143,25 @@ pub fn model_build_ascii_with_supermodel(
         dry_run,
     };
     publish_pair(report, pair)
+}
+
+fn encode_tile_with_supermodel(
+    game: Game,
+    tile: &ascii::TileAscii,
+    parent: Option<&[u8]>,
+) -> Result<ModelBytes> {
+    match (tile.supermodel.as_deref(), parent) {
+        (Some(name), Some(parent)) => encode_tile(game, tile)?
+            .with_supermodel(name, parent)
+            .map_err(|err| crate::EditError::Format(err.to_string())),
+        (Some(name), None) => Err(crate::EditError::Format(format!(
+            "supply the binary parent {name}.mdl with --supermodel"
+        ))),
+        (None, Some(_)) => Err(crate::EditError::Format(
+            "the ASCII model does not name a supermodel".into(),
+        )),
+        (None, None) => encode_tile(game, tile),
+    }
 }
 
 fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
@@ -331,5 +335,17 @@ pub fn ascii_from_pair(mdl: &[u8], mdx: &[u8], path: &Path) -> Result<String> {
 /// Export an exactly recompilable tile using the counted AABB header PyKotor reads.
 pub fn pykotor_ascii_from_pair(mdl: &[u8], mdx: &[u8], path: &Path) -> Result<String> {
     ascii::export(mdl, mdx, path, true, true)
+        .map_err(|err| crate::EditError::Format(format!("{err:#}")))
+}
+
+/// Export a linked PC MDL/MDX pair only when it recompiles with the supplied binary parent.
+pub fn ascii_from_pair_with_supermodel(
+    mdl: &[u8],
+    mdx: &[u8],
+    path: &Path,
+    supermodel: &[u8],
+    pykotor: bool,
+) -> Result<String> {
+    ascii::export_with_supermodel(mdl, mdx, path, true, pykotor, Some(supermodel))
         .map_err(|err| crate::EditError::Format(format!("{err:#}")))
 }

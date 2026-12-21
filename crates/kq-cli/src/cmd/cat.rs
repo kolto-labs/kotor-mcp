@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use kq_format::{gff, ResType};
@@ -32,6 +32,10 @@ pub struct Args {
     /// envelope, or an outline under `--text`.
     #[arg(short = 'f', long, value_name = "FORMAT")]
     format: Option<Format>,
+
+    /// Binary parent for exact mdl-ascii export of a linked model.
+    #[arg(long, value_name = "FILE")]
+    supermodel: Option<PathBuf>,
 
     /// Write the resource's exact bytes. Same as `--format raw`.
     #[arg(long)]
@@ -65,6 +69,7 @@ impl Args {
                 tag: None,
                 restype: None,
                 format: None,
+                supermodel: None,
                 raw: false,
                 disasm: false,
                 from: Some(target),
@@ -76,6 +81,7 @@ impl Args {
                 tag: None,
                 restype: None,
                 format: None,
+                supermodel: None,
                 raw: false,
                 disasm: false,
                 from,
@@ -86,6 +92,12 @@ impl Args {
 }
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
+    let format = output_format(args.raw, args.format, ctx.out.text);
+    let model_ascii = matches!(format, Format::MdlAscii | Format::MdlAsciiPykotor);
+    if args.supermodel.is_some() && !model_ascii {
+        bail!("--supermodel requires mdl-ascii or mdl-ascii-pykotor");
+    }
+
     // Only path-qualified arguments opt into standalone lookup. A bare ResRef
     // must keep installation precedence even if a loose file shares its name.
     let positional_file = match (&args.resref, &args.from, &args.module, &args.tag) {
@@ -176,15 +188,14 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let stdout = std::io::stdout();
     let mut w = stdout.lock();
 
-    let format = output_format(args.raw, args.format, ctx.out.text);
-
     if format == Format::Raw {
         w.write_all(&bytes)?;
         return Ok(exit::OK);
     }
 
-    if matches!(format, Format::MdlAscii | Format::MdlAsciiPykotor) {
-        let ascii = static_model_ascii(&index, resource, &bytes, format)?;
+    if model_ascii {
+        let ascii =
+            static_model_ascii(&index, resource, &bytes, format, args.supermodel.as_deref())?;
         w.write_all(ascii.as_bytes())?;
         return Ok(exit::OK);
     }
@@ -226,6 +237,7 @@ fn static_model_ascii(
     mdl: &Resource,
     bytes: &[u8],
     format: Format,
+    supermodel: Option<&Path>,
 ) -> Result<String> {
     use kq_index::SourceKind;
     if mdl.restype.extension() != Some("mdl") {
@@ -266,12 +278,25 @@ fn static_model_ascii(
         .context("the selected model has no matching MDX in its source")?;
         read::read(index, companion)?
     };
+    let path = mdl.filename();
+    let path = Path::new(&path);
+    if let Some(supermodel) = supermodel {
+        let parent = std::fs::read(supermodel)
+            .with_context(|| format!("opening {}", supermodel.display()))?;
+        return Ok(kq_edit::model_build::ascii_from_pair_with_supermodel(
+            bytes,
+            &mdx,
+            path,
+            &parent,
+            format == Format::MdlAsciiPykotor,
+        )?);
+    }
     let export = if format == Format::MdlAsciiPykotor {
         kq_edit::model_build::pykotor_ascii_from_pair
     } else {
         kq_edit::model_build::ascii_from_pair
     };
-    Ok(export(bytes, &mdx, Path::new(&mdl.filename()))?)
+    Ok(export(bytes, &mdx, path)?)
 }
 
 /// Pick the output format. `--raw` wins, then an explicit `-f`, so
