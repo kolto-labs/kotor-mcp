@@ -954,6 +954,17 @@ kq dialogue redirect conversation.dlg 'StartingList[0]' 1 --dry-run
 kq dialogue redirect ./conversation.dlg 'StartingList[0]' 1 --output ./edited.dlg
 ```
 
+To check a dialogue's static camera IDs before playing it, pass the
+area GIT and choose the source for each indexed resource independently.
+
+```bash
+kq --install ./sky-study dialogue graph study_chat.dlg --from study.mod \
+  --camera-area atrium.git --camera-from study.mod
+```
+
+`static_cameras.check` reports references to missing or duplicate cameras
+and invalid IDs. The MCP arguments are `camera_area` and `camera_from`.
+
 The MCP tools are `kq_dialogue_graph` and `kq_dialogue_redirect`. Redirect
 uses the same destination, backup, and write permissions as `kq set`.
 

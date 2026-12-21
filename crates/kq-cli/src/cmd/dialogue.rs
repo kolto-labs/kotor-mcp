@@ -5,7 +5,7 @@ mod twine;
 use std::{fs, io, path::PathBuf};
 
 use anyhow::{bail, Context, Result};
-use kq_edit::{dialogue, path::GffPath, to_typed_json, Doc};
+use kq_edit::{camera, dialogue, path::GffPath, to_typed_json, Doc};
 use odyssey_formats::dlg::{redirect_link, DialogueGraph, Link, LinkSite, Node};
 use serde_json::{json, Value};
 
@@ -22,8 +22,8 @@ pub struct Args {
 enum Action {
     /// Build a native dialogue from an ordered entry/reply blueprint.
     Build(Build),
-    /// List dialogue links and flag missing targets.
-    Graph(Input),
+    /// List links and optionally check static cameras against an area GIT.
+    Graph(Graph),
     /// Export the dialogue graph as PyKotor-compatible Twine JSON.
     TwineExport(Input),
     /// Build a new native dialogue from a Twine JSON graph.
@@ -50,6 +50,20 @@ struct Input {
     /// Read an indexed resource from this container.
     #[arg(long)]
     from: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct Graph {
+    #[command(flatten)]
+    input: Input,
+
+    /// Area GIT file or ResRef to check for static camera IDs.
+    #[arg(long)]
+    camera_area: Option<String>,
+
+    /// Select the container for an indexed area GIT.
+    #[arg(long, requires = "camera_area")]
+    camera_from: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -98,13 +112,13 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             let doc = Doc::Gff(dialogue::build_blueprint(&spec)?);
             return write_blueprint(ctx, &args.write, &filename, doc);
         }
-        Action::Graph(input) => {
-            let loaded = load_doc(ctx, &input.target, input.from.as_deref())?;
+        Action::Graph(args) => {
+            let loaded = load_doc(ctx, &args.input.target, args.input.from.as_deref())?;
             let Doc::Gff(file) = &loaded.doc else {
                 bail!("expected a DLG resource");
             };
             let graph = DialogueGraph::read(file)?;
-            ctx.out.json_value(&json!({
+            let mut report = json!({
                 "source": loaded.label,
                 "entry_count": graph.entry_count,
                 "reply_count": graph.reply_count,
@@ -115,7 +129,18 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                     };
                     link_json(link, count)
                 }).collect::<Vec<_>>(),
-            }))?;
+            });
+            if let Some(target) = args.camera_area {
+                let loaded = load_doc(ctx, &target, args.camera_from.as_deref())?;
+                let Doc::Gff(area) = &loaded.doc else {
+                    bail!("expected an area GIT resource");
+                };
+                report["static_cameras"] = json!({
+                    "area_source": loaded.label,
+                    "check": camera::check_dialogue_cameras(file, area)?,
+                });
+            }
+            ctx.out.json_value(&report)?;
         }
         Action::TwineExport(input) => {
             let loaded = load_doc(ctx, &input.target, input.from.as_deref())?;

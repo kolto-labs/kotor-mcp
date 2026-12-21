@@ -1884,6 +1884,80 @@ fn mcp_dialogue_build_preserves_link_order_and_validates_before_writing() {
 }
 
 #[test]
+fn dialogue_graph_checks_static_cameras_in_the_explicit_area() {
+    use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().canonicalize().unwrap();
+    let target = dir.join("check.dlg");
+    let area_path = dir.join("atrium.git");
+    let mut dialogue = GffFile::new_file("DLG ", "check.dlg");
+    let fields = |angle, id| {
+        let mut node = GffStruct::new();
+        node.add_field(GffField::new("CameraAngle", F::Dword(angle)));
+        node.add_field(GffField::new("CameraID", id));
+        node
+    };
+    dialogue.root.add_field(GffField::new(
+        "EntryList",
+        F::List(vec![
+            fields(6, F::Int(3)),
+            fields(6, F::Int(4)),
+            fields(6, F::Int(5)),
+            fields(6, F::Dword(3)),
+            fields(4, F::Int(999)),
+        ]),
+    ));
+    let mut area = GffFile::new_file("GIT ", "atrium.git");
+    let rows = [F::Int(3), F::Int(5), F::Int(5), F::Dword(7)]
+        .map(|id| {
+            let mut row = GffStruct::new();
+            row.type_id = 14;
+            row.add_field(GffField::new("CameraID", id));
+            row
+        })
+        .into();
+    area.root
+        .add_field(GffField::new("CameraList", F::List(rows)));
+    let dialogue_bytes = dialogue.to_bytes().unwrap();
+    let area_bytes = area.to_bytes().unwrap();
+    std::fs::write(&target, &dialogue_bytes).unwrap();
+    std::fs::write(&area_path, &area_bytes).unwrap();
+
+    let result = session(
+        &dir,
+        &[
+            call(1, "kq_dialogue_graph", json!({"target":target})),
+            call(
+                2,
+                "kq_dialogue_graph",
+                json!({"target":target,"camera_area":area_path}),
+            ),
+        ],
+    );
+    assert_eq!(result[0]["result"]["isError"], false);
+    assert!(result[0]["result"]["structuredContent"]
+        .get("static_cameras")
+        .is_none());
+    assert_eq!(result[1]["result"]["isError"], false);
+    let check = &result[1]["result"]["structuredContent"]["static_cameras"]["check"];
+    assert_eq!(check["valid"], false);
+    assert_eq!(check["duplicate_camera_ids"], json!([5]));
+    assert_eq!(check["invalid_camera_rows"], json!([3]));
+    assert_eq!(
+        check["references"],
+        json!([
+            {"entry":0,"camera_id":3,"status":"found"},
+            {"entry":1,"camera_id":4,"status":"missing"},
+            {"entry":2,"camera_id":5,"status":"ambiguous"},
+            {"entry":3,"camera_id":null,"status":"invalid_id"}
+        ])
+    );
+    assert_eq!(std::fs::read(target).unwrap(), dialogue_bytes);
+    assert_eq!(std::fs::read(area_path).unwrap(), area_bytes);
+}
+
+#[test]
 fn mcp_dialogue_previews_and_retargets_only_an_existing_link() {
     use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
 
