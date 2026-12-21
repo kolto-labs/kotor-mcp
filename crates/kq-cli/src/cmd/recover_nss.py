@@ -724,6 +724,138 @@ def telos_west_b4d4(s, path, folder):
     return '#include "k_inc_glob_party"\n\n' + text + "\n"
 
 
+def taris_cantina_scene(s, path, folder):
+    """Recover Taris cantina and Lower City scene movement and cleanup helpers."""
+    if (
+        not path.parent.name.lower().endswith(("tar_m02ae", "tar_m03aa"))
+        or "#include" in s
+        or "int intGLOB_27 = 0;" not in s
+        or "int intGLOB_28" in s
+    ):
+        return
+    cleanup = "TAR_SetActorForCleanup"
+    move = "TAR_PlotMoveObject"
+    debug = "Db_PostString"
+    removals = (cleanup, "UT_SetPlotBooleanFlag", move)
+    maps = {
+        "k_ptar_benprep": removals,
+        "k_ptar_candjav": removals,
+        "k_ptar_christy2x": removals,
+        "k_ptar_jerg2x": removals,
+        "k_ptar_jerg3": removals,
+        "k_ptar_marlext": removals,
+        "k_ptar_calostret": removals,
+        "k_ptar_candext": (move,),
+        "k_ptar_christy1y": (move,),
+        "k_ptar_christy1x": (debug, move),
+        "k_ptar_candexit": (debug, move),
+        "k_ptar_candcs_ex": ("UT_SetTalkedToBooleanFlag", move),
+        "k_ptar_gerlon": ("UT_ActionPauseConversation", "PlayDuelCrowdReaction"),
+        "k_ptar03_candsp": ("StageCanderous", cleanup, "UT_SetPlotBooleanFlag"),
+        "k_ptar_spawnkand": (
+            debug, "UT_GetTalkedToBooleanFlag", "UT_SetTalkedToBooleanFlag",
+            "SpawnKandon", "UT_NPC_InitConversation", "UT_RestorePartyToOneHealth",
+        ),
+    }
+    symbols = maps.get(path.stem)
+    if not symbols:
+        return
+    code = mask(s)
+    defs = {f: s[pos:code.index("{", pos) + len(body) + 2].strip()
+            for f, _, body, pos in functions(code)}
+    bindings = {f"sub{i}": name for i, name in enumerate(symbols, 1)}
+    if "main" not in defs or defs.keys() - {"main"} != bindings.keys():
+        return
+    includes = ["k_inc_tar"] if move in symbols else ["k_inc_utility"]
+    if cleanup in symbols:
+        includes.append("k_inc_tar_scene")
+    if debug in symbols and move not in symbols:
+        includes.append("k_inc_debug")
+    if not all((folder / (name + ".nss")).is_file() for name in includes):
+        return
+    local_helpers = {"k_ptar_gerlon": "sub2", "k_ptar03_candsp": "sub1", "k_ptar_spawnkand": "sub4"}
+    local = local_helpers.get(path.stem)
+    keep = [defs[local]] if local else []
+    locals_by_owner = {
+        "k_ptar_gerlon": {"oTar_duel_crowd2": "oCrowd", "oGerlonTwof021": "oGerlon"},
+        "k_ptar03_candsp": {"oCanderous033": "oCanderous"},
+        "k_ptar_candcs_ex": {"oCanderous033": "oCanderous"},
+        "k_ptar_candexit": {"object1": "oCanderous"},
+        "k_ptar_marlext": {"object1": "oMarl"},
+        "k_ptar_jerg2x": {"object2": "oJergan", "oTar02_angrywom21": "oAngryWoman"},
+        "k_ptar_spawnkand": {"oTar10_kandona001": "oKandon"},
+    }
+    names = bindings | locals_by_owner.get(path.stem, {})
+    body = caller_locals(rename_locals(replace("\n\n".join([*keep, defs["main"]]), names)))
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(body)):
+        return
+    return "".join(f'#include "{name}"\n' for name in includes) + "\n" + body + "\n"
+
+
+def taris_gang_scene(s, path, folder):
+    """Restore the earlier fake-combat functions used by the Lower City gangs."""
+    include = "k_inc_fakecombat"
+    if (
+        not path.parent.name.lower().endswith("tar_m03aa")
+        or "#include" in s
+        or not (folder / (include + ".nss")).is_file()
+        or "int intGLOB_130 = 62;" not in s
+    ):
+        return
+    symbols = {
+        "k_ptar_gangcs1": ("FAI_PerformFakeTalent", "DoFakeTalent", "FAI_PerformFakeAttack", "DoFakeAttack"),
+        "k_ptar_gangcs1a": ("FAI_PerformFakeAttack", "DoFakeAttack", "FAI_PerformFakeTalent", "DoFakeTalent"),
+        "k_ptar_gangcs1b": ("FAI_PerformFakeAttack", "DoFakeAttack", "FAI_PerformFakeTalent", "DoFakeTalent"),
+        "k_ptar_gangcs2": ("FAI_DisableFakeMode",),
+    }.get(path.stem)
+    if not symbols:
+        return
+    defs = list(functions(mask(s)))
+    numbered = {f"sub{i}": name for i, name in enumerate(symbols, 1)}
+    if not defs or defs[-1][0] != "main" or {f for f, *_ in defs[:-1]} != numbered.keys():
+        return
+    locals_ = {
+        "int1": "nActor" if path.stem == "k_ptar_gangcs2" else "nUnused",
+        "object1": "oVulkar",
+        "oTar03_bekcs0": "oBek", "oTar03_vulkcut0": "oVulkar",
+        "oTar03_bekcs1": "oBek", "oTar03_vulkcut1": "oVulkar",
+        "oTar03_bekcs2": "oBek", "oTar03_vulkcut2": "oVulkar",
+    }
+    if path.stem == "k_ptar_gangcs1a":
+        locals_["oTar03_vulkcut0"] = "oSecondVulkar"
+    body = caller_locals(rename_locals(replace(s[defs[-1][3]:].strip(), numbered | locals_)))
+    return '#include "k_inc_utility"\n#include "k_inc_fakecombat"\n\n' + body + "\n"
+
+
+def taris_party_movement(s, path, folder):
+    """Restore the party movement shared by the Undercity gate and Davik's estate."""
+    scene = (path.parent.name.lower().rsplit("_", 1)[-1], path.stem)
+    shared = {
+        ("m04aa", "k_ptar_opengate"): ("Db_PostString", "UT_SetPlotBooleanFlag", "TAR_MovePartyMember"),
+        ("m08aa", "k_ptar_moveparty"): ("TAR_MovePartyMember",),
+    }.get(scene)
+    if not shared or "#include" in s or not (folder / "k_inc_tar_move.nss").is_file():
+        return
+    code = mask(s)
+    defs = list(functions(code))
+    names = {f"sub{i}": name for i, name in enumerate(shared, 1)}
+    if not defs or defs[-1][0] != "main" or {f for f, *_ in defs[:-1]} != names.keys():
+        return
+    move = next(body for f, _, body, _ in defs if names.get(f) == "TAR_MovePartyMember")
+    if not all(call in move for call in ("SetCommandable(", "ClearAllActions(", "ActionMoveToObject(")):
+        return
+    includes = ["k_inc_tar_move"]
+    if len(shared) > 1:
+        names.update(intGLOB_1="SW_PLOT_BOOLEAN_01")
+        includes = ["k_inc_utility", "k_inc_debug", *includes]
+        locals_ = {"oTar04_maingate": "oMainGate", "oHendarsfate": "oHendar",
+                   "oOutcastMan046": "oOutcast"}
+    else:
+        locals_ = {"int1": "nCompanion", "oNPC": "oCompanion"}
+    body = caller_locals(rename_locals(replace(s[defs[-1][3]:].strip(), names | locals_)))
+    return "".join(f'#include "{inc}"\n' for inc in includes) + "\n" + body + "\n"
+
+
 def endar_scene(s, path, folder):
     """Restore shipped helpers used by Endar Spire tutorial scenes."""
     include = folder / "k_inc_end.nss"
@@ -1547,7 +1679,7 @@ def utility_prefix(reference):
     return any(reference.startswith(code, offset) for offset in (21, 23))
 
 
-def ordered_globals(s, reference):
+def ordered_globals(s, reference, folder=None):
     """Try K1 generic layouts, including utility pulled in by another include."""
     if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(s)):
         return
@@ -1577,8 +1709,27 @@ def ordered_globals(s, reference):
         if both and first == 0 and existing & {"k_inc_kas", "k_inc_unk"}:
             return
         if directives and both and first == 0:
-            end = directives[-1].end()
-            yield s[:end] + generic + s[end:]
+            dependencies = set(existing)
+            if folder is not None:
+                # Appending a header that is already included transitively cannot
+                # change its initialization order.
+                pending = list(existing)
+                while pending and "k_inc_generic" not in dependencies:
+                    name = pending.pop()
+                    if not re.fullmatch(r"[A-Za-z0-9_]+", name):
+                        continue
+                    header = folder / (name + ".nss")
+                    if not header.is_file():
+                        continue
+                    imports = set(re.findall(
+                        r'(?m)^\s*#include\s+"([A-Za-z0-9_]+)"',
+                        header.read_text("latin1"),
+                    )) - dependencies
+                    dependencies.update(imports)
+                    pending.extend(imports)
+            if "k_inc_generic" not in dependencies:
+                end = directives[-1].end()
+                yield s[:end] + generic + s[end:]
         elif directives or not both:
             yield generic + ("" if s.startswith("#include") else "\n") + s
         if both and "k_inc_utility" not in existing:
@@ -6486,7 +6637,7 @@ def proposals(path, folder, reference, profile="stock"):
         yield encode_source(scoped)
     for precise in delay_precision(s, reference):
         yield encode_source(precise)
-        for ordered in ordered_globals(precise, reference):
+        for ordered in ordered_globals(precise, reference, folder):
             yield encode_source(caller_locals(ordered))
     if profile == "conversation":
         for candidate in restore_elder_conversation(s, folder, reference):
@@ -6525,7 +6676,7 @@ def proposals(path, folder, reference, profile="stock"):
         and "BarkString(" in s
     ):
         repaired = s.split("\n", 1)[1].lstrip("\n")
-    for ordered in ordered_globals(s, reference):
+    for ordered in ordered_globals(s, reference, folder):
         ordered = rename_locals(ordered)
         yield encode_source(ordered)
     for positioned in generic_positions(s):
@@ -6539,6 +6690,13 @@ def proposals(path, folder, reference, profile="stock"):
     switch = telos_b4d4(s, path, folder) or telos_west_b4d4(s, path, folder)
     if switch:
         yield encode_source(switch)
+    taris = (
+        taris_cantina_scene(s, path, folder)
+        or taris_gang_scene(s, path, folder)
+        or taris_party_movement(s, path, folder)
+    )
+    if taris:
+        yield encode_source(taris)
     endar = endar_scene(s, path, folder) or endar_door_feedback(s, path, folder)
     if endar:
         yield encode_source(endar)
