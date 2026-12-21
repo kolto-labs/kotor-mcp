@@ -2452,6 +2452,71 @@ def academy_treasure(s, folder, reference):
     return encode_source(header.expandtabs(4).rstrip()), "\n".join(caller) + "\n"
 
 
+def tsl_merchant_treasure(source, path, library):
+    """Recover the treasure library without moving the store's inventory choices."""
+    stock = "k_inc_treas_k2"
+    if (
+        not path.stem.startswith("a_stock")
+        or "#include" in source
+        or stock not in library.files
+        or "CreateItemOnObject(" not in source
+    ):
+        return
+    code = mask(source)
+    defs = {f: (sig, body, pos) for f, sig, body, pos in functions(code)}
+    if "main" not in defs:
+        return
+    names = {}
+    locals = []
+    for f, (sig, body, _) in defs.items():
+        if f == "main":
+            continue
+        if not re.fullmatch(r"sub\d+", f):
+            return
+        hits = library.index[signature(sig, body, defs)]
+        choices = [name for inc, name in hits if inc == stock]
+        if set(choices) == {"GetTreasureNormal", "GetTreasureRare"}:
+            choices = ["GetTreasureRare" if re.search(r"\+\s*5\b", body) else "GetTreasureNormal"]
+        if len(choices) == 1:
+            names[f] = choices[0]
+        elif ("k_inc_quest_hk", "GiveHKPart") in hits and '"hkpart0"' in source:
+            pos = defs[f][2]
+            raw = source[pos : code.index("{", pos) + len(body) + 2].strip()
+            if re.search(r'string \w+ = "";', raw):
+                names[f] = "StockHKPartOnSelf"
+                locals.append(replace(raw, {
+                    "int1": "nPartIndex", "stringParam1": "sRequestedRecipient",
+                    "string1": "sPartPrefix", "string2": "sPartResRef",
+                    "string3": "sRecipientTag", "object1": "oPart",
+                    "object2": "oRecipient",
+                }))
+            else:
+                names[f] = "GiveHKPart"
+        else:
+            return
+    main = replace(source[defs["main"][2]:].strip(),names)
+    if not names or re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b", mask(main)):
+        return
+    numbered = {
+        "int2": "nItemLevel", "int3": "nBundleMarker", "int4": "nStackSize",
+        "string1": "sItemTemplate",
+    }
+    if all(re.search(r"\b" + name + r"\b", main) for name in numbered):
+        if ("int2++" in main and "int3 = FindSubString(" in main and 'GetSubString(' in main):
+            main = replace(main, numbered)
+    if locals:
+        main = replace("\n\n".join(locals), names) + "\n\n" + main
+    if "GiveHKPart" in names.values():
+        yield '#include "k_inc_quest_hk"\n\n' + main + "\n"
+        if "k_inc_quest_hk_old" in library.files:
+            yield '#include "k_inc_quest_hk_old"\n\n' + main + "\n"
+
+    else:
+        for include in (stock, "k_inc_tres_old"):
+            if include in library.files:
+                yield f'#include "{include}"\n\n' + main + "\n"
+
+
 def tsl_treasure_header(folder):
     """Recover the revision before the three saber index corrections."""
     path = folder / "k_inc_treas_k2.nss"
@@ -6022,6 +6087,8 @@ def proposals(path, folder, reference, profile="stock"):
     if tomb:
         yield encode_source(tomb)
     library = Library(folder)
+    for merchant_source in tsl_merchant_treasure(s, path, library):
+        yield encode_source(merchant_source)
     party_scene = star_forge_party_scene(s, path, library)
     if party_scene:
         yield encode_source(party_scene)
