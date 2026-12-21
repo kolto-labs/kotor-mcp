@@ -1,0 +1,310 @@
+//! Strict flat ASCII input for the animation tracks the PC tile encoder can write.
+
+use anyhow::{bail, ensure, Context, Result};
+use kq_format::mdl::Quat;
+use odyssey_formats::mdl::{AnimationEvent, AnimationTrack, Keyframe};
+use std::iter::Peekable;
+
+type Line<'a> = (usize, Vec<&'a str>);
+
+enum Curve<const N: usize, const B: usize> {
+    Linear(Vec<Keyframe<N>>),
+    Bezier(Vec<Keyframe<B>>),
+}
+
+#[derive(Default)]
+pub(super) struct Tracks {
+    position: Option<Curve<3, 9>>,
+    orientation: Option<Vec<Keyframe<4>>>,
+    scale: Option<Curve<1, 3>>,
+}
+
+impl Tracks {
+    pub(super) fn as_tracks(&self) -> Vec<AnimationTrack<'_>> {
+        [
+            self.position.as_ref().map(|curve| match curve {
+                Curve::Linear(keys) => AnimationTrack::Position(keys),
+                Curve::Bezier(keys) => AnimationTrack::PositionBezier(keys),
+            }),
+            self.orientation.as_deref().map(AnimationTrack::Orientation),
+            self.scale.as_ref().map(|curve| match curve {
+                Curve::Linear(keys) => AnimationTrack::Scale(keys),
+                Curve::Bezier(keys) => AnimationTrack::ScaleBezier(keys),
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+}
+
+pub(super) struct Clip {
+    pub name: String,
+    pub length: f32,
+    pub transition_time: f32,
+    pub root: Tracks,
+    pub mesh: Tracks,
+    events: Vec<(f32, String)>,
+}
+
+impl Clip {
+    pub(super) fn events(&self) -> Vec<AnimationEvent<'_>> {
+        self.events
+            .iter()
+            .map(|(time, name)| AnimationEvent { time: *time, name })
+            .collect()
+    }
+}
+
+pub(super) fn read_clip<'a>(
+    lines: &mut Peekable<impl Iterator<Item = Line<'a>>>,
+    label: &str,
+    model: &str,
+    mesh: &str,
+    implicit_parents: bool,
+) -> Result<Clip> {
+    let mut length = None;
+    let mut transition = None;
+    let mut root = None;
+    let mut targets: [Option<Tracks>; 2] = [None, None];
+    let mut events = Vec::new();
+    while let Some((line, fields)) = lines.next() {
+        let action = fields[0].to_ascii_lowercase();
+        let args = &fields[1..];
+        let mut read = || -> Result<bool> {
+            match (action.as_str(), args) {
+                ("length", [time]) if length.is_none() => length = Some(number(time)?),
+                ("transtime", [time]) if transition.is_none() => transition = Some(number(time)?),
+                ("animroot", [name]) if root.is_none() && name.eq_ignore_ascii_case(model) => {
+                    root = Some(());
+                }
+                ("event", [time, name]) => events.push((number(time)?, (*name).into())),
+                ("node", [kind, name]) if kind.eq_ignore_ascii_case("dummy") => {
+                    let index = if name.eq_ignore_ascii_case(model) {
+                        0
+                    } else if name.eq_ignore_ascii_case(mesh) {
+                        1
+                    } else {
+                        bail!("animation node {name} is not the model root or mesh");
+                    };
+                    ensure!(targets[index].is_none(), "duplicate animation node {name}");
+                    let parent = if index == 0 { "NULL" } else { model };
+                    targets[index] = Some(read_node(lines, parent, implicit_parents)?);
+                }
+                ("doneanim", [end_label, end_model])
+                    if end_label.eq_ignore_ascii_case(label)
+                        && end_model.eq_ignore_ascii_case(model) =>
+                {
+                    return Ok(true);
+                }
+                _ => bail!(
+                    "unsupported animation directive or value: {}",
+                    fields.join(" ")
+                ),
+            }
+            Ok(false)
+        };
+        if read().with_context(|| format!("ASCII MDL line {line}"))? {
+            let [root_tracks, mesh_tracks] = targets;
+            return Ok(Clip {
+                name: label.into(),
+                length: length.context("animation needs a length directive")?,
+                transition_time: transition.unwrap_or_default(),
+                root: root_tracks.unwrap_or_default(),
+                mesh: mesh_tracks.unwrap_or_default(),
+                events,
+            });
+        }
+    }
+    bail!("animation {label} needs a matching doneanim")
+}
+
+fn read_node<'a>(
+    lines: &mut Peekable<impl Iterator<Item = Line<'a>>>,
+    parent: &str,
+    implicit_parent: bool,
+) -> Result<Tracks> {
+    let mut tracks = Tracks::default();
+    let mut parent_seen = false;
+    while let Some((line, fields)) = lines.next() {
+        let action = fields[0].to_ascii_lowercase();
+        let args = &fields[1..];
+        let mut read = || -> Result<bool> {
+            match (action.as_str(), args) {
+                ("parent", [name]) if !parent_seen && name.eq_ignore_ascii_case(parent) => {
+                    parent_seen = true;
+                }
+                ("positionkey", count) if tracks.position.is_none() => {
+                    tracks.position =
+                        Some(Curve::Linear(read_keys(lines, count, key_values::<3>)?));
+                }
+                ("positionbezierkey", count) if tracks.position.is_none() => {
+                    tracks.position =
+                        Some(Curve::Bezier(read_keys(lines, count, key_values::<9>)?));
+                }
+                ("orientationkey", count) if tracks.orientation.is_none() => {
+                    tracks.orientation = Some(read_keys(lines, count, |values| {
+                        let (time, [x, y, z, angle]) = key_values::<4>(values)?;
+                        ensure!(
+                            angle == 0. || x != 0. || y != 0. || z != 0.,
+                            "nonzero orientation angle needs an axis"
+                        );
+                        let q = Quat::from_axis_angle([x, y, z], angle);
+                        Ok((time, [q.x, q.y, q.z, q.w]))
+                    })?);
+                }
+                ("scalekey", count) if tracks.scale.is_none() => {
+                    tracks.scale = Some(Curve::Linear(read_keys(lines, count, key_values::<1>)?));
+                }
+                ("scalebezierkey", count) if tracks.scale.is_none() => {
+                    tracks.scale = Some(Curve::Bezier(read_keys(lines, count, key_values::<3>)?));
+                }
+                ("endnode", []) if parent_seen || implicit_parent => return Ok(true),
+                _ => bail!(
+                    "unsupported animation node directive or value: {}",
+                    fields.join(" ")
+                ),
+            }
+            Ok(false)
+        };
+        if read().with_context(|| format!("ASCII MDL line {line}"))? {
+            return Ok(tracks);
+        }
+    }
+    bail!("animation node needs a parent and an endnode")
+}
+
+fn read_keys<'a, const N: usize>(
+    lines: &mut Peekable<impl Iterator<Item = Line<'a>>>,
+    count: &[&str],
+    read_row: impl Fn(&[&str]) -> Result<(f32, [f32; N])>,
+) -> Result<Vec<Keyframe<N>>> {
+    let count: Option<u16> = match count {
+        [] => None,
+        [count] => Some(count.parse().context("invalid animation key count")?),
+        _ => bail!("expected an optional animation key count"),
+    };
+    let mut keys = Vec::new();
+    while count.is_none_or(|n| keys.len() < usize::from(n)) {
+        let (line, fields) = lines.next().context("truncated animation key track")?;
+        if count.is_none() && is_endlist(&fields) {
+            break;
+        }
+        let (time, value) =
+            read_row(&fields).with_context(|| format!("invalid animation key on line {line}"))?;
+        keys.push(Keyframe { time, value });
+    }
+    if count.is_some() && lines.peek().is_some_and(|(_, fields)| is_endlist(fields)) {
+        lines.next();
+    }
+    ensure!(!keys.is_empty(), "animation track needs at least one key");
+    Ok(keys)
+}
+
+fn is_endlist(fields: &[&str]) -> bool {
+    matches!(fields, [end] if end.eq_ignore_ascii_case("endlist"))
+}
+
+fn key_values<const N: usize>(fields: &[&str]) -> Result<(f32, [f32; N])> {
+    let (time, fields) = fields.split_first().context("missing animation key time")?;
+    ensure!(fields.len() == N, "expected {N} animation key components");
+    let mut values = [0.; N];
+    for (value, field) in values.iter_mut().zip(fields) {
+        *value = number(field)?;
+    }
+    Ok((number(time)?, values))
+}
+
+fn number(value: &str) -> Result<f32> {
+    let value: f32 = value.parse()?;
+    ensure!(value.is_finite(), "expected a finite animation value");
+    Ok(value)
+}
+
+pub(super) fn project_clips(model: &kq_format::mdl::Model, mesh_name: &str) -> Result<String> {
+    use std::fmt::Write;
+    let mut text = String::new();
+    for clip in &model.animations {
+        ensure!(
+            clip.root_model == model.name,
+            "tile animation root must match the model"
+        );
+        let [root] = clip.nodes.as_slice() else {
+            bail!("tile animation needs one dummy root");
+        };
+        ensure!(root.name == model.name, "unexpected animation root name");
+        writeln!(text, "newanim {} {}", clip.name, model.name)?;
+        writeln!(text, "  length {}", clip.length)?;
+        writeln!(text, "  transtime {}", clip.transtime)?;
+        writeln!(text, "  animroot {}", clip.root_model)?;
+        for event in &clip.events {
+            writeln!(text, "  event {} {}", event.time, event.name)?;
+        }
+        project_node(&mut text, root, "NULL")?;
+        match root.children.as_slice() {
+            [] => {}
+            [mesh] if mesh.name == mesh_name && mesh.children.is_empty() => {
+                project_node(&mut text, mesh, &model.name)?;
+            }
+            _ => bail!("tile animation can target only the root and its mesh child"),
+        }
+        writeln!(text, "doneanim {} {}", clip.name, model.name)?;
+    }
+    Ok(text)
+}
+
+fn project_node(text: &mut String, node: &kq_format::mdl::Node, parent: &str) -> Result<()> {
+    use kq_format::mdl::NodeKind;
+    use std::fmt::Write;
+    ensure!(
+        node.kind == NodeKind::Dummy,
+        "animation node must be a dummy"
+    );
+    writeln!(text, "  node dummy {}", node.name)?;
+    writeln!(text, "    parent {parent}")?;
+    for controller in &node.controllers {
+        let (name, width) = match (controller.controller_type, controller.bezier) {
+            (8, false) => ("position", 3),
+            (8, true) => ("positionbezier", 9),
+            (20, false) => ("orientation", 4),
+            (36, false) => ("scale", 1),
+            (36, true) => ("scalebezier", 3),
+            _ => bail!(
+                "unsupported tile animation controller {} or interpolation mode",
+                controller.controller_type
+            ),
+        };
+        writeln!(text, "    {name}key")?;
+        for row in &controller.rows {
+            write!(text, "      {}", row.time)?;
+            match (name, row.data.as_slice()) {
+                ("orientation", [x, y, z, w]) => {
+                    let length = x.hypot(*y).hypot(*z);
+                    if length == 0. {
+                        write!(text, " 0 0 1 0")?;
+                    } else {
+                        let angle = 2. * length.atan2(*w);
+                        write!(
+                            text,
+                            " {} {} {} {angle}",
+                            x / length,
+                            y / length,
+                            z / length
+                        )?;
+                    }
+                }
+                ("orientation", _) => bail!("invalid width for {name} animation key"),
+                (_, values) if values.len() == width => {
+                    for value in values {
+                        write!(text, " {value}")?;
+                    }
+                }
+                _ => bail!("invalid width for {name} animation key"),
+            }
+            writeln!(text)?;
+        }
+        writeln!(text, "    endlist")?;
+    }
+    writeln!(text, "  endnode")?;
+    Ok(())
+}

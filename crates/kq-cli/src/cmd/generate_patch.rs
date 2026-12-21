@@ -88,7 +88,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let mut compared = BTreeSet::new();
     let mut changed = BTreeSet::new();
     let mut copies = Vec::new();
-    let mut module_copies: BTreeMap<usize, Vec<(String, Vec<u8>)>> = BTreeMap::new();
+    let mut module_copies: BTreeMap<usize, Vec<(InstallFile, Vec<u8>)>> = BTreeMap::new();
     let mut changes = ChangesIni::new();
     let mut append = TlkFile::new_file();
     for (module, spec) in &selected {
@@ -113,7 +113,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                     module_copies
                         .entry(scope)
                         .or_default()
-                        .push((file, read::read(&modified, later)?));
+                        .push((InstallFile::keep(file), read::read(&modified, later)?));
                     changed.insert(label);
                     continue;
                 }
@@ -133,11 +133,19 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 .restype
                 .extension()
                 .with_context(|| format!("{file}: unknown resource type in {destination}"))?;
+            if is_model_asset(extension) {
+                module_copies
+                    .entry(scope)
+                    .or_default()
+                    .push((InstallFile::replace(file), newer));
+                changed.insert(label);
+                continue;
+            }
             let (Doc::Gff(before), Doc::Gff(after)) = (
                 Doc::parse(&older, extension, &file)?,
                 Doc::parse(&newer, extension, &file)?,
             ) else {
-                bail!("{file}: only GFF changes are supported inside {destination}");
+                bail!("{file}: only GFF edits and model or texture replacements are supported inside {destination}");
             };
             ensure!(
                 before.file_type == after.file_type && before.file_version == after.file_version,
@@ -208,7 +216,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 "{file}: reserved package filename"
             );
             changed.insert(file.clone());
-            copies.push((file, newer));
+            copies.push((InstallFile::keep(file), newer));
             continue;
         };
         let old_source = base.source(before).kind;
@@ -230,6 +238,11 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             "{file}: changed assets must exist in Override in both installations or be dialog.tlk"
         );
         let ext = kind.extension().context("unknown resource extension")?;
+        if source == SourceKind::Override && is_model_asset(ext) {
+            changed.insert(file.clone());
+            copies.push((InstallFile::replace(file), newer));
+            continue;
+        }
         match (
             Doc::parse(&older, ext, &file)?,
             Doc::parse(&newer, ext, &file)?,
@@ -259,17 +272,11 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         "changes cannot be reproduced:\n{}",
         changes.warnings().join("\n")
     );
-    let files: Vec<_> = copies
-        .iter()
-        .map(|(file, _)| InstallFile::keep(file))
-        .collect();
+    let files: Vec<_> = copies.iter().map(|(file, _)| file.clone()).collect();
     changes.add_install("override", &files);
     for (scope, copies) in &module_copies {
         let source_folder = format!("module-{scope}");
-        let files: Vec<_> = copies
-            .iter()
-            .map(|(file, _)| InstallFile::keep(file))
-            .collect();
+        let files: Vec<_> = copies.iter().map(|(file, _)| file.clone()).collect();
         let section_index = changes.sections_mut().len();
         changes.add_install(&modules[*scope].0, &files);
         // Each module gets its own sources, even when another module adds the same ResRef.
@@ -297,13 +304,13 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             fs::write(data.join("append.tlk"), append.to_bytes()?)?;
         }
         for (file, bytes) in &copies {
-            fs::write(data.join(file), bytes)?;
+            fs::write(data.join(&file.name), bytes)?;
         }
         for (scope, copies) in &module_copies {
             let source = data.join(format!("module-{scope}"));
             fs::create_dir(&source)?;
             for (file, bytes) in copies {
-                fs::write(source.join(file), bytes)?;
+                fs::write(source.join(&file.name), bytes)?;
             }
         }
         publish_new_directory(&root, &args.output)
@@ -326,6 +333,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         }))?;
     }
     Ok(exit::OK)
+}
+
+fn is_model_asset(extension: &str) -> bool {
+    matches!(extension, "mdl" | "mdx" | "tga" | "tpc" | "txi")
 }
 
 // The shared diff reports deleted fields and list entries. Existing field

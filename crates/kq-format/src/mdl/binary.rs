@@ -284,6 +284,10 @@ impl<'a> Ctx<'a> {
             }
         }
 
+        bind_dummy_animation_controllers(Some(&root), &mut animations, |kind, controller| {
+            controller.name = controller_name_for_kind(kind, controller.controller_type);
+        });
+
         let mut headlink = String::new();
         if super_root != root_off && has_named(&root, "neck_g") {
             headlink = "1".into();
@@ -598,8 +602,6 @@ impl<'a> Ctx<'a> {
             let _dirt_tex = r.i16()?;
             let _dirt_ws = r.i16()?;
             hologram_donotdraw = if r.u32()? == 1 { 1 } else { 0 };
-            let _k2a = r.u32()?;
-            let _k2b = r.u32()?;
         } else {
             let _tail_short = r.u16()?;
         }
@@ -681,9 +683,9 @@ impl<'a> Ctx<'a> {
         let mut tverts1 = Vec::new();
         let mut got_positions = false;
 
+        // The first mesh can start at byte zero of the companion MDX.
         let want_mdx = tm.mdx_data_bitmap & MDX_VERTEX != 0
             && tm.mdx_data_size > 0
-            && tm.mdx_data_offset != 0
             && tm.mdx_data_offset != u32::MAX as usize
             && vcount > 0;
 
@@ -731,7 +733,10 @@ impl<'a> Ctx<'a> {
             }
         }
 
-        if !got_positions && vcount > 0 && ptr_ok(tm.vertices_offset, self.geom.len(), vcount * 12)
+        if !got_positions
+            && vcount > 0
+            && tm.vertices_offset != 0
+            && ptr_ok(tm.vertices_offset, self.geom.len(), vcount * 12)
         {
             let mut r = self.at(tm.vertices_offset)?;
             for v in &mut verts {

@@ -534,6 +534,12 @@ fn read_capsule_entries(data: &[u8], path: &Path) -> Result<Vec<Entry>> {
     }
 }
 
+/// Read native directory names without applying installation lookup rules.
+pub fn native_capsule_entries(path: &Path) -> Result<Vec<Entry>> {
+    let data = map_file(path)?;
+    Ok(erf::native_directory_entries(&data, path)?)
+}
+
 /// Index a directory of loose resource files that is not itself an
 /// installation. Recurses, same as `Override/` inside a real install.
 pub fn build_folder(dir: &Path) -> Result<Index> {

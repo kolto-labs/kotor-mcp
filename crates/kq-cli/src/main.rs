@@ -43,6 +43,7 @@ mod cmd {
     pub mod info;
     pub mod init_game;
     pub mod install_diff;
+    pub mod install_layout;
     pub mod item_build;
     pub mod key_pack;
     pub mod kit_build;
@@ -55,6 +56,7 @@ mod cmd {
     pub mod merge;
     pub mod mod_install;
     pub mod model_build;
+    pub mod model_edit;
     pub mod module_check;
     pub mod module_diff;
     pub mod module_entry;
@@ -193,6 +195,8 @@ struct Cli {
 enum Command {
     /// Create an original Sky Study game root in a new directory.
     InitGame(cmd::init_game::Args),
+    /// Export indexed installation paths and archive member names for init-game.
+    InstallLayout(cmd::install_layout::Args),
     /// Place a polygon trigger referencing an existing UTT in an area GIT.
     TriggerAdd(cmd::trigger_add::Args),
     /// Place a UTD door in an area GIT.
@@ -244,8 +248,14 @@ enum Command {
     ModuleEntry(cmd::module_entry::Args),
     /// Build an Odyssey navigation path graph (.pth) from typed JSON.
     PathBuild(cmd::path_build::Args),
-    /// Build a static PC Odyssey MDL and MDX pair from typed JSON.
+    /// Build a PC Odyssey MDL and MDX pair from JSON or flat ASCII.
     ModelBuild(cmd::model_build::Args),
+
+    /// Edit fog or animation scale in an existing binary MDL.
+    ModelHeaderSet(cmd::model_edit::HeaderArgs),
+
+    /// Replace a diffuse texture or lightmap in an existing binary MDL.
+    ModelMaterialSet(cmd::model_edit::MaterialArgs),
     /// Build an Odyssey area or object walkmesh from typed JSON.
     WalkmeshBuild(cmd::walkmesh_build::Args),
     /// Check visibility and door-hook references against room placements.
@@ -360,7 +370,10 @@ fn main() -> ExitCode {
         Command::ModuleEntry(a) => cmd::module_entry::run(&ctx, a),
         Command::PathBuild(a) => cmd::path_build::run(&ctx, a),
         Command::ModelBuild(a) => cmd::model_build::run(&ctx, a),
+        Command::ModelHeaderSet(a) => cmd::model_edit::header(&ctx, a),
+        Command::ModelMaterialSet(a) => cmd::model_edit::material(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
+        Command::InstallLayout(a) => cmd::install_layout::run(&ctx, a),
         Command::TriggerAdd(a) => cmd::trigger_add::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::WaypointBuild(a) => cmd::waypoint_build::run(&ctx, a),

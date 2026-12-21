@@ -33,6 +33,176 @@ fn call(id: u64, name: &str, arguments: Value) -> Value {
 }
 
 #[test]
+fn unpack_filter_previews_and_extracts_only_matching_members() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input");
+    let archive = dir.path().join("demo.mod");
+    let output = dir.path().join("output");
+    let missing = dir.path().join("missing");
+    std::fs::create_dir(&input).unwrap();
+    std::fs::write(input.join("hello.nss"), b"void main() {}").unwrap();
+    std::fs::write(input.join("notes.txt"), b"archive notes").unwrap();
+
+    let replies = session(
+        dir.path(),
+        &[
+            call(1, "kq_pack", json!({"dir": input, "output": archive})),
+            call(
+                2,
+                "kq_unpack",
+                json!({"archive": archive, "output": output, "filter": "*.NSS", "dry_run": true}),
+            ),
+            call(
+                3,
+                "kq_unpack",
+                json!({"archive": archive, "output": missing, "filter": "*.utc"}),
+            ),
+        ],
+    );
+    for reply in &replies {
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+    }
+    assert_eq!(
+        replies[1]["result"]["structuredContent"]["files"],
+        json!(["hello.nss"])
+    );
+    assert_eq!(replies[2]["result"]["content"][0]["text"], "No matches.");
+    assert!(!missing.exists());
+    assert!(!output.exists());
+
+    let replies = session(
+        dir.path(),
+        &[call(
+            4,
+            "kq_unpack",
+            json!({"archive": archive, "output": output, "filter": "hell?"}),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(
+        std::fs::read(output.join("hello.nss")).unwrap(),
+        b"void main() {}"
+    );
+    assert!(!output.join("notes.txt").exists());
+
+    let all = dir.path().join("all");
+    let replies = session(
+        dir.path(),
+        &[call(
+            5,
+            "kq_unpack",
+            json!({"archive": archive, "output": all}),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(
+        std::fs::read(all.join("notes.txt")).unwrap(),
+        b"archive notes"
+    );
+    assert!(all.join("hello.nss").is_file());
+}
+
+#[test]
+fn unpack_key_resolves_named_members_across_bifs() {
+    let dir = tempfile::tempdir().unwrap();
+    let scratch = dir.path().canonicalize().unwrap();
+    let input = scratch.join("source");
+    let root = scratch.join("game");
+    let output = scratch.join("output");
+    std::fs::create_dir_all(input.join("scripts")).unwrap();
+    std::fs::create_dir_all(input.join("notes")).unwrap();
+    std::fs::write(input.join("scripts/example.nss"), b"void main() {}").unwrap();
+    std::fs::write(input.join("notes/example.txt"), b"notes").unwrap();
+    let key = root.join("chitin.key");
+    let replies = session(
+        &scratch,
+        &[
+            call(1, "kq_key_pack", json!({"input": input, "output": root})),
+            call(
+                2,
+                "kq_unpack",
+                json!({"archive": key, "output": output, "filter": "exampl?", "dry_run": true}),
+            ),
+        ],
+    );
+    for reply in &replies {
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+    }
+    assert!(!output.exists());
+    assert_eq!(replies[1]["result"]["structuredContent"]["count"], 2);
+
+    let replies = session(
+        &scratch,
+        &[call(
+            3,
+            "kq_unpack",
+            json!({"archive": key, "output": output, "filter": "exampl?"}),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(
+        std::fs::read(output.join("example.nss")).unwrap(),
+        b"void main() {}"
+    );
+    assert_eq!(std::fs::read(output.join("example.txt")).unwrap(), b"notes");
+
+    let named = scratch.join("named");
+    let archive = root.join("data/scripts.bif");
+    let unrelated = scratch.join("other.bif");
+    std::fs::copy(&archive, &unrelated).unwrap();
+    let rejected = scratch.join("rejected");
+    let bare = scratch.join("bare");
+    let replies = session(
+        &scratch,
+        &[
+            call(
+                4,
+                "kq_unpack",
+                json!({"archive": archive, "output": named, "key_file": key, "filter": "exampl?"}),
+            ),
+            call(
+                5,
+                "kq_unpack",
+                json!({"archive": unrelated, "output": rejected, "key_file": key}),
+            ),
+            call(6, "kq_unpack", json!({"archive": archive, "output": bare})),
+        ],
+    );
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["files"],
+        json!(["example.nss"])
+    );
+    assert_eq!(
+        std::fs::read(named.join("example.nss")).unwrap(),
+        b"void main() {}"
+    );
+    assert_eq!(replies[1]["result"]["isError"], true, "{replies:?}");
+    assert!(!rejected.exists());
+    assert_eq!(
+        std::fs::read(bare.join("0.nss")).unwrap(),
+        b"void main() {}"
+    );
+
+    // A filtered read only needs the BIFs that contain matching resources.
+    std::fs::remove_file(root.join("data/notes.bif")).unwrap();
+    let scripts = scratch.join("scripts");
+    let replies = session(
+        &scratch,
+        &[call(
+            7,
+            "kq_unpack",
+            json!({"archive": key, "output": scripts, "filter": "*.nss"}),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(
+        std::fs::read(scripts.join("example.nss")).unwrap(),
+        b"void main() {}"
+    );
+    assert!(!scripts.join("example.txt").exists());
+}
+
+#[test]
 fn mcp_init_game_previews_and_creates_original_menu_assets() {
     let dir = tempfile::tempdir().unwrap();
     for (game, layout) in [
@@ -75,6 +245,161 @@ fn mcp_init_game_previews_and_creates_original_menu_assets() {
 }
 
 #[test]
+fn mcp_init_game_reports_retail_layout_gaps() {
+    let dir = tempfile::tempdir().unwrap();
+    let layout = dir.path().join("layout.json");
+    std::fs::write(
+        &layout,
+        r#"{"game":"k2","files":["streamvoice/example.wav","swkotor2.exe"]}"#,
+    )
+    .unwrap();
+    let root = dir.path().join("game");
+    let replies = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game": "k2", "output": root, "layout": layout}),
+        )],
+    );
+    let result = &replies[0]["result"];
+    assert_eq!(result["isError"], false, "{result}");
+    let report = &result["structuredContent"]["retail_layout"];
+    assert_eq!(
+        report["generated_files"],
+        json!(["streamvoice/example.wav"])
+    );
+    assert_eq!(report["unsupported_files"], json!(["swkotor2.exe"]));
+    assert!(root.join("streamvoice/example.wav").is_file());
+    assert!(!root.join("swkotor2.exe").exists());
+}
+
+#[test]
+fn install_layout_round_trips_indexed_names_and_physical_copies() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("source");
+    let layout = dir.path().join("input.json");
+    std::fs::write(
+        &layout,
+        r#"{"game":"k2","files":["data/items.bif","modules/inventory.rim","patch.erf","lips/empty.mod","rims/empty.rim"],
+          "bif_members":{"data/items.bif":["inventory.uti"]},
+          "capsule_members":{"modules/inventory.rim":["inventory.uti","inventorycopy.uti","fixture.mdx"],
+                             "patch.erf":["Fixture.mdl","Voice.lip","voice.wav"]}}"#,
+    )
+    .unwrap();
+    let creation = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game": "k2", "output": root, "layout": layout}),
+        )],
+    );
+    assert_eq!(creation[0]["result"]["isError"], false, "{creation:?}");
+
+    // Stock ERFs can contain embedded spaces even when the authoring API
+    // normalizes them. Supply an independent native RIM directory name.
+    let rim = root.join("modules/inventory.rim");
+    let mut original = std::fs::read(&rim).unwrap();
+    let mut old_name = [0; 16];
+    old_name[..13].copy_from_slice(b"inventorycopy");
+    let at = original
+        .windows(16)
+        .position(|key| key == old_name)
+        .unwrap();
+    original[at..at + 14].copy_from_slice(b"inventory copy");
+    std::fs::write(rim, original).unwrap();
+
+    let exported = dir.path().join("projected.json");
+    let preview = session(
+        &root,
+        &[call(
+            2,
+            "kq_install_layout",
+            json!({"output": exported, "dry_run": true}),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["isError"], false, "{preview:?}");
+    assert!(!exported.exists());
+    let export = session(
+        &root,
+        &[call(3, "kq_install_layout", json!({"output": exported}))],
+    );
+    assert_eq!(export[0]["result"]["isError"], false, "{export:?}");
+    let bytes = std::fs::read(&exported).unwrap();
+    let projected: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(projected["game"], "k2");
+    assert_eq!(
+        projected["bif_members"]["data/items.bif"],
+        json!(["inventory.uti"])
+    );
+    assert_eq!(
+        projected["capsule_members"]["modules/inventory.rim"],
+        json!(["fixture.mdx", "inventory copy.uti", "inventory.uti"])
+    );
+    assert_eq!(
+        projected["capsule_members"]["patch.erf"],
+        json!(["Fixture.mdl", "Voice.lip", "voice.wav"])
+    );
+    for empty in ["lips/empty.mod", "rims/empty.rim"] {
+        assert_eq!(projected["capsule_members"][empty], json!([]));
+    }
+    let cli = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["--no-cache", "-i"])
+        .arg(&root)
+        .arg("install-layout")
+        .output()
+        .unwrap();
+    assert!(cli.status.success(), "{:?}", cli.stderr);
+    assert_eq!(cli.stdout, bytes);
+
+    let regenerated = dir.path().join("regenerated");
+    let replay = session(
+        dir.path(),
+        &[call(
+            4,
+            "kq_init_game",
+            json!({"game": "k2", "output": regenerated, "layout": exported}),
+        )],
+    );
+    assert_eq!(replay[0]["result"]["isError"], false, "{replay:?}");
+    assert_eq!(
+        replay[0]["result"]["structuredContent"]["retail_layout"]["generated_members"]
+            ["modules/inventory.rim"],
+        json!(["fixture.mdx", "inventory copy.uti", "inventory.uti"])
+    );
+    assert_eq!(
+        std::fs::read(regenerated.join("patch.erf")).unwrap(),
+        std::fs::read(root.join("patch.erf")).unwrap()
+    );
+    for empty in ["lips/empty.mod", "rims/empty.rim"] {
+        assert_eq!(
+            std::fs::read(regenerated.join(empty)).unwrap(),
+            std::fs::read(root.join(empty)).unwrap()
+        );
+    }
+    let replay_member = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["--no-cache", "-i"])
+        .arg(&regenerated)
+        .args(["cat", "inventory copy.uti", "--from", "inventory.rim"])
+        .output()
+        .unwrap();
+    assert!(
+        replay_member.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replay_member.stderr)
+    );
+    let document: Value = serde_json::from_slice(&replay_member.stdout).unwrap();
+    assert_eq!(document["name"], "inventory copy.uti");
+    assert!(regenerated.join("modules/inventory.rim").is_file());
+    assert!(regenerated.join("data/items.bif").is_file());
+    assert_eq!(
+        std::fs::read(regenerated.join("modules/study.mod")).unwrap(),
+        std::fs::read(root.join("modules/study.mod")).unwrap()
+    );
+}
+
+#[test]
 fn walkmesh_build_supports_object_outputs_and_preview() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("hooks.json");
@@ -104,7 +429,22 @@ fn walkmesh_build_supports_object_outputs_and_preview() {
         assert_eq!(reply["result"]["isError"], false, "{reply}");
     }
     assert!(!pwk.exists());
-    let bytes = std::fs::read(dwk).unwrap();
+    let bytes = std::fs::read(&dwk).unwrap();
+    let exported = session(
+        dir.path(),
+        &[call(
+            3,
+            "kq_cat",
+            json!({"resref":"hinge0.dwk","from":dwk,"format":"walkmesh-source"}),
+        )],
+    );
+    let result = &exported[0]["result"];
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(
+        result["structuredContent"]["relative_hooks"],
+        json!([[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+    );
+    std::fs::write(&source, result["structuredContent"].to_string()).unwrap();
     assert_eq!(&bytes[..12], b"BWM V1.0\0\0\0\0");
     assert_eq!(bytes.len(), 136);
     let result = Command::new(env!("CARGO_BIN_EXE_kq"))
@@ -2512,4 +2852,127 @@ fn install_diff_keeps_archive_and_override_copies_distinct() {
         .as_str()
         .unwrap()
         .contains("KEY entries have no matching BIF row"));
+}
+
+#[test]
+fn model_build_accepts_static_ascii_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("floor.mdl");
+    let output = dir.path().join("compiled");
+    std::fs::write(
+        &input,
+        "newmodel floor\nbeginmodelgeom floor\nnode dummy floor\nparent NULL\nendnode\n\
+         node trimesh mesh\nparent floor\nbitmap stone\nverts 3\n0 0 0\n1 0 0\n0 1 0\n\
+         tverts 3\n0 0\n1 0\n0 1\nfaces 1\n0 1 2 1 0 1 2 1\nendnode\n\
+         endmodelgeom floor\ndonemodel floor\n",
+    )
+    .unwrap();
+    let request = |dry_run| {
+        call(
+            1,
+            "kq_model_build",
+            json!({"game":"k2","input":input,"input_format":"ascii","output":output,"dry_run":dry_run}),
+        )
+    };
+    let preview = session(dir.path(), &[request(true)]);
+    assert_eq!(preview[0]["result"]["isError"], false, "{preview:?}");
+    assert!(!output.exists());
+    let result = session(dir.path(), &[request(false)]);
+    assert_eq!(result[0]["result"]["isError"], false, "{result:?}");
+    let mdl = std::fs::read(output.join("floor.mdl")).unwrap();
+    let mdx = std::fs::read(output.join("floor.mdx")).unwrap();
+    let model = kq_format::mdl::read_with_mdx(&mdl, &mdx, &input).unwrap();
+    assert_eq!(model.game, "k2");
+    let root = model.root.unwrap();
+    let mesh = root.children[0].mesh.as_ref().unwrap();
+    assert_eq!(mesh.faces.len(), 1);
+    assert_eq!(mesh.tverts.len(), 3);
+
+    std::fs::remove_file(output.join("floor.mdx")).unwrap();
+    std::fs::write(output.join("FLOOR.MDX"), &mdx).unwrap();
+    let inspected = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_cat",
+            json!({"resref":"floor.mdl","from":output.join("floor.mdl")}),
+        )],
+    );
+    assert_eq!(inspected[0]["result"]["isError"], false, "{inspected:?}");
+    let uvs = &inspected[0]["result"]["structuredContent"]["content"]["root"]["children"][0]
+        ["mesh"]["tverts"];
+    assert_eq!(uvs.as_array().unwrap().len(), 3);
+
+    let exported = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_cat",
+            json!({"resref":"floor.mdl","from":output.join("floor.mdl"),"format":"mdl-ascii"}),
+        )],
+    );
+    assert_eq!(exported[0]["result"]["isError"], false, "{exported:?}");
+    let ascii = exported[0]["result"]["structuredContent"]["ascii"]
+        .as_str()
+        .unwrap();
+    let rebuilt = dir.path().join("rebuilt");
+    std::fs::write(&input, ascii).unwrap();
+    let result = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_model_build",
+            json!({"game":"k2","input":input,"input_format":"ascii","output":rebuilt}),
+        )],
+    );
+    assert_eq!(result[0]["result"]["isError"], false, "{result:?}");
+    assert_eq!(std::fs::read(rebuilt.join("floor.mdl")).unwrap(), mdl);
+    assert_eq!(std::fs::read(rebuilt.join("floor.mdx")).unwrap(), mdx);
+}
+
+#[test]
+fn exports_an_indexed_model_with_its_companion_in_another_bif() {
+    let dir = tempfile::tempdir().unwrap();
+    for game in ["k1", "k2"] {
+        let root = dir.path().join(game);
+        let layout = dir.path().join(format!("{game}.json"));
+        std::fs::write(
+            &layout,
+            json!({
+                "game": game,
+                "files": ["data/models.bif", "data/geometry.bif"],
+                "bif_members": {
+                    "data/models.bif": ["splitroom.mdl"],
+                    "data/geometry.bif": ["splitroom.mdx"]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let generated = session(
+            dir.path(),
+            &[call(
+                1,
+                "kq_init_game",
+                json!({"game": game, "output": root, "layout": layout}),
+            )],
+        );
+        assert_eq!(generated[0]["result"]["isError"], false, "{generated:?}");
+
+        // The selected MDL belongs to chitin.key, so a loose MDX must not win.
+        std::fs::write(root.join("override/splitroom.mdx"), b"not the companion").unwrap();
+        let exported = session(
+            &root,
+            &[call(
+                1,
+                "kq_cat",
+                json!({"resref": "splitroom.mdl", "format": "mdl-ascii"}),
+            )],
+        );
+        assert_eq!(exported[0]["result"]["isError"], false, "{exported:?}");
+        let ascii = exported[0]["result"]["structuredContent"]["ascii"]
+            .as_str()
+            .unwrap();
+        assert!(ascii.contains("newmodel splitroom"));
+    }
 }

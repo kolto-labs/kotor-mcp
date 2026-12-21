@@ -288,6 +288,52 @@ fn gff_ops_set_missing_requires_type_and_rejects_invalid_values() {
 }
 
 #[test]
+fn typed_archives_preserve_observed_names_and_accept_legacy_input() {
+    let tpc = ResType::from_extension("tpc").unwrap().0;
+    let mut capsule = ErfFile::create("room.mod", ArchiveKind::Mod);
+    for (resref, byte) in [("tile copy", 1), ("tilecopy", 2)] {
+        capsule
+            .upsert_exact_resource(odyssey_formats::erf::Resource {
+                resref: resref.into(),
+                res_type: tpc,
+                reserved_erf: 4,
+                reserved_rim: 0,
+                data: vec![byte],
+            })
+            .unwrap();
+    }
+    let mut doc = Doc::parse(&capsule.to_bytes().unwrap(), "mod", "room.mod").unwrap();
+    doc.add_archive_member("tile copy.tpc", &[3], true).unwrap();
+    assert!(doc
+        .add_archive_member("tile  copy.tpc", &[9], true)
+        .is_err());
+    let json = to_typed_json(&doc);
+    let resources = json["resources"].as_array().unwrap();
+    assert!(resources
+        .iter()
+        .any(|r| r["resref"] == "tile copy" && r["resref_exact"] == true));
+    assert!(resources
+        .iter()
+        .any(|r| r["resref"] == "tilecopy" && r.get("resref_exact").is_none()));
+    let Doc::Archive(edited) = from_typed_json(&json).unwrap() else {
+        panic!("expected archive");
+    };
+    assert_eq!(edited.resource_data("tile copy", tpc).unwrap(), &[3]);
+    assert_eq!(edited.resource_data("tilecopy", tpc).unwrap(), &[2]);
+    let legacy = serde_json::json!({
+        "schema": SCHEMA_VERSION,
+        "format": "ARCHIVE",
+        "kind": "mod",
+        "resources": [{"resref": "tile copy", "res_type": tpc, "data_base64": "AQ=="}],
+    });
+    let Doc::Archive(legacy) = from_typed_json(&legacy).unwrap() else {
+        panic!("expected archive");
+    };
+    assert_eq!(legacy.resource_data("tilecopy", tpc).unwrap(), &[1]);
+    assert!(legacy.resource_data("tile copy", tpc).is_err());
+}
+
+#[test]
 fn twoda_tlk_ssf_archive_ops_work() {
     // 2DA
     let mut twoda = synthetic_twoda();

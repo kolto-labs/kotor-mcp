@@ -252,6 +252,104 @@ donemodel test
     }
 
     #[test]
+    fn flat_odyssey_ascii_preserves_uvs_and_counted_animation_keys() {
+        let ascii = br#"# Tool metadata
+# Model name follows
+filedependancy fixture NULL.mlk
+newmodel fixture
+beginmodelgeom fixture
+node trimesh fixture
+  parent NULL
+  orientation 0 0 1 1.5707963
+  tverts 1
+    0.25 0.75 0
+endnode
+node light lamp
+  parent fixture
+endnode
+radius 2
+endmodelgeom fixture
+newanim swing fixture
+  length 1
+  node dummy fixture
+    parent NULL
+    orientationkey 2
+      0 0 0 1 0
+      1 0 0 1 1.5707963
+    positionkey 1
+      0.5 2 3 5
+  endnode
+  node dummy lamp
+    parent fixture
+    radiuskey 1
+      0.5 5
+    controller_999key 1
+      0.5 9
+  endnode
+doneanim swing fixture
+donemodel fixture
+"#;
+        let model = read(ascii, Path::new("fixture.mdl")).unwrap();
+        let root = model.root.unwrap();
+        assert_eq!(model.radius, 2.0);
+        assert_eq!(root.mesh.unwrap().tverts, [Vec2 { x: 0.25, y: 0.75 }]);
+        assert!((root.orientation.z - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+        let animated_root = &model.animations[0].nodes[0];
+        let keys = &animated_root.controllers;
+        assert_eq!(keys[0].controller_type, 20);
+        assert_eq!(keys[1].controller_type, 8);
+        let lamp = &animated_root.children[0];
+        assert_eq!(lamp.kind, NodeKind::Dummy);
+        assert_eq!(lamp.controllers[0].controller_type, 88);
+        assert_eq!(lamp.controllers[1].controller_type, 999);
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys[0].rows.len(), 2);
+        assert_eq!(keys[0].rows[1].time, 1.0);
+        assert!((keys[0].rows[1].data[3] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+        assert_eq!(keys[1].rows.len(), 1);
+        assert_eq!(keys[1].rows[0].time, 0.5);
+        assert_eq!(keys[1].rows[0].data, [2.0, 3.0, 5.0]);
+    }
+
+    #[test]
+    fn binary_mesh_reads_first_mdx_buffer_in_both_editions() {
+        use odyssey_formats::mdl::{encode_static_mesh, Edition, Vertex as NativeVertex};
+
+        let vertices =
+            [[0.0, 0.0, 0.0], [3.0, 0.0, 0.0], [0.0, 2.0, 0.0]].map(|position| NativeVertex {
+                position,
+                normal: [0.0, 0.0, 1.0],
+                uv: [0.25, 0.75],
+            });
+        for edition in [Edition::K1, Edition::K2] {
+            let pair =
+                encode_static_mesh(edition, "fixture", "texture", &vertices, &[[0, 1, 2]]).unwrap();
+            let path = Path::new("fixture.mdl");
+            let model = read_with_mdx(&pair.mdl, &pair.mdx, path).unwrap();
+            let root = model.root.unwrap();
+            let mesh = root.children[0].mesh.as_ref().unwrap();
+            assert_eq!(mesh.area, 3.0);
+            assert_eq!(
+                mesh.verts[1].position,
+                Vec3 {
+                    x: 3.0,
+                    y: 0.0,
+                    z: 0.0
+                }
+            );
+            assert_eq!(mesh.verts[0].uv, Some(Vec2 { x: 0.25, y: 0.75 }));
+            assert_eq!(mesh.tverts.len(), vertices.len());
+            // The same trimesh still has inline positions when its MDX is absent.
+            let model = read(&pair.mdl, path).unwrap();
+            let root = model.root.unwrap();
+            assert_eq!(
+                root.children[0].mesh.as_ref().unwrap().verts[1].position.x,
+                3.0
+            );
+        }
+    }
+
+    #[test]
     fn json_roundtrip() {
         let path = Path::new("test.mdl.json");
         let first = read_ascii(ASCII.as_bytes(), Path::new("test.mdl")).unwrap();

@@ -1,0 +1,873 @@
+//! Strict input for the PC tile encoder. The inspection reader accepts a
+//! wider dialect, including properties that the encoder cannot write.
+
+use std::collections::{HashMap, HashSet};
+
+use anyhow::{bail, ensure, Context, Result};
+use odyssey_formats::mdl::TileSettings;
+
+use super::{MeshLightmap, MeshVertex, StaticMesh};
+
+type Position = [f32; 3];
+
+struct Face {
+    points: [usize; 3],
+    uv: [usize; 3],
+    group: u32,
+}
+
+#[derive(Default)]
+struct Geometry {
+    positions: Vec<Position>,
+    inline_vertices: Option<Vec<InlineVertex>>,
+    index_count: Option<usize>,
+    texcoords: Vec<[f32; 2]>,
+    faces: Vec<Face>,
+    texture: Option<String>,
+    lightmap: Option<String>,
+    lightmapped: Option<bool>,
+    lightmap_texcoords: Option<Vec<[f32; 2]>>,
+    lightmap_indices: Option<Vec<[usize; 3]>>,
+}
+
+fn numbers<const N: usize>(fields: &[&str]) -> Result<[f32; N]> {
+    ensure!(fields.len() == N, "expected {N} numbers");
+    let mut result = [0.0_f32; N];
+    for (value, field) in result.iter_mut().zip(fields) {
+        *value = field.parse()?;
+        ensure!(value.is_finite(), "expected a finite number");
+    }
+    Ok(result)
+}
+
+fn rows<'a, T>(
+    lines: &mut impl Iterator<Item = (usize, Vec<&'a str>)>,
+    count: &str,
+    mut row: impl FnMut(&[&str]) -> Result<T>,
+) -> Result<Vec<T>> {
+    let count: u16 = count.parse().context("invalid table row count")?;
+    (0..count)
+        .map(|_| {
+            let (line, fields) = lines.next().context("truncated table")?;
+            row(&fields).with_context(|| format!("invalid table row on line {line}"))
+        })
+        .collect()
+}
+
+fn read_uv(values: &[&str]) -> Result<[f32; 2]> {
+    match values {
+        [_, _] => numbers(values),
+        [_, _, depth] if numbers::<1>(&[*depth])? == [0.] => numbers(&values[..2]),
+        _ => bail!("expected U and V with optional zero depth"),
+    }
+}
+
+fn read_indices(values: &[&str]) -> Result<[usize; 3]> {
+    let [a, b, c] = values else {
+        bail!("expected three lightmap UV indices");
+    };
+    Ok([a.parse()?, b.parse()?, c.parse()?])
+}
+
+fn read_face(fields: &[&str], inline_uvs: bool) -> Result<Face> {
+    let [a, b, c, group, u, v, w, "1"] = fields else {
+        bail!("expected three vertex indices, smoothing group, three UV indices and material 1");
+    };
+    let group: u32 = group.parse()?;
+    ensure!(
+        group == 0 || group.is_power_of_two(),
+        "overlapping smoothing groups are unsupported"
+    );
+    let points = [a.parse()?, b.parse()?, c.parse()?];
+    let uv = match [*u, *v, *w] {
+        ["-1", "-1", "-1"] if inline_uvs => points,
+        _ => [u.parse()?, v.parse()?, w.parse()?],
+    };
+    Ok(Face { points, uv, group })
+}
+
+struct InlineVertex {
+    position: Position,
+    normal: Option<Position>,
+    uv: [f32; 2],
+    lightmap_uv: Option<[f32; 2]>,
+}
+
+fn read_inline_vertex(fields: &[&str], index: usize) -> Result<InlineVertex> {
+    let [id, properties @ ..] = fields else {
+        bail!("expected an indexed vertex with a position and UV");
+    };
+    ensure!(
+        id.parse::<usize>()? == index,
+        "vertex indices must be sequential"
+    );
+    let (normal, uv, lightmap_uv) = match properties.len() {
+        5 => (None, numbers(&properties[3..5])?, None),
+        7 => (
+            None,
+            numbers(&properties[3..5])?,
+            Some(numbers(&properties[5..])?),
+        ),
+        8 => (
+            Some(numbers(&properties[3..6])?),
+            numbers(&properties[6..8])?,
+            None,
+        ),
+        10 => (
+            Some(numbers(&properties[3..6])?),
+            numbers(&properties[6..8])?,
+            Some(numbers(&properties[8..])?),
+        ),
+        _ => bail!("expected a position, optional normal, diffuse UV and optional lightmap UV"),
+    };
+    Ok(InlineVertex {
+        position: numbers(&properties[..3])?,
+        normal,
+        uv,
+        lightmap_uv,
+    })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Section {
+    Header,
+    Geometry,
+    Root,
+    Mesh,
+    EndGeometry,
+    Done,
+}
+
+pub(super) fn parse(text: &str) -> Result<StaticMesh> {
+    let (mesh, animations, settings) = parse_model(text)?;
+    ensure!(
+        animations.is_empty(),
+        "static ASCII requires an unanimated model"
+    );
+    ensure!(
+        settings == TileSettings::default(),
+        "mesh-only ASCII import requires default fog and animation scale"
+    );
+    Ok(mesh)
+}
+
+pub(super) fn parse_model(
+    text: &str,
+) -> Result<(StaticMesh, Vec<super::animation::Clip>, TileSettings)> {
+    let mut lines = text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .enumerate()
+        .filter_map(|(i, line)| {
+            let fields: Vec<_> = line.split('#').next()?.split_whitespace().collect();
+            (!fields.is_empty()).then_some((i + 1, fields))
+        })
+        .peekable();
+
+    let mut name = None;
+    let mut root_seen = false;
+    let mut mesh_name = None;
+    let mut animations = Vec::new();
+    let mut settings = TileSettings::default();
+    let mut section = Section::Header;
+    let mut seen = HashSet::new();
+    let mut braced_node = false;
+    let mut geometry = Geometry::default();
+    while let Some((line, fields)) = lines.next() {
+        let key = match fields[0].to_ascii_lowercase().as_str() {
+            "bitmap2" => "lightmap".to_owned(),
+            "lightmaptverts" => "tverts1".to_owned(),
+            key => key.to_owned(),
+        };
+        let args = &fields[1..];
+        let mut parse_line = || -> Result<()> {
+            if matches!(section, Section::Root | Section::Mesh) {
+                ensure!(seen.insert(key.clone()), "duplicate directive {key}");
+            }
+            match (section, key.as_str(), args) {
+                (Section::Header, "newmodel", [value]) if name.is_none() => name = Some(*value),
+                (Section::Header, "filedependancy" | "filedependency", [_, "NULL.mlk"]) => {}
+                (Section::Header, "setsupermodel", [model, supermodel])
+                    if name == Some(*model) && supermodel.eq_ignore_ascii_case("null") => {}
+                (Section::Header, "classification", [kind])
+                    if kind.eq_ignore_ascii_case("tile") => {}
+                (Section::Header, "classification_unk1" | "compress_quaternions", ["0"]) => {}
+                (Section::Header, "ignorefog", [value @ ("0" | "1")]) => {
+                    ensure!(seen.insert(key.clone()), "duplicate directive {key}");
+                    settings.affected_by_fog = *value == "0";
+                }
+                (Section::Header, "setanimationscale", values) => {
+                    ensure!(seen.insert(key.clone()), "duplicate directive {key}");
+                    let [scale] = numbers(values)?;
+                    settings.animation_scale = scale;
+                }
+                (Section::Header, "beginmodelgeom", [model]) if name == Some(*model) => {
+                    section = Section::Geometry;
+                }
+                (Section::Geometry, "node", [kind, node])
+                    if kind.eq_ignore_ascii_case("dummy") && !root_seen && name == Some(*node) =>
+                {
+                    root_seen = true;
+                    seen.clear();
+                    section = Section::Root;
+                }
+                (Section::Geometry, "node", [kind, mesh])
+                    if kind.eq_ignore_ascii_case("trimesh") && root_seen && mesh_name.is_none() =>
+                {
+                    mesh_name = Some(*mesh);
+                    seen.clear();
+                    section = Section::Mesh;
+                }
+                (Section::Root | Section::Mesh, "{", []) if seen.len() == 1 => {
+                    braced_node = true;
+                }
+                (Section::Root, "parent", [parent]) if parent.eq_ignore_ascii_case("null") => {}
+                (Section::Mesh, "parent", [parent]) if name == Some(*parent) => {}
+                (Section::Root | Section::Mesh, "position", values)
+                    if numbers::<3>(values)? == [0.; 3] => {}
+                (Section::Root | Section::Mesh, "orientation", values) => {
+                    let rotation = numbers::<4>(values)?;
+                    let identity = if braced_node {
+                        rotation == [0., 0., 0., 1.] || rotation == [0., 0., 0., -1.]
+                    } else {
+                        rotation[3] == 0.
+                    };
+                    ensure!(
+                        identity,
+                        "tile geometry nodes must use identity orientation"
+                    );
+                }
+                (Section::Root | Section::Mesh, "endnode" | "}", [])
+                    if (key == "}") == braced_node =>
+                {
+                    ensure!(seen.contains("parent"), "node needs a parent directive");
+                    braced_node = false;
+                    section = Section::Geometry;
+                }
+                (Section::Geometry | Section::Mesh, "bmin" | "bmax" | "average", values) => {
+                    numbers::<3>(values)?;
+                }
+                (Section::Geometry | Section::Mesh, "radius" | "area", values) => {
+                    numbers::<1>(values)?;
+                }
+                (Section::Mesh, "ambient" | "diffuse" | "wirecolor", values)
+                    if numbers::<3>(values)? == [1.; 3] => {}
+                (Section::Mesh, "specular", values) if numbers::<3>(values)? == [0.; 3] => {}
+                (Section::Mesh, "render", ["1"]) | (Section::Mesh, "inv_count", ["98"]) => {}
+                (
+                    Section::Mesh,
+                    "shadow"
+                    | "beaming"
+                    | "transparencyhint"
+                    | "rotatetexture"
+                    | "backgroundgeometry"
+                    | "m_bisbackgroundgeometry"
+                    | "animateuv"
+                    | "tangentspace"
+                    | "dirt_enabled"
+                    | "dirt_texture"
+                    | "dirt_worldspace"
+                    | "hologram_donotdraw"
+                    | "shininess"
+                    | "uvdirectionx"
+                    | "uvdirectiony"
+                    | "uvjitter"
+                    | "uvjitterspeed",
+                    values,
+                ) if numbers::<1>(values)? == [0.] => {}
+                (Section::Mesh, "bitmap", [value]) if !value.eq_ignore_ascii_case("null") => {
+                    geometry.texture = Some((*value).into());
+                }
+                (Section::Mesh, "verts", [count]) if braced_node => {
+                    let mut index = 0;
+                    geometry.inline_vertices = Some(rows(&mut lines, count, |fields| {
+                        let vertex = read_inline_vertex(fields, index)?;
+                        index += 1;
+                        Ok(vertex)
+                    })?);
+                }
+                (Section::Mesh, "verts", [count]) => {
+                    geometry.positions = rows(&mut lines, count, numbers::<3>)?
+                }
+                (Section::Mesh, "lightmap", [value]) => {
+                    geometry.lightmap =
+                        (!value.eq_ignore_ascii_case("null")).then(|| (*value).into());
+                }
+                (Section::Mesh, "lightmapped", values) => {
+                    let [value] = numbers(values)?;
+                    ensure!(value == 0. || value == 1., "lightmapped must be 0 or 1");
+                    geometry.lightmapped = Some(value == 1.);
+                }
+                (Section::Mesh, "tverts", [count]) => {
+                    geometry.texcoords = rows(&mut lines, count, read_uv)?;
+                }
+                (Section::Mesh, "tverts1", [count]) => {
+                    geometry.lightmap_texcoords = Some(rows(&mut lines, count, read_uv)?);
+                }
+                (Section::Mesh, "texindices1", [count]) => {
+                    geometry.lightmap_indices = Some(rows(&mut lines, count, read_indices)?);
+                }
+                (Section::Mesh, "faces", [count]) => {
+                    geometry.faces = rows(&mut lines, count, |row| read_face(row, braced_node))?;
+                }
+                (Section::Mesh, "indices_counts", [count]) if braced_node => {
+                    geometry.index_count = Some(count.parse()?);
+                }
+                (Section::Mesh, "indices_offsets", [offset]) if braced_node => {
+                    // This is an address in the source binary. The encoder lays out a new buffer.
+                    offset.parse::<u32>()?;
+                }
+                (Section::Mesh, "indices_offsets_count", ["1"]) if braced_node => {}
+                (Section::Geometry, "endmodelgeom", [model])
+                    if mesh_name.is_some() && name == Some(*model) =>
+                {
+                    section = Section::EndGeometry;
+                }
+                (Section::EndGeometry, "newanim", [label, model]) if name == Some(*model) => {
+                    let mesh = mesh_name.context("animation needs a mesh node")?;
+                    let canonical = mesh_node_name(model);
+                    ensure!(
+                        mesh.eq_ignore_ascii_case(canonical),
+                        "animated tile mesh must be named {canonical}"
+                    );
+                    animations.push(super::animation::read_clip(
+                        &mut lines,
+                        label,
+                        model,
+                        mesh,
+                        geometry.inline_vertices.is_some(),
+                    )?);
+                }
+                (Section::EndGeometry, "donemodel", [model]) if name == Some(*model) => {
+                    section = Section::Done
+                }
+                _ => bail!(
+                    "unsupported tile model directive or value: {}",
+                    fields.join(" ")
+                ),
+            }
+            Ok(())
+        };
+        parse_line().with_context(|| format!("ASCII MDL line {line}"))?;
+    }
+    ensure!(section == Section::Done, "incomplete static model geometry");
+    let mesh = geometry.into_mesh(name.context("missing model name")?)?;
+    Ok((mesh, animations, settings))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Smoothing {
+    Face(usize),
+    Group(u32),
+}
+
+impl Geometry {
+    fn into_mesh(mut self, name: &str) -> Result<StaticMesh> {
+        let texture = self.texture.context("missing diffuse texture")?;
+        ensure!(!self.faces.is_empty(), "missing triangle faces");
+        if let Some(lightmapped) = self.lightmapped {
+            ensure!(
+                lightmapped == self.lightmap.is_some(),
+                "lightmapped flag disagrees with the lightmap texture"
+            );
+        }
+        if let Some(vertices) = self.inline_vertices {
+            ensure!(
+                self.texcoords.is_empty()
+                    && self.lightmap_texcoords.is_none()
+                    && self.lightmap_indices.is_none(),
+                "inline tile vertices cannot use separate UV tables"
+            );
+            let has_lightmap = self.lightmap.is_some();
+            ensure!(
+                vertices.iter().all(|v| v.lightmap_uv.is_some() == has_lightmap),
+                "a lightmap texture and inline lightmap UVs on every vertex must be supplied together"
+            );
+            ensure!(
+                self.index_count
+                    .is_none_or(|count| count == self.faces.len() * 3),
+                "triangle count disagrees with the single index buffer"
+            );
+            let triangles = self
+                .faces
+                .iter()
+                .map(|face| {
+                    ensure!(
+                        face.uv == face.points,
+                        "inline UVs must follow the position indices"
+                    );
+                    ensure!(
+                        face.points.iter().all(|&i| i < vertices.len()),
+                        "face references a missing inline vertex"
+                    );
+                    Ok(face.points.map(|i| i as u16))
+                })
+                .collect::<Result<_>>()?;
+            if vertices.iter().any(|vertex| vertex.normal.is_some()) {
+                let vertices_with_normals = vertices
+                    .iter()
+                    .map(|vertex| {
+                        Ok(MeshVertex {
+                            position: vertex.position,
+                            normal: vertex.normal.context(
+                                "inline vertices must all supply normals or all omit them",
+                            )?,
+                            uv: vertex.uv,
+                        })
+                    })
+                    .collect::<Result<_>>()?;
+                let lightmap = self.lightmap.map(|texture| MeshLightmap {
+                    texture,
+                    coordinates: vertices.iter().filter_map(|v| v.lightmap_uv).collect(),
+                });
+                return Ok(StaticMesh {
+                    name: name.into(),
+                    texture,
+                    vertices: vertices_with_normals,
+                    triangles,
+                    lightmap,
+                });
+            }
+            self.positions = vertices.iter().map(|vertex| vertex.position).collect();
+            self.texcoords = vertices.iter().map(|vertex| vertex.uv).collect();
+            if has_lightmap {
+                self.lightmap_texcoords =
+                    Some(vertices.iter().filter_map(|v| v.lightmap_uv).collect());
+            }
+        }
+        ensure!(
+            self.lightmap.is_some() == self.lightmap_texcoords.is_some(),
+            "lightmap texture and tverts1 must be supplied together"
+        );
+        if let Some(indices) = &self.lightmap_indices {
+            ensure!(
+                self.lightmap.is_some() && indices.len() == self.faces.len(),
+                "texindices1 requires one row per face and a lightmap"
+            );
+        }
+        let mut normals = HashMap::<_, [f64; 3]>::new();
+        let corner_key = |index, face: &Face, corner| {
+            let smooth = if face.group == 0 {
+                Smoothing::Face(index)
+            } else {
+                Smoothing::Group(face.group)
+            };
+            (face.points[corner], smooth)
+        };
+        for (index, face) in self.faces.iter().enumerate() {
+            ensure!(
+                face.points.iter().all(|&i| i < self.positions.len()),
+                "face {index} references a missing vertex"
+            );
+            ensure!(
+                face.uv.iter().all(|&i| i < self.texcoords.len()),
+                "face {index} references a missing UV"
+            );
+            let [a, b, c] = face.points.map(|i| self.positions[i].map(f64::from));
+            let [x, y, z] = std::array::from_fn(|i| b[i] - a[i]);
+            let [u, v, w] = std::array::from_fn(|i| c[i] - a[i]);
+            let cross = [y * w - z * v, z * u - x * w, x * v - y * u];
+            ensure!(cross != [0.; 3], "face {index} has zero area");
+            for corner in 0..3 {
+                let sum = normals.entry(corner_key(index, face, corner)).or_default();
+                for (value, delta) in sum.iter_mut().zip(cross) {
+                    *value += delta;
+                }
+            }
+        }
+        let mut vertices = Vec::new();
+        let mut triangles = Vec::new();
+        let mut lightmap_uvs = Vec::new();
+        let mut positions = Vec::new();
+        let mut indices = HashMap::new();
+        for (index, face) in self.faces.iter().enumerate() {
+            let mut triangle = [0; 3];
+            for (corner, dst) in triangle.iter_mut().enumerate() {
+                let key = corner_key(index, face, corner);
+                let uv = face.uv[corner];
+                let lightmap_uv = self
+                    .lightmap_texcoords
+                    .as_ref()
+                    .map(|coords| {
+                        let uv = self
+                            .lightmap_indices
+                            .as_ref()
+                            .map_or(uv, |rows| rows[index][corner]);
+                        let coords = coords.get(uv).copied().with_context(|| {
+                            format!("face {index} references a missing lightmap UV")
+                        })?;
+                        Ok::<_, anyhow::Error>((uv, coords))
+                    })
+                    .transpose()?;
+                let entry = indices.entry((key, uv, lightmap_uv.map(|(index, _)| index)));
+                let vertex = match entry {
+                    std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        let vertex = u16::try_from(vertices.len())
+                            .context("too many vertices after splitting UV seams and hard edges")?;
+                        let [x, y, z] = normals[&key];
+                        let length = x.hypot(y).hypot(z);
+                        ensure!(
+                            length != 0.,
+                            "smoothing group normals cancel at vertex {}",
+                            key.0
+                        );
+                        positions.push(key.0);
+                        if let Some((_, coords)) = lightmap_uv {
+                            lightmap_uvs.push(coords);
+                        }
+                        vertices.push(MeshVertex {
+                            position: self.positions[key.0],
+                            normal: [x, y, z].map(|axis| (axis / length) as f32),
+                            uv: self.texcoords[uv],
+                        });
+                        *entry.insert(vertex)
+                    }
+                };
+                *dst = vertex;
+            }
+            triangles.push(triangle);
+        }
+        // Keep the source index order when every original vertex survives
+        // with one UV/normal. Seam-split meshes retain encounter order.
+        if vertices.len() == self.positions.len()
+            && positions.iter().copied().collect::<HashSet<_>>().len() == positions.len()
+        {
+            for triangle in &mut triangles {
+                *triangle = triangle.map(|index| positions[usize::from(index)] as u16);
+            }
+            if self.lightmap.is_some() {
+                let mut ordered = vec![[0.; 2]; lightmap_uvs.len()];
+                for (index, uv) in positions.iter().copied().zip(lightmap_uvs) {
+                    ordered[index] = uv;
+                }
+                lightmap_uvs = ordered;
+            }
+            let mut indexed: Vec<_> = positions.into_iter().zip(vertices).collect();
+            indexed.sort_unstable_by_key(|(position, _)| *position);
+            vertices = indexed.into_iter().map(|(_, vertex)| vertex).collect();
+        }
+        Ok(StaticMesh {
+            name: name.into(),
+            texture,
+            vertices,
+            triangles,
+            lightmap: self.lightmap.map(|texture| MeshLightmap {
+                texture,
+                coordinates: lightmap_uvs,
+            }),
+        })
+    }
+}
+
+/// Build a flat tile projection and check it with the same compiler that
+/// consumes it. A structural match alone cannot verify every binary field.
+pub(super) fn export(
+    mdl: &[u8],
+    mdx: &[u8],
+    path: &std::path::Path,
+    allow_animations: bool,
+) -> Result<String> {
+    use kq_format::mdl::{self, NodeKind};
+    ensure!(mdl::sniff_binary(mdl), "expected a PC binary MDL");
+    let model = mdl::read_with_mdx(mdl, mdx, path)?;
+    let game = kq_index::Game::parse(&model.game).context("unknown model edition")?;
+    let root = model.root.as_deref().context("model has no root node")?;
+    let [node] = root.children.as_slice() else {
+        bail!("static ASCII export requires exactly one mesh");
+    };
+    ensure!(
+        root.kind == NodeKind::Dummy && node.kind == NodeKind::Trimesh,
+        "tile ASCII export requires a dummy root and trimesh"
+    );
+    ensure!(
+        allow_animations || model.animations.is_empty(),
+        "static ASCII export requires an unanimated model"
+    );
+    let animations = super::animation::project_clips(&model, mesh_node_name(&model.name))?;
+    let mesh = node.mesh.as_ref().context("model has no mesh geometry")?;
+    ensure!(
+        mesh.verts.len() == mesh.tverts.len(),
+        "static export requires one UV per vertex"
+    );
+    ensure!(
+        mesh.tverts1.is_empty() || mesh.tverts1.len() == mesh.verts.len(),
+        "static export requires one lightmap UV per vertex"
+    );
+
+    let positions: Vec<_> = mesh.verts.iter().map(|v| v.position).collect();
+    let indices: Vec<_> = (0..positions.len()).collect();
+    let settings = TileSettings {
+        affected_by_fog: model.ignorefog == 0,
+        animation_scale: model.animation_scale,
+    };
+    let project =
+        |positions, indices| project(&model.name, mesh, positions, indices, &animations, settings);
+    let matches_input = |text: &str| -> Result<bool> {
+        let (mesh, clips, settings) = parse_model(text)?;
+        let compiled = super::encode_clips(game, &mesh, &clips, settings)?;
+        Ok(compiled.mdl == mdl && compiled.mdx == mdx)
+    };
+    let text = project(&positions, &indices)?;
+    if matches_input(&text)? {
+        return Ok(text);
+    }
+
+    // Binary UV seams duplicate positions. Weld only equal stored positions
+    // and normals so both sides contribute to the same smoothing group.
+    let mut welded = Vec::new();
+    let mut shared = HashMap::new();
+    let bits = |v: mdl::Vec3| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()];
+    let indices: Vec<_> = mesh
+        .verts
+        .iter()
+        .map(|v| {
+            *shared
+                .entry((bits(v.position), v.normal.map(bits)))
+                .or_insert_with(|| {
+                    let index = welded.len();
+                    welded.push(v.position);
+                    index
+                })
+        })
+        .collect();
+    if welded.len() < positions.len() {
+        let text = project(&welded, &indices)?;
+        if matches_input(&text)? {
+            return Ok(text);
+        }
+    }
+    bail!("this MDL/MDX pair cannot round-trip through the tile ASCII compiler")
+}
+
+fn mesh_node_name(model: &str) -> &'static str {
+    if model.eq_ignore_ascii_case("mesh") {
+        "geometry"
+    } else {
+        "mesh"
+    }
+}
+
+fn project(
+    name: &str,
+    mesh: &kq_format::mdl::Mesh,
+    positions: &[kq_format::mdl::Vec3],
+    indices: &[usize],
+    animations: &str,
+    settings: TileSettings,
+) -> Result<String> {
+    use std::fmt::Write;
+
+    let lightmapped = !mesh.tverts1.is_empty();
+    let mesh_name = mesh_node_name(name);
+    let mut text = format!(
+        "newmodel {name}\nsetsupermodel {name} NULL\nclassification Tile\nignorefog {}\nsetanimationscale {}\nbeginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\nnode trimesh {mesh_name}\n  parent {name}\n  bitmap {}\n",
+        u8::from(!settings.affected_by_fog),
+        settings.animation_scale,
+        mesh.bitmap
+    );
+    if lightmapped {
+        writeln!(text, "  lightmap {}", mesh.lightmap)?;
+        writeln!(text, "  lightmapped 1")?;
+    }
+    writeln!(text, "  verts {}", positions.len())?;
+    for p in positions {
+        writeln!(text, "    {} {} {}", p.x, p.y, p.z)?;
+    }
+    writeln!(text, "  tverts {}", mesh.tverts.len())?;
+    for uv in &mesh.tverts {
+        writeln!(text, "    {} {}", uv.x, uv.y)?;
+    }
+    if lightmapped {
+        writeln!(text, "  tverts1 {}", mesh.tverts1.len())?;
+        for uv in &mesh.tverts1 {
+            writeln!(text, "    {} {}", uv.x, uv.y)?;
+        }
+        writeln!(text, "  texindices1 {}", mesh.faces.len())?;
+        for face in &mesh.faces {
+            writeln!(text, "    {} {} {}", face.v1, face.v2, face.v3)?;
+        }
+    }
+    writeln!(text, "  faces {}", mesh.faces.len())?;
+    let vertex = |i: i32| {
+        indices
+            .get(i as usize)
+            .context("face references a missing vertex")
+    };
+    for face in &mesh.faces {
+        writeln!(
+            text,
+            "    {} {} {} 1 {} {} {} {}",
+            vertex(face.v1)?,
+            vertex(face.v2)?,
+            vertex(face.v3)?,
+            face.t1,
+            face.t2,
+            face.t3,
+            face.material
+        )?;
+    }
+    writeln!(text, "endnode\nendmodelgeom {name}")?;
+    text.push_str(animations);
+    writeln!(text, "donemodel {name}")?;
+
+    Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const INPUT: &str = "
+newmodel sample
+beginmodelgeom sample
+node dummy sample
+parent NULL
+endnode
+node trimesh mesh
+parent sample
+bitmap stone
+verts 4
+0 0 0
+1 0 0
+0 1 0
+0 0 1
+tverts 5
+0 0
+1 0
+0 1
+0.5 0.5
+1 1
+faces 2
+0 1 2 1 0 1 2 1
+0 3 1 1 3 4 1 1
+endnode
+endmodelgeom sample
+donemodel sample
+";
+
+    #[test]
+    fn splits_uv_seams_without_splitting_smoothed_normals() {
+        let mesh = parse(INPUT).unwrap();
+        assert_eq!(mesh.vertices.len(), 5);
+        assert_eq!(mesh.triangles, [[0, 1, 2], [3, 4, 1]]);
+        assert_ne!(mesh.vertices[0].uv, mesh.vertices[3].uv);
+        assert_eq!(mesh.vertices[0].normal, mesh.vertices[3].normal);
+        assert!((mesh.vertices[0].normal[1] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+        assert_eq!(
+            parse(&INPUT.replace("0 3 1 1", "0 3 1 0"))
+                .unwrap()
+                .vertices
+                .len(),
+            6
+        );
+    }
+
+    #[test]
+    fn round_trips_independent_lightmap_seams() {
+        let source = INPUT
+            .replace("3 4 1 1", "0 4 1 1")
+            .replace("bitmap stone", "bitmap stone\nbitmap2 atlas\nlightmapped 1")
+            .replace(
+                "faces 2",
+                "tverts1 5\n0 0\n1 0\n0 1\n0.25 0.5\n1 1\ntexindices1 2\n0 1 2\n3 4 1\nfaces 2",
+            );
+        let mesh = parse(&source).unwrap();
+        assert_eq!(mesh.vertices.len(), 5);
+        assert_eq!(mesh.vertices[0].uv, mesh.vertices[3].uv);
+        assert_eq!(mesh.vertices[0].normal, mesh.vertices[3].normal);
+        let lightmap = mesh.lightmap.as_ref().unwrap();
+        assert_eq!(lightmap.texture, "atlas");
+        assert_eq!(lightmap.coordinates[3], [0.25, 0.5]);
+        assert_ne!(lightmap.coordinates[0], lightmap.coordinates[3]);
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let pair = super::super::encode_model(game, &mesh).unwrap();
+            let ascii = export(
+                &pair.mdl,
+                &pair.mdx,
+                std::path::Path::new("sample.mdl"),
+                false,
+            )
+            .unwrap();
+            assert!(ascii.contains("texindices1 2"));
+            let rebuilt = super::super::encode_model(game, &parse(&ascii).unwrap()).unwrap();
+            assert_eq!((pair.mdl, pair.mdx), (rebuilt.mdl, rebuilt.mdx));
+        }
+        let missing_uv = parse(&source.replace("3 4 1\nfaces", "5 4 1\nfaces")).unwrap_err();
+        assert!(missing_uv.to_string().contains("missing lightmap UV"));
+    }
+
+    #[test]
+    fn refuses_to_export_a_pair_with_non_recompilable_normals() {
+        let mut mesh = parse(INPUT).unwrap();
+        mesh.vertices[0].normal = [1., 0., 0.];
+        let pair = super::super::encode_model(kq_index::Game::K2, &mesh).unwrap();
+        let error = export(
+            &pair.mdl,
+            &pair.mdx,
+            std::path::Path::new("sample.mdl"),
+            false,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("cannot round-trip"));
+    }
+
+    #[test]
+    fn builds_flat_ascii_clips_and_rejects_truncated_tracks() {
+        use kq_format::mdl;
+
+        let source = INPUT.replace(
+            "donemodel sample",
+            "newanim open sample\nlength 1\ntranstime 0.125\nanimroot sample\n\
+             event 0.5 cue\nnode dummy sample\nparent NULL\npositionkey 2\n\
+             0 0 0 0\n1 0 0 1\norientationkey 2\n0 0 0 1 0\n1 0 0 1 0.35\nendnode\nnode dummy mesh\nparent sample\n\
+             scalekey\n0 1\n1 0.5\nendlist\nendnode\ndoneanim open sample\ndonemodel sample",
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("output");
+        let game = kq_index::Game::K2;
+        let report = super::super::model_build_ascii(game, &source, &target, true).unwrap();
+        assert!(report.dry_run && !target.exists());
+        super::super::model_build_ascii(game, &source, &target, false).unwrap();
+        let mdl_path = target.join("sample.mdl");
+        let mdl_bytes = std::fs::read(&mdl_path).unwrap();
+        let mdx_bytes = std::fs::read(target.join("sample.mdx")).unwrap();
+        let pair = mdl::read_with_mdx(&mdl_bytes, &mdx_bytes, &mdl_path).unwrap();
+        let clip = &pair.animations[0];
+        assert_eq!(clip.name, "open");
+        assert_eq!(clip.events[0].name, "cue");
+        assert_eq!(clip.nodes[0].controllers[0].rows[1].data, [0., 0., 1.]);
+        assert_eq!(clip.nodes[0].children[0].controllers[0].rows[1].data, [0.5]);
+
+        let ascii = super::super::ascii_from_pair(&mdl_bytes, &mdx_bytes, &mdl_path).unwrap();
+        let (mesh, clips, settings) = parse_model(&ascii).unwrap();
+        let rebuilt = super::super::encode_clips(game, &mesh, &clips, settings).unwrap();
+        assert_eq!(rebuilt.mdl, mdl_bytes);
+        assert_eq!(rebuilt.mdx, mdx_bytes);
+        assert!(super::super::static_ascii_from_pair(&mdl_bytes, &mdx_bytes, &mdl_path).is_err());
+
+        let mut altered = mdl_bytes;
+        altered[12 + 82] ^= 1; // Reserved byte in the model header.
+        assert!(mdl::read_with_mdx(&altered, &mdx_bytes, &mdl_path).is_ok());
+        assert!(super::super::ascii_from_pair(&altered, &mdx_bytes, &mdl_path).is_err());
+
+        let target = tmp.path().join("rejected");
+        let invalid = source.replace("positionkey 2", "positionkey 3");
+        assert!(super::super::model_build_ascii(game, &invalid, &target, false).is_err());
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn rejects_missing_uvs_and_unsupported_directives() {
+        assert!(format!(
+            "{:#}",
+            parse(&INPUT.replace("3 4 1 1", "3 9 1 1")).unwrap_err()
+        )
+        .contains("missing UV"));
+        assert!(format!(
+            "{:#}",
+            parse(&INPUT.replace("bitmap stone", "bitmap stone\nshadow 1")).unwrap_err()
+        )
+        .contains("shadow 1"));
+    }
+}

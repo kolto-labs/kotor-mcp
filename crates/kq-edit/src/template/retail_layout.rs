@@ -1,0 +1,1365 @@
+//! Materialize original resources from an edition-specific list of stock paths.
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+use kq_format::ltr::LETTERS;
+use kq_format::ResType;
+use odyssey_formats::erf::{ErfFile, Resource};
+use odyssey_formats::{
+    lip::{Keyframe, LipFile, Shape},
+    ltr::{Alphabet, Context, LtrFile, Position},
+    lyt::{LytFile, Placement},
+    text::string_to_resref,
+    twoda,
+    vis::VisFile,
+};
+use serde::{Deserialize, Serialize};
+
+use super::{encounter, fixture_files, gui, menu, scene, Game};
+use crate::{dialogue::DialogueShape, new_doc, EditError, Result};
+
+/// Names only. The generator never opens a retail installation.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RetailLayout {
+    pub game: Game,
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub bmp_sizes: BTreeMap<String, [u16; 2]>,
+    #[serde(default)]
+    pub capsule_members: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub capsule_area_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    #[serde(default)]
+    pub capsule_git_instances: BTreeMap<String, BTreeMap<String, GitInstances>>,
+    #[serde(default)]
+    pub capsule_dialogues: BTreeMap<String, BTreeMap<String, DialogueShape>>,
+    #[serde(default)]
+    pub bif_dialogues: BTreeMap<String, DialogueShape>,
+    #[serde(default)]
+    pub bif_members: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub bif_table_shapes: BTreeMap<String, TableShape>,
+    #[serde(default)]
+    pub bif_room_layouts: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub bif_visibility_rooms: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub bif_missing_room_resources: Vec<String>,
+    #[serde(default)]
+    pub dialog_tlk: Option<TalkTableShape>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TableShape {
+    pub columns: Vec<String>,
+    pub row_labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cells: Vec<TableCell>,
+}
+
+/// One authored value at a zero-based row index and a named column.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TableCell {
+    pub row: usize,
+    pub column: String,
+    pub value: String,
+}
+
+impl TableShape {
+    pub(super) fn validate(&self, name: &str) -> Result<()> {
+        if self.columns.is_empty()
+            || self.columns.iter().any(|column| {
+                column.is_empty() || column.bytes().any(|b| b.is_ascii_control() || b == b' ')
+            })
+            || self
+                .row_labels
+                .iter()
+                .any(|label| label.bytes().any(|b| b.is_ascii_control()))
+        {
+            return Err(invalid(name, "invalid 2DA column or row labels"));
+        }
+        Ok(())
+    }
+
+    fn encode(&self, name: &str) -> Result<Vec<u8>> {
+        let columns: Vec<_> = self.columns.iter().map(String::as_str).collect();
+        let rows: Vec<_> = self
+            .row_labels
+            .iter()
+            .map(|label| (label.as_str(), vec![twoda::default_cell(); columns.len()]))
+            .collect();
+        let mut table = twoda::build(&columns, &rows);
+        let mut seen = BTreeSet::new();
+        for cell in &self.cells {
+            let mut matching = columns
+                .iter()
+                .enumerate()
+                .filter(|(_, column)| column.eq_ignore_ascii_case(&cell.column));
+            let (Some((column, _)), None) = (matching.next(), matching.next()) else {
+                return Err(invalid(
+                    name,
+                    &format!("expected a unique 2DA column: {}", cell.column),
+                ));
+            };
+            if cell.row >= rows.len() || cell.value.contains('\0') {
+                return Err(invalid(
+                    name,
+                    "2DA cell has an out-of-range row or a NUL value",
+                ));
+            }
+            if !seen.insert((cell.row, column)) {
+                return Err(invalid(name, "duplicate authored 2DA cell"));
+            }
+            table.set_cell(cell.row, column, &cell.value)?;
+        }
+        Ok(table.to_bytes()?)
+    }
+}
+
+/// Preserve the original fixture strings and pad to the requested TLK length.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TalkTableShape {
+    pub entry_count: u32,
+    #[serde(default)]
+    pub entries: Vec<TalkTableText>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TalkTableText {
+    pub strref: u32,
+    pub text: String,
+}
+
+impl TalkTableShape {
+    fn plan(&self) -> Result<BTreeMap<u32, String>> {
+        let mut byte_count = 20u64 + 40u64 * u64::from(self.entry_count);
+        let starter_count = super::STARTER_TALK_TEXT.len() as u32;
+        if self.entry_count < starter_count {
+            return Err(invalid(
+                "dialog.tlk",
+                "entry count must include the starter strings",
+            ));
+        }
+        byte_count += super::STARTER_TALK_TEXT
+            .iter()
+            .map(|text| text.len() as u64)
+            .sum::<u64>();
+        let mut entries = BTreeMap::new();
+        for entry in &self.entries {
+            if !(starter_count..self.entry_count).contains(&entry.strref) {
+                return Err(invalid(
+                    "dialog.tlk",
+                    "authored string reference is outside the padded entries",
+                ));
+            }
+            if entry.text.chars().any(|ch| ch == '\0' || ch > '\u{ff}') {
+                return Err(invalid(
+                    "dialog.tlk",
+                    "authored text must use non-NUL Latin-1",
+                ));
+            }
+            if entries.insert(entry.strref, entry.text.clone()).is_some() {
+                return Err(invalid("dialog.tlk", "duplicate authored string reference"));
+            }
+            byte_count += entry.text.chars().count() as u64;
+        }
+        if byte_count > u64::from(u32::MAX) {
+            return Err(invalid(
+                "dialog.tlk",
+                "talk table exceeds the 32-bit file layout",
+            ));
+        }
+        Ok(entries)
+    }
+}
+
+/// Ordered template references for the most common placed GIT objects.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GitInstances {
+    pub creatures: Vec<String>,
+    pub doors: Vec<String>,
+    pub placeables: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RetailLayoutReport {
+    pub starter_files: Vec<String>,
+    pub generated_files: Vec<String>,
+    pub unsupported_files: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub bmp_sizes: BTreeMap<String, [u16; 2]>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub generated_members: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub capsule_area_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    #[serde(skip)]
+    capsule_git_instances: BTreeMap<String, BTreeMap<String, GitInstances>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub shaped_capsule_gits: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub shaped_capsule_dialogues: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shaped_bif_dialogues: Vec<String>,
+    #[serde(skip)]
+    capsule_dialogues: BTreeMap<String, BTreeMap<String, Vec<u8>>>,
+    #[serde(skip)]
+    bif_dialogues: BTreeMap<String, Vec<u8>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub unsupported_members: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shaped_bif_tables: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub bif_room_layouts: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub bif_visibility_rooms: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bif_missing_room_resources: Vec<String>,
+    #[serde(skip)]
+    table_shapes: BTreeMap<String, TableShape>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dialog_tlk_entry_count: Option<u32>,
+    #[serde(skip)]
+    pub(super) dialog_tlk_text: BTreeMap<u32, String>,
+}
+
+fn invalid(path: &str, message: &str) -> EditError {
+    EditError::InvalidPath {
+        path: path.into(),
+        message: message.into(),
+    }
+}
+
+fn model_name(name: &str) -> bool {
+    (1..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+const EMPTY_ROOM: &str = "****";
+
+fn override_model_name(path: &str) -> Option<&str> {
+    let (directory, filename) = path.split_once('/')?;
+    let (name, ext) = filename.rsplit_once('.')?;
+    (directory.eq_ignore_ascii_case("override")
+        && ext.eq_ignore_ascii_case("mdl")
+        && model_name(name))
+    .then_some(name)
+}
+
+pub(super) fn portable_segment(segment: &str) -> bool {
+    let base = segment.split('.').next().unwrap_or("").to_ascii_uppercase();
+    let reserved_device = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (base.len() == 4
+            && (base.starts_with("COM") || base.starts_with("LPT"))
+            && matches!(base.as_bytes()[3], b'1'..=b'9'));
+    !segment.is_empty()
+        && !segment.ends_with([' ', '.'])
+        && !reserved_device
+        && segment
+            .bytes()
+            .all(|b| (32..127).contains(&b) && !b"<>:\"\\|?*".contains(&b))
+}
+
+pub(super) fn portable_member(member: &str, resref: &str, is_bif: bool) -> bool {
+    portable_segment(member)
+        && !member.contains('/')
+        && member.trim() == member
+        && !resref.is_empty()
+        && resref.len() <= 16
+        && (!is_bif || string_to_resref(resref) == resref)
+}
+
+fn extension(path: &str) -> String {
+    Path::new(path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+fn capsule_plans<T: Clone>(
+    requested: &BTreeMap<String, BTreeMap<String, T>>,
+    generated: &BTreeMap<String, &String>,
+    generated_members: &BTreeMap<String, Vec<String>>,
+    ext: &str,
+) -> Result<BTreeMap<String, BTreeMap<String, T>>> {
+    let mut plans = BTreeMap::new();
+    for (archive, entries) in requested {
+        let Some(path) = generated.get(&archive.to_ascii_lowercase()) else {
+            return Err(invalid(archive, "expected a generated capsule in files"));
+        };
+        let Some(members) = generated_members
+            .get(*path)
+            .filter(|_| crate::doc::archive_kind(&extension(path)).is_some())
+        else {
+            return Err(invalid(
+                archive,
+                "expected a capsule with generated members",
+            ));
+        };
+        let mut normalized = BTreeMap::new();
+        for (member, entry) in entries {
+            let name = member.to_ascii_lowercase();
+            if extension(&name) != ext
+                || !members
+                    .iter()
+                    .any(|candidate| candidate.eq_ignore_ascii_case(&name))
+            {
+                return Err(invalid(
+                    member,
+                    &format!("expected a generated {ext} member in this capsule"),
+                ));
+            }
+            if normalized.insert(name, entry.clone()).is_some() {
+                return Err(invalid(member, "duplicate capsule member plan"));
+            }
+        }
+        if plans.insert((*path).clone(), normalized).is_some() {
+            return Err(invalid(archive, "duplicate capsule plan"));
+        }
+    }
+    Ok(plans)
+}
+
+/// Check the complete path tree before producing any output.
+pub(super) fn plan(
+    layout: &RetailLayout,
+    game: Game,
+    directories: &[&str],
+    files: &[&str],
+) -> Result<RetailLayoutReport> {
+    if layout.game != game {
+        return Err(EditError::Schema(
+            "retail layout edition differs from the requested edition".into(),
+        ));
+    }
+    let mut tree = BTreeMap::<String, (String, bool)>::new();
+    for (path, is_file) in directories
+        .iter()
+        .map(|p| (*p, false))
+        .chain(files.iter().map(|p| (*p, true)))
+    {
+        tree.insert(path.to_ascii_lowercase(), (path.into(), is_file));
+    }
+    let mut requested = BTreeMap::new();
+    for path in &layout.files {
+        if path.len() > 240 || !path.split('/').all(portable_segment) {
+            return Err(invalid(path, "expected a portable root-relative file path"));
+        }
+        if requested.insert(path.to_ascii_lowercase(), path).is_some() {
+            return Err(invalid(path, "duplicate file path in the retail layout"));
+        }
+    }
+
+    let mut report = RetailLayoutReport {
+        starter_files: Vec::new(),
+        generated_files: Vec::new(),
+        unsupported_files: Vec::new(),
+        bmp_sizes: BTreeMap::new(),
+        generated_members: BTreeMap::new(),
+        capsule_area_rooms: BTreeMap::new(),
+        capsule_git_instances: BTreeMap::new(),
+        shaped_capsule_gits: BTreeMap::new(),
+        shaped_capsule_dialogues: BTreeMap::new(),
+        shaped_bif_dialogues: Vec::new(),
+        capsule_dialogues: BTreeMap::new(),
+        bif_dialogues: BTreeMap::new(),
+        unsupported_members: BTreeMap::new(),
+        shaped_bif_tables: Vec::new(),
+        bif_room_layouts: BTreeMap::new(),
+        bif_visibility_rooms: BTreeMap::new(),
+        bif_missing_room_resources: Vec::new(),
+        table_shapes: BTreeMap::new(),
+        dialog_tlk_entry_count: layout.dialog_tlk.as_ref().map(|shape| shape.entry_count),
+        dialog_tlk_text: layout
+            .dialog_tlk
+            .as_ref()
+            .map(TalkTableShape::plan)
+            .transpose()?
+            .unwrap_or_default(),
+    };
+    let bif_model_parts: BTreeSet<_> = layout
+        .bif_members
+        .values()
+        .flatten()
+        .filter(|name| matches!(extension(name).as_str(), "mdl" | "mdx"))
+        .map(|name| name.to_ascii_lowercase())
+        .collect();
+    for (key, path) in requested {
+        if let Some((actual, true)) = tree.get(&key) {
+            report.starter_files.push(actual.clone());
+            continue;
+        }
+        let mut actual = String::new();
+        let mut prefix = String::new();
+        let mut parts = path.split('/').peekable();
+        while let Some(part) = parts.next() {
+            if !prefix.is_empty() {
+                prefix.push('/');
+                actual.push('/');
+            }
+            prefix.push_str(&part.to_ascii_lowercase());
+            let is_file = parts.peek().is_none();
+            if let Some((existing, existing_file)) = tree.get(&prefix) {
+                if *existing_file != is_file {
+                    return Err(invalid(path, "a file and directory occupy the same path"));
+                }
+                actual.clone_from(existing);
+            } else {
+                actual.push_str(part);
+                tree.insert(prefix.clone(), (actual.clone(), is_file));
+            }
+        }
+        let paired_override = override_model_name(&actual).is_some_and(|name| {
+            let name = name.to_ascii_lowercase();
+            bif_model_parts.contains(&format!("{name}.mdl"))
+                && bif_model_parts.contains(&format!("{name}.mdx"))
+        });
+        if extension(&actual) == "bif" || paired_override || resource(&actual)?.is_some() {
+            report.generated_files.push(actual);
+        } else {
+            report.unsupported_files.push(actual);
+        }
+    }
+    let generated: BTreeMap<_, _> = report
+        .generated_files
+        .iter()
+        .map(|path| (path.to_ascii_lowercase(), path))
+        .collect();
+    for (bitmap, size) in &layout.bmp_sizes {
+        let Some(path) = generated
+            .get(&bitmap.to_ascii_lowercase())
+            .filter(|path| extension(path) == "bmp")
+        else {
+            return Err(invalid(bitmap, "expected a listed BMP file"));
+        };
+        if !size
+            .iter()
+            .all(|&value| (1..=fixture_files::MAX_BMP_DIMENSION).contains(&value))
+        {
+            return Err(invalid(
+                bitmap,
+                "expected BMP dimensions from 1 to 4096 pixels",
+            ));
+        }
+        if report.bmp_sizes.insert((*path).clone(), *size).is_some() {
+            return Err(invalid(bitmap, "duplicate BMP dimensions"));
+        }
+    }
+    for (area, rooms) in &layout.bif_room_layouts {
+        if !model_name(area) {
+            return Err(invalid(area, "expected an area name"));
+        }
+        let normalized = rooms
+            .iter()
+            .map(|room| {
+                if room != EMPTY_ROOM && !model_name(room) {
+                    return Err(invalid(room, "expected a room model name"));
+                }
+                Ok(room.to_ascii_lowercase())
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if report
+            .bif_room_layouts
+            .insert(area.to_ascii_lowercase(), normalized)
+            .is_some()
+        {
+            return Err(invalid(area, "duplicate area room layout"));
+        }
+    }
+    for (area, observers) in &layout.bif_visibility_rooms {
+        if !model_name(area) {
+            return Err(invalid(area, "expected a visibility resource name"));
+        }
+        let mut normalized = BTreeSet::new();
+        for observer in observers {
+            if (observer != EMPTY_ROOM && !model_name(observer))
+                || !normalized.insert(observer.to_ascii_lowercase())
+            {
+                return Err(invalid(
+                    observer,
+                    "expected a unique visibility observer name",
+                ));
+            }
+        }
+        if report
+            .bif_visibility_rooms
+            .insert(area.to_ascii_lowercase(), normalized.into_iter().collect())
+            .is_some()
+        {
+            return Err(invalid(area, "duplicate visibility resource"));
+        }
+    }
+    let starters: BTreeMap<_, _> = report
+        .starter_files
+        .iter()
+        .map(|path| (path.to_ascii_lowercase(), path))
+        .collect();
+    let mut seen_bif_members = BTreeSet::new();
+    let mut generated_bif_names = BTreeSet::new();
+    let mut bif_tables = BTreeSet::new();
+    let archives = layout
+        .capsule_members
+        .iter()
+        .map(|(path, members)| (path, members, false))
+        .chain(
+            layout
+                .bif_members
+                .iter()
+                .map(|(path, members)| (path, members, true)),
+        );
+    for (archive, members, is_bif) in archives {
+        let key = archive.to_ascii_lowercase();
+        let starter = starters.get(&key);
+        let Some(path) = starter.or_else(|| generated.get(&key)) else {
+            return Err(invalid(archive, "expected an archive listed in files"));
+        };
+        let ext = extension(path);
+        if is_bif && ext != "bif" {
+            return Err(invalid(archive, "expected a BIF archive"));
+        }
+        if !is_bif && crate::doc::archive_kind(&ext).is_none() {
+            return Err(invalid(archive, "expected an ERF-family or RIM archive"));
+        }
+        let mut seen = BTreeSet::new();
+        let mut supported = Vec::new();
+        let mut unsupported = Vec::new();
+        for member in members {
+            let name = member.to_ascii_lowercase();
+            let (resref, ext) = crate::doc::split_resref_ext(&name)?;
+            if !portable_member(member, resref, is_bif) {
+                return Err(invalid(member, "expected a flat Odyssey resource name"));
+            }
+            let kind = ResType::from_extension(ext);
+            if !seen.insert((
+                resref.to_string(),
+                kind.map(|t| t.0),
+                kind.is_none().then_some(ext.to_string()),
+            )) {
+                return Err(invalid(member, "duplicate archive resource"));
+            }
+            if starter.is_some() {
+                continue;
+            }
+            if !is_bif && resref.ends_with([' ', '.']) {
+                unsupported.push(name);
+                continue;
+            }
+            let companion = match ext {
+                "mdl" => Some("mdx"),
+                "mdx" => Some("mdl"),
+                _ => None,
+            };
+            let model = model_name(resref)
+                && companion.is_some_and(|ext| {
+                    !is_bif || bif_model_parts.contains(&format!("{resref}.{ext}"))
+                });
+            let room_layout = is_bif
+                && match ext {
+                    "lyt" => report.bif_room_layouts.contains_key(resref),
+                    "vis" => {
+                        report.bif_visibility_rooms.contains_key(resref)
+                            || report.bif_room_layouts.contains_key(resref)
+                    }
+                    _ => false,
+                };
+            if let (Some(kind), true) = (kind, model || room_layout || resource(&name)?.is_some()) {
+                if is_bif && !seen_bif_members.insert((resref.to_string(), kind.0)) {
+                    return Err(invalid(
+                        member,
+                        "duplicate resource across KEY/BIF archives",
+                    ));
+                }
+                if is_bif && ext == "2da" {
+                    bif_tables.insert(name.clone());
+                }
+                if is_bif {
+                    generated_bif_names.insert(name.clone());
+                }
+                if is_bif {
+                    supported.push(name);
+                } else {
+                    let (native_resref, _) = crate::doc::split_resref_ext(member)?;
+                    supported.push(format!("{native_resref}.{ext}"));
+                }
+            } else {
+                unsupported.push(name);
+            }
+        }
+        if starter.is_some() {
+            continue;
+        }
+        supported.sort_by_cached_key(|name| name.to_ascii_lowercase());
+        unsupported.sort();
+        if report
+            .generated_members
+            .insert((*path).clone(), supported)
+            .is_some()
+        {
+            return Err(invalid(archive, "duplicate archive plan"));
+        }
+        if !unsupported.is_empty() {
+            report
+                .unsupported_members
+                .insert((*path).clone(), unsupported);
+        }
+    }
+    report.capsule_area_rooms = capsule_plans(
+        &layout.capsule_area_rooms,
+        &generated,
+        &report.generated_members,
+        "are",
+    )?;
+    for areas in report.capsule_area_rooms.values() {
+        for (area, rooms) in areas {
+            // RoomName is an ExoString. It can contain markers such as a
+            // leading asterisk that would be invalid in a BIF model name.
+            if rooms
+                .iter()
+                .any(|room| room.is_empty() || room.chars().any(|c| c.is_control() || c > '\u{ff}'))
+            {
+                return Err(invalid(area, "expected printable Latin-1 room names"));
+            }
+        }
+    }
+    report.capsule_git_instances = capsule_plans(
+        &layout.capsule_git_instances,
+        &generated,
+        &report.generated_members,
+        "git",
+    )?;
+    for (path, areas) in &report.capsule_git_instances {
+        for (area, instances) in areas {
+            if instances
+                .creatures
+                .iter()
+                .chain(&instances.doors)
+                .chain(&instances.placeables)
+                .any(|name| !model_name(name))
+            {
+                return Err(invalid(area, "expected a 1–16 character template ResRef"));
+            }
+        }
+        report
+            .shaped_capsule_gits
+            .insert(path.clone(), areas.keys().cloned().collect());
+    }
+    for (path, shapes) in capsule_plans(
+        &layout.capsule_dialogues,
+        &generated,
+        &report.generated_members,
+        "dlg",
+    )? {
+        let dialogues = shapes
+            .iter()
+            .map(|(name, shape)| Ok((name.clone(), fixture_dialogue(game, name, shape)?)))
+            .collect::<Result<BTreeMap<_, _>>>()?;
+        report
+            .shaped_capsule_dialogues
+            .insert(path.clone(), dialogues.keys().cloned().collect());
+        report.capsule_dialogues.insert(path, dialogues);
+    }
+    for (name, shape) in &layout.bif_dialogues {
+        let normalized = name.to_ascii_lowercase();
+        if extension(&normalized) != "dlg" || !generated_bif_names.contains(&normalized) {
+            return Err(invalid(name, "expected a generated BIF DLG resource"));
+        }
+        if report
+            .bif_dialogues
+            .insert(normalized, fixture_dialogue(game, name, shape)?)
+            .is_some()
+        {
+            return Err(invalid(name, "duplicate BIF dialogue shape"));
+        }
+    }
+    report.shaped_bif_dialogues = report.bif_dialogues.keys().cloned().collect();
+    for area in report.bif_visibility_rooms.keys() {
+        if !generated_bif_names.contains(&format!("{area}.vis")) {
+            return Err(invalid(area, "expected a listed BIF VIS resource"));
+        }
+    }
+    let mut allowed_missing = BTreeSet::new();
+    for name in &layout.bif_missing_room_resources {
+        if !allowed_missing.insert(name.to_ascii_lowercase()) {
+            return Err(invalid(name, "duplicate missing BIF room resource"));
+        }
+    }
+    let mut missing = BTreeSet::new();
+    for (area, rooms) in &report.bif_room_layouts {
+        if !(generated_bif_names.contains(&format!("{area}.lyt"))
+            || (generated_bif_names.contains(&format!("{area}.vis"))
+                && !report.bif_visibility_rooms.contains_key(area)))
+        {
+            return Err(invalid(area, "expected a listed BIF LYT or VIS resource"));
+        }
+        for room in rooms.iter().filter(|room| room.as_str() != EMPTY_ROOM) {
+            for ext in ["mdl", "mdx", "wok"] {
+                let member = format!("{room}.{ext}");
+                if !generated_bif_names.contains(&member) {
+                    if !allowed_missing.contains(&member) {
+                        return Err(invalid(&member, "expected a generated BIF room resource"));
+                    }
+                    missing.insert(member);
+                }
+            }
+        }
+    }
+    if let Some(name) = allowed_missing.difference(&missing).next() {
+        return Err(invalid(
+            name,
+            "expected an absent BIF room resource referenced by a layout",
+        ));
+    }
+    report.bif_missing_room_resources = missing.into_iter().collect();
+    for (name, shape) in &layout.bif_table_shapes {
+        let normalized = name.to_ascii_lowercase();
+        if !bif_tables.contains(&normalized) {
+            return Err(invalid(name, "expected a generated BIF 2DA resource"));
+        }
+        shape.validate(name)?;
+        if !shape.cells.is_empty() {
+            shape.encode(name)?;
+        }
+        if report
+            .table_shapes
+            .insert(normalized, shape.clone())
+            .is_some()
+        {
+            return Err(invalid(name, "duplicate 2DA shape"));
+        }
+    }
+    report.shaped_bif_tables = report.table_shapes.keys().cloned().collect();
+    Ok(report)
+}
+
+fn fixture_dialogue(game: Game, name: &str, shape: &DialogueShape) -> Result<Vec<u8>> {
+    let (resref, _) = crate::doc::split_resref_ext(name)?;
+    shape
+        .fixture(resref, game)
+        .map_err(|error| invalid(name, &error.to_string()))
+}
+
+fn fixture_letter_table() -> Vec<u8> {
+    let alphabet = Alphabet::KnightsOfTheOldRepublic;
+    let mut table = LtrFile::new(alphabet);
+    let vowels = b"aeiou";
+    let consonants = b"bdklmnrstv";
+    let mut fill = |context, choices: &[u8]| {
+        for position in [Position::Start, Position::Middle, Position::End] {
+            let cumulative = table.probabilities_bits_mut(context, position).unwrap();
+            let mut seen = 0;
+            for (letter, threshold) in LETTERS.iter().zip(cumulative) {
+                seen += usize::from(choices.contains(letter));
+                *threshold = (seen as f32 / choices.len() as f32).to_bits();
+            }
+        }
+    };
+    // Alternate consonants and vowels in every history, including histories
+    // that cannot arise from these starting letters.
+    fill(Context::Single, consonants);
+    for (previous, letter) in LETTERS.iter().enumerate() {
+        let choices = if vowels.contains(letter) {
+            &consonants[..]
+        } else {
+            &vowels[..]
+        };
+        fill(Context::Pair { previous }, choices);
+        for first in 0..LETTERS.len() {
+            fill(
+                Context::Triple {
+                    first,
+                    second: previous,
+                },
+                choices,
+            );
+        }
+    }
+    table.to_bytes()
+}
+
+const FIXTURE_WAVE_MILLISECONDS: u32 = 50;
+
+fn resource(path: &str) -> Result<Option<Vec<u8>>> {
+    let filename = path.rsplit('/').next().unwrap_or(path);
+    if filename.eq_ignore_ascii_case("nwscript.nss") {
+        return Ok(Some(encounter::script_interface()));
+    }
+    if filename.eq_ignore_ascii_case("saveload.gui")
+        || filename.eq_ignore_ascii_case("saveload_p.gui")
+    {
+        return Ok(Some(gui::panel(gui::SAVE_LOAD)?));
+    }
+    if filename.eq_ignore_ascii_case("loadscreen.gui")
+        || filename.eq_ignore_ascii_case("loadscreen_p.gui")
+    {
+        return Ok(Some(gui::panel(gui::LOADING_SCREEN)?));
+    }
+    let ext = extension(path);
+    let image = || {
+        scene::texture(8, |x, y| {
+            if (x + y) % 2 == 0 {
+                [52, 76, 100]
+            } else {
+                [96, 120, 144]
+            }
+        })
+    };
+    let bytes = match ext.as_str() {
+        "wav" => menu::tone(0, FIXTURE_WAVE_MILLISECONDS),
+        "lip" => LipFile {
+            length: menu::tone_frame_count(FIXTURE_WAVE_MILLISECONDS) as f32
+                / menu::SAMPLE_RATE as f32,
+            keyframes: vec![Keyframe {
+                time: 0.0,
+                shape: Shape(0),
+            }],
+        }
+        .to_bytes()?,
+        "bmp" => fixture_files::bmp(fixture_files::DEFAULT_BMP_SIZE),
+        "pdf" => fixture_files::pdf(),
+        "rtf" => fixture_files::rtf(),
+        "vdf"
+            if filename
+                .to_ascii_lowercase()
+                .strip_suffix("_install.vdf")
+                .is_some_and(|id| {
+                    !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
+                }) =>
+        {
+            b"\"InstallScript\"\r\n{\r\n}\r\n".to_vec()
+        }
+        "ltr" => fixture_letter_table(),
+        "ncs" => encounter::return_only_bytecode(),
+        "nss" => b"// Original fixture source placeholder\r\n".to_vec(),
+        "gui" => gui::placeholder_panel()?,
+        "wok" => scene::fixture_area_walkmesh()?,
+        "dwk" | "pwk" => scene::fixture_object_walkmesh()?,
+        "tga" => image(),
+        "tpc" => crate::texture_convert::from_tga(&image())
+            .and_then(|texture| texture.to_bytes())
+            .map_err(|error| EditError::Format(error.to_string()))?,
+        "ini" => b"; Original fixture configuration\r\n".to_vec(),
+        "txt" => b"Original Odyssey installation fixture\r\n".to_vec(),
+        "txi" => b"# Original fixture texture metadata\r\n".to_vec(),
+        ext => match new_doc(ext, "fixture", None, &[]) {
+            Ok(mut doc) => doc.encode()?,
+            Err(EditError::Unsupported { .. }) => return Ok(None),
+            Err(error) => return Err(error),
+        },
+    };
+    Ok(Some(bytes))
+}
+
+pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Result<()> {
+    for path in &report.generated_files {
+        // BIF files are published with their KEY directory by the template.
+        let ext = extension(path);
+        if ext == "bif" {
+            continue;
+        }
+        let archive_kind = crate::doc::archive_kind(&ext);
+        let mut bytes = if let Some(members) = report.generated_members.get(path) {
+            let kind =
+                archive_kind.ok_or_else(|| invalid(path, "planned archive has no writer"))?;
+            let mut archive = ErfFile::create(path, kind);
+            for member in members {
+                let (resref, ext) = crate::doc::split_resref_ext(member)?;
+                let normalized = member.to_ascii_lowercase();
+                let (normalized_resref, _) = crate::doc::split_resref_ext(&normalized)?;
+                let kind = ResType::from_extension(ext)
+                    .ok_or_else(|| invalid(member, "planned resource type is unknown"))?;
+                let data = if let Some(dialogue) = report
+                    .capsule_dialogues
+                    .get(path)
+                    .and_then(|dialogues| dialogues.get(&normalized))
+                {
+                    dialogue.clone()
+                } else {
+                    match ext {
+                        "are" => {
+                            let rooms = report
+                                .capsule_area_rooms
+                                .get(path)
+                                .and_then(|areas| areas.get(&normalized))
+                                .map_or(&[][..], Vec::as_slice);
+                            scene::are(game, member, "Fixture area", rooms)?
+                        }
+                        "git" => {
+                            let instances = report
+                                .capsule_git_instances
+                                .get(path)
+                                .and_then(|areas| areas.get(&normalized));
+                            scene::fixture_git(game, member, instances)?
+                        }
+                        "mdl" => scene::fixture_model(game, normalized_resref)?.mdl,
+                        "mdx" => scene::fixture_model(game, normalized_resref)?.mdx,
+                        "ifo" if normalized_resref == "module" => {
+                            let areas: Vec<_> = members
+                                .iter()
+                                .filter_map(|name| name.strip_suffix(".are"))
+                                .collect();
+                            scene::fixture_ifo(member, &areas)?
+                        }
+                        _ => resource(&normalized)?
+                            .ok_or_else(|| invalid(member, "planned resource has no writer"))?,
+                    }
+                };
+                archive.upsert_exact_resource(Resource {
+                    resref: resref.into(),
+                    res_type: kind.0,
+                    reserved_erf: 0,
+                    reserved_rim: 0,
+                    data,
+                })?;
+            }
+            archive.to_bytes()?
+        } else if let Some(size) = report.bmp_sizes.get(path) {
+            fixture_files::bmp(*size)
+        } else if let Some(name) = override_model_name(path) {
+            // Use the same original geometry as its indexed MDX companion.
+            scene::fixture_model(game, &name.to_ascii_lowercase())?.mdl
+        } else {
+            resource(path)?.ok_or_else(|| invalid(path, "planned resource has no writer"))?
+        };
+        if let Some(kind) = archive_kind {
+            super::clear_archive_build_date(&mut bytes, kind);
+        }
+        let dest = root.join(path);
+        fs::create_dir_all(dest.parent().unwrap())?;
+        fs::write(dest, bytes)?;
+    }
+    Ok(())
+}
+
+pub(super) fn bif_paths(report: &RetailLayoutReport) -> impl Iterator<Item = &str> {
+    report
+        .generated_files
+        .iter()
+        .filter(|path| extension(path) == "bif")
+        .map(String::as_str)
+}
+
+pub(super) fn bif_member<'a>(
+    game: Game,
+    name: &'a str,
+    layout: &RetailLayoutReport,
+) -> Result<(&'a str, u16, Vec<u8>)> {
+    let (resref, ext) = crate::doc::split_resref_ext(name)?;
+    let kind = ResType::from_extension(ext)
+        .ok_or_else(|| invalid(name, "planned resource type is unknown"))?;
+    if let Some(bytes) = layout.bif_dialogues.get(name) {
+        return Ok((resref, kind.0, bytes.clone()));
+    }
+    let data = match (ext, layout.table_shapes.get(name)) {
+        ("2da", Some(shape)) => shape.encode(name)?,
+        ("mdl", _) => scene::fixture_model(game, resref)?.mdl,
+        ("mdx", _) => scene::fixture_model(game, resref)?.mdx,
+        ("lyt", _) => LytFile {
+            rooms: layout.bif_room_layouts[resref]
+                .iter()
+                .enumerate()
+                .map(|(index, room)| Placement {
+                    model: room.clone(),
+                    position: [4.0 * index as f32, 0.0, 0.0],
+                })
+                .collect(),
+            ..Default::default()
+        }
+        .to_bytes()?,
+        ("vis", _) => VisFile {
+            rooms: layout
+                .bif_visibility_rooms
+                .get(resref)
+                .unwrap_or_else(|| &layout.bif_room_layouts[resref])
+                .iter()
+                .map(|room| (room.clone(), BTreeSet::new()))
+                .collect(),
+            ..Default::default()
+        }
+        .to_bytes()?,
+        _ => resource(name)?.ok_or_else(|| invalid(name, "planned resource has no writer"))?,
+    };
+    Ok((resref, kind.0, data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::template::{init_game_with_layout, GameRootOptions};
+
+    #[test]
+    fn generates_native_files_and_reports_missing_proprietary_inputs() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("fixture");
+        let layout = RetailLayout {
+            game: Game::K2,
+            bmp_sizes: BTreeMap::from([("launcher/sample.bmp".into(), [7, 3])]),
+            files: [
+                "data/templates.bif",
+                "data/models.bif",
+                "Launcher/Sample.BMP",
+                "modules/sample.mod",
+                "Override/Example.MDL",
+                "Override/Orphan.MDL",
+                "Override/SaveLoad_P.GUI",
+                "streamvoice/sample.wav",
+                "swkotor2.exe",
+                "dialog.tlk",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+            capsule_members: BTreeMap::from([(
+                "Modules/Sample.MOD".into(),
+                vec![
+                    "module.ifo".into(),
+                    "Sample.ARE".into(),
+                    "sample.git".into(),
+                    "sample.ncs".into(),
+                    "sample.nss".into(),
+                    "conversation.dlg".into(),
+                ],
+            )]),
+            capsule_area_rooms: BTreeMap::from([(
+                "Modules/Sample.MOD".into(),
+                BTreeMap::from([("Sample.ARE".into(), vec!["Room_B".into(), "*side".into()])]),
+            )]),
+            capsule_git_instances: BTreeMap::from([(
+                "Modules/Sample.MOD".into(),
+                BTreeMap::from([(
+                    "Sample.GIT".into(),
+                    GitInstances {
+                        placeables: vec!["repeat".into(), "repeat".into()],
+                        ..GitInstances::default()
+                    },
+                )]),
+            )]),
+            capsule_dialogues: BTreeMap::from([(
+                "Modules/Sample.MOD".into(),
+                BTreeMap::from([(
+                    "Conversation.DLG".into(),
+                    DialogueShape {
+                        starts: vec![0],
+                        entries: vec![vec![crate::dialogue::DialogueEdge {
+                            index: 0,
+                            is_child: true,
+                        }]],
+                        replies: vec![vec![]],
+                    },
+                )]),
+            )]),
+            bif_dialogues: BTreeMap::new(),
+            bif_members: BTreeMap::from([
+                (
+                    "data/templates.bif".into(),
+                    vec![
+                        "fixture.2da".into(),
+                        "nwscript.nss".into(),
+                        "saveload.gui".into(),
+                        "loadscreen.gui".into(),
+                        "example.gui".into(),
+                        "example.mdx".into(),
+                        "example.wok".into(),
+                        "sample.lyt".into(),
+                        "sample.vis".into(),
+                    ],
+                ),
+                (
+                    "data/models.bif".into(),
+                    vec!["example.mdl".into(), "orphan.mdl".into()],
+                ),
+            ]),
+            bif_room_layouts: BTreeMap::from([("Sample".into(), vec!["Example".into()])]),
+            bif_visibility_rooms: BTreeMap::new(),
+            bif_missing_room_resources: Vec::new(),
+            dialog_tlk: Some(TalkTableShape {
+                entry_count: 8,
+                entries: vec![TalkTableText {
+                    strref: 7,
+                    text: "Original caption".into(),
+                }],
+            }),
+            bif_table_shapes: BTreeMap::from([(
+                "Fixture.2DA".into(),
+                TableShape {
+                    columns: vec!["displayname".into(), "icon".into()],
+                    row_labels: vec!["0".into(), "3".into()],
+                    cells: vec![TableCell {
+                        row: 1,
+                        column: "ICON".into(),
+                        value: "fixture_icon".into(),
+                    }],
+                },
+            )]),
+        };
+        let report =
+            init_game_with_layout(Game::K2, &root, &GameRootOptions::default(), Some(&layout))
+                .unwrap()
+                .retail_layout
+                .unwrap();
+        assert_eq!(report.starter_files, ["dialog.tlk"]);
+        assert_eq!(report.dialog_tlk_entry_count, Some(8));
+        let tlk =
+            odyssey_formats::tlk::TlkFile::load(root.join("dialog.tlk").to_str().unwrap()).unwrap();
+        assert_eq!(tlk.count(), 8);
+        assert_eq!(tlk.entry(0).unwrap().text, "Sky Study");
+        assert_eq!(tlk.entry(6).unwrap().flags, 0);
+        assert_eq!(tlk.entry(7).unwrap().text, "Original caption");
+        assert_eq!(
+            report.unsupported_files,
+            ["override/Orphan.MDL", "swkotor2.exe"]
+        );
+        assert_eq!(report.generated_members["data/models.bif"], ["example.mdl"]);
+        assert_eq!(
+            report.unsupported_members["data/models.bif"],
+            ["orphan.mdl"]
+        );
+        assert!(!root.join("swkotor2.exe").exists());
+        let bitmap = fs::read(root.join("Launcher/Sample.BMP")).unwrap();
+        assert_eq!(&bitmap[..2], b"BM");
+        assert_eq!(&bitmap[18..26], &[7, 0, 0, 0, 3, 0, 0, 0]);
+        assert_eq!(bitmap.len(), 54 + 24 * 3); // Each row is padded to four bytes.
+        let model = fs::read(root.join("override/Example.MDL")).unwrap();
+        assert_eq!(
+            model,
+            scene::fixture_model(Game::K2, "example").unwrap().mdl
+        );
+        assert!(!root.join("override/Orphan.MDL").exists());
+        let key = fs::read(root.join("chitin.key")).unwrap();
+        assert!(key
+            .windows(b"templates.bif".len())
+            .any(|w| w == b"templates.bif"));
+        let bif = fs::read(root.join("data/templates.bif")).unwrap();
+        assert_eq!(&bif[..8], b"BIFFV1  ");
+        assert!(key.windows(b"fixture".len()).any(|w| w == b"fixture"));
+        assert!(!root.join("override/nwscript.nss").exists());
+        assert!(bif
+            .windows(b"int GetGlobalBoolean(".len())
+            .any(|w| w == b"int GetGlobalBoolean("));
+        assert!(bif.windows(b"2DA V2.b".len()).any(|w| w == b"2DA V2.b"));
+        assert_eq!(report.shaped_bif_tables, ["fixture.2da"]);
+        assert_eq!(report.bif_room_layouts["sample"], ["example"]);
+        assert!(bif
+            .windows(b"roomcount 1".len())
+            .any(|w| w == b"roomcount 1"));
+        assert!(bif.windows(b"example 0".len()).any(|w| w == b"example 0"));
+        assert!(bif
+            .windows(b"fixture_icon".len())
+            .any(|w| w == b"fixture_icon"));
+        assert!(bif
+            .windows(b"displayname".len())
+            .any(|w| w == b"displayname"));
+        assert!(bif.windows(b"LB_GAMES".len()).any(|w| w == b"LB_GAMES"));
+        assert!(bif
+            .windows(b"PB_PROGRESS".len())
+            .any(|w| w == b"PB_PROGRESS"));
+        assert!(bif
+            .windows(b"KQ_FIXTURE_PLACEHOLDER".len())
+            .any(|w| w == b"KQ_FIXTURE_PLACEHOLDER"));
+        let module = fs::read(root.join("modules/sample.mod")).unwrap();
+        assert_eq!(&module[32..40], &[0; 8]);
+        let module = crate::Doc::parse(&module, "mod", "sample.mod").unwrap();
+        let members = module.archive_members().unwrap();
+        assert_eq!(members.len(), 6);
+        let dialogue = members
+            .iter()
+            .find(|member| member.resref == "conversation")
+            .unwrap();
+        let crate::Doc::Gff(dialogue) =
+            crate::Doc::parse(&dialogue.data, "dlg", "conversation.dlg").unwrap()
+        else {
+            panic!("dialogue did not decode as GFF");
+        };
+        let Some(FieldValue::List(entries)) =
+            dialogue.root.field("EntryList").map(|field| &field.value)
+        else {
+            panic!("missing entry list");
+        };
+        let Some(FieldValue::List(links)) =
+            entries[0].field("RepliesList").map(|field| &field.value)
+        else {
+            panic!("missing reply links");
+        };
+        assert!(matches!(
+            links[0].field("Index").map(|field| &field.value),
+            Some(FieldValue::Dword(0))
+        ));
+        assert!(matches!(
+            links[0].field("IsChild").map(|field| &field.value),
+            Some(FieldValue::Byte(1))
+        ));
+        let members: Vec<_> = members
+            .iter()
+            .filter(|member| member.resref != "conversation")
+            .collect();
+        assert_eq!(members[0].resref, "module");
+        let crate::Doc::Gff(header) =
+            crate::Doc::parse(&members[0].data, "ifo", "module.ifo").unwrap()
+        else {
+            panic!("module header did not decode as GFF");
+        };
+        use odyssey_formats::gff::FieldValue;
+        assert!(matches!(
+            header.root.field("Mod_Entry_Area").map(|field| &field.value),
+            Some(FieldValue::ResRef(area)) if area == "sample"
+        ));
+        let Some(FieldValue::List(areas)) =
+            header.root.field("Mod_Area_list").map(|field| &field.value)
+        else {
+            panic!("module header has no area list");
+        };
+        assert_eq!(areas.len(), 1);
+        assert!(matches!(
+            areas[0].field("Area_Name").map(|field| &field.value),
+            Some(FieldValue::ResRef(area)) if area == "sample"
+        ));
+        assert_eq!(members[1].resref, "Sample");
+        let crate::Doc::Gff(area) =
+            crate::Doc::parse(&members[1].data, "are", "sample.are").unwrap()
+        else {
+            panic!("archive area did not decode as GFF");
+        };
+        let Some(FieldValue::List(rooms)) = area.root.field("Rooms").map(|field| &field.value)
+        else {
+            panic!("missing room list");
+        };
+        assert_eq!(rooms.len(), 2);
+        for (room, name) in rooms.iter().zip(["Room_B", "*side"]) {
+            assert_eq!(room.type_id, 0);
+            assert!(matches!(
+                room.field("RoomName").map(|f| &f.value),
+                Some(FieldValue::ExoString(value)) if value == name
+            ));
+            assert!(matches!(
+                room.field("DisableWeather").map(|f| &f.value),
+                Some(FieldValue::Byte(0))
+            ));
+        }
+        assert!(matches!(
+            area.root.field("Comments").map(|field| &field.value),
+            Some(odyssey_formats::gff::FieldValue::ExoString(comment)) if comment.is_empty()
+        ));
+        assert!(matches!(
+            area.root.field("ChanceRain").map(|field| &field.value),
+            Some(odyssey_formats::gff::FieldValue::Int(0))
+        ));
+        let crate::Doc::Gff(instances) =
+            crate::Doc::parse(&members[2].data, "git", "sample.git").unwrap()
+        else {
+            panic!("archive instances did not decode as GFF");
+        };
+        let Some(odyssey_formats::gff::FieldValue::Struct(properties)) = instances
+            .root
+            .field("AreaProperties")
+            .map(|field| &field.value)
+        else {
+            panic!("missing typed area properties");
+        };
+        assert!(matches!(
+            properties.field("MusicDay").map(|field| &field.value),
+            Some(odyssey_formats::gff::FieldValue::Int(0))
+        ));
+        let Some(FieldValue::List(placeables)) =
+            instances.root.field("Placeable List").map(|f| &f.value)
+        else {
+            panic!("missing placeable list");
+        };
+        assert_eq!(placeables.len(), 2);
+        for placeable in placeables {
+            assert_eq!(placeable.type_id, 9);
+            assert!(matches!(
+                placeable.field("TemplateResRef").map(|f| &f.value),
+                Some(FieldValue::ResRef(value)) if value == "repeat"
+            ));
+            assert!(matches!(
+                placeable.field("UseTweakColor").map(|f| &f.value),
+                Some(FieldValue::Byte(0))
+            ));
+        }
+        assert!(matches!(
+            instances.root.field("TriggerList").map(|field| &field.value),
+            Some(odyssey_formats::gff::FieldValue::List(triggers)) if triggers.is_empty()
+        ));
+        assert_eq!(
+            report.generated_members["modules/sample.mod"],
+            [
+                "conversation.dlg",
+                "module.ifo",
+                "Sample.are",
+                "sample.git",
+                "sample.ncs",
+                "sample.nss"
+            ]
+        );
+        assert!(!report
+            .unsupported_members
+            .contains_key("modules/sample.mod"));
+        let script = kq_format::ncs::read(&members[3].data, Path::new("sample.ncs")).unwrap();
+        assert_eq!(script.instructions.len(), 1);
+        assert_eq!(script.instructions[0].op, "RETN");
+        assert_eq!(
+            members[4].data,
+            b"// Original fixture source placeholder\r\n"
+        );
+        let save_load = fs::read(root.join("override/SaveLoad_P.GUI")).unwrap();
+        let crate::Doc::Gff(parsed) = crate::Doc::parse(&save_load, "gui", "saveload.gui").unwrap()
+        else {
+            panic!("save/load screen did not decode as GFF");
+        };
+        let controls = parsed.root.field("CONTROLS").unwrap();
+        let odyssey_formats::gff::FieldValue::List(controls) = &controls.value else {
+            panic!("save/load screen has no control list");
+        };
+        assert!(controls.iter().any(|control| {
+            control.field("TAG").is_some_and(|field| {
+                matches!(&field.value, odyssey_formats::gff::FieldValue::ExoString(tag) if tag == "LB_GAMES")
+            }) && control.field("PROTOITEM").is_some()
+        }));
+        let sound = fs::read(root.join("streamvoice/sample.wav")).unwrap();
+        assert_eq!(&sound[..4], b"RIFF");
+        assert!(sound[44..].iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn rejects_unsafe_and_colliding_layouts_before_writing() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("fixture");
+        for paths in [
+            vec!["../escaped.wav"],
+            vec!["data/CON.bif"],
+            vec!["A.wav", "a.wav"],
+            vec!["file.wav", "file.wav/nested.wav"],
+            vec!["dialog.tlk/nested.wav"],
+        ] {
+            let layout = RetailLayout {
+                game: Game::K1,
+                bmp_sizes: BTreeMap::new(),
+                files: paths.into_iter().map(str::to_owned).collect(),
+                capsule_members: BTreeMap::new(),
+                capsule_area_rooms: BTreeMap::new(),
+                capsule_git_instances: BTreeMap::new(),
+                capsule_dialogues: BTreeMap::new(),
+                bif_dialogues: BTreeMap::new(),
+                bif_members: BTreeMap::new(),
+                bif_table_shapes: BTreeMap::new(),
+                bif_room_layouts: BTreeMap::new(),
+                bif_visibility_rooms: BTreeMap::new(),
+                bif_missing_room_resources: Vec::new(),
+                dialog_tlk: None,
+            };
+            assert!(init_game_with_layout(
+                Game::K1,
+                &root,
+                &GameRootOptions::default(),
+                Some(&layout)
+            )
+            .is_err());
+            assert!(!root.exists());
+        }
+    }
+}
