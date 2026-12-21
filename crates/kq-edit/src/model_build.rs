@@ -9,9 +9,10 @@ mod light;
 use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
-    encode_animated_tile_hierarchy_with_skin, encode_static_mesh, encode_static_mesh_with_lightmap,
-    set_pc_model_uv_animations, DanglyMesh, Edition, Lightmap, ModelBytes, SkinInfluence, SkinMesh,
-    StaticTileMesh, TileAnimationNode, TileHierarchy, TileHierarchyAnimation, TileParent, Vertex,
+    encode_animated_tile_hierarchy_with_references, encode_static_mesh,
+    encode_static_mesh_with_lightmap, set_pc_model_uv_animations, DanglyMesh, Edition, Lightmap,
+    ModelBytes, SkinInfluence, SkinMesh, StaticTileMesh, TileAnimationNode, TileHierarchy,
+    TileHierarchyAnimation, TileParent, Vertex,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -200,6 +201,11 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
         .map(|(emitter, rows)| emitter.as_emitter(rows))
         .collect();
     let collision = tile.collision.as_ref().map(collision::Collision::as_mesh);
+    let references: Vec<_> = tile
+        .references
+        .iter()
+        .map(hierarchy::ReferenceSource::as_wire)
+        .collect();
     let groups: Vec<_> = tile.groups.iter().map(hierarchy::Group::as_wire).collect();
     let attachments: Vec<_> = tile
         .attachments
@@ -288,7 +294,7 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
             weights,
         })
         .collect();
-    let pair = encode_animated_tile_hierarchy_with_skin(
+    let pair = encode_animated_tile_hierarchy_with_references(
         edition(game),
         &tile.name,
         &nodes,
@@ -302,6 +308,7 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
         &clips,
         &dangly,
         &skins,
+        &references,
     );
     pair.and_then(|pair| pair.with_tile_settings(tile.header.settings))
         .and_then(|pair| pair.with_classification(tile.header.class, tile.header.subclass))
