@@ -70,6 +70,7 @@ mod cmd {
     pub mod placeable_build;
     pub mod rm;
     pub mod save;
+    mod script_audit;
     pub mod set;
     pub mod sound_add;
     pub mod sound_build;

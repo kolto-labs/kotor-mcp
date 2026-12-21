@@ -976,6 +976,20 @@ kq --install ./sky-study dialogue graph study_chat.dlg --from study.mod \
 `static_cameras.check` reports references to missing or duplicate cameras
 and invalid IDs. The MCP arguments are `camera_area` and `camera_from`.
 
+Add `--scripts` to check compiled NCS references for dialogue actions,
+link conditions, and the end and abort events. The `scripts.bindings` list
+names the native field path and selected NCS source. A missing or unreadable
+script makes `scripts.valid` false and returns exit 5. For a dialogue indexed
+inside a module archive, lookup defaults to that module and shared sources.
+For a loose or shared dialogue in an installation, specify the intended module
+with `--script-module`. For a standalone capsule or folder, the audit uses that
+container alone. The MCP arguments are `scripts` and `script_module`.
+
+```bash
+kq --install ./sky-study dialogue graph study_chat.dlg --from study.mod --scripts
+kq --install ./sky-study dialogue graph ./edited.dlg --scripts --script-module study
+```
+
 The MCP tools are `kq_dialogue_graph` and `kq_dialogue_redirect`. Redirect
 uses the same destination, backup, and write permissions as `kq set`.
 
@@ -1447,4 +1461,4 @@ Use `kq -i ROOT module-check MODULE --links` to audit door and trigger links in 
 
 After importing placed objects, run `kq -i ROOT module-check MODULE --all-areas --blueprints`. Use `blueprints: true` and `all_areas: true` with the read-only `kq_module_check` tool. The report identifies each source area, placement list, zero-based row, expected blueprint, and resolved source. Missing or malformed blueprints cause exit 5. In an installation, the check searches the selected module and shared sources such as Override and chitin. In a standalone capsule, it checks the capsule alone. Inline waypoints with no assigned blueprint are skipped.
 
-When a module also has event scripts, run `kq -i ROOT module-check MODULE --all-areas --blueprints --scripts` or add `scripts: true` to `kq_module_check`. This checks declared event bindings in the module IFO, area AREs, GIT placements and their resolved blueprints. The report identifies the owner, field and resolved compiled NCS. A loose NSS source alone won't satisfy an event binding. Blank event slots are skipped. Use `--blueprints` alongside `--scripts` to report missing blueprint files. Dialogue scripts and calls made from inside scripts are outside this check.
+When a module also has event scripts, run `kq -i ROOT module-check MODULE --all-areas --blueprints --scripts` or add `scripts: true` to `kq_module_check`. This checks declared event bindings in the module IFO, area AREs, GIT placements and their resolved blueprints. The report identifies the owner, field and resolved compiled NCS. A loose NSS source alone won't satisfy an event binding. Blank event slots are skipped. Use `--blueprints` alongside `--scripts` to report missing blueprint files. Use `dialogue graph --scripts` for dialogue bindings. Calls made from inside bytecode are outside both checks.

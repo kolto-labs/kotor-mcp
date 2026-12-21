@@ -1,10 +1,8 @@
-mod scripts;
-
+use super::script_audit::{ScriptAudit, ScriptCheck};
 use anyhow::{bail, Context, Result};
 use kq_format::{ifo, ResType};
 use kq_index::{Resource, RootKind};
 use odyssey_formats::gff::{FieldValue, GffFile, GffParseOptions, GffStruct};
-use scripts::{ScriptAudit, ScriptCheck};
 use serde::Serialize;
 
 use crate::{container, exit, read, Ctx};

@@ -1,5 +1,6 @@
 //! Inspect and retarget KotOR dialogue links.
 
+mod scripts;
 mod twine;
 
 use std::{fs, io, path::PathBuf};
@@ -22,7 +23,7 @@ pub struct Args {
 enum Action {
     /// Build a native dialogue from an ordered entry/reply blueprint.
     Build(Build),
-    /// List links and optionally check static cameras against an area GIT.
+    /// List links and optionally check camera IDs and compiled scripts.
     Graph(Graph),
     /// Export the dialogue graph as PyKotor-compatible Twine JSON.
     TwineExport(Input),
@@ -64,6 +65,14 @@ struct Graph {
     /// Select the container for an indexed area GIT.
     #[arg(long, requires = "camera_area")]
     camera_from: Option<String>,
+
+    /// Audit action, condition, end, and abort script references.
+    #[arg(long)]
+    scripts: bool,
+
+    /// Module where the dialogue runs. Defaults to the indexed DLG's module.
+    #[arg(long, requires = "scripts")]
+    script_module: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -140,7 +149,22 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                     "check": camera::check_dialogue_cameras(file, area)?,
                 });
             }
+            let mut exit_code = exit::OK;
+            if args.scripts {
+                let index = ctx.index()?;
+                let module = args
+                    .script_module
+                    .as_deref()
+                    .or(loaded.module_root.as_deref());
+                scripts::check_scope(&index, module)?;
+                let bindings = scripts::audit(&index, module, &loaded.label, file)?;
+                if bindings.iter().any(|binding| !binding.valid()) {
+                    exit_code = exit::DIFFER;
+                }
+                report["scripts"] = json!({"valid": exit_code == exit::OK, "bindings": bindings});
+            }
             ctx.out.json_value(&report)?;
+            return Ok(exit_code);
         }
         Action::TwineExport(input) => {
             let loaded = load_doc(ctx, &input.target, input.from.as_deref())?;

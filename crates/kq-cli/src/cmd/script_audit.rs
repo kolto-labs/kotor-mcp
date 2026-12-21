@@ -57,7 +57,17 @@ impl<'a> ScriptAudit<'a> {
         kind: &str,
         fields: &GffStruct,
     ) -> Result<()> {
-        for label in event_fields(kind) {
+        self.scan_fields(owner, prefix, event_fields(kind), fields)
+    }
+
+    pub(super) fn scan_fields(
+        &mut self,
+        owner: &str,
+        prefix: &str,
+        labels: &[&str],
+        fields: &GffStruct,
+    ) -> Result<()> {
+        for label in labels {
             let Some(field) = fields.field(label) else {
                 continue;
             };

@@ -1963,6 +1963,39 @@ fn mcp_dialogue_build_preserves_link_order_and_validates_before_writing() {
         F::Int(208)
     ));
 
+    let ncs = b"NCS V1.0B\0\0\0\x0f\x20\0";
+    std::fs::write(dir.path().join("can_start.ncs"), ncs).unwrap();
+    let missing = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["dialogue", "graph", "--scripts", "-i"])
+        .arg(dir.path())
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(5));
+    let report: Value = serde_json::from_slice(&missing.stdout).unwrap();
+    assert_eq!(report["scripts"]["valid"], false);
+    assert_eq!(
+        report["scripts"]["bindings"][1]["field"],
+        "EntryList[1].Script2"
+    );
+    assert_eq!(
+        report["scripts"]["bindings"][1]["problem"],
+        "missing compiled script"
+    );
+    std::fs::write(dir.path().join("entry_two.ncs"), ncs).unwrap();
+    let checked = session(
+        dir.path(),
+        &[call(
+            6,
+            "kq_dialogue_graph",
+            json!({"target":output,"scripts":true}),
+        )],
+    );
+    let scripts = &checked[0]["result"]["structuredContent"]["scripts"];
+    assert_eq!(scripts["valid"], true);
+    assert_eq!(scripts["bindings"][0]["field"], "StartingList[0].Active");
+    assert_eq!(scripts["bindings"][1]["script"], "entry_two.ncs");
+
     let mut invalid_camera = blueprint.clone();
     invalid_camera["entries"][1]["static_camera_id"] = json!(0);
     let refused_camera = session(
