@@ -86,30 +86,43 @@ fn read_face(fields: &[&str], inline_uvs: bool) -> Result<Face> {
 }
 
 struct InlineVertex {
-    vertex: MeshVertex,
+    position: Position,
+    normal: Option<Position>,
+    uv: [f32; 2],
     lightmap_uv: Option<[f32; 2]>,
 }
 
 fn read_inline_vertex(fields: &[&str], index: usize) -> Result<InlineVertex> {
     let [id, properties @ ..] = fields else {
-        bail!("expected an indexed vertex with a position, normal, and UV");
+        bail!("expected an indexed vertex with a position and UV");
     };
     ensure!(
         id.parse::<usize>()? == index,
         "vertex indices must be sequential"
     );
-    let (diffuse, lightmap_uv) = match properties.len() {
-        8 => (properties, None),
-        10 => (&properties[..8], Some(numbers(&properties[8..])?)),
-        _ => bail!("expected a position, normal, diffuse UV and optional lightmap UV"),
+    let (normal, uv, lightmap_uv) = match properties.len() {
+        5 => (None, numbers(&properties[3..5])?, None),
+        7 => (
+            None,
+            numbers(&properties[3..5])?,
+            Some(numbers(&properties[5..])?),
+        ),
+        8 => (
+            Some(numbers(&properties[3..6])?),
+            numbers(&properties[6..8])?,
+            None,
+        ),
+        10 => (
+            Some(numbers(&properties[3..6])?),
+            numbers(&properties[6..8])?,
+            Some(numbers(&properties[8..])?),
+        ),
+        _ => bail!("expected a position, optional normal, diffuse UV and optional lightmap UV"),
     };
-    let [x, y, z, nx, ny, nz, u, v] = numbers::<8>(diffuse)?;
     Ok(InlineVertex {
-        vertex: MeshVertex {
-            position: [x, y, z],
-            normal: [nx, ny, nz],
-            uv: [u, v],
-        },
+        position: numbers(&properties[..3])?,
+        normal,
+        uv,
         lightmap_uv,
     })
 }
@@ -338,7 +351,7 @@ enum Smoothing {
 }
 
 impl Geometry {
-    fn into_mesh(self, name: &str) -> Result<StaticMesh> {
+    fn into_mesh(mut self, name: &str) -> Result<StaticMesh> {
         let texture = self.texture.context("missing diffuse texture")?;
         ensure!(!self.faces.is_empty(), "missing triangle faces");
         if let Some(lightmapped) = self.lightmapped {
@@ -379,17 +392,37 @@ impl Geometry {
                     Ok(face.points.map(|i| i as u16))
                 })
                 .collect::<Result<_>>()?;
-            let lightmap = self.lightmap.map(|texture| MeshLightmap {
-                texture,
-                coordinates: vertices.iter().filter_map(|v| v.lightmap_uv).collect(),
-            });
-            return Ok(StaticMesh {
-                name: name.into(),
-                texture,
-                vertices: vertices.into_iter().map(|v| v.vertex).collect(),
-                triangles,
-                lightmap,
-            });
+            if vertices.iter().any(|vertex| vertex.normal.is_some()) {
+                let vertices_with_normals = vertices
+                    .iter()
+                    .map(|vertex| {
+                        Ok(MeshVertex {
+                            position: vertex.position,
+                            normal: vertex.normal.context(
+                                "inline vertices must all supply normals or all omit them",
+                            )?,
+                            uv: vertex.uv,
+                        })
+                    })
+                    .collect::<Result<_>>()?;
+                let lightmap = self.lightmap.map(|texture| MeshLightmap {
+                    texture,
+                    coordinates: vertices.iter().filter_map(|v| v.lightmap_uv).collect(),
+                });
+                return Ok(StaticMesh {
+                    name: name.into(),
+                    texture,
+                    vertices: vertices_with_normals,
+                    triangles,
+                    lightmap,
+                });
+            }
+            self.positions = vertices.iter().map(|vertex| vertex.position).collect();
+            self.texcoords = vertices.iter().map(|vertex| vertex.uv).collect();
+            if has_lightmap {
+                self.lightmap_texcoords =
+                    Some(vertices.iter().filter_map(|v| v.lightmap_uv).collect());
+            }
         }
         ensure!(
             self.lightmap.is_some() == self.lightmap_texcoords.is_some(),
@@ -611,7 +644,7 @@ fn project(
     let lightmapped = !mesh.tverts1.is_empty();
     let mesh_name = mesh_node_name(name);
     let mut text = format!(
-        "newmodel {name}\nsetsupermodel {name} NULL\nclassification Tile\nbeginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\nnode trimesh {mesh_name}\n  parent {name}\n  bitmap {}\n",
+        "newmodel {name}\nsetsupermodel {name} NULL\nclassification Tile\nignorefog 0\nsetanimationscale 1\nbeginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\nnode trimesh {mesh_name}\n  parent {name}\n  bitmap {}\n",
         mesh.bitmap
     );
     if lightmapped {

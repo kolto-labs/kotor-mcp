@@ -395,13 +395,12 @@ an error. MCP `kq_cat` accepts
 To inspect an exported tile in a PyKotor script, read the ASCII file with
 `read_mdl("floor-ascii.mdl", file_format=ToolsetFormat.MDL_ASCII)`.
 For an editable round trip, keep that ASCII file and pass it back to
-`kq model-build --input-format ascii`. KQ also reads the flat tile
-layout written by PyKotor when it includes one indexed position, normal
-and diffuse UV per vertex. If the mesh has a lightmap, include a second
-UV pair on every vertex and name the lightmap texture. Select the same
-`--input-format ascii`.
-An importer can only work with the data in the ASCII file. Keep the
-original pair if you need its exact bytes after using an external exporter.
+`kq model-build --input-format ascii`. The same command accepts PyKotor's
+flat tile export with indexed positions and diffuse UVs. If the export omits
+normals, kq computes them from the faces and smoothing groups. If the mesh
+has a lightmap, include a second UV pair on every vertex and name the
+lightmap texture. Keep the original pair if you need to recover custom
+normals or other data omitted by an external exporter.
 
 ## Build KEY/BIF archives
 
