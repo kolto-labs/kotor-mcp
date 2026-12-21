@@ -30,6 +30,8 @@ from recover_nss import (
     historical_helpers,
     switch_variants,
     early_utility_scene,
+    academy_treasure,
+    location_scene,
     utility_initializers,
     scope_case_vectors,
     replace,
@@ -46,6 +48,26 @@ from recover_nss import (
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_switch_break_across_case_and_frame_cleanup(self):
+        code = "void main() {\n\tswitch (1) {\n\tcase 0:\n\t\tbreak;\n\t}\n}\n"
+        tail = bytes.fromhex("1d000000000c 1b00ffffffec 1b00fffffffc 1b00ffffffec 2000")
+        self.assertFalse(list(switch_variants(code, tail)))
+        self.assertTrue(list(switch_variants(code, tail[6:])))
+
+
+    def test_academy_scene_requires_complete_switch(self):
+        source = 'GetObjectByTag("sp_pc_end1");'
+        ref = bytes(21) + b"a_sithass_die"
+        self.assertFalse(list(location_scene(source, ref)))
+        self.assertFalse(
+            list(location_scene(source, ref + bytes.fromhex("0301fffffffc0004")))
+        )
+
+    def test_academy_treasure_rejects_single_table(self):
+        source = 'GetObjectByTag("cage_jedi"); sub1(13, 140);'
+        ref = bytes(21) + utility_initializers() + bytes(1400) + b"d_tool_"
+        self.assertIsNone(academy_treasure(source, Path("."), ref))
+
     def test_early_utility_table(self):
         ref = bytes(21) + utility_initializers()[:462] + bytes.fromhex("2a00")
         table = "".join(

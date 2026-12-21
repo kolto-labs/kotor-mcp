@@ -179,13 +179,22 @@ fn declarations(game: &str, profile: &str, mut bytes: Vec<u8>) -> anyhow::Result
 }
 
 pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
+    let academy = a.game == "2"
+        && a.source.file_stem().is_some_and(|stem| {
+            stem.to_string_lossy()
+                .eq_ignore_ascii_case("a_open_vash_cage")
+        });
     let include = if a.emit_spells_include {
         Some("nw_i0_spells.nss")
     } else if a.emit_creature_include {
         ensure!(a.game == "1", "Taris creature recovery requires K1");
         Some("k_inc_tar_cre.nss")
     } else if a.emit_treasure_include {
-        Some("k_inc_tres_old.nss")
+        Some(if academy {
+            "k_inc_tres_702.nss"
+        } else {
+            "k_inc_tres_old.nss"
+        })
     } else {
         None
     };
@@ -248,7 +257,9 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
         .args(&a.counterpart)
         .args(a.emit_spells_include.then_some("spells"))
         .args(a.emit_creature_include.then_some("creature"))
-        .args(a.emit_treasure_include.then_some(if a.game == "2" {
+        .args(a.emit_treasure_include.then_some(if academy {
+            "academy"
+        } else if a.game == "2" {
             "treasure2"
         } else {
             "treasure"
