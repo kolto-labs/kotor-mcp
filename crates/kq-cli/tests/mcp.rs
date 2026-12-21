@@ -1066,6 +1066,65 @@ fn area_lighting_set_validates_fog_and_preserves_unrelated_fields() {
 }
 
 #[test]
+fn area_audio_set_preserves_placements_and_separate_night_values() {
+    use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let area = dir.path().join("atrium.git");
+    let output = dir.path().join("edited.git");
+    let mut file = GffFile::new_file("GIT ", "atrium.git");
+    let mut properties = GffStruct::new();
+    properties.type_id = 123;
+    properties.add_field(GffField::new("MusicDay", F::Int(3)));
+    properties.add_field(GffField::new("Unknown", F::Byte(83)));
+    file.root
+        .add_field(GffField::new("AreaProperties", F::Struct(properties)));
+    let placements = GffField::new("CameraList", F::List(vec![GffStruct::new()]));
+    file.root.add_field(placements.clone());
+    let original = file.to_bytes().unwrap();
+    std::fs::write(&area, &original).unwrap();
+
+    let audio = json!({"music_night":9,"ambient_night_volume":12,"ambient_night":5});
+    let result = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_area_audio_set",
+            json!({"target":area,"audio":audio,"output":output,"dry_run":true}),
+        )],
+    );
+    assert_eq!(result[0]["result"]["structuredContent"]["dry_run"], true);
+    assert!(!output.exists());
+
+    let result = session(
+        dir.path(),
+        &[call(
+            2,
+            "kq_area_audio_set",
+            json!({"target":area,"audio":audio,"output":output}),
+        )],
+    );
+    assert_eq!(result[0]["result"]["isError"], false);
+    assert_eq!(std::fs::read(area).unwrap(), original);
+    let bytes = std::fs::read(output).unwrap();
+    let edited = GffFile::parse(&bytes, "edited.git").unwrap();
+    assert_eq!(edited.root.field("CameraList"), Some(&placements));
+    let F::Struct(properties) = &edited.root.field("AreaProperties").unwrap().value else {
+        panic!("expected GIT AreaProperties");
+    };
+    assert_eq!(properties.type_id, 123);
+    for (label, value) in [
+        ("MusicDay", F::Int(3)),
+        ("MusicNight", F::Int(9)),
+        ("AmbientSndNitVol", F::Int(12)),
+        ("AmbientSndNight", F::Int(5)),
+        ("Unknown", F::Byte(83)),
+    ] {
+        assert_eq!(properties.field(label).unwrap().value, value);
+    }
+}
+
+#[test]
 fn area_map_set_preserves_native_map_struct_and_rejects_collapsed_anchors() {
     use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
 
@@ -4055,6 +4114,41 @@ fn mcp_texture_conversion_places_flipbook_frames_in_top_origin_sheet() {
         ]
         .concat()
     );
+}
+
+#[test]
+fn mcp_texture_conversion_compresses_tga_with_odd_mip_dimensions() {
+    use odyssey_formats::tpc::{PixelFormat, Texture};
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("artwork.tga");
+    let output = dir.path().join("artwork.tpc");
+    let mut tga = vec![0; 18];
+    tga[2] = 2;
+    tga[12..18].copy_from_slice(&[7, 0, 5, 0, 32, 8]);
+    tga.extend_from_slice(&[0, 0, 255, 218].repeat(35));
+    std::fs::write(&input, &tga).unwrap();
+    let request = json!({
+        "input":input,"output":output,"to":"tpc","compression":"bc3","mipmaps":true
+    });
+    let mut preview = request.clone();
+    preview["dry_run"] = json!(true);
+    let replies = session(dir.path(), &[call(1, "kq_texture_convert", preview)]);
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["generated_mip_levels"],
+        3
+    );
+    assert!(!output.exists());
+    let replies = session(dir.path(), &[call(2, "kq_texture_convert", request)]);
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    let texture = Texture::parse(&std::fs::read(output).unwrap()).unwrap();
+    assert_eq!(texture.format, PixelFormat::Bc3);
+    for (level, (width, height)) in [(7, 5), (3, 2), (1, 1)].into_iter().enumerate() {
+        let mip = texture.decode_mip(level).unwrap();
+        assert_eq!((mip.width, mip.height), (width, height));
+        assert!(mip.pixels.chunks_exact(4).all(|p| p == [255, 0, 0, 218]));
+    }
+    assert_eq!(std::fs::read(input).unwrap(), tga);
 }
 
 #[test]

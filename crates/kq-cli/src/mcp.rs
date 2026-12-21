@@ -524,6 +524,23 @@ fn all_tool_definitions() -> Vec<Value> {
             }
         }),
     );
+    let mut area_audio_p = write_props(true);
+    let native_int = json!({"type":"integer","minimum":i32::MIN,"maximum":i32::MAX});
+    area_audio_p.insert(
+        "target".into(),
+        json!({"type":"string","description":"Area GIT path or ResRef."}),
+    );
+    area_audio_p.insert(
+        "audio".into(),
+        json!({
+            "type":"object","minProperties":1,"additionalProperties":false,"properties":{
+                "ambient_day":native_int, "ambient_day_volume":native_int,
+                "ambient_night":native_int, "ambient_night_volume":native_int,
+                "environment":native_int, "music_day":native_int, "music_night":native_int,
+                "music_battle":native_int, "music_delay":native_int
+            }
+        }),
+    );
     let mut area_map_p = write_props(true);
     area_map_p.insert(
         "target".into(),
@@ -1448,6 +1465,7 @@ same ResRef across installs (`other`).",
         tool("kq_faction_show", "Read saved faction reputations", ToolKind::Read, "Read faction slots and directional reputation records from a save folder, SAVEGAME.sav or loose FAC.", json!({"target":{"type":"string"}}), &["target"]),
         tool("kq_faction_set_reputation", "Edit a saved faction reputation", ToolKind::Write, "Update how one faction perceives another in a save capsule or loose FAC; pass dry_run first to preview.", Value::Object(faction_write), &["target","observer","subject","value"]),
         tool("kq_area_lighting_set", "Set area lighting", ToolKind::Write, "Edit native ARE sun and dynamic lighting or sun fog; pass dry_run first to preview.", Value::Object(area_lighting_p), &["target","lighting"]),
+        tool("kq_area_audio_set", "Set area audio", ToolKind::Write, "Edit native GIT area music, ambient sounds and audio properties; pass dry_run first to preview.", Value::Object(area_audio_p), &["target","audio"]),
         tool("kq_area_map_set", "Calibrate an area automap", ToolKind::Write, "Write native ARE map and world anchors, north axis, resolution and zoom; pass dry_run first to preview.", Value::Object(area_map_p), &["target","calibration"]),
         tool("kq_waypoint_build", "Build a waypoint blueprint", ToolKind::Write, "Build a reusable native UTW with a name and map note; pass dry_run first to preview.", Value::Object(waypoint_build_p), &["blueprint"]),
         tool(
@@ -1700,6 +1718,8 @@ same ResRef across installs (`other`).",
                 "frame": { "type": "integer", "minimum": 0, "description": "TPC flipbook frame in native file order. Use this or face." },
                 "compatible": { "type": "boolean", "description": "For flipbooks, recover a missing fps value from legacy fp metadata." },
                 "sheet": { "type": "boolean", "description": "Export all flipbook frames to one TGA sheet. Use instead of frame or face." },
+                "compression": { "type": "string", "enum": ["bc1", "bc3"], "description": "Compress a TGA source for TPC or DDS output." },
+                "mipmaps": { "type": "boolean", "description": "Generate a full mip chain when compressing TGA artwork." },
                 "dry_run": { "type": "boolean", "description": "Preview without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up existing output." }
             }),
@@ -2283,6 +2303,17 @@ pub fn build_argv(
             positionals.extend(a.str("target")?.map(str::to_string));
             positionals.push(lighting.to_string());
         }
+        "kq_area_audio_set" => {
+            argv.push("area-audio-set".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let audio = args
+                .get("audio")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`audio` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.push(audio.to_string());
+        }
         "kq_area_map_set" => {
             argv.push("area-map-set".into());
             opt(&mut argv, "from", a.str("from")?);
@@ -2606,6 +2637,8 @@ pub fn build_argv(
             }
             flag(&mut argv, "compatible", a.bool("compatible")?);
             flag(&mut argv, "sheet", a.bool("sheet")?);
+            opt(&mut argv, "compression", a.str("compression")?);
+            flag(&mut argv, "mipmaps", a.bool("mipmaps")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             positionals.extend(a.str("input")?.map(str::to_string));
@@ -2975,6 +3008,7 @@ mod tests {
             "kq_journal_set_end",
             "kq_faction_set_reputation",
             "kq_area_lighting_set",
+            "kq_area_audio_set",
             "kq_area_map_set",
             "kq_waypoint_build",
             "kq_waypoint_add",
