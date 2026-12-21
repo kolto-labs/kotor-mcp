@@ -3962,6 +3962,26 @@ def include_resource_source(path, s, folder, reference):
     return "".join(f"int {key} = {value};\n" for key, value in entries) + "\n" + main
 
 
+def restore_area_order(s, reference):
+    if (
+        'GetObjectByTag("K_SWG_HELENA01", 0)' in s
+        and b"K_SWG_BODY_LOC" in reference
+        and s.count("\tSandpeopleDisguiseUsable();\n") == 1
+    ):
+        call = "\tSandpeopleDisguiseUsable();\n"
+        before = "void main() {\n"
+        out = s.replace(call, "").replace(before, before + call)
+        if out != s:
+            yield out
+    if (
+        '"k38a_door_locked"' in s
+        and b"k38a_door_locked" in reference
+        and "\t//int nState;\n" in s
+        and "UT_GetPlotBooleanFlag(oDoor, SW_PLOT_BOOLEAN_02)" in s
+    ):
+        yield s.replace("\t//int nState;\n", "\tint nState;\n")
+
+
 def grenade_check(s, reference):
     """Restore the inventory result slot and the observed no-fade argument."""
     declaration = "\tint nGrenCheck;\n"
@@ -4015,6 +4035,8 @@ def proposals(path, folder, reference, profile="stock"):
             yield encode_source(body.replace(old, 'StartCreditSequence(FALSE, "");'))
         return
     if profile == "stock":
+        for candidate in restore_area_order(s, reference):
+            yield encode_source(candidate)
         for candidate in grenade_check(s, reference):
             yield encode_source(candidate)
         flag = "GetLocalBoolean(OBJECT_SELF, 10)"
