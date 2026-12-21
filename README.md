@@ -860,7 +860,7 @@ kq export appearance.2da --format csv -o appearance.csv
 kq import appearance.csv --as appearance.2da
 kq pack ./my_mod_dir -o modules/mymod.mod
 kq pack ./save_members --kind erf -o savegame.sav
-kq unpack modules/mymod.mod -o ./extracted
+kq unpack modules/mymod.mod -o ./extracted --preserve-names
 kq pack ./extracted -o ./repacked.mod --preserve-names
 kq unpack modules/mymod.mod -o ./scripts --filter '*.nss' --dry-run
 kq unpack ./chitin.key -o ./scripts --filter '*.nss'
@@ -868,12 +868,13 @@ kq unpack ./data/scripts.bif --key-file ./chitin.key -o ./scripts
 kq rm custom.utc --from override
 ```
 
-`pack` uses canonical resource names by default. If two filenames resolve
-to the same name and type, it reports the collision before writing the
-archive. Use `--preserve-names` or MCP `preserve_names: true` to keep
-the valid name stems from an extracted archive, including their capitalization
-and internal spaces. Archive lookup is case-insensitive, so two inputs
-with the same type and names differing only by case still collide.
+By default, `unpack` uses lowercase names and `pack` canonicalizes them.
+When moving an ERF-family or RIM archive through a directory, pass
+`--preserve-names` to both commands, or set `preserve_names: true` in
+`kq_unpack` and `kq_pack`. This keeps the spelling of valid names,
+including capital letters and internal spaces. If two inputs still resolve to
+the same name and type, both modes of `pack` report the collision before
+writing the archive.
 
 Pack infers the archive header from the output extension. Use `--kind erf`
 when a runtime requires an ERF header in a file named `savegame.sav`, as reone

@@ -1631,6 +1631,7 @@ same ResRef across installs (`other`).",
                 "output": { "type": "string", "description": "Destination directory for extracted files." },
                 "key_file": { "type": "string", "description": "KEY file to resolve member names when extracting one BIF." },
                 "filter": { "type": "string", "description": "Case-insensitive member ResRef or filename pattern. Use * and ? as wildcards, or plain text for a substring." },
+                "preserve_names": { "type": "boolean", "description": "Keep exact member name spelling when extracting an ERF-family or RIM archive." },
                 "dry_run": { "type": "boolean", "description": "List entries without extracting." },
             }),
             &["archive", "output"],
@@ -2441,6 +2442,7 @@ pub fn build_argv(
             opt(&mut argv, "output", a.str("output")?);
             opt(&mut argv, "key-file", a.str("key_file")?);
             opt(&mut argv, "filter", a.str("filter")?);
+            flag(&mut argv, "preserve-names", a.bool("preserve_names")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             positionals.extend(a.str("archive")?.map(str::to_string));
         }

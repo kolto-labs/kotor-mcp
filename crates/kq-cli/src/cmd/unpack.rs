@@ -28,6 +28,10 @@ pub struct Args {
     #[arg(long, value_name = "KEY")]
     key_file: Option<PathBuf>,
 
+    /// Keep the exact ResRef spelling when extracting an ERF-family or RIM archive.
+    #[arg(long)]
+    preserve_names: bool,
+
     /// List entries that would be extracted without writing files.
     #[arg(long)]
     dry_run: bool,
@@ -37,10 +41,15 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let archive_path = resolve_archive_path(ctx, &args.archive)?;
     let input = args.key_file.as_deref().unwrap_or(&archive_path);
     let bytes = fs::read(input).with_context(|| format!("cannot read {}", input.display()))?;
-    let is_key = kq_format::sniff(&bytes) == Some(ContainerKind::Key);
+    let kind = kq_format::sniff(&bytes);
+    let is_key = kind == Some(ContainerKind::Key);
     ensure!(
         args.key_file.is_none() || is_key,
         "--key-file must point to a KEY archive"
+    );
+    ensure!(
+        !args.preserve_names || matches!(kind, Some(ContainerKind::Erf | ContainerKind::Rim)),
+        "--preserve-names requires an ERF-family or RIM archive"
     );
     let filter = args.filter.as_deref();
     let entries = if is_key {
@@ -51,7 +60,12 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             args.key_file.as_ref().map(|_| archive_path.as_path()),
         )?
     } else {
-        kq_format::read_container_entries(&bytes, &archive_path)?
+        let members = if args.preserve_names {
+            kq_format::erf::native_directory_entries(&bytes, &archive_path)?
+        } else {
+            kq_format::read_container_entries(&bytes, &archive_path)?
+        };
+        members
             .into_iter()
             .filter(|entry| matches(filter, &entry.resref, entry.restype))
             .collect()
@@ -71,6 +85,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 "multiple KEY entries would extract to {name}"
             );
         } else {
+            ensure!(
+                !args.preserve_names || names.insert(name.to_ascii_lowercase()),
+                "multiple archive members would extract to {name}"
+            );
             archive_member(&bytes, entry)?;
         }
         extracted.push(name);
