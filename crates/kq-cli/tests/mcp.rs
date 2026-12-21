@@ -1066,6 +1066,65 @@ fn area_lighting_set_validates_fog_and_preserves_unrelated_fields() {
 }
 
 #[test]
+fn area_audio_set_preserves_placements_and_separate_night_values() {
+    use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let area = dir.path().join("atrium.git");
+    let output = dir.path().join("edited.git");
+    let mut file = GffFile::new_file("GIT ", "atrium.git");
+    let mut properties = GffStruct::new();
+    properties.type_id = 123;
+    properties.add_field(GffField::new("MusicDay", F::Int(3)));
+    properties.add_field(GffField::new("Unknown", F::Byte(83)));
+    file.root
+        .add_field(GffField::new("AreaProperties", F::Struct(properties)));
+    let placements = GffField::new("CameraList", F::List(vec![GffStruct::new()]));
+    file.root.add_field(placements.clone());
+    let original = file.to_bytes().unwrap();
+    std::fs::write(&area, &original).unwrap();
+
+    let audio = json!({"music_night":9,"ambient_night_volume":12,"ambient_night":5});
+    let result = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_area_audio_set",
+            json!({"target":area,"audio":audio,"output":output,"dry_run":true}),
+        )],
+    );
+    assert_eq!(result[0]["result"]["structuredContent"]["dry_run"], true);
+    assert!(!output.exists());
+
+    let result = session(
+        dir.path(),
+        &[call(
+            2,
+            "kq_area_audio_set",
+            json!({"target":area,"audio":audio,"output":output}),
+        )],
+    );
+    assert_eq!(result[0]["result"]["isError"], false);
+    assert_eq!(std::fs::read(area).unwrap(), original);
+    let bytes = std::fs::read(output).unwrap();
+    let edited = GffFile::parse(&bytes, "edited.git").unwrap();
+    assert_eq!(edited.root.field("CameraList"), Some(&placements));
+    let F::Struct(properties) = &edited.root.field("AreaProperties").unwrap().value else {
+        panic!("expected GIT AreaProperties");
+    };
+    assert_eq!(properties.type_id, 123);
+    for (label, value) in [
+        ("MusicDay", F::Int(3)),
+        ("MusicNight", F::Int(9)),
+        ("AmbientSndNitVol", F::Int(12)),
+        ("AmbientSndNight", F::Int(5)),
+        ("Unknown", F::Byte(83)),
+    ] {
+        assert_eq!(properties.field(label).unwrap().value, value);
+    }
+}
+
+#[test]
 fn area_map_set_preserves_native_map_struct_and_rejects_collapsed_anchors() {
     use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
 
