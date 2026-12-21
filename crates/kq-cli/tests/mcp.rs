@@ -997,6 +997,75 @@ fn faction_write_updates_only_one_directed_pair_in_a_save_capsule() {
 }
 
 #[test]
+fn area_lighting_set_validates_fog_and_preserves_unrelated_fields() {
+    use odyssey_formats::gff::{FieldValue as F, GffField, GffFile};
+
+    let dir = tempfile::tempdir().unwrap();
+    let area = dir.path().join("atrium.are");
+    let output = dir.path().join("edited.are");
+    let mut file = GffFile::new_file("ARE ", "atrium.are");
+    file.root.add_field(GffField::new("MoonFogOn", F::Byte(1)));
+    file.root
+        .add_field(GffField::new("SunDiffuseColor", F::Dword(0x33_22_11)));
+    let original = file.to_bytes().unwrap();
+    std::fs::write(&area, &original).unwrap();
+
+    let lighting = json!({
+        "sun_ambient":[12,34,56], "sun_shadows":false, "shadow_opacity":0,
+        "sun_fog":{"enabled":true,"near":2.5,"far":16.0,"color":[7,23,41]}
+    });
+    let preview = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_area_lighting_set",
+            json!({"target":area,"lighting":lighting,"output":output,"dry_run":true}),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["structuredContent"]["dry_run"], true);
+    assert!(!output.exists());
+
+    let applied = session(
+        dir.path(),
+        &[call(
+            2,
+            "kq_area_lighting_set",
+            json!({"target":area,"lighting":lighting,"output":output}),
+        )],
+    );
+    assert_eq!(applied[0]["result"]["isError"], false);
+    assert_eq!(std::fs::read(&area).unwrap(), original);
+    let bytes = std::fs::read(&output).unwrap();
+    let edited = GffFile::parse(&bytes, "edited.are").unwrap();
+    for (label, value) in [
+        ("SunAmbientColor", F::Dword(0x38_22_0c)),
+        ("SunDiffuseColor", F::Dword(0x33_22_11)),
+        ("SunShadows", F::Byte(0)),
+        ("ShadowOpacity", F::Byte(0)),
+        ("SunFogOn", F::Byte(1)),
+        ("SunFogNear", F::Float(2.5)),
+        ("SunFogFar", F::Float(16.0)),
+        ("SunFogColor", F::Dword(0x29_17_07)),
+        ("MoonFogOn", F::Byte(1)),
+    ] {
+        assert_eq!(edited.root.field(label).unwrap().value, value);
+    }
+
+    let mut invalid = lighting;
+    invalid["sun_fog"]["far"] = json!(1.0);
+    let refused = session(
+        dir.path(),
+        &[call(
+            3,
+            "kq_area_lighting_set",
+            json!({"target":area,"lighting":invalid,"output":output}),
+        )],
+    );
+    assert_eq!(refused[0]["result"]["isError"], true);
+    assert_eq!(std::fs::read(output).unwrap(), bytes);
+}
+
+#[test]
 fn area_map_set_preserves_native_map_struct_and_rejects_collapsed_anchors() {
     use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
 
