@@ -463,7 +463,12 @@ pub fn pack_directory_with_names(
             .extension()
             .and_then(|s| s.to_str())
             .unwrap_or_default();
-        let Some(res_type) = ResType::from_extension(file_ext) else {
+        let res_type = if preserve_names {
+            ResType::from_archive_extension(file_ext)
+        } else {
+            ResType::from_extension(file_ext)
+        };
+        let Some(res_type) = res_type else {
             warnings.push(format!("skipped unrecognized file `{file_name}`"));
             continue;
         };
