@@ -56,7 +56,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 .any(|root| root.eq_ignore_ascii_case(&module)),
             "module {module} is not indexed"
         );
-        container::find_room_asset(&index, Some(&module), &area, &[lyt_type])
+        container::find_module_dependency(&index, Some(&module), &area, &[lyt_type])
     } else {
         container::find_in_module(&index, &area, Some(lyt_type), &module)?
     }
@@ -210,11 +210,15 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             } else {
                 ("tga", bytes, Vec::new())
             };
-            let txi =
-                container::find_room_asset(&index, Some(&module), &name, &[resource_type("txi")])
-                    .map(|resource| read::read(&index, resource))
-                    .transpose()?
-                    .unwrap_or(embedded_txi);
+            let txi = container::find_module_dependency(
+                &index,
+                Some(&module),
+                &name,
+                &[resource_type("txi")],
+            )
+            .map(|resource| read::read(&index, resource))
+            .transpose()?
+            .unwrap_or(embedded_txi);
             let folder_path = if args.connected {
                 PathBuf::new()
             } else {
@@ -236,7 +240,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let mut door_placements = None;
     if args.connected {
         if let Some(git) =
-            container::find_room_asset(&index, Some(&module), &area, &[resource_type("git")])
+            container::find_module_dependency(&index, Some(&module), &area, &[resource_type("git")])
         {
             let label = index.virt_path(git);
             let git = GffFile::parse(&read::read(&index, git)?, &label)?;
@@ -270,8 +274,13 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             graph.invalid_transitions == 0,
             "invalid WOK transitions; run layout-check --walkmeshes"
         );
-        let vis = container::find_room_asset(&index, Some(&module), &area, &[resource_type("vis")])
-            .with_context(|| format!("no {area}.vis for module {module}"))?;
+        let vis = container::find_module_dependency(
+            &index,
+            Some(&module),
+            &area,
+            &[resource_type("vis")],
+        )
+        .with_context(|| format!("no {area}.vis for module {module}"))?;
         let original_vis = read::read(&index, vis)?;
         let mut visibility = VisFile::parse(&original_vis)?;
         let mut vis_changed = false;
@@ -346,7 +355,7 @@ fn asset<'a>(
     name: &str,
     kinds: &[ResType],
 ) -> Result<&'a Resource> {
-    container::find_room_asset(index, Some(module), name, kinds).with_context(|| {
+    container::find_module_dependency(index, Some(module), name, kinds).with_context(|| {
         let extensions = kinds
             .iter()
             .map(ToString::to_string)

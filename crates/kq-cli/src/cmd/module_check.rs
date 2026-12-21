@@ -16,6 +16,9 @@ pub struct Args {
     /// Audit linked destination modules and waypoint or door tags.
     #[arg(long)]
     links: bool,
+    /// Check the native blueprints referenced by area placements.
+    #[arg(long)]
+    blueprints: bool,
 }
 
 #[derive(Serialize)]
@@ -33,6 +36,8 @@ struct Report {
     resources: Vec<ResourceCheck>,
     #[serde(skip_serializing_if = "Option::is_none")]
     links: Option<Vec<LinkCheck>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    blueprints: Option<Vec<BlueprintCheck>>,
 }
 
 #[derive(Serialize)]
@@ -42,6 +47,16 @@ struct LinkCheck {
     index: usize,
     module: Option<String>,
     tag: Option<String>,
+    problem: Option<String>,
+}
+
+#[derive(Serialize)]
+struct BlueprintCheck {
+    area: String,
+    list: &'static str,
+    index: Option<usize>,
+    resource: Option<String>,
+    source: Option<String>,
     problem: Option<String>,
 }
 
@@ -146,25 +161,31 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     }
     let mut resources = vec![module_check];
     let mut links = Vec::new();
+    let mut blueprints = Vec::new();
     for area in areas {
         let area = area.to_ascii_lowercase();
         resources.push(inspect(&area, "are", "ARE")?.0);
         let (check, git) = inspect(&area, "git", "GIT")?;
         resources.push(check);
-        if args.links {
-            if let Some(git) = git {
+        if let Some(git) = git {
+            if args.links {
                 audit_links(&index, &area, &git, &mut links)?;
+            }
+            if args.blueprints {
+                audit_blueprints(&index, args.module.as_deref(), &area, &git, &mut blueprints)?;
             }
         }
     }
     let valid = resources.iter().all(|resource| resource.problem.is_none())
-        && links.iter().all(|link| link.problem.is_none());
+        && links.iter().all(|link| link.problem.is_none())
+        && blueprints.iter().all(|check| check.problem.is_none());
     let report = Report {
         module,
         entry_area: entry_area.map(str::to_owned),
         valid,
         resources,
         links: args.links.then_some(links),
+        blueprints: args.blueprints.then_some(blueprints),
     };
     if ctx.out.text {
         println!("Module {}", report.module);
@@ -181,6 +202,21 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 );
             }
         }
+        if let Some(blueprints) = &report.blueprints {
+            for check in blueprints {
+                let position = check.index.map_or_else(
+                    || check.list.to_owned(),
+                    |index| format!("{}[{index}]", check.list),
+                );
+                println!(
+                    "{} {} {}: {}",
+                    check.area,
+                    position,
+                    check.resource.as_deref().unwrap_or("<invalid reference>"),
+                    check.problem.as_deref().unwrap_or("valid"),
+                );
+            }
+        }
         for result in &report.resources {
             println!(
                 "{}: {}",
@@ -192,6 +228,90 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         ctx.out.json_value(&report)?;
     }
     Ok(if valid { exit::OK } else { exit::DIFFER })
+}
+
+fn audit_blueprints(
+    index: &kq_index::Index,
+    module: Option<&str>,
+    area: &str,
+    git: &GffFile,
+    out: &mut Vec<BlueprintCheck>,
+) -> Result<()> {
+    for (list, extension, label) in [
+        ("Creature List", "utc", "TemplateResRef"),
+        ("Door List", "utd", "TemplateResRef"),
+        ("Encounter List", "ute", "TemplateResRef"),
+        ("Placeable List", "utp", "TemplateResRef"),
+        ("SoundList", "uts", "TemplateResRef"),
+        ("StoreList", "utm", "ResRef"),
+        ("TriggerList", "utt", "TemplateResRef"),
+        ("WaypointList", "utw", "TemplateResRef"),
+    ] {
+        let Some(field) = git.root.field(list) else {
+            continue;
+        };
+        let FieldValue::List(items) = &field.value else {
+            out.push(BlueprintCheck {
+                area: area.into(),
+                list,
+                index: None,
+                resource: None,
+                source: None,
+                problem: Some("expected a placement list".into()),
+            });
+            continue;
+        };
+        let kind = ResType::from_extension(extension).expect("registered blueprint type");
+        for (position, item) in items.iter().enumerate() {
+            let mut check = BlueprintCheck {
+                area: area.into(),
+                list,
+                index: Some(position),
+                resource: None,
+                source: None,
+                problem: None,
+            };
+            match item.field(label).map(|field| &field.value) {
+                // Waypoints can carry all placement data inline without a UTW.
+                None if extension == "utw" => continue,
+                Some(FieldValue::ResRef(name)) if extension == "utw" && name.is_empty() => continue,
+                Some(FieldValue::ResRef(name)) if !name.is_empty() => {
+                    check.resource = Some(format!("{name}.{extension}"));
+                    let entry = if module.is_some() {
+                        container::find_module_dependency(index, module, name, &[kind])
+                    } else {
+                        index.resolve(name, Some(kind))
+                    };
+                    if let Some(entry) = entry {
+                        let source = index.virt_path(entry);
+                        let bytes = read::read(index, entry)
+                            .with_context(|| format!("reading {source}"))?;
+                        check.problem = match GffFile::parse_with(
+                            &bytes,
+                            &source,
+                            GffParseOptions::lenient(),
+                        ) {
+                            Ok(file) if file.type_name().trim().eq_ignore_ascii_case(extension) => {
+                                None
+                            }
+                            Ok(file) => Some(format!(
+                                "expected {}, found {}",
+                                extension.to_ascii_uppercase(),
+                                file.type_name().trim()
+                            )),
+                            Err(error) => Some(error.to_string()),
+                        };
+                        check.source = Some(source);
+                    } else {
+                        check.problem = Some("missing blueprint".into());
+                    }
+                }
+                _ => check.problem = Some(format!("{label} must be a nonempty ResRef")),
+            }
+            out.push(check);
+        }
+    }
+    Ok(())
 }
 
 fn native_link_destination(item: &GffStruct) -> Option<(&str, &str)> {

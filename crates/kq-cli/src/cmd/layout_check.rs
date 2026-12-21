@@ -46,7 +46,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         let load = |ext: &str| {
             let kind = ResType::from_extension(ext).expect("registered layout resource type");
             let resource = if args.walkmeshes && matches!(index.kind, kq_index::RootKind::Install) {
-                container::find_room_asset(&index, module, &area, &[kind])
+                container::find_module_dependency(&index, module, &area, &[kind])
                     .with_context(|| format!("no {area}.{ext} in the requested resource scope"))?
             } else if let Some(module) = module {
                 container::find_in_module(&index, &area, Some(kind), module)?
@@ -93,7 +93,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 .iter()
                 .map(|room| {
                     let resource = if matches!(index.kind, kq_index::RootKind::Install) {
-                        container::find_room_asset(
+                        container::find_module_dependency(
                             &index,
                             args.module.as_deref(),
                             &room.model,
