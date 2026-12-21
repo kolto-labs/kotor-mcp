@@ -474,6 +474,10 @@ def ordered_globals(s, reference):
             continue
         generic = '#include "k_inc_generic"\n'
         utility = '#include "k_inc_utility"\n'
+        # The shipped Kashyyyk include already brings in utility, then
+        # generic. Only an earlier generic directive can change that order.
+        if both and first == 0 and "k_inc_kas" in existing:
+            return
         if directives and both and first == 0:
             end = directives[-1].end()
             yield s[:end] + generic + s[end:]
@@ -782,8 +786,100 @@ def historical_sources(s, folder, reference, profile):
         yield implicit
 
 
+def delay_precision(s, reference):
+    """Recover a rounded DelayCommand duration from the adjacent binary32 value."""
+    import struct
+
+    suffix = bytes.fromhex("05 00 00 07 02")
+    for m in re.finditer(r"\bDelayCommand\(\s*(\d{1,6}\.\d{1,9})(?=\s*,)", mask(s)):
+        bits = int.from_bytes(struct.pack(">f", float(m[1])), "big")
+        if not bits or b"\x04\x04" + bits.to_bytes(4, "big") + suffix in reference:
+            continue
+        for neighbor in (bits - 1, bits + 1):
+            raw = neighbor.to_bytes(4, "big")
+            if b"\x04\x04" + raw + suffix not in reference:
+                continue
+            value = struct.unpack(">f", raw)[0]
+            for digits in range(1, 10):
+                spelling = f"{value:.{digits}f}"
+                if struct.pack(">f", float(spelling)) == raw:
+                    yield s[: m.start(1)] + spelling + s[m.end(1) :]
+                    break
+
+
+def short_circuit_variants(s):
+    """Restore OR groups lost when a decompiler prints mixed boolean tests."""
+    for line in re.finditer(r"(?m)^[ \t]*(?:if \(|int \w+ = )([^;\n]+)(?:;|$)", s):
+        expr = line[1]
+        if " || " not in expr or " && " not in expr:
+            continue
+        if line[0].lstrip().startswith("if ("):
+            if not expr.endswith(")"):
+                continue
+            expr = expr[:-1]
+        start = line.start(1)
+        code = mask(expr)
+        if "/*" in expr or "//" in expr:
+            continue
+        # Strip a single pair enclosing the complete assignment.
+        if code.startswith("(") and code.endswith(")"):
+            depth = 0
+            for i, c in enumerate(code):
+                depth += (c == "(") - (c == ")")
+                if depth == 0:
+                    break
+            if i == len(code) - 1:
+                start += 1
+                expr = expr[1:-1]
+                code = mask(expr)
+        depth = 0
+        ops = []
+        for m in re.finditer(r"\(|\)| && | \|\| ", code):
+            if m[0] == "(":
+                depth += 1
+            elif m[0] == ")":
+                depth -= 1
+            elif not depth:
+                ops.append(m)
+        if depth:
+            continue
+        if (
+            len(ops) >= 2
+            and ops[0][0] == " && "
+            and all(op[0] == " || " for op in ops[1:])
+        ):
+            fixed = expr[: ops[0].end()] + "(" + expr[ops[0].end() :] + ")"
+        elif len(ops) == 2 and ops[0][0] == " || " and ops[1][0] == " && ":
+            fixed = "(" + expr[: ops[1].start()] + ")" + expr[ops[1].start() :]
+        elif (
+            len(ops) == 1
+            and ops[0][0] == " || "
+            and code.startswith("(")
+            and code[: ops[0].start()].endswith(")")
+            and code.count(" && ") == 1
+        ):
+            split = code.find(" && ")
+            if split >= ops[0].start():
+                continue
+            left, right = expr[1:split], expr[split + 4 : ops[0].start() - 1]
+            fixed = left + " && (" + right + expr[ops[0].start() :] + ")"
+        else:
+            continue
+        yield s[:start] + fixed + s[start + len(expr) :]
+
+
 def switch_variants(s):
     """Try local scopes and switch exits lost in DeNCS output."""
+    if "Partial binary match." in s and "switch (" in mask(s):
+        # Jump out before discarding the case local. Preserve the warning
+        # about the original stack imbalance even when compilation matches.
+        for m in re.finditer(r"(?m)^(\t+)\t}\n\1break;", s):
+            out = s[: m.start()] + m[1] + "\t\tbreak;\n" + m[1] + "\t}" + s[m.end() :]
+            yield out.replace(
+                "Manual reconstruction. Partial binary match.",
+                "Manual reconstruction.",
+                1,
+            )
     if not s.startswith("// Byte code does not match\n") or "switch (" not in s:
         return
     s = s.split("\n", 1)[1].lstrip("\n")
@@ -1483,15 +1579,17 @@ def proposals(path, folder, reference, profile="stock"):
         and set(re.findall(r'(?m)^\s*#include\s+"([^"]+)"', s)) <= {"k_inc_debug"}
         and utility_prefix(reference)
     ):
-        yield ('#include "k_inc_utility"\r\n\r\n' + s.replace("\n", "\r\n")).encode(
-            "latin1"
-        )
+        yield encode_source('#include "k_inc_utility"\n\n' + s)
     if (folder / "k_inc_tres_old.nss").is_file():
         caller = treasure_caller(s)
         if caller:
             yield encode_source(caller)
     for variant in early_combat(s, folder, reference):
         yield encode_source(variant)
+    for precise in delay_precision(s, reference):
+        yield encode_source(precise)
+    for logic in short_circuit_variants(s):
+        yield encode_source(logic)
     for scene_order in order_scene_actions(s, reference):
         yield encode_source(scene_order)
     for variant in switch_variants(s):
@@ -1519,7 +1617,7 @@ def proposals(path, folder, reference, profile="stock"):
         repaired = s.split("\n", 1)[1].lstrip("\n")
     for ordered in ordered_globals(s, reference):
         ordered = rename_locals(ordered)
-        yield ordered.replace("\n", "\r\n").encode("latin1")
+        yield encode_source(ordered)
     for positioned in generic_positions(s):
         yield positioned.replace("\n", "\r\n").encode("latin1")
     tomb = tomb_helpers(s, folder)

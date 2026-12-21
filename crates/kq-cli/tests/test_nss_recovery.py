@@ -12,6 +12,9 @@ from recover_nss import (
     treasure_caller,
     pillar_variants,
     order_scene_actions,
+    short_circuit_variants,
+    delay_precision,
+    switch_variants,
     utility_initializers,
     scope_case_vectors,
     replace,
@@ -125,6 +128,34 @@ class RecoveryTests(unittest.TestCase):
                 )
             )
         )
+
+    def test_delay_precision_needs_adjacent_float_and_action(self):
+        ref = bytes.fromhex("04 04 3f 66 66 67 05 00 00 07 02")
+        source = "// DelayCommand(0.9, F());\nDelayCommand(0.9, F());"
+        [out] = delay_precision(source, ref)
+        self.assertEqual(
+            out, "// DelayCommand(0.9, F());\nDelayCommand(0.90000004, F());"
+        )
+        self.assertFalse(list(delay_precision(out, ref)))
+        self.assertFalse(list(delay_precision(source, ref[:-1])))
+        self.assertFalse(list(delay_precision(source.replace("0.9", "0.8"), ref)))
+
+    def test_short_circuit_grouping(self):
+        for raw, expected in [
+            ("if (a || b && c)", "if ((a || b) && c)"),
+            ("int n = (a && b) || c;", "int n = a && (b || c);"),
+            ("if (a && b || c || d)", "if (a && (b || c || d))"),
+        ]:
+            self.assertEqual(list(short_circuit_variants(raw)), [expected])
+            self.assertFalse(list(short_circuit_variants(expected)))
+        self.assertFalse(list(short_circuit_variants('if (F("a && b || c"))')))
+
+    def test_switch_branch_before_local_cleanup(self):
+        source = "// Partial binary match. Stack warning.\nswitch (n) {\n\tcase 1:\n\t\t{\n\t\t\tobject o;\n\t\t}\n\tbreak;\n}"
+        [out] = switch_variants(source)
+        self.assertIn("object o;\n\t\t\tbreak;\n\t\t}", out)
+        self.assertIn("Stack warning.", out)
+        self.assertFalse(list(switch_variants(out)))
 
     def test_swoop_stack_order(self):
         source = (
@@ -240,6 +271,8 @@ void main() { sub1(); sub2(); }"""
                 + bytes.fromhex("2a 00")
             )
             [fixed] = ordered_globals("void main() {}", ref)
+            kas = '#include "k_inc_kas"\nvoid main() {}'
+            self.assertEqual(bool(list(ordered_globals(kas, ref))), bool(first))
             expected = "generic" if first else "utility"
             self.assertTrue(fixed.startswith('#include "k_inc_' + expected + '"'))
             self.assertEqual(list(ordered_globals(fixed, ref)), [])
