@@ -3975,6 +3975,97 @@ def restore_duel_gender_check(s, reference):
     yield replace(out, {"int1": "nGender", "int3": "bMatchesGender"})
 
 
+def restore_wookie_animation(s, reference):
+    """Restore the friend-animation fallback and the final empty event."""
+    if (
+        "GN_CheckShouldFlee()" not in s
+        or b"GENERIC DEBUG *************** Clear 2600" not in reference
+        or "SetFacingPoint(vPosition);" not in s
+    ):
+        return
+    indent = "\t" * 6
+    old_else = indent + "}\n" + indent + "else\n"
+    end = "\t" * 7 + "}\n" + "\t" * 4 + "}\n" + "\t\t}\n    else if (nUser == 1002)"
+    if s.count(old_else) != 1 or s.count(end) != 1:
+        return
+    out = s.replace(old_else, indent + "\telse\n")
+    out = out.replace(
+        end, "\t" * 7 + "}\n" + indent + "}\n" + end[len("\t" * 7 + "}\n") :]
+    )
+    out = re.sub(
+        r"(?m)^.*GetNearestCreature\(.*$",
+        lambda m: m[0].replace("-1", "0xFFFFFFFF"),
+        out,
+    )
+    yield from missing_user_event(out, reference)
+
+
+def restore_ebo_history(s, folder, reference, profile):
+    """Select the Ebon Hawk helpers and events retained in the target NCS."""
+    if profile == "conversation":
+        for current, earlier, marker, newer in (
+            (
+                "k_inc_ebonhawk",
+                "k_inc_ebo_early",
+                b"ebo_bast_vision",
+                b"I am going to talk",
+            ),
+            (
+                "k_inc_stunt",
+                "k_inc_stunt_early",
+                b"Firing Anim 09 for Space",
+                b"New Print Line Confirmation",
+            ),
+        ):
+            directive = f'#include "{current}"'
+            if (
+                directive in s
+                and (folder / (earlier + ".nss")).is_file()
+                and marker in reference
+                and newer not in reference
+            ):
+                out = s.replace(directive, f'#include "{earlier}"')
+                out = re.sub(r"^// Byte code does not match[^\n]*\n\n", "", out)
+                yield re.sub(r"(?m)^ +(?=[\t}#]|void main)", "", out)
+        return
+    if profile != "stock":
+        return
+    utility = '#include "k_inc_utility"'
+    if (
+        "STANDARD_FACTION_GIZKA_1" in s
+        and "nUser == 666" in s
+        and s.count(utility) == 1
+        and '#include "k_inc_generic"' not in s
+        and b"DAMAGED" in reference
+        and b"\x04\x03\x00\x00\x03\xf3" not in reference
+    ):
+        out, count = re.subn(
+            r"(?m)^\telse if \(nUser == 1011\)[^\n]*\n\t\{\s*\}\n",
+            "",
+            s,
+        )
+        if count == 1:
+            yield out.replace(utility, '#include "k_inc_generic"\n' + utility)
+
+
+def restore_dantooine_random(s, reference):
+    """Restore the boolean expression before the shared return."""
+    expr = 'GetGlobalNumber("DAN_RANDOM") && (5 == (5 || 6))'
+    if (
+        s.count(expr) == 1
+        and "if (nRandom > 0 && nRandom < 6)" in s
+        and b"DAN_RANDOM" in reference
+    ):
+        yield (
+            "int StartingConditional() {\n"
+            "\tint bResult;\n"
+            "\tint nRandom;\n\n"
+            '\tbResult = (nRandom > 0 && nRandom < 6) && (GetGlobalNumber("DAN_RANDOM") == (5 || 6));\n\n'
+            "\treturn bResult;\n"
+            "}\n"
+        )
+
+
 def restore_starmap_helper(s, folder, reference):
     """Select the earlier Star Map helper when the NCS retains its diagnostic."""
     utility = '#include "k_inc_utility"'
@@ -4218,6 +4309,8 @@ def proposals(path, folder, reference, profile="stock"):
         and (folder / "k_inc_tat_dialog.nss").is_file()
     ):
         return
+    for candidate in restore_ebo_history(s, folder, reference, profile):
+        yield encode_source(candidate)
     separated_dialog = tat_dialog_include(s, folder)
     if separated_dialog:
         yield encode_source(separated_dialog)
@@ -4227,6 +4320,10 @@ def proposals(path, folder, reference, profile="stock"):
             yield encode_source(separated_dialog)
         yield encode_source(candidate)
     if profile == "stock":
+        for candidate in restore_wookie_animation(s, reference):
+            yield encode_source(candidate)
+        for candidate in restore_dantooine_random(s, reference):
+            yield encode_source(candidate)
         for candidate in restore_duel_gender_check(s, reference):
             yield encode_source(candidate)
         for candidate in restore_starmap_helper(s, folder, reference):
