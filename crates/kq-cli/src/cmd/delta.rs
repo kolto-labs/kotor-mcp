@@ -1,5 +1,10 @@
 //! `kq delta` — structural compare of two decoded resources.
 
+mod git;
+pub(crate) mod inventory;
+pub(crate) mod lines;
+mod ncs;
+
 use std::path::PathBuf;
 
 use anyhow::{bail, Result};
@@ -40,8 +45,11 @@ pub struct Args {
     #[arg(long)]
     envelope: bool,
 
+    #[command(flatten)]
+    lines: lines::Options,
+
     /// Write the delta document to this file instead of stdout.
-    #[arg(short = 'o', long, value_name = "FILE")]
+    #[arg(short = 'o', long, value_name = "FILE", help_heading = "Options")]
     output: Option<PathBuf>,
 }
 
@@ -53,35 +61,64 @@ struct Report<'a> {
     equal: bool,
     changes: usize,
     ops: &'a [Op],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ncs: Option<ncs::Details>,
 }
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
-    let content_only = !args.envelope;
-    let (left, right) = load_pair(ctx, &args, content_only)?;
+    let mut style = ctx.out;
+    if args.output.is_some() {
+        style.color = false;
+    }
+    if args.lines.advanced.no_index {
+        let right = args
+            .right
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("--no-index requires two paths"))?;
+        let paths = if args.lines.reverse {
+            (right, args.left.as_str())
+        } else {
+            (args.left.as_str(), right)
+        };
+        return args.lines.git(paths, None, args.output.as_deref(), style);
+    }
+    let (mut left, mut right) = load_pair(ctx, &args, !args.envelope)?;
+    if args.lines.reverse {
+        std::mem::swap(&mut left, &mut right);
+    }
+    let both_ncs = kq_format::ncs::sniff(&left.raw) && kq_format::ncs::sniff(&right.raw);
+    if args.lines.enabled() {
+        return args
+            .lines
+            .run(&left, &right, both_ncs, args.output.as_deref(), style);
+    }
     let ops = delta::diff(&left.value, &right.value);
+    let ncs = both_ncs
+        .then(|| ncs::compare(&left.raw, &right.raw))
+        .transpose()?;
     let report = Report {
         schema: "kq-delta-1",
         left: &left.label,
         right: &right.label,
-        equal: ops.is_empty(),
+        equal: ops.is_empty() && ncs.as_ref().is_none_or(|detail| detail.exact),
         changes: ops.len(),
         ops: &ops,
+        ncs,
     };
 
+    if args.lines.quiet {
+        return Ok(if report.equal { exit::OK } else { exit::DIFFER });
+    }
     if let Some(path) = &args.output {
         let file = std::fs::File::create(path)?;
         serde_json::to_writer_pretty(std::io::BufWriter::new(file), &report)?;
     } else if ctx.out.text {
-        print_text(ctx, &left, &right, &ops);
+        print_text(ctx, &report);
     } else {
         ctx.out.json_value(&report)?;
     }
 
-    Ok(if ops.is_empty() {
-        exit::OK
-    } else {
-        exit::DIFFER
-    })
+    Ok(if report.equal { exit::OK } else { exit::DIFFER })
 }
 
 fn load_pair(ctx: &Ctx, args: &Args, content_only: bool) -> Result<(Loaded, Loaded)> {
@@ -92,7 +129,25 @@ fn load_pair(ctx: &Ctx, args: &Args, content_only: bool) -> Result<(Loaded, Load
         return side::load_shadow_pair(ctx, &args.left, content_only);
     }
     let from = args.from.as_deref().map(|f| ("--from", f));
-    let left = side::load(ctx, &args.left, from, content_only, None)?;
+    let load = |spec: &str, from, root| {
+        if args.lines.hex && (spec == "-" || std::path::Path::new(spec).is_file()) {
+            let raw = if spec == "-" {
+                let mut data = Vec::new();
+                std::io::Read::read_to_end(&mut std::io::stdin(), &mut data)?;
+                data
+            } else {
+                std::fs::read(spec)?
+            };
+            return Ok(Loaded {
+                label: spec.into(),
+                raw,
+                value: serde_json::Value::Null,
+                opaque: true,
+            });
+        }
+        side::load(ctx, spec, from, content_only, root)
+    };
+    let left = load(&args.left, from, None)?;
     let right_spec = args.right.as_deref().unwrap_or(&args.left);
     if args.right.is_none() && args.other.is_none() && args.against.is_none() {
         bail!("RIGHT is required unless --shadow, --against, or --other is set");
@@ -101,11 +156,9 @@ fn load_pair(ctx: &Ctx, args: &Args, content_only: bool) -> Result<(Loaded, Load
         .other
         .as_deref()
         .filter(|_| !looks_like_file(right_spec));
-    let right = side::load(
-        ctx,
+    let right = load(
         right_spec,
         args.against.as_deref().map(|f| ("--against", f)),
-        content_only,
         other,
     )?;
     Ok((left, right))
@@ -115,14 +168,25 @@ fn looks_like_file(spec: &str) -> bool {
     spec.contains('/') || spec.contains('\\') || std::path::Path::new(spec).exists()
 }
 
-fn print_text(ctx: &Ctx, left: &Loaded, right: &Loaded, ops: &[Op]) {
-    println!("--- {}", left.label);
-    println!("+++ {}", right.label);
-    if ops.is_empty() {
+fn print_text(ctx: &Ctx, report: &Report<'_>) {
+    println!("--- {}", report.left);
+    println!("+++ {}", report.right);
+    if let Some(detail) = &report.ncs {
+        if let Some(first) = &detail.first_difference {
+            println!("First NCS byte difference at file offset {}", first.offset);
+        }
+        if let Some(code) = &detail.first_code_difference {
+            println!(
+                "First post-header difference at {}: {} -> {}",
+                code.offset, detail.left["code_location"], detail.right["code_location"]
+            );
+        }
+    }
+    if report.equal {
         println!("(no changes)");
         return;
     }
-    for op in ops {
+    for op in report.ops {
         let path = delta::pointer_to_gron(op.path());
         let path = if path.is_empty() {
             "<root>"

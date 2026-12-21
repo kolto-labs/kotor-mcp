@@ -232,6 +232,101 @@ const SOURCE_KINDS: &[&str] = &[
     "talktable",
 ];
 
+// Only read-only options are exposed. Pull the help and allowed values from
+// the CLI so both transports describe the same algorithms and output modes.
+fn delta_properties() -> Value {
+    use crate::cmd::delta::lines::Options;
+    use clap::{ArgAction, Args};
+    let mut props = json!({
+        "left": { "type": "string", "description": "Left side: ResRef or resource file." },
+        "right": { "type": "string", "description": "Right side. Omit with shadow." },
+        "from": { "type": "string", "description": "Container label for the left copy." },
+        "against": { "type": "string", "description": "Container label for the right copy." },
+        "shadow": { "type": "boolean", "description": "Compare the loaded copy to the next overshadowed copy." },
+        "other": { "type": "string", "description": "Look up right (or the same ResRef) in this other install." },
+        "envelope": { "type": "boolean", "description": "Include the indexed resource envelopes." },
+        "context": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "Unified context lines." }
+    });
+    let options = Options::augment_args(clap::Command::new("delta"));
+    for arg in options.get_arguments() {
+        let key = arg.get_id().as_str();
+        // Context and format cover these aliases. Terminal escape sequences and
+        // NUL-delimited records are not useful in JSON-RPC.
+        if matches!(
+            key,
+            "unified"
+                | "context_lines"
+                | "stat"
+                | "numstat"
+                | "shortstat"
+                | "name_only"
+                | "name_status"
+                | "null"
+                | "color_moved"
+                | "color_moved_ws"
+                | "color_words"
+                | "ws_error_highlight"
+        ) {
+            continue;
+        }
+        let mut prop = match arg.get_action() {
+            ArgAction::SetTrue => json!({"type":"boolean"}),
+            ArgAction::Append => json!({"type":"array","items":{"type":"string"}}),
+            _ if key == "inter_hunk_context" => {
+                json!({"type":"integer","minimum":0,"maximum":65535})
+            }
+            _ if key == "rename_limit" => {
+                json!({"type":"integer","minimum":0,"maximum":4294967295u64})
+            }
+            _ if key == "abbrev" => json!({"type":"integer","minimum":0,"maximum":255}),
+            _ => json!({"type":"string"}),
+        };
+        let mut choices: Vec<_> = arg
+            .get_possible_values()
+            .iter()
+            .map(|v| v.get_name().to_owned())
+            .collect();
+        if key == "format" {
+            choices.push("udiff".into());
+        }
+        if !choices.is_empty() {
+            prop["enum"] = json!(choices);
+        }
+        if let Some(help) = arg.get_help() {
+            prop["description"] = json!(help.to_string());
+        }
+        props[key] = prop;
+    }
+    props
+}
+
+fn inventory_properties(mut props: Value) -> Value {
+    props["diff_filter"] = json!({"type":"string","description":"A, D, M for added, deleted, modified. Use lowercase to exclude."});
+    props["reverse"] = json!({"type":"boolean","description":"Reverse the inventories."});
+    props["quiet"] = json!({"type":"boolean","description":"Return only a difference indicator."});
+    props["format"] =
+        json!({"type":"string","enum":["stat","shortstat","name-only","name-status"]});
+    props
+}
+
+fn inventory_flags(argv: &mut Vec<String>, a: &ToolArgs) -> Result<(), String> {
+    if let Some(filter) = a.str("diff_filter")? {
+        argv.push(format!("--diff-filter={filter}"));
+    }
+    for key in ["reverse", "quiet"] {
+        if a.bool(key)? {
+            argv.push(format!("--{key}"));
+        }
+    }
+    if let Some(mode) = a.str("format")? {
+        if !matches!(mode, "stat" | "shortstat" | "name-only" | "name-status") {
+            return Err("invalid inventory report format".into());
+        }
+        argv.push(format!("--{mode}"));
+    }
+    Ok(())
+}
+
 fn install_prop() -> Value {
     json!({
         "type": "string",
@@ -1065,15 +1160,9 @@ reference graph. With `name`, show one ResRef or module: who references it and w
             ToolKind::Read,
             "Structured diff of two decoded resources. Compare two ResRefs or files, two copies \
 of one ResRef (`from`/`against`), the loaded copy against what it shadows (`shadow`), or the \
-same ResRef across installs (`other`).",
-            json!({
-                "left": { "type": "string", "description": "Left side: ResRef or resource file." },
-                "right": { "type": "string", "description": "Right side. Omit with `shadow`." },
-                "from": { "type": "string", "description": "Container label for the left copy." },
-                "against": { "type": "string", "description": "Container label for the right copy." },
-                "shadow": { "type": "boolean", "description": "Compare the loaded copy to the next overshadowed copy." },
-                "other": { "type": "string", "description": "Look up `right` (or the same ResRef) in this other install." },
-            }),
+same ResRef across installs (`other`). For two NCS inputs, also check complete byte \
+equality and report SHA-256 hashes and first differing offsets under `ncs`. Use `format` for line-oriented output. Advanced Git filters and no_index (filesystem trees) require Git on PATH.",
+            delta_properties(),
             &["left"],
         ),
         tool(
@@ -1094,13 +1183,13 @@ same ResRef across installs (`other`).",
             "Compare two KotOR installations",
             ToolKind::Read,
             "List changed indexed resource copies across two installations, including copies inside archives.",
-            json!({
+            inventory_properties(json!({
                 "other": { "type": "string", "description": "Path to the second installation." },
                 "pattern": { "type": "string", "description": "Optional ResRef pattern." },
                 "type": types_prop(),
                 "module": modules_prop(),
                 "source": source_prop(),
-            }),
+            })),
             &["other"],
         ),
         tool(
@@ -1108,11 +1197,11 @@ same ResRef across installs (`other`).",
             "Compare two module archives",
             ToolKind::Read,
             "List added, removed, and modified resource payloads in two named module archives.",
-            json!({
+            inventory_properties(json!({
                 "left": { "type": "string", "description": "Left archive filename." },
                 "right": { "type": "string", "description": "Right archive filename. Defaults to left with other." },
                 "other": { "type": "string", "description": "Look up the right archive in this installation." },
-            }),
+            })),
             &["left"],
         ),
         tool(
@@ -1372,6 +1461,28 @@ same ResRef across installs (`other`).",
                 "no_backup": {"type":"boolean"},
             }),
             &["package"],
+        ),
+        tool(
+            "kq_reconstruct",
+            "Reconstruct NWScript",
+            ToolKind::Read,
+            "Propose NSS from an NSS or NCS file, or summarize a source directory. Checks complete compiled bytes. NSS alone uses a local build as reference. No output files are written.",
+            json!({
+                "target": {"type":"string", "description":"Local NSS, NCS, or directory of NSS files."},
+                "nwscript": {"type":"string", "description":"Game routine table. Defaults to the server setting."},
+                "game": {"type":"string", "enum":["k1","k2"]},
+                "include_dir": {"oneOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}], "description":"Ordered include search roots."},
+                "authoritative_ncs": {"type":"string", "description":"Reference binary for one NSS file."},
+                "candidate": {"type":"string", "description":"Optional proposed NSS to check against the input file before reconstruction."},
+                "limit": {"type":"integer","minimum":1},
+                "check_idempotency": {"type":"integer","minimum":0},
+                "no_includes": {"type":"boolean"},
+                "no_identifiers": {"type":"boolean"},
+                "no_constants": {"type":"boolean"},
+                "no_syntax": {"type":"boolean"},
+                "diff": {"type":"boolean","description":"Include a unified source diff for one NSS input."}
+            }),
+            &["target", "game"],
         ),
         tool(
             "kq_compile",
@@ -1881,7 +1992,9 @@ pub fn build_argv(
     if let Some(p) = install {
         argv.push(format!("--install={}", p.display()));
     }
-    if let Some(p) = &defaults.nwscript {
+    if let Some(path) = a.str("nwscript")? {
+        argv.push(format!("--nwscript={path}"));
+    } else if let Some(p) = &defaults.nwscript {
         argv.push(format!("--nwscript={}", p.display()));
     }
     if defaults.no_cache {
@@ -2015,10 +2128,31 @@ pub fn build_argv(
         }
         "kq_delta" => {
             argv.push("delta".into());
-            opt(&mut argv, "from", a.str("from")?);
-            opt(&mut argv, "against", a.str("against")?);
-            opt(&mut argv, "other", a.str("other")?);
-            flag(&mut argv, "shadow", a.bool("shadow")?);
+            // Schema keys are validated above. Never forward arbitrary Git arguments.
+            for (key, prop) in &props {
+                if !args.contains_key(key) || matches!(key.as_str(), "install" | "left" | "right") {
+                    continue;
+                }
+                let long = if key == "context" {
+                    "context-lines".into()
+                } else {
+                    key.replace('_', "-")
+                };
+                match prop["type"].as_str() {
+                    Some("boolean") => flag(&mut argv, &long, a.bool(key)?),
+                    Some("integer") => {
+                        if let Some(n) = a.uint(key)? {
+                            argv.push(format!("--{long}={n}"));
+                        }
+                    }
+                    Some("array") => {
+                        for value in a.strs(key)? {
+                            opt(&mut argv, &long, Some(value));
+                        }
+                    }
+                    _ => opt(&mut argv, &long, a.str(key)?),
+                }
+            }
             positionals.extend(a.str("left")?.map(str::to_string));
             positionals.extend(a.str("right")?.map(str::to_string));
         }
@@ -2031,12 +2165,14 @@ pub fn build_argv(
         }
         "kq_install_diff" => {
             argv.push("install-diff".into());
+            inventory_flags(&mut argv, &a)?;
             filters(&mut argv, &a)?;
             positionals.extend(a.str("other")?.map(str::to_owned));
             positionals.extend(a.str("pattern")?.map(str::to_owned));
         }
         "kq_module_diff" => {
             argv.push("module-diff".into());
+            inventory_flags(&mut argv, &a)?;
             opt(&mut argv, "other", a.str("other")?);
             positionals.extend(a.str("left")?.map(str::to_owned));
             positionals.extend(a.str("right")?.map(str::to_owned));
@@ -2202,6 +2338,30 @@ pub fn build_argv(
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             positionals.extend(a.str("package")?.map(str::to_string));
+        }
+        "kq_reconstruct" => {
+            argv.push("reconstruct".into());
+            opt(&mut argv, "game", a.str("game")?);
+            for dir in a.strs("include_dir")? {
+                opt(&mut argv, "include-dir", Some(dir));
+            }
+            opt(&mut argv, "authoritative-ncs", a.str("authoritative_ncs")?);
+            opt(&mut argv, "candidate", a.str("candidate")?);
+            for key in ["limit", "check_idempotency"] {
+                if let Some(n) = a.uint(key)? {
+                    argv.push(format!("--{}={n}", key.replace('_', "-")));
+                }
+            }
+            for key in [
+                "no_includes",
+                "no_identifiers",
+                "no_constants",
+                "no_syntax",
+                "diff",
+            ] {
+                flag(&mut argv, &key.replace('_', "-"), a.bool(key)?);
+            }
+            positionals.extend(a.str("target")?.map(str::to_owned));
         }
         "kq_compile" => {
             argv.push("compile".into());
@@ -2799,6 +2959,26 @@ fn call_tool(
         Ok(run) => run,
         Err(e) => return Ok(tool_result(format!("could not run kq: {e:#}"), true)),
     };
+    if matches!(name, "kq_delta" | "kq_module_diff" | "kq_install_diff")
+        && matches!(run.code, exit::OK | exit::DIFFER)
+        && run.stdout.is_empty()
+    {
+        let status = json!({"different":run.code==exit::DIFFER,"exit_code":run.code});
+        return Ok(tool_result_with_structured(
+            status.to_string(),
+            false,
+            Some(status),
+        ));
+    }
+    if name == "kq_reconstruct" && run.code != exit::OK {
+        if let Ok(json) = serde_json::from_str::<Value>(&run.stdout) {
+            return Ok(tool_result_with_structured(
+                truncate(run.stdout),
+                run.code != exit::NO_MATCH,
+                Some(json),
+            ));
+        }
+    }
     if run.code == exit::OK
         && name == "kq_cat"
         && matches!(
