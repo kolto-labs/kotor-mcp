@@ -1059,6 +1059,14 @@ directory with the stock K1 files. For the six Dreshdae scripts, add
 updates that the other omits. The shared party recovery helper is
 `k_inc_revive.nss` in TSL's vanilla Scripts directory.
 
+For earlier K1 combat scripts, add `k_inc_gen_base.nss`, `k_inc_gen_early.nss` and the corresponding
+`k_inc_end_early.nss`, `k_inc_man_early.nss` and `k_inc_unk_early.nss` files.
+These versions omit seven diagnostic calls. They also differ in how they
+check Valor effects and handle a failed grenade selection. The stock files
+remain available for later scripts. The intermediate version uses
+`k_inc_gen_mid.nss` and `k_inc_tat_mid.nss`. It retains the shield and
+grenade messages while omitting the three Valor messages.
+
 For older TSL combat scripts, put the reconstructed `k_inc_ai_base.nss`,
 `k_inc_ai_old.nss`, `k_inc_ai_alt.nss` and `k_inc_grenade.nss` alongside the shipped TSL includes
 in a separate working directory. Pass it to `--includes`. The matcher follows

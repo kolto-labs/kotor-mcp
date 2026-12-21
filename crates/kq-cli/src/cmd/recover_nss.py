@@ -171,7 +171,8 @@ class Library:
             }
         self.index = defaultdict(list)
         for inc, fs in self.defs.items():
-            if inc in (
+            if inc.endswith(("_early", "_mid")) or inc in (
+                "k_inc_gen_base",
                 "k_inc_tat_old",
                 "k_inc_man_old",
                 "k_inc_util_old",
@@ -449,7 +450,9 @@ def ordered_globals(s, reference):
         return
     directives = list(re.finditer(r'(?m)^#include\s+"([^"]+)"[^\n]*\n', s))
     existing = {m[1] for m in directives}
-    if "k_inc_generic" in existing:
+    if "k_inc_generic" in existing or any(
+        i.endswith(("_early", "_mid")) for i in existing
+    ):
         return
     # The shipped generic initializers occupy 2396 bytes. With utility the
     # combined block occupies 3000. The first initialized int identifies order.
@@ -481,7 +484,7 @@ def generic_positions(s):
     """Initialized globals before an omitted include change the stack layout."""
     code = mask(s)
     if not re.search(r"\bGN_SetSpawnInCondition\s*\(", code) or re.search(
-        r'(?m)^\s*#include\s+"k_inc_(?:generic|walkways)"', s
+        r'(?m)^\s*#include\s+"k_inc_(?:generic|walkways|gen_early|gen_mid)"', s
     ):
         return
     entry = HEADER.search(code)
@@ -829,6 +832,93 @@ def switch_variants(s):
             yield replace(out, {"int3": "nAnimation", "oPC": "oMechanic"})
 
 
+def early_combat(s, folder, reference):
+    """Use diagnostic strings to distinguish two K1 combat revisions."""
+    if (
+        b"START DETERMINE COMBAT ROUND" not in reference
+        or b"Spell Effect 22" in reference
+    ):
+        return
+    diagnostics = [
+        marker in reference
+        for marker in (
+            b"Terminating AI from Shields",
+            b"Forcefield Search Fallthrough",
+            b"Grenade AI Fall Through",
+        )
+    ]
+    if any(diagnostics) and not all(diagnostics):
+        return
+    revision = "mid" if all(diagnostics) else "early"
+    out = s
+    for owner, short in (
+        ("generic", "gen"),
+        ("man", "man"),
+        ("end", "end"),
+        ("unk", "unk"),
+        ("tat", "tat"),
+    ):
+        old = f'#include "k_inc_{owner}"'
+        name = f"k_inc_{short}_{revision}"
+        if old in out and (folder / (name + ".nss")).is_file():
+            out = out.replace(old, f'#include "{name}"')
+    if out == s:
+        return
+    warning = "Bytecode match for main function, mismatch in include functions due to changes in k_inc_generic during development."
+    out = out.removeprefix("// Bytecode does not match. " + warning + "\n\n")
+    out = out.removeprefix("// " + warning + "\n\n").replace(" " + warning, "")
+    out = re.sub(r"(?m)^ +(?=\t|void main|})", "", out)
+    out = out.replace(
+        "// Byte code does not match. Original appears to use an earlier version of ActionStartConversation",
+        "// Original appears to use an earlier version of ActionStartConversation",
+        1,
+    ).removeprefix("// Byte code does not match\n")
+    out = re.sub(r"(?m)^[ \t]+$", "", out).lstrip("\n")
+    yield out
+    if '#include "k_inc_gen_early"' in out and '#include "k_inc_utility"' not in out:
+        for candidate in ordered_globals(
+            s.replace('#include "k_inc_generic"\n', ""), reference
+        ):
+            if '#include "k_inc_utility"' in candidate:
+                yield candidate.replace('"k_inc_generic"', '"k_inc_gen_early"')
+
+    # Preserve the order of a group of locals when their initializers all
+    # follow the change of faction in the reference.
+    block = re.search(
+        r"(?m)^((?:\tobject \w+ = [^;\n]+;\n)+)\n(\tChangeToStandardFaction\(OBJECT_SELF, [^;]+;\n)\n",
+        out,
+    )
+    if block:
+        yield out[: block.start()] + block[2] + "\n" + block[1] + "\n" + out[
+            block.end() :
+        ]
+
+    # A decompiler may hoist a local above other actions. Try its first use
+    # in the same block, keeping the declaration above any nested scopes.
+    for name in ("oCarth", "oPC", "oSaber"):
+        code = mask(out)
+        decl = re.search(r"(?m)^\tobject " + name + r" = [^;\n]+;\n", code)
+        if not decl:
+            continue
+        use = re.search(r"\b" + name + r"\b", code[decl.end() :])
+        if not use:
+            continue
+        pos = code.rfind("\n", 0, decl.end() + use.start()) + 1
+        if pos <= decl.end() or not re.match(r"\t(?:if |DelayCommand\()", code[pos:]):
+            continue
+        between = code[decl.end() : pos]
+        if between.count("{") != between.count("}"):
+            continue
+        out = (
+            out[: decl.start()]
+            + out[decl.end() : pos].lstrip("\n")
+            + out[decl.start() : decl.end()]
+            + "\n"
+            + out[pos:]
+        )
+        yield out
+
+
 def module_variants(s, folder):
     """Use only helper definitions and historical headers present in the library."""
     if '#include "k_inc_man"' in s and (folder / "k_inc_man_old.nss").is_file():
@@ -958,6 +1048,8 @@ def proposals(path, folder, reference, profile="stock"):
         yield ('#include "k_inc_utility"\r\n\r\n' + s.replace("\n", "\r\n")).encode(
             "latin1"
         )
+    for variant in early_combat(s, folder, reference):
+        yield encode_source(variant)
     for variant in switch_variants(s):
         yield encode_source(variant)
     for variant in module_variants(s, folder):
