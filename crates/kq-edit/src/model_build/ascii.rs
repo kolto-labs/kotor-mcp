@@ -30,7 +30,7 @@ struct Geometry {
     lightmap_indices: Option<Vec<[usize; 3]>>,
 }
 
-fn numbers<const N: usize>(fields: &[&str]) -> Result<[f32; N]> {
+pub(super) fn numbers<const N: usize>(fields: &[&str]) -> Result<[f32; N]> {
     ensure!(fields.len() == N, "expected {N} numbers");
     let mut result = [0.0_f32; N];
     for (value, field) in result.iter_mut().zip(fields) {
@@ -40,7 +40,7 @@ fn numbers<const N: usize>(fields: &[&str]) -> Result<[f32; N]> {
     Ok(result)
 }
 
-fn rows<'a, T>(
+pub(super) fn rows<'a, T>(
     lines: &mut impl Iterator<Item = (usize, Vec<&'a str>)>,
     count: &str,
     mut row: impl FnMut(&[&str]) -> Result<T>,
@@ -154,7 +154,17 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
 pub(super) fn parse_model(
     text: &str,
 ) -> Result<(StaticMesh, Vec<super::animation::Clip>, TileSettings)> {
-    let (meshes, animations, settings) = parse_tile(text)?;
+    let TileAscii {
+        meshes,
+        animations,
+        settings,
+        collision,
+        ..
+    } = parse_tile(text)?;
+    ensure!(
+        collision.is_none(),
+        "mesh-only ASCII import cannot include collision"
+    );
     let [(_, mesh)] =
         <[_; 1]>::try_from(meshes).map_err(|_| anyhow::anyhow!("expected exactly one mesh"))?;
     Ok((mesh, animations, settings))
@@ -162,9 +172,15 @@ pub(super) fn parse_model(
 
 pub(super) type NamedMesh = (String, StaticMesh);
 
-pub(super) fn parse_tile(
-    text: &str,
-) -> Result<(Vec<NamedMesh>, Vec<super::animation::Clip>, TileSettings)> {
+pub(super) struct TileAscii {
+    pub name: String,
+    pub meshes: Vec<NamedMesh>,
+    pub collision: Option<super::collision::Collision>,
+    pub animations: Vec<super::animation::Clip>,
+    pub settings: TileSettings,
+}
+
+pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let mut lines = text
         .trim_start_matches('\u{feff}')
         .lines()
@@ -179,6 +195,7 @@ pub(super) fn parse_tile(
     let mut root_seen = false;
     let mut mesh_name = None;
     let mut meshes = Vec::new();
+    let mut collision = None;
     let mut inline_vertices = false;
     let mut animations = Vec::new();
     let mut settings = TileSettings::default();
@@ -230,6 +247,16 @@ pub(super) fn parse_tile(
                     mesh_name = Some(*mesh);
                     seen.clear();
                     section = Section::Mesh;
+                }
+                (Section::Geometry, "node", [kind, node])
+                    if kind.eq_ignore_ascii_case("aabb") && root_seen =>
+                {
+                    ensure!(collision.is_none(), "a tile may contain one AABB node");
+                    collision = Some(super::collision::read(
+                        node,
+                        name.context("missing model name")?,
+                        &mut lines,
+                    )?);
                 }
                 (Section::Root | Section::Mesh, "{", []) if seen.len() == 1 => {
                     braced_node = true;
@@ -337,11 +364,15 @@ pub(super) fn parse_tile(
                 }
                 (Section::Mesh, "indices_offsets_count", ["1"]) if braced_node => {}
                 (Section::Geometry, "endmodelgeom", [model])
-                    if !meshes.is_empty() && name == Some(*model) =>
+                    if (!meshes.is_empty() || collision.is_some()) && name == Some(*model) =>
                 {
                     section = Section::EndGeometry;
                 }
                 (Section::EndGeometry, "newanim", [label, model]) if name == Some(*model) => {
+                    ensure!(
+                        collision.is_none(),
+                        "animated tile authoring does not support AABB nodes"
+                    );
                     let [(mesh, _)] = meshes.as_slice() else {
                         bail!("animation authoring requires a single mesh node");
                     };
@@ -376,7 +407,13 @@ pub(super) fn parse_tile(
         .into_iter()
         .map(|(node, geometry)| Ok((node, geometry.into_mesh(name)?)))
         .collect::<Result<_>>()?;
-    Ok((meshes, animations, settings))
+    Ok(TileAscii {
+        name: name.into(),
+        meshes,
+        collision,
+        animations,
+        settings,
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -601,9 +638,9 @@ pub(super) fn export(
         affected_by_fog: model.ignorefog == 0,
         animation_scale: model.animation_scale,
     };
-    let [node] = root.children.as_slice() else {
+    if root.children.len() != 1 || root.children[0].kind == NodeKind::Aabb {
         ensure!(
-            root.kind == NodeKind::Dummy && root.children.len() > 1,
+            root.kind == NodeKind::Dummy && !root.children.is_empty(),
             "tile ASCII export requires a dummy root and at least one trimesh"
         );
         ensure!(
@@ -611,14 +648,15 @@ pub(super) fn export(
             "multi-mesh ASCII export requires a static tile"
         );
         let text = project_static_tile(&model.name, &root.children, settings)?;
-        let (meshes, _, settings) = parse_tile(&text)?;
-        let compiled = super::encode_static_meshes(game, &model.name, &meshes, settings)?;
+        let tile = parse_tile(&text)?;
+        let compiled = super::encode_static_meshes(game, &tile)?;
         ensure!(
             compiled.mdl == mdl && compiled.mdx == mdx,
             "this MDL/MDX pair cannot round-trip through the tile ASCII compiler"
         );
         return Ok(text);
-    };
+    }
+    let node = &root.children[0];
     ensure!(
         root.kind == NodeKind::Dummy && node.kind == NodeKind::Trimesh,
         "tile ASCII export requires a dummy root and trimesh"
@@ -730,6 +768,11 @@ fn project_static_tile(
 
     let mut text = tile_header(name, settings);
     for node in nodes {
+        if node.kind == NodeKind::Aabb {
+            ensure!(node.children.is_empty(), "AABB node may not have children");
+            super::collision::write(&mut text, name, node)?;
+            continue;
+        }
         ensure!(
             node.kind == NodeKind::Trimesh && node.children.is_empty(),
             "multi-mesh tile export requires direct trimesh children"
