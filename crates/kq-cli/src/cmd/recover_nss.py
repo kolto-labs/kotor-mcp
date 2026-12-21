@@ -378,6 +378,74 @@ def star_forge_encounter(s, path, library):
             )
 
 
+def nar_party_cleanup(s, path, folder):
+    """Restore the shipped tag lookup while retaining each Nar Shaddaa scene."""
+    if (
+        "#include" in s
+        or not path.parent.name.startswith(("301NAR_", "303NAR_", "304NAR_"))
+        or '"visasmarr"' not in s
+    ):
+        return
+    header = folder / "k_inc_glob_party.nss"
+    if not header.is_file():
+        return
+    declarations = header.read_text("latin1")
+    start = declarations.find("string GetNPCTag(")
+    end = declarations.find("string GetPuppetTag(", start)
+    if start < 0 or end < start:
+        return
+    expected = re.findall(r'return\s+"([^"]+)"', declarations[start:end])
+    code = mask(s)
+    bodies = {
+        name: (sig, s[pos:code.index("{", pos)+len(body)+2].strip())
+        for name, sig, body, pos in functions(code)
+    }
+    lookups = [
+        name for name,(sig,body) in bodies.items()
+        if sig == ("string", ("int",))
+        and re.fullmatch(r"sub\d+",name)
+        and re.findall(r'return\s+"([^"]+)"',body) == expected
+    ]
+    if len(expected) != 13 or len(lookups) != 1 or "main" not in bodies:
+        return
+    lookup = lookups[0]
+    names = {lookup:"GetNPCTag"}
+    raw = []
+    for name, (_, body) in bodies.items():
+        if name == lookup:
+            continue
+        if not re.fullmatch(r"sub\d+",name) and name != "main":
+            return
+        if name != "main":
+            if 'SpawnAvailableNPC(' in body:
+                names[name] = "SpawnPartyMemberAtWaypoint"
+                body = replace(body, {"intParam1":"nNPC", "stringParam2":"sWaypoint", "string1":"sSpawnTag",
+                                      "string2":"sMemberTag", "object1":"oWaypoint", "object3":"oMember"})
+            elif 'ActionJumpToLocation(' in body and '"WP_move_"' in body:
+                names[name] = "StagePartyMember"
+                body = replace(body, {"intParam1":"nNPC", "string1":"sMemberTag", "string3":"sWaypoint", "object1":"oMember"})
+            elif re.fullmatch(r'void sub\d+\(\)\s*\{\s*RemoveNPCFromPartyToBase\(0\);\s*\}',body):
+                names[name] = "ReturnAttonToBase"
+                body = body.replace("RemoveNPCFromPartyToBase(0)", "RemoveNPCFromPartyToBase(NPC_ATTON)")
+            elif lookup+"(" in body and "DestroyObject(" in body:
+                if "RemoveNPCFromPartyToBase(" in body:
+                    names[name] = "ClearPartyMemberExceptAtton"
+                elif "IsObjectPartyMember(" in body:
+                    names[name] = "RemoveInactivePartyMember"
+                else:
+                    names[name] = "RemovePartyMemberObject"
+                body = replace(body, {"intParam1":"nNPC", "string1":"sMemberTag", "object1":"oMember"})
+            else:
+                return
+        elif re.search(r"int int1 = \d+;\s*while \(\(int1 < 12\)\)",body):
+            body = replace(body, {"int1":"nNPC"})
+        raw.append(body)
+    out = replace("\n\n".join(raw),names)
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+)\b",mask(out)):
+        return
+    return '#include "k_inc_glob_party"\n\n' + out + "\n"
+
+
 def scene_helpers(s, folder):
     """Keep scene-specific routines when extracting common party helpers."""
     if (
@@ -5928,6 +5996,9 @@ def proposals(path, folder, reference, profile="stock"):
     swoop = swoop_damage(s) or swoop_vectors(s)
     if swoop:
         yield encode_source(swoop)
+    nar_scene = nar_party_cleanup(s, path, folder)
+    if nar_scene:
+        yield encode_source(nar_scene)
     scene = scene_helpers(s, folder)
     if scene and scene.strip() != s.strip():
         yield encode_source(scene)
