@@ -232,6 +232,83 @@ fn typed_json_round_trips_all_formats() {
 }
 
 #[test]
+fn typed_json_preserves_nonfinite_gff_bits() {
+    use serde_json::{json, Value};
+
+    let mut gff = GffFile::new_file("UTI ", "special.uti");
+    for (label, value) in [
+        ("Single", FieldValue::Float(f32::from_bits(0xffc0_1234))),
+        (
+            "Double",
+            FieldValue::Double(f64::from_bits(0x7ff8_0000_0000_4321)),
+        ),
+        (
+            "Orientation",
+            FieldValue::Orientation([f32::INFINITY, f32::NEG_INFINITY, -0.0, 1.5]),
+        ),
+        (
+            "Position",
+            FieldValue::Position([f32::from_bits(0x7f80_0001), 2.0, 3.0]),
+        ),
+    ] {
+        gff.root.add_field(GffField::new(label, value));
+    }
+    let expected = Doc::Gff(gff).encode().unwrap();
+    let parsed = Doc::parse(&expected, "uti", "special.uti").unwrap();
+    let typed = to_typed_json(&parsed);
+    assert_eq!(typed["fields"][0]["value"], json!({"bits":"0xffc01234"}));
+    assert_eq!(
+        typed["fields"][1]["value"],
+        json!({"bits":"0x7ff8000000004321"})
+    );
+    assert_eq!(
+        typed["fields"][2]["value"],
+        json!([{"bits":"0x7f800000"}, {"bits":"0xff800000"}, -0.0, 1.5])
+    );
+
+    let serialized = serde_json::to_vec(&typed).unwrap();
+    let decoded: Value = serde_json::from_slice(&serialized).unwrap();
+    assert_eq!(
+        from_typed_json(&decoded).unwrap().encode().unwrap(),
+        expected
+    );
+
+    for (field, invalid) in [
+        (0, json!(null)),
+        (0, json!(1.0e100)),
+        (0, json!({"bits":"0x3f800000"})),
+        (0, json!({"bits":"0x7f800000", "extra":1})),
+        (1, json!({"bits":"0x7f800000"})),
+        (3, json!([2.0, 3.0, {"bits":"0xn0000000"}])),
+    ] {
+        let mut invalid_doc = typed.clone();
+        invalid_doc["fields"][field]["value"] = invalid;
+        assert!(from_typed_json(&invalid_doc).is_err());
+    }
+}
+
+#[test]
+fn typed_json_preserves_nonfinite_tlk_sound_length() {
+    use serde_json::json;
+
+    let mut source = synthetic_tlk().encode().unwrap();
+    source[56..60].copy_from_slice(&0xffc0_1234u32.to_le_bytes());
+    let parsed = Doc::parse(&source, "tlk", "special.tlk").unwrap();
+    let mut typed = to_typed_json(&parsed);
+    assert_eq!(
+        typed["entries"][0]["sound_length"],
+        json!({"bits":"0xffc01234"})
+    );
+    assert_eq!(from_typed_json(&typed).unwrap().encode().unwrap(), source);
+
+    typed["entries"][0]["sound_length"] = json!(null);
+    let legacy = from_typed_json(&typed).unwrap().encode().unwrap();
+    assert_eq!(&legacy[56..60], &0.0f32.to_le_bytes());
+    typed["entries"][0]["sound_length"] = json!({"bits":"0x7f8000000"});
+    assert!(from_typed_json(&typed).is_err());
+}
+
+#[test]
 fn gff_ops_set_missing_requires_type_and_rejects_invalid_values() {
     let mut doc = synthetic_gff();
 
