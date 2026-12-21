@@ -3901,3 +3901,42 @@ fn mcp_texture_conversion_exports_one_flipbook_frame() {
     assert_eq!(&std::fs::read(&output).unwrap()[18..], &[0, 255, 0, 255]);
     assert_eq!(std::fs::read(&input).unwrap(), original);
 }
+
+#[test]
+fn mcp_flipbook_build_preserves_frame_sequence_and_mips() {
+    use odyssey_formats::dds;
+    use odyssey_formats::tpc::{Flipbook, PixelFormat};
+
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first.dds");
+    let second = dir.path().join("second.dds");
+    let output = dir.path().join("effect.tpc");
+    let red = vec![0, 0xf8, 0, 0, 0, 0, 0, 0];
+    let green = vec![0xe0, 7, 0, 0, 0, 0, 0, 0];
+    let first_levels = vec![red; 3];
+    let second_levels = vec![green; 3];
+    std::fs::write(
+        &first,
+        dds::encode(4, 4, PixelFormat::Bc1, &first_levels).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        &second,
+        dds::encode(4, 4, PixelFormat::Bc1, &second_levels).unwrap(),
+    )
+    .unwrap();
+    let args = json!({
+        "frames":[second,first],"columns":2,"rows":1,"fps":12.5,"output":output
+    });
+    let mut preview = args.clone();
+    preview["dry_run"] = json!(true);
+    let replies = session(dir.path(), &[call(1, "kq_flipbook_build", preview)]);
+    assert_eq!(replies[0]["result"]["structuredContent"]["frames"], 2);
+    assert!(!output.exists());
+
+    let replies = session(dir.path(), &[call(2, "kq_flipbook_build", args)]);
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    let tpc = Flipbook::parse(&std::fs::read(&output).unwrap()).unwrap();
+    assert_eq!(tpc.frames, vec![second_levels, first_levels]);
+    assert_eq!(tpc.grid().unwrap().frames_per_second, 12.5);
+}
