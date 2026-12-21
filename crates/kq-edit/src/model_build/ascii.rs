@@ -922,6 +922,7 @@ donemodel sample
                 &pair.mdx,
                 std::path::Path::new("sample.mdl"),
                 false,
+                false,
             )
             .unwrap();
             assert!(ascii.contains("texindices1 2"));
@@ -941,6 +942,7 @@ donemodel sample
             &pair.mdl,
             &pair.mdx,
             std::path::Path::new("sample.mdl"),
+            false,
             false,
         )
         .unwrap_err();
