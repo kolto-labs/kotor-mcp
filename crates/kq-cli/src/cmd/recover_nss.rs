@@ -14,7 +14,7 @@ pub struct Args {
     /// Historical declaration to test in a temporary copy of nwscript.
     #[arg(long, default_value = "stock", value_parser = ["stock","conversation","party-gui","join","bark","module","pazaak","conversation-5"])]
     profile: String,
-    /// Print the reconstructed K1 treasure include after verifying its caller.
+    /// Print the reconstructed K1 or TSL treasure include after verifying its caller.
     #[arg(long)]
     emit_treasure_include: bool,
     /// Original NCS from the same archive.
@@ -89,8 +89,8 @@ fn declarations(game: &str, profile: &str, mut bytes: Vec<u8>) -> anyhow::Result
 pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
     if a.emit_treasure_include {
         ensure!(
-            a.game == "1" && a.profile == "stock",
-            "treasure recovery requires stock K1 declarations"
+            a.profile == "stock",
+            "treasure recovery requires stock declarations"
         );
         ensure!(
             !a.includes.join("k_inc_tres_old.nss").exists(),
@@ -127,7 +127,11 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
         .arg(&a.includes)
         .arg(&a.reference)
         .arg(&a.profile)
-        .args(a.emit_treasure_include.then_some("treasure"))
+        .args(a.emit_treasure_include.then_some(if a.game == "2" {
+            "treasure2"
+        } else {
+            "treasure"
+        }))
         .output()
         .context("running Python 3 for include recovery")?;
     ensure!(

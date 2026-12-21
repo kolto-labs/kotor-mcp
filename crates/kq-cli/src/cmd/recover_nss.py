@@ -317,7 +317,11 @@ class Library:
                 43: ["k_inc_treas_k2"],
                 128: generic,
                 155: utility + generic if globals[0][1] == "0" else generic + utility,
-                171: generic + ["k_inc_debug", "k_inc_treas_k2"],
+                171: (
+                    ["k_inc_debug", "k_inc_treas_k2"] + generic
+                    if globals[0][1] == "0"
+                    else generic + ["k_inc_debug", "k_inc_treas_k2"]
+                ),
                 117: generic,
                 144: utility + generic if globals[0][1] == "0" else generic + utility,
                 151: ["k_inc_tat"],
@@ -356,6 +360,9 @@ class Library:
                 if globals[0][1] == "0"
                 else generic_names + util_names
             )
+            if n == 171 and globals[0][1] == "0":
+                # Treasure pulls in utility and the crystal globals before AI.
+                names = util_names + [None] * (43 - len(util_names)) + generic_names
             if events:
                 names = [k for k, _ in self.events]
             if n in (151, 156, 158, 175):
@@ -1057,6 +1064,37 @@ def switch_variants(s):
             actions = re.sub(r"(?m)^\t\t", "", s[start:end])
             out = prefix + "\t}\n" + actions + s[end + len("\t\tdefault:\n\t}\n") :]
             yield replace(out, {"int3": "nAnimation", "oPC": "oMechanic"})
+
+
+def tsl_treasure_header(folder):
+    """Recover the revision before the three saber index corrections."""
+    path = folder / "k_inc_treas_k2.nss"
+    if not path.is_file():
+        return
+    s = path.read_text("latin1")
+    if "\0" in s or "GetTreasureSpecific" not in s:
+        return
+    for item in (141, 142, 143):
+        pattern = (
+            rf"(?m)(^[ \t]*case {item}:\s*\n[ \t]*nItemLevel = \(nItemLevel - 3\)/3;\s*\n)"
+            r"[ \t]*// no number 6[ \t]*\n[ \t]*if\(nItemLevel == 6\) nItemLevel = 5;[ \t]*\n"
+        )
+        s, count = re.subn(pattern, r"\1", s)
+        if count != 1:
+            return
+    # The color crystal branch still skips cyan in the earlier scripts.
+    if s.count("if(nItemLevel == 6) nItemLevel = 5;") != 1:
+        return
+    return encode_source(
+        "// Reconstructed TSL treasure revision before the saber index corrections.\n"
+        + s.expandtabs(4)
+    )
+
+
+def tsl_treasure_caller(s):
+    directive = '#include "k_inc_treas_k2"'
+    if directive in s:
+        return s.replace(directive, '#include "k_inc_tres_old"')
 
 
 def treasure_header(folder, reference):
@@ -2189,7 +2227,7 @@ def proposals(path, folder, reference, profile="stock"):
     ):
         yield encode_source('#include "k_inc_utility"\n\n' + s)
     if (folder / "k_inc_tres_old.nss").is_file():
-        caller = treasure_caller(s)
+        caller = treasure_caller(s) or tsl_treasure_caller(s)
         if caller:
             yield encode_source(caller)
     for variant in early_combat(s, folder, reference):
@@ -2263,7 +2301,12 @@ def proposals(path, folder, reference, profile="stock"):
     if out and len(list(HEADER.finditer(mask(out)))) == 1:
         out = rename_locals(out)
     if out and out != s:
-        yield encode_source(caller_locals(out))
+        out = caller_locals(out)
+        yield encode_source(out)
+        if (folder / "k_inc_tres_old.nss").is_file():
+            historical = tsl_treasure_caller(out)
+            if historical:
+                yield encode_source(historical)
     if repaired and repaired != out:
         if len(list(HEADER.finditer(mask(repaired)))) == 1:
             repaired = rename_locals(repaired)
@@ -2274,8 +2317,17 @@ if __name__ == "__main__":
     import sys
 
     if len(sys.argv) > 5:
-        caller = treasure_caller(Path(sys.argv[1]).read_text("latin1"))
-        header = treasure_header(Path(sys.argv[2]), Path(sys.argv[3]).read_bytes())
+        path, folder = Path(sys.argv[1]), Path(sys.argv[2])
+        s = path.read_text("latin1")
+        if sys.argv[5] == "treasure2":
+            caller = tsl_treasure_caller(s)
+            if not caller and "intGLOB_" in s:
+                out = Library(folder).candidate(s, path)
+                caller = tsl_treasure_caller(out) if out else None
+            header = tsl_treasure_header(folder)
+        else:
+            caller = treasure_caller(s)
+            header = treasure_header(folder, Path(sys.argv[3]).read_bytes())
         if caller and header and "\0" not in caller:
             sys.stdout.buffer.write(header + b"\0" + encode_source(caller))
         sys.exit(0)

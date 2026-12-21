@@ -1104,6 +1104,14 @@ remain available for later scripts. The intermediate version uses
 `k_inc_gen_mid.nss` and `k_inc_tat_mid.nss`. It retains the shield and
 grenade messages while omitting the three Valor messages.
 
+For TSL, give `--game 2 --emit-treasure-include` a flattened caller and a
+directory with the shipped TSL includes. The command uses `k_inc_treas_k2.nss`
+to reconstruct the earlier saber rolls for types 141, 142 and 143. The crystal
+roll still skips cyan. If the original NCS matches, save the output as
+`k_inc_tres_old.nss` in the TSL directory and rerun without the emit flag.
+Keep the K1 and TSL include directories separate. Their earlier treasure
+headers share a filename and contain different code.
+
 For older TSL combat scripts, put the reconstructed `k_inc_ai_base.nss`,
 `k_inc_ai_old.nss`, `k_inc_ai_alt.nss` and `k_inc_grenade.nss` alongside the shipped TSL includes
 in a separate working directory. Pass it to `--includes`. The matcher follows
