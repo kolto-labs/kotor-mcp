@@ -266,7 +266,7 @@ enum Command {
     LayoutCheck(cmd::layout_check::Args),
     /// Verify a module's entry IFO and its corresponding ARE and GIT resources.
     ModuleCheck(cmd::module_check::Args),
-    /// Convert a standalone Odyssey texture between TGA and TPC
+    /// Convert a loose or indexed Odyssey texture between TGA, TPC and DDS
     TextureConvert(cmd::texture_convert::Args),
     /// Resize an Odyssey GUI layout and its nested controls.
     GuiResize(cmd::gui_resize::Args),
