@@ -805,7 +805,7 @@ fn project_static_tile(
                 node.children.is_empty(),
                 "emitter node may not have children"
             );
-            super::emitter::write(&mut text, name, node)?;
+            super::emitter::write(&mut text, name, node, pykotor)?;
             continue;
         }
         if node.kind == NodeKind::Light {

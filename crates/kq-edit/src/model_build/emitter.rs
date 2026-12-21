@@ -266,7 +266,7 @@ pub(super) fn read<'a>(
     bail!("unterminated emitter node")
 }
 
-pub(super) fn write(out: &mut String, root: &str, node: &Node) -> Result<()> {
+pub(super) fn write(out: &mut String, root: &str, node: &Node, pykotor: bool) -> Result<()> {
     let emitter = node.emitter.as_ref().context("emitter node has no data")?;
     let fields = &emitter.fields;
     writeln!(out, "node emitter {}\n  parent {root}", node.name)?;
@@ -329,21 +329,40 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node) -> Result<()> {
             let angle = 2. * length.atan2(*w);
             let q = Quat::from_axis_angle(axis, angle);
             if [q.x, q.y, q.z, q.w].map(f32::to_bits) == [*x, *y, *z, *w].map(f32::to_bits) {
-                writeln!(
-                    out,
-                    "  orientation {} {} {} {angle}",
-                    axis[0], axis[1], axis[2]
-                )?;
+                if pykotor {
+                    writeln!(
+                        out,
+                        "  orientationkey\n    0 {} {} {} {angle}\n  endlist",
+                        axis[0], axis[1], axis[2]
+                    )?;
+                } else {
+                    writeln!(
+                        out,
+                        "  orientation {} {} {} {angle}",
+                        axis[0], axis[1], axis[2]
+                    )?;
+                }
             } else {
+                ensure!(!pykotor, "use mdl-ascii for an exact emitter quaternion");
                 writeln!(out, "  orientationquat {x} {y} {z} {w}")?;
             }
             continue;
         }
-        write!(out, "  {}", controller_name(5, controller.controller_type))?;
+        let label = controller_name(5, controller.controller_type);
+        // PyKotor interprets scalar position as a rest transform, not a controller.
+        let position_key = pykotor && controller.controller_type == 8;
+        if position_key {
+            write!(out, "  {label}key\n    0")?;
+        } else {
+            write!(out, "  {label}")?;
+        }
         for value in &row.data {
             write!(out, " {value}")?;
         }
         writeln!(out)?;
+        if position_key {
+            writeln!(out, "  endlist")?;
+        }
     }
     writeln!(out, "endnode")?;
     Ok(())
@@ -391,6 +410,22 @@ donemodel fx
             let second =
                 encode_static_meshes(game, &ascii::parse_tile(&exported).unwrap()).unwrap();
             assert_eq!((first.mdl, first.mdx), (second.mdl, second.mdx));
+            let standard = text.replace("orientationquat 0 0 0.6 0.8", "orientation 0 0 0 0");
+            let tile = ascii::parse_tile(&standard).unwrap();
+            let first = encode_static_meshes(game, &tile).unwrap();
+            let exported = ascii::export(
+                &first.mdl,
+                &first.mdx,
+                std::path::Path::new("fx.mdl"),
+                true,
+                true,
+            )
+            .unwrap();
+            assert!(exported.contains("positionkey\n    0 1.25 2.5 3.75"));
+            assert!(exported.contains("orientationkey\n    0 0 0 0 0"));
+            let rebuilt =
+                encode_static_meshes(game, &ascii::parse_tile(&exported).unwrap()).unwrap();
+            assert_eq!((first.mdl, first.mdx), (rebuilt.mdl, rebuilt.mdx));
         }
     }
 }

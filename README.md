@@ -418,7 +418,9 @@ Use `node emitter` directly under the root for a static particle emitter.
 The importer accepts MDLOps fields and PyKotor's brace-delimited nodes with
 single, time-zero controller rows. Use `m_sDepthTextureName` for the resource
 name and `depth_texture 1` to enable it. An emitter-only model has an empty
-MDX companion. Keep the checked `mdl-ascii` export for exact rebuilds.
+MDX companion. Use `mdl-ascii-pykotor` to keep position and orientation
+controller rows when exchanging supported emitters with PyKotor. Keep the
+checked `mdl-ascii` export for exact rebuilds.
 It preserves nonzero reserved bytes and unknown flag bits that PyKotor or
 MDLOps can drop when they rewrite ASCII.
 
