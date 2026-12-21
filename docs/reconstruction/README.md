@@ -103,6 +103,29 @@ count. Multiple matches remain ambiguous. A clean archive can still have a
 different release than the source checkout. Unrepresented install resources
 are outside this source-driven census.
 
+To find archive entries outside that census, compare the decompiled scripts
+repository's bytecode reference TSV with the installation or its private
+export. Run once per game.
+
+```sh
+python3 scripts/reconstruction/archive_coverage.py \
+  ../kotor-decompiled-scripts/tools/bytecode/references.tsv \
+  --game K1 --bundle k1-scripts.zip > k1-archive-coverage.json
+```
+
+Use `--install "$GAME_DIR"` in place of `--bundle` to check the installation
+directly. The report keeps each physical archive and resource name even if
+another resource has identical bytes. `unpaired` means the archive resource
+has no claim in the TSV. `same_bytes_as` lists covered source paths with the
+same NCS digest. `stale_hash` means the resource was located but its bytes
+differ from the TSV. `missing_archive_resource` means nothing in the chosen
+release matches the claim's archive and resource identity. Conflicting
+claims or locations are reported as ambiguous.
+
+`covered` verifies the TSV against archive bytes. To verify a reconstructed
+source against those bytes, use `kq reconstruct TARGET.ncs --candidate
+CANDIDATE.nss` with the matching engine table and include directories.
+
 ## Evidence and acceptance
 
 `run.json` records the caller's revision label, build context, SHA-256 digests,
