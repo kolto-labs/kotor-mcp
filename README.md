@@ -245,7 +245,16 @@ legacy value was used.
 kq texture-convert door_field.tpc --frame 2 --to tga -o frame-2.tga
 ```
 
+Use `--sheet --to tga` to export a flipbook as one sprite sheet. Frame zero
+is at the top left. The other frames fill the TXI grid from left to right
+and top to bottom. Each tile has the same orientation you see when
+exporting that frame alone. Use `--level` to export the same mip from
+every frame and `--compatible` for the legacy KotOR II rate spelling.
+The MCP equivalents are `sheet`, `level` and `compatible`.
 
+```sh
+kq texture-convert door_field.tpc --sheet --to tga -o sheet.tga
+```
 
 Use `flipbook-build` or `kq_flipbook_build` to assemble a new TPC from
 ordered compressed DDS frames. Supply a complete mip chain in each frame,
