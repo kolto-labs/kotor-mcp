@@ -557,6 +557,12 @@ kq copies each row to any vertices split at UV seams and derives inverse
 bind poses from the bones' rest transforms. Use `cat --format mdl-ascii` for
 supported binary models whose weights and bind poses can be rebuilt exactly.
 
+For retail Lightsaber models, `cat --format json` and `kq_cat` expose the
+dedicated geometry under each node's `saber` field. Its `vertices` are in
+MDL storage order with normals and UVs, and its `triangles` index those
+vertices in draw order. The existing `mesh` field still describes the base
+mesh. This inspection also works when the model's companion MDX is absent.
+
 Use `node emitter` directly under the root for a static particle emitter.
 The importer accepts MDLOps fields and PyKotor's brace-delimited nodes with
 single, time-zero controller rows. Use `m_sDepthTextureName` for the resource
