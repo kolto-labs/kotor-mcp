@@ -1718,6 +1718,8 @@ same ResRef across installs (`other`).",
                 "frame": { "type": "integer", "minimum": 0, "description": "TPC flipbook frame in native file order. Use this or face." },
                 "compatible": { "type": "boolean", "description": "For flipbooks, recover a missing fps value from legacy fp metadata." },
                 "sheet": { "type": "boolean", "description": "Export all flipbook frames to one TGA sheet. Use instead of frame or face." },
+                "compression": { "type": "string", "enum": ["bc1", "bc3"], "description": "Compress a TGA source for TPC or DDS output." },
+                "mipmaps": { "type": "boolean", "description": "Generate a full mip chain when compressing TGA artwork." },
                 "dry_run": { "type": "boolean", "description": "Preview without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up existing output." }
             }),
@@ -2635,6 +2637,8 @@ pub fn build_argv(
             }
             flag(&mut argv, "compatible", a.bool("compatible")?);
             flag(&mut argv, "sheet", a.bool("sheet")?);
+            opt(&mut argv, "compression", a.str("compression")?);
+            flag(&mut argv, "mipmaps", a.bool("mipmaps")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             positionals.extend(a.str("input")?.map(str::to_string));

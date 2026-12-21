@@ -15,6 +15,12 @@ enum OutputFormat {
     BiowareDds,
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Compression {
+    Bc1,
+    Bc3,
+}
+
 #[derive(clap::Args)]
 pub struct Args {
     /// A TGA, TPC or DDS file path or indexed texture resource.
@@ -31,6 +37,14 @@ pub struct Args {
     /// Output file path.
     #[arg(short = 'o', long)]
     output: PathBuf,
+
+    /// Compress a TGA source for TPC or DDS output.
+    #[arg(long, value_enum, conflicts_with_all = ["face", "frame", "sheet", "level"])]
+    compression: Option<Compression>,
+
+    /// Generate every level through 1×1 from the TGA source.
+    #[arg(long, requires = "compression")]
+    mipmaps: bool,
 
     /// Export one TPC cubemap face in native file order (0 through 5).
     #[arg(long)]
@@ -85,7 +99,20 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         return write_conversion(ctx, args, bytes, info);
     }
     let mut frame_grid = None;
-    let (texture, trailing) = if args.face.is_some() || args.frame.is_some() {
+    let (texture, trailing) = if let Some(compression) = args.compression {
+        ensure!(
+            !is_dds && !microsoft_dds && !matches!(args.to, OutputFormat::Tga),
+            "--compression requires a TGA source and a TPC or DDS destination"
+        );
+        let compression = match compression {
+            Compression::Bc1 => texture_convert::BlockCompression::Bc1,
+            Compression::Bc3 => texture_convert::BlockCompression::Bc3,
+        };
+        (
+            texture_convert::compress_tga(&input, compression, args.mipmaps)?,
+            &[][..],
+        )
+    } else if args.face.is_some() || args.frame.is_some() {
         ensure!(
             !is_dds && !microsoft_dds && !matches!(args.to, OutputFormat::Tpc),
             "--face and --frame require a native TPC source and a TGA or DDS destination"
@@ -201,6 +228,9 @@ fn write_conversion(ctx: &Ctx, args: Args, bytes: Vec<u8>, info: ConversionInfo)
         if let Some(backup) = backup {
             println!("Backup at {}", backup.display());
         }
+        if args.compression.is_some() {
+            println!("Encoded {} mip levels from TGA.", info.mip_levels);
+        }
         if let Some(face) = args.face {
             println!("Source cubemap face {face} in native file order.");
         }
@@ -234,6 +264,10 @@ fn write_conversion(ctx: &Ctx, args: Args, bytes: Vec<u8>, info: ConversionInfo)
             "source_txi_bytes": info.txi_bytes,
             "exported_level": info.level
         });
+        if args.compression.is_some() {
+            report["source_mip_levels"] = 1.into();
+            report["generated_mip_levels"] = info.mip_levels.into();
+        }
         if let Some(face) = args.face {
             report["exported_face"] = face.into();
         }
@@ -273,9 +307,10 @@ fn load(ctx: &Ctx, args: &Args) -> Result<(Vec<u8>, bool)> {
         .input
         .to_str()
         .context("indexed resource names must be UTF-8")?;
-    let default_extension = match args.to {
-        OutputFormat::Tga | OutputFormat::Dds | OutputFormat::BiowareDds => "tpc",
-        OutputFormat::Tpc => "tga",
+    let default_extension = if args.compression.is_some() || matches!(args.to, OutputFormat::Tpc) {
+        "tga"
+    } else {
+        "tpc"
     };
     let default_kind = ResType::from_extension(default_extension).expect("texture resource type");
     let dds_kind = ResType::from_extension("dds").expect("DDS resource type");
