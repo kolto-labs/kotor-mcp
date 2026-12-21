@@ -3267,6 +3267,63 @@ def repeated_tag_lookups(s, reference):
     yield re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", out)
 
 
+def place_before(body, moves):
+    """Relocate unique statements, keeping the target block's indentation."""
+    lines = body.splitlines()
+    for source, target in moves:
+        matches = [i for i, line in enumerate(lines) if line.strip().startswith(source)]
+        anchors = [line for line in lines if line.strip().startswith(target)]
+        if len(matches) != 1 or len(anchors) != 1 or source == target:
+            return
+        anchor = anchors[0]
+        statement = lines.pop(matches[0]).strip()
+        if anchor not in lines:
+            return
+        lines.insert(
+            lines.index(anchor),
+            anchor[: len(anchor) - len(anchor.lstrip())] + statement,
+        )
+    return re.sub(r"\n(?:[ \t]*\n)+", "\n\n", "\n".join(lines) + "\n")
+
+
+def valley_scenes(s):
+    if s.count("void main()") != 1:
+        return
+    body = s[s.index("void main()") :]
+    if '!GetGlobalBoolean("KOR_LASHOWE_TUK")' in body:
+        yield s.replace(
+            '!GetGlobalBoolean("KOR_LASHOWE_TUK")',
+            'GetGlobalBoolean("KOR_LASHOWE_TUK") == FALSE',
+        ).replace("lQuuen", "lQueen")
+        return
+    if '"kor36_plc_queen"' in body and "k_inc_generic" not in s:
+        headers = '#include "k_inc_generic"\n#include "k_inc_utility"'
+        moves = [("object oLashowe =", 'SetGlobalBoolean("KOR_TUKATA_GONE"')]
+    elif (
+        '"kor36_tukataquee"' in body
+        and "void ToggleAI(" in s
+        and '"Sword valid"' in body
+    ):
+        headers = '#include "k_inc_generic"\n#include "k_inc_debug"'
+        moves = [
+            ("ChangeToStandardFaction(OBJECT_SELF,", "object oPC ="),
+            ("SetPlotFlag(OBJECT_SELF,", "object oPC ="),
+            ("object oSaber =", "if (GetIsObjectValid(oSaber))"),
+        ]
+    elif '"k38b_door_jorak"' in body and "void ToggleAI(" in s:
+        headers = '#include "k_inc_generic"'
+        body = body.replace("ToggleAI(", "GN_SetSpawnInCondition(")
+        moves = [
+            ("object oDoor =", "SetLocked(oDoor,"),
+            ("object oWP_Jorak =", "ActionOpenDoor("),
+        ]
+    else:
+        return
+    candidate = place_before(body, moves)
+    if candidate:
+        yield headers + "\n\n" + candidate
+
+
 def academy_events(s, reference):
     """Restore local events that don't use the Academy globals."""
     if 'GetItemPossessedBy(oPC, "k35_itm_sithdata")' in s:
@@ -3766,6 +3823,8 @@ def proposals(path, folder, reference, profile="stock"):
     for candidate in repeated_tag_lookups(s, reference):
         yield encode_source(candidate)
     for candidate in missing_user_event(s, reference):
+        yield encode_source(candidate)
+    for candidate in valley_scenes(s):
         yield encode_source(candidate)
     for candidate in academy_events(s, reference):
         yield encode_source(candidate)
