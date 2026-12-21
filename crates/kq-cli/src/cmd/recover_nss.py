@@ -3975,6 +3975,45 @@ def restore_duel_gender_check(s, reference):
     yield replace(out, {"int1": "nGender", "int3": "bMatchesGender"})
 
 
+def restore_forge_helpers(s, folder, reference):
+    """Select the reconstructed captive and spawner helpers."""
+    if s.count("void main()") != 1:
+        return
+    main = s[s.index("void main()") :]
+    if (
+        (folder / "k_inc_sta_captive.nss").is_file()
+        and "void CaptiveFaction(int nFaction)" in s
+        and b"sta_plc_captive" in reference
+        and b"sta_45darthMalak" in reference
+    ):
+        yield '#include "k_inc_sta_captive"\n\n' + main
+    if (
+        (folder / "k_inc_sta_spawn.nss").is_file()
+        and "int MookCount()" in s
+        and "MookCount() <= 4" in main
+        and b"K_STA_HORDE" in reference
+    ):
+        yield '#include "k_inc_sta_spawn"\n\n' + main
+
+
+def restore_scene_lookups(s, reference):
+    """Restore the observed Calo lookup and Leviathan encounter arguments."""
+    calo = '//object oCalo = GetObjectByTag("calo031", 0);'
+    if calo in s and b"calo031" in reference and "UT_TeleportWholeParty(" in s:
+        yield s.replace(calo, calo[2:], 1)
+    old = "-1, -1, -1, -1"
+    if (
+        "case 2000:" in s
+        and "GetDistanceBetween(OBJECT_SELF, oNearest) < 15.0" in s
+        and s.count(old) == 2
+        and '#include "k_inc_utility"' not in s
+        and utility_prefix(reference)
+    ):
+        yield '#include "k_inc_utility"\n\n' + s.replace(
+            old, "0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF"
+        )
+
+
 def restore_transit_scene(s, folder, reference):
     """Restore the return trigger, cell escape and earlier Manaan race state."""
     if (
@@ -4375,6 +4414,10 @@ def proposals(path, folder, reference, profile="stock"):
             yield encode_source(separated_dialog)
         yield encode_source(candidate)
     if profile == "stock":
+        for candidate in restore_forge_helpers(s, folder, reference):
+            yield encode_source(candidate)
+        for candidate in restore_scene_lookups(s, reference):
+            yield encode_source(candidate)
         for candidate in restore_transit_scene(s, folder, reference):
             yield encode_source(candidate)
         for candidate in restore_wookie_animation(s, reference):
