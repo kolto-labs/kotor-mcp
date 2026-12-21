@@ -1,0 +1,43 @@
+newmodel skin_bind
+setsupermodel skin_bind NULL
+classification Character
+ignorefog 0
+setanimationscale 1
+beginmodelgeom skin_bind
+node dummy skin_bind
+  parent NULL
+endnode
+node dummy bone_a
+  parent skin_bind
+  position 0 0 0
+endnode
+node dummy bone_b
+  parent bone_a
+  position 0 0 1
+  orientation 0 0 1 0.7853981633974483
+endnode
+node skin cloth
+  parent skin_bind
+  bitmap probe_tex
+  verts 4
+    0 -1 0
+    0 -1 2
+    0 1 2
+    0 1 0
+  tverts 5
+    0 0
+    0 1
+    1 1
+    1 0
+    0.25 0.25
+  faces 2
+    0 1 2 1 0 1 2 1
+    0 2 3 1 4 2 3 1
+  weights 4
+    bone_a 1
+    bone_b 1
+    bone_a 0.25 bone_b 0.75
+    bone_a 0.625 bone_b 0.375
+endnode
+endmodelgeom skin_bind
+donemodel skin_bind

@@ -202,6 +202,8 @@ pub(super) fn read_capturing(
         mdx: mdx.unwrap_or(&[]),
         path: path.to_path_buf(),
         names: Vec::new(),
+        geometry_root: 0,
+        skin_node_order: None,
         game: Game::K1,
         compress_quaternions: 0,
         warnings: Vec::new(),
@@ -218,6 +220,8 @@ struct Ctx<'a, 'packed> {
     mdx: &'a [u8],
     path: PathBuf,
     names: Vec<String>,
+    geometry_root: usize,
+    skin_node_order: Option<Vec<usize>>,
     game: Game,
     compress_quaternions: i32,
     warnings: Vec<String>,
@@ -282,6 +286,7 @@ impl<'a> Ctx<'a, '_> {
         let _name_count2 = r.u32()?;
 
         self.names = self.load_names(name_offs_at, name_count)?;
+        self.geometry_root = root_off;
         let root = self.load_node(root_off, None)?;
 
         let mut animations = Vec::with_capacity(anim_count);
@@ -792,8 +797,7 @@ impl<'a> Ctx<'a, '_> {
         let _u2 = r.i32()?;
         let mdx_weights = r.u32()? as usize;
         let mdx_bones = r.u32()? as usize;
-        let bonemap_off = r.u32()? as usize;
-        let bonemap_count = sane(r.u32()?, MAX_VERTS);
+        r.take(8)?; // inverse map: geometry ordinal to skin palette slot
         let qbones_off = r.u32()? as usize;
         let qbones_count = sane(r.u32()?, 1_024);
         let _qc2 = r.u32()?;
@@ -801,16 +805,14 @@ impl<'a> Ctx<'a, '_> {
         let tbones_count = sane(r.u32()?, 1_024);
         let _tc2 = r.u32()?;
         r.take(12)?; // unknown array
-        let mut palette = [0i32; 16];
-        for p in &mut palette {
-            *p = r.u16()? as i32;
+        let mut palette = [0i16; 17];
+        for entry in &mut palette {
+            *entry = r.i16()?;
         }
-        let _pad = r.u32()?;
+        let _pad = r.u16()?;
         Ok(SkinHead {
             mdx_weights,
             mdx_bones,
-            bonemap_off,
-            bonemap_count,
             qbones_off,
             qbones_count,
             tbones_off,
@@ -819,27 +821,49 @@ impl<'a> Ctx<'a, '_> {
         })
     }
 
-    fn apply_skin(&self, mesh: &mut Mesh, tm: &TriMesh, skin: &SkinHead) -> Result<()> {
-        let mut bonemap = Vec::new();
-        if skin.bonemap_count > 0
-            && ptr_ok(skin.bonemap_off, self.geom.len(), skin.bonemap_count * 4)
-        {
-            let mut r = self.at(skin.bonemap_off)?;
-            for _ in 0..skin.bonemap_count {
-                bonemap.push(r.f32()? as i32);
+    fn read_skin_node_order(&self) -> Result<Vec<usize>> {
+        let mut order = Vec::new();
+        let mut pending = vec![self.geometry_root];
+        let mut visited = HashSet::new();
+        while let Some(offset) = pending.pop() {
+            if !ptr_ok(offset, self.geom.len(), NODE_HEADER) || !visited.insert(offset) {
+                continue;
+            }
+            let mut node = self.at(offset + 4)?;
+            order.push(usize::from(node.u16()?));
+            node.take(38)?;
+            let children = node.u32()? as usize;
+            let count = sane(node.u32()?, MAX_CHILDREN);
+            if count > 0 && ptr_ok(children, self.geom.len(), count * 4) {
+                let start = pending.len();
+                let mut offsets = self.at(children)?;
+                for _ in 0..count {
+                    pending.push(offsets.u32()? as usize);
+                }
+                pending[start..].reverse();
             }
         }
+        Ok(order)
+    }
+
+    fn apply_skin(&mut self, mesh: &mut Mesh, tm: &TriMesh, skin: &SkinHead) -> Result<()> {
+        if self.skin_node_order.is_none() {
+            self.skin_node_order = Some(self.read_skin_node_order()?);
+        }
+        // The skin tables use geometry traversal ordinals, not name-table indices.
+        let node_order = self.skin_node_order.as_deref().unwrap_or_default();
 
         let mut qbones = Vec::new();
         if skin.qbones_count > 0 && ptr_ok(skin.qbones_off, self.geom.len(), skin.qbones_count * 16)
         {
             let mut r = self.at(skin.qbones_off)?;
             for _ in 0..skin.qbones_count {
+                let w = r.f32()?;
                 qbones.push(Quat {
                     x: r.f32()?,
                     y: r.f32()?,
                     z: r.f32()?,
-                    w: r.f32()?,
+                    w,
                 });
             }
         }
@@ -854,16 +878,20 @@ impl<'a> Ctx<'a, '_> {
         for i in 0..qbones.len().max(tbones.len()) {
             mesh.bones.push(Bone {
                 index: i as i32,
-                bone: skin.palette.get(i).copied().unwrap_or(-1),
+                bone: node_order.get(i).map_or(-1, |&index| index as i32),
                 orientation: qbones.get(i).cloned().unwrap_or_default(),
                 translation: tbones.get(i).cloned().unwrap_or_default(),
             });
         }
 
-        if self.mdx.is_empty() || tm.mdx_data_size == 0 {
+        let stride = tm.mdx_data_size as usize;
+        if self.mdx.is_empty()
+            || !stride
+                .checked_sub(16)
+                .is_some_and(|last| skin.mdx_weights <= last && skin.mdx_bones <= last)
+        {
             return Ok(());
         }
-        let stride = tm.mdx_data_size as usize;
         let base = tm.mdx_data_offset;
         for i in 0..tm.vertex_count {
             let row = base.saturating_add(i.saturating_mul(stride));
@@ -876,18 +904,21 @@ impl<'a> Ctx<'a, '_> {
                 if w <= 0.0 {
                     continue;
                 }
-                let idx = raw as i32;
-                let mapped = bonemap.get(idx as usize).copied().unwrap_or(idx);
-                let bone_name = self
-                    .names
-                    .get(mapped as usize)
+                if !w.is_finite() || !raw.is_finite() || raw < 0. || raw.fract() != 0. {
+                    continue;
+                }
+                let slot = raw as usize;
+                let bone_name = skin
+                    .palette
+                    .get(slot)
+                    .and_then(|&ordinal| usize::try_from(ordinal).ok())
+                    .and_then(|ordinal| node_order.get(ordinal))
+                    .and_then(|&name_index| self.names.get(name_index))
                     .cloned()
-                    .unwrap_or_else(|| format!("bone_{mapped}"));
+                    .unwrap_or_else(|| format!("bone_{slot}"));
                 influences.push((bone_name, w));
             }
-            if !influences.is_empty() {
-                mesh.weights.push(Weight { influences });
-            }
+            mesh.weights.push(Weight { influences });
         }
         Ok(())
     }
@@ -1185,13 +1216,11 @@ struct TriMesh {
 struct SkinHead {
     mdx_weights: usize,
     mdx_bones: usize,
-    bonemap_off: usize,
-    bonemap_count: usize,
     qbones_off: usize,
     qbones_count: usize,
     tbones_off: usize,
     tbones_count: usize,
-    palette: [i32; 16],
+    palette: [i16; 17],
 }
 
 struct DanglyHead {
