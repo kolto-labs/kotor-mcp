@@ -23,6 +23,7 @@ from recover_nss import (
     short_circuit_variants,
     encounter_conditions,
     academy_scenes,
+    place_before,
     missing_user_event,
     delay_precision,
     early_plot_sources,
@@ -337,6 +338,15 @@ void main() { sub1(intGLOB_3); }
         self.assertLess(out.index("1011"), out.index("44"))
         self.assertFalse(list(missing_user_event(out, ref)))
         self.assertFalse(list(missing_user_event(s, ref[:-1])))
+
+    def test_move_to_unique_use_site(self):
+        src = "object oNPC = Find();\nif (ready) {\n\tUse(oNPC);\n}\n"
+        moves = [("object oNPC =", "Use(")]
+        out = place_before(src, moves)
+        self.assertIn("\tobject oNPC = Find();\n\tUse(oNPC);", out)
+        self.assertEqual(place_before(out, moves), out)
+        self.assertIsNone(place_before(src + "Use(oNPC);", moves))
+        self.assertIsNone(place_before("", moves))
 
     def test_academy_initializer_and_idempotence(self):
         import tempfile
