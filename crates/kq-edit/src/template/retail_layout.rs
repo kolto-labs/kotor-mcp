@@ -5,6 +5,7 @@ use std::path::Path;
 
 use kq_format::ResType;
 use odyssey_formats::erf::{ErfFile, Resource};
+use odyssey_formats::twoda;
 use serde::{Deserialize, Serialize};
 
 use super::{gui, menu, scene, Game};
@@ -20,6 +21,15 @@ pub struct RetailLayout {
     pub capsule_members: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub bif_members: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub bif_table_shapes: BTreeMap<String, TableShape>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TableShape {
+    pub columns: Vec<String>,
+    pub row_labels: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -31,6 +41,10 @@ pub struct RetailLayoutReport {
     pub generated_members: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub unsupported_members: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shaped_bif_tables: Vec<String>,
+    #[serde(skip)]
+    table_shapes: BTreeMap<String, TableShape>,
 }
 
 fn invalid(path: &str, message: &str) -> EditError {
@@ -98,6 +112,8 @@ pub(super) fn plan(
         unsupported_files: Vec::new(),
         generated_members: BTreeMap::new(),
         unsupported_members: BTreeMap::new(),
+        shaped_bif_tables: Vec::new(),
+        table_shapes: BTreeMap::new(),
     };
     for (key, path) in requested {
         if let Some((actual, true)) = tree.get(&key) {
@@ -136,6 +152,7 @@ pub(super) fn plan(
         .map(|path| (path.to_ascii_lowercase(), path))
         .collect();
     let mut seen_bif_members = BTreeSet::new();
+    let mut bif_tables = BTreeSet::new();
     let bif_model_parts: BTreeSet<_> = layout
         .bif_members
         .values()
@@ -205,6 +222,9 @@ pub(super) fn plan(
                         "duplicate resource across KEY/BIF archives",
                     ));
                 }
+                if is_bif && ext == "2da" {
+                    bif_tables.insert(name.clone());
+                }
                 supported.push(name);
             } else {
                 unsupported.push(name);
@@ -225,6 +245,31 @@ pub(super) fn plan(
                 .insert((*path).clone(), unsupported);
         }
     }
+    for (name, shape) in &layout.bif_table_shapes {
+        let normalized = name.to_ascii_lowercase();
+        if !bif_tables.contains(&normalized) {
+            return Err(invalid(name, "expected a generated BIF 2DA resource"));
+        }
+        if shape.columns.is_empty()
+            || shape.columns.iter().any(|column| {
+                column.is_empty() || column.bytes().any(|b| b.is_ascii_control() || b == b' ')
+            })
+            || shape
+                .row_labels
+                .iter()
+                .any(|label| label.bytes().any(|b| b.is_ascii_control()))
+        {
+            return Err(invalid(name, "invalid 2DA column or row labels"));
+        }
+        if report
+            .table_shapes
+            .insert(normalized, shape.clone())
+            .is_some()
+        {
+            return Err(invalid(name, "duplicate 2DA shape"));
+        }
+    }
+    report.shaped_bif_tables = report.table_shapes.keys().cloned().collect();
     Ok(report)
 }
 
@@ -325,13 +370,26 @@ pub(super) fn bif_paths(report: &RetailLayoutReport) -> impl Iterator<Item = &st
         .map(String::as_str)
 }
 
-pub(super) fn bif_member(game: Game, name: &str) -> Result<(&str, u16, Vec<u8>)> {
+pub(super) fn bif_member<'a>(
+    game: Game,
+    name: &'a str,
+    layout: &RetailLayoutReport,
+) -> Result<(&'a str, u16, Vec<u8>)> {
     let (resref, ext) = crate::doc::split_resref_ext(name)?;
     let kind = ResType::from_extension(ext)
         .ok_or_else(|| invalid(name, "planned resource type is unknown"))?;
-    let data = match ext {
-        "mdl" => scene::fixture_model(game, resref)?.mdl,
-        "mdx" => scene::fixture_model(game, resref)?.mdx,
+    let data = match (ext, layout.table_shapes.get(name)) {
+        ("2da", Some(shape)) => {
+            let columns: Vec<_> = shape.columns.iter().map(String::as_str).collect();
+            let rows: Vec<_> = shape
+                .row_labels
+                .iter()
+                .map(|label| (label.as_str(), vec![twoda::default_cell(); columns.len()]))
+                .collect();
+            twoda::build(&columns, &rows).to_bytes()?
+        }
+        ("mdl", _) => scene::fixture_model(game, resref)?.mdl,
+        ("mdx", _) => scene::fixture_model(game, resref)?.mdx,
         _ => resource(name)?.ok_or_else(|| invalid(name, "planned resource has no writer"))?,
     };
     Ok((resref, kind.0, data))
@@ -385,6 +443,13 @@ mod tests {
                     vec!["example.mdl".into(), "orphan.mdl".into()],
                 ),
             ]),
+            bif_table_shapes: BTreeMap::from([(
+                "Fixture.2DA".into(),
+                TableShape {
+                    columns: vec!["displayname".into(), "icon".into()],
+                    row_labels: vec!["0".into(), "3".into()],
+                },
+            )]),
         };
         let report =
             init_game_with_layout(Game::K2, &root, &GameRootOptions::default(), Some(&layout))
@@ -407,6 +472,10 @@ mod tests {
         assert_eq!(&bif[..8], b"BIFFV1  ");
         assert!(key.windows(b"fixture".len()).any(|w| w == b"fixture"));
         assert!(bif.windows(b"2DA V2.b".len()).any(|w| w == b"2DA V2.b"));
+        assert_eq!(report.shaped_bif_tables, ["fixture.2da"]);
+        assert!(bif
+            .windows(b"displayname".len())
+            .any(|w| w == b"displayname"));
         assert!(bif.windows(b"LB_GAMES".len()).any(|w| w == b"LB_GAMES"));
         assert!(bif
             .windows(b"PB_PROGRESS".len())
@@ -516,6 +585,7 @@ mod tests {
                 files: paths.into_iter().map(str::to_owned).collect(),
                 capsule_members: BTreeMap::new(),
                 bif_members: BTreeMap::new(),
+                bif_table_shapes: BTreeMap::new(),
             };
             assert!(init_game_with_layout(
                 Game::K1,
