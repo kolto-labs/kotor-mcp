@@ -2,6 +2,7 @@
 //! KotOR resources.
 
 pub mod area_map;
+pub mod camera;
 pub mod creature;
 pub mod csv;
 pub mod dialogue;

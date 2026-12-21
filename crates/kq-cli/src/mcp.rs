@@ -555,6 +555,25 @@ fn all_tool_definitions() -> Vec<Value> {
         "required": ["tag", "position"],
         "additionalProperties": false
     }));
+    let mut camera_p = write_props(true);
+    camera_p.insert(
+        "target".into(),
+        json!({"type":"string","description":"Area GIT path or ResRef."}),
+    );
+    camera_p.insert("camera".into(), json!({
+        "type":"object",
+        "properties":{
+            "camera_id":{"type":"integer","minimum":i32::MIN,"maximum":i32::MAX},
+            "position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
+            "orientation":{"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4,"description":"Native GFF component order (x, y, z, w)."},
+            "field_of_view":{"type":"number"},
+            "height":{"type":"number"},
+            "pitch":{"type":"number"},
+            "mic_range":{"type":"number"}
+        },
+        "required":["camera_id","position","orientation","field_of_view","height","pitch"],
+        "additionalProperties":false
+    }));
     let mut door_p = write_props(true);
     door_p.insert("target".into(), json!({"type":"string"}));
     door_p.insert(
@@ -1402,6 +1421,7 @@ same ResRef across installs (`other`).",
             Value::Object(waypoint_p),
             &["target", "waypoint"],
         ),
+        tool("kq_camera_add", "Place an area camera", ToolKind::Write, "Append a native camera to an area GIT; pass dry_run first to preview.", Value::Object(camera_p), &["target", "camera"]),
         tool("kq_trigger_build", "Build a trigger blueprint", ToolKind::Write, "Build a generic scripted or transition UTT blueprint; pass dry_run first to preview.", Value::Object(trigger_build_p), &["blueprint"]),
         tool("kq_sound_build", "Build a sound emitter blueprint", ToolKind::Write, "Build a native UTS; pass dry_run first to preview.", Value::Object(sound_build_p), &["blueprint"]),
         tool("kq_sound_add", "Place a sound emitter", ToolKind::Write, "Append a native sound emitter to an area GIT; pass dry_run first to preview.", Value::Object(sound_add_p), &["target","sound"]),
@@ -2155,6 +2175,17 @@ pub fn build_argv(
             positionals.extend(a.str("target")?.map(str::to_string));
             positionals.push(waypoint.to_string());
         }
+        "kq_camera_add" => {
+            argv.push("camera-add".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let camera = args
+                .get("camera")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`camera` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.push(camera.to_string());
+        }
         "kq_trigger_build" => {
             argv.push("trigger-build".into());
             write_flags(&mut argv, &a)?;
@@ -2756,6 +2787,7 @@ mod tests {
             "kq_area_map_set",
             "kq_waypoint_build",
             "kq_waypoint_add",
+            "kq_camera_add",
             "kq_placeable_add",
             "kq_door_add",
             "kq_sound_add",

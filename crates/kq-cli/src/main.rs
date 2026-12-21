@@ -21,6 +21,7 @@ mod cmd {
     pub mod add;
     pub mod area_map_set;
     pub mod cache;
+    pub mod camera_add;
     pub mod cat;
     pub mod compile;
     pub mod creature_add;
@@ -205,6 +206,8 @@ enum Command {
     DoorAdd(cmd::door_add::Args),
     /// Place a named waypoint in an area GIT.
     WaypointAdd(cmd::waypoint_add::Args),
+    /// Append a native camera to an area GIT.
+    CameraAdd(cmd::camera_add::Args),
     /// Build a reusable native waypoint template.
     WaypointBuild(cmd::waypoint_build::Args),
     /// Calibrate the native automap for an area.
@@ -381,6 +384,7 @@ fn main() -> ExitCode {
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::InstallLayout(a) => cmd::install_layout::run(&ctx, a),
         Command::TriggerAdd(a) => cmd::trigger_add::run(&ctx, a),
+        Command::CameraAdd(a) => cmd::camera_add::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::WaypointBuild(a) => cmd::waypoint_build::run(&ctx, a),
         Command::AreaMapSet(a) => cmd::area_map_set::run(&ctx, a),

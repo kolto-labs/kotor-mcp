@@ -883,6 +883,83 @@ fn area_map_set_preserves_native_map_struct_and_rejects_collapsed_anchors() {
 }
 
 #[test]
+fn camera_add_previews_appends_and_refuses_duplicate_ids() {
+    use odyssey_formats::gff::{FieldValue as F, GffFile};
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().canonicalize().unwrap();
+    let area = dir.join("study.git");
+    let output = dir.join("placed.git");
+    let original = GffFile::new_file("GIT ", "study.git").to_bytes().unwrap();
+    std::fs::write(&area, &original).unwrap();
+    let camera = json!({
+        "camera_id":7,"position":[1,2,3],"orientation":[0.25,0.5,0.75,-0.5],
+        "field_of_view":55,"height":1.5,"pitch":84.5,"mic_range":16
+    });
+    let preview = session(
+        &dir,
+        &[call(
+            1,
+            "kq_camera_add",
+            json!({
+                "target":area,"camera":camera,"output":output,"dry_run":true
+            }),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["structuredContent"]["dry_run"], true);
+    assert!(!output.exists());
+
+    let placed = session(
+        &dir,
+        &[call(
+            2,
+            "kq_camera_add",
+            json!({"target":area,"camera":camera,"output":output}),
+        )],
+    );
+    assert_eq!(placed[0]["result"]["isError"], false);
+    let encoded = std::fs::read(&output).unwrap();
+    let gff = GffFile::parse(&encoded, "placed.git").unwrap();
+    let F::List(cameras) = &gff.root.field("CameraList").unwrap().value else {
+        panic!("expected a camera list");
+    };
+    assert_eq!(cameras.len(), 1);
+    assert_eq!(cameras[0].type_id, 14);
+    assert!(matches!(
+        cameras[0].field("CameraID").unwrap().value,
+        F::Int(7)
+    ));
+    assert!(matches!(
+        cameras[0].field("Position").unwrap().value,
+        F::Position([1.0, 2.0, 3.0])
+    ));
+    assert!(matches!(
+        cameras[0].field("Orientation").unwrap().value,
+        F::Orientation([0.25, 0.5, 0.75, -0.5])
+    ));
+    assert!(matches!(
+        cameras[0].field("Pitch").unwrap().value,
+        F::Float(84.5)
+    ));
+    assert!(matches!(
+        cameras[0].field("MicRange").unwrap().value,
+        F::Float(16.0)
+    ));
+
+    let duplicate = session(
+        &dir,
+        &[call(
+            3,
+            "kq_camera_add",
+            json!({"target":output,"camera":camera,"output":output}),
+        )],
+    );
+    assert_eq!(duplicate[0]["result"]["isError"], true);
+    assert_eq!(std::fs::read(&output).unwrap(), encoded);
+    assert_eq!(std::fs::read(&area).unwrap(), original);
+}
+
+#[test]
 fn waypoint_blueprint_copies_localized_fields_and_disabled_map_note() {
     use odyssey_formats::gff::{FieldValue as F, GffFile};
 
@@ -1289,6 +1366,7 @@ fn full_session_against_a_loose_folder() {
         "kq_new",
         "kq_init_game",
         "kq_waypoint_add",
+        "kq_camera_add",
         "kq_placeable_add",
         "kq_placeable_build",
         "kq_module_entry",
