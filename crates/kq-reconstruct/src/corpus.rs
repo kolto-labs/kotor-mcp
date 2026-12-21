@@ -401,8 +401,9 @@ mod tests {
     #[test]
     fn stable_sorted_sparse_output_and_failure_accounting() -> Result<()> {
         let temp = tempfile::tempdir()?;
-        let input = temp.path().join("corpus");
-        let output = temp.path().join("nested/output");
+        let root = temp.path().canonicalize()?;
+        let input = root.join("corpus");
+        let output = root.join("nested/output");
         fs::create_dir_all(input.join("area"))?;
         fs::create_dir_all(input.join(".git"))?;
         fs::write(input.join("area/sub.NSS"), CHANGED)?;
@@ -450,8 +451,9 @@ mod tests {
     #[test]
     fn idempotency_failure_has_evidence_and_prevents_writes() -> Result<()> {
         let temp = tempfile::tempdir()?;
-        let input = temp.path().join("input");
-        let output = temp.path().join("output");
+        let root = temp.path().canonicalize()?;
+        let input = root.join("input");
+        let output = root.join("output");
         fs::create_dir(&input)?;
         fs::write(input.join("test.nss"), CHANGED)?;
         let compiler = Mock {
@@ -472,14 +474,15 @@ mod tests {
     #[test]
     fn no_overlapping_output_or_stale_overwrites() -> Result<()> {
         let temp = tempfile::tempdir()?;
-        let input = temp.path().join("input");
-        let output = temp.path().join("output");
+        let root = temp.path().canonicalize()?;
+        let input = root.join("input");
+        let output = root.join("output");
         fs::create_dir(&input)?;
         fs::create_dir(&output)?;
         let backend = Mock::default();
         fs::write(input.join("a.nss"), CHANGED)?;
         fs::write(input.join("z.nss"), CHANGED)?;
-        for path in [&input, &input.join("out"), temp.path()] {
+        for path in [&input, &input.join("out"), root.as_path()] {
             assert!(batch(&input, Some(path), &backend, None).is_err());
         }
         assert!(!input.join("out").exists());
@@ -499,8 +502,9 @@ mod tests {
     fn rejects_links_and_nonportable_names() -> Result<()> {
         use std::os::unix::fs::symlink;
         let temp = tempfile::tempdir()?;
-        let input = temp.path().join("input");
-        let output = temp.path().join("output");
+        let root = temp.path().canonicalize()?;
+        let input = root.join("input");
+        let output = root.join("output");
         fs::create_dir_all(input.join("area"))?;
         fs::create_dir(&output)?;
         fs::write(input.join("area/a.nss"), CHANGED)?;

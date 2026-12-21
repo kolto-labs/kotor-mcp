@@ -422,8 +422,9 @@ mod tests {
     #[test]
     fn cache_rejects_corruption_relocation_and_divergent_writers() -> Result<()> {
         let tmp = tempfile::tempdir()?;
-        let first = Entry::new(tmp.path(), "first".into())?;
-        let other = Entry::new(tmp.path(), "second".into())?;
+        let root = tmp.path().canonicalize()?;
+        let first = Entry::new(root.as_path(), "first".into())?;
+        let other = Entry::new(root.as_path(), "second".into())?;
         assert!(first.load()?.is_none());
         first.store(b"abc")?;
         first.store(b"abc")?;
@@ -441,11 +442,12 @@ mod tests {
     fn cache_rejects_symlink_aliases() -> Result<()> {
         use std::os::unix::fs::symlink;
         let tmp = tempfile::tempdir()?;
-        let entry = Entry::new(tmp.path(), "example".into())?;
-        symlink(tmp.path(), &entry.path)?;
+        let root = tmp.path().canonicalize()?;
+        let entry = Entry::new(root.as_path(), "example".into())?;
+        symlink(root.as_path(), &entry.path)?;
         assert!(entry.load().is_err());
         assert!(Entry::new(&entry.path.join("nested"), "second".into()).is_err());
-        assert!(!tmp.path().join("nested").exists());
+        assert!(!root.join("nested").exists());
         Ok(())
     }
 
@@ -472,9 +474,10 @@ mod tests {
         use crate::compiler::{CompileConfig, OdynsscompBackend};
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir()?;
-        let cache = tmp.path().join("cache");
-        let exe = tmp.path().join("compiler");
-        let table = tmp.path().join("nwscript.nss");
+        let root = tmp.path().canonicalize()?;
+        let cache = root.join("cache");
+        let exe = root.join("compiler");
+        let table = root.join("nwscript.nss");
         let worker = r#"#!/bin/sh
 printf x >> "$0.counter"
 printf 'ODYNSSCOMP_SESSION_1\n'
@@ -497,7 +500,7 @@ done
         run(&backend, "abc")?;
         run(&backend, "xyz")?;
         run(&backend, "abc")?;
-        assert_eq!(fs::read(tmp.path().join("compiler.counter"))?, b"x");
+        assert_eq!(fs::read(root.join("compiler.counter"))?, b"x");
         assert_eq!(fs::read_dir(&cache)?.count(), 2);
         backend.config.game = 2;
         run(&backend, "abc")?;
@@ -505,7 +508,7 @@ done
         run(&backend, "abc")?;
         fs::write(exe, format!("{worker}\n# revision 2\n"))?;
         run(&backend, "abc")?;
-        assert_eq!(fs::read(tmp.path().join("compiler.counter"))?, b"xxxx");
+        assert_eq!(fs::read(root.join("compiler.counter"))?, b"xxxx");
         assert_eq!(fs::read_dir(&cache)?.count(), 5);
         Ok(())
     }
@@ -515,9 +518,10 @@ done
     fn smoke_real_compiler_reuse() -> Result<()> {
         use crate::compiler::{CompileConfig, OdynsscompBackend};
         let tmp = tempfile::tempdir()?;
-        let cache = tmp.path().join("cache");
-        let shared = tmp.path().join("shared");
-        let sibling = tmp.path().join("sibling");
+        let root = tmp.path().canonicalize()?;
+        let cache = root.join("cache");
+        let shared = root.join("shared");
+        let sibling = root.join("sibling");
         fs::create_dir(&shared)?;
         fs::create_dir(&sibling)?;
         let backend = OdynsscompBackend::new(CompileConfig {
