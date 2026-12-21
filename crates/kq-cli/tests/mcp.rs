@@ -3969,3 +3969,37 @@ fn mcp_flipbook_build_preserves_frame_sequence_and_mips() {
     assert_eq!(tpc.frames, vec![second_levels, first_levels]);
     assert_eq!(tpc.grid().unwrap().frames_per_second, 12.5);
 }
+
+#[test]
+fn mcp_cubemap_build_preserves_native_face_order() {
+    use odyssey_formats::dds;
+    use odyssey_formats::tpc::{Cubemap, PixelFormat};
+
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("reflection.tpc");
+    let colors = [0xf800u16, 0x07e0, 0x001f, 0xffff, 0xffe0, 0xf81f];
+    let faces = colors.map(|color| {
+        let mut block = vec![0; 8];
+        block[..2].copy_from_slice(&color.to_le_bytes());
+        vec![block]
+    });
+    let mut paths = Vec::new();
+    for (index, face) in faces.iter().enumerate() {
+        let path = dir.path().join(format!("face-{index}.dds"));
+        let bytes = dds::encode(4, 4, PixelFormat::Bc1, face).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        paths.push(path);
+    }
+
+    let request = json!({"output":output,"faces":paths});
+    let mut preview = request.clone();
+    preview["dry_run"] = json!(true);
+    let replies = session(dir.path(), &[call(1, "kq_cubemap_build", preview)]);
+    assert_eq!(replies[0]["result"]["structuredContent"]["faces"], 6);
+    assert!(!output.exists());
+
+    let replies = session(dir.path(), &[call(2, "kq_cubemap_build", request)]);
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    let result = Cubemap::parse(&std::fs::read(output).unwrap()).unwrap();
+    assert_eq!(result.faces, faces);
+}
