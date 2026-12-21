@@ -1,8 +1,9 @@
 //! Project an installation index into names-only template inputs.
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::Path;
 
-use kq_index::{read_resource, Game, Index, RootKind, SourceKind};
+use kq_index::{index::native_capsule_entries, read_resource, Game, Index, RootKind, SourceKind};
 use odyssey_formats::twoda::TwoDaFile;
 use serde::Serialize;
 
@@ -53,27 +54,12 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
     }
 
     for resource in &index.resources {
-        let kind = index.source(resource).kind;
-        let members = match kind {
-            SourceKind::Chitin => {
-                populated_bifs.insert(resource.source as usize);
-                &mut bif_members
-            }
-            SourceKind::ModuleMod
-            | SourceKind::ModuleRim
-            | SourceKind::Lips
-            | SourceKind::TexturePack
-            | SourceKind::Rims => &mut capsule_members,
-            _ => continue,
-        };
-        let member = resource.filename();
-        if !portable_member(&member, &resource.resref, kind == SourceKind::Chitin) {
-            return Err(invalid(
-                &member,
-                "expected a portable Odyssey resource name",
-            ));
+        if index.source(resource).kind != SourceKind::Chitin {
+            continue;
         }
-        members
+        populated_bifs.insert(resource.source as usize);
+        let member = inventory_member(resource.filename(), &resource.resref, true)?;
+        bif_members
             .entry(paths[resource.file as usize].clone())
             .or_default()
             .insert(member);
@@ -88,6 +74,40 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
         }
     }
 
+    // Discover physical capsules directly so valid empty archives and
+    // root-level capsules such as patch.erf are included in the layout.
+    let install = kq_index::discover::open(&index.root)?;
+    for folder in [
+        Some(install.root.as_path()),
+        install.modules.as_deref(),
+        install.lips.as_deref(),
+        install.texturepacks.as_deref(),
+        install.rims.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for entry in fs::read_dir(folder)? {
+            let path = entry?.path();
+            let extension = path.extension().and_then(|extension| extension.to_str());
+            if extension.is_none_or(|extension| {
+                crate::doc::archive_kind(&extension.to_ascii_lowercase()).is_none()
+            }) || !path.is_file()
+            {
+                continue;
+            }
+            let relative = path.strip_prefix(&install.root).map_err(|_| {
+                invalid(
+                    &path.display().to_string(),
+                    "capsule is outside the installation",
+                )
+            })?;
+            let relative = portable_path(relative)?;
+            record_path(&mut files, &relative)?;
+            capsule_members.insert(relative, capture_capsule(&path)?);
+        }
+    }
+
     Ok(IndexedLayout {
         game: index.game,
         files: files.into_values().collect(),
@@ -95,6 +115,23 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
         bif_members,
         bif_table_shapes: BTreeMap::new(),
     })
+}
+
+fn capture_capsule(path: &Path) -> Result<BTreeSet<String>> {
+    native_capsule_entries(path)?
+        .into_iter()
+        .map(|entry| inventory_member(entry.filename(), &entry.resref, false))
+        .collect()
+}
+
+fn inventory_member(member: String, resref: &str, is_bif: bool) -> Result<String> {
+    if !portable_member(&member, resref, is_bif) {
+        return Err(invalid(
+            &member,
+            "expected a portable Odyssey resource name",
+        ));
+    }
+    Ok(member)
 }
 
 /// Capture physical KEY/BIF 2DA headers and row labels without exporting cells.

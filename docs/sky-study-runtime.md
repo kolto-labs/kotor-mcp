@@ -45,10 +45,11 @@ kq init-game --game k1 --layout k1-layout.json --output sky-study-k1 --menu
 
 `kq_install_layout` accepts the same install and output paths. Use `dry_run`
 to preview counts and the destination. The layout preserves physical copies
-in different archives. It contains relative paths and resource names, with
+in different archives and includes root-level capsules such as `patch.erf`.
+It contains relative paths and resource names, with
 no source bytes or absolute paths. The generator keeps its original starter
-archives when their paths occur in the layout. Capsule names with embedded
-spaces stay distinct from their space-free counterparts. Pass `--table-shapes`,
+archives when their paths occur in the layout. Capsule member names keep
+their original case and embedded spaces. Pass `--table-shapes`,
 or `table_shapes: true` through MCP, to add the ordered column names and row
 labels from physical KEY/BIF tables. Override copies do not affect the captured
 shapes. The exported layout contains no table cells. Add unindexed paths and
@@ -90,6 +91,22 @@ and use positions for a specific room or object still need authoring.
 Listed LTR name tables use original cumulative letter probabilities that
 alternate consonants and vowels. The generated tables share this name
 pattern across resource names and game editions.
+
+Listed BMPs use an original uncompressed 24-bit pattern. Set
+`"bmp_sizes": {"launcher/example.bmp": [182, 52]}` to preserve the
+width and height for a listed path. BMPs without dimensions are 8×8.
+Listed PDF and RTF paths contain original fixture documentation.
+An app-ID `*_install.vdf` contains an empty Steam install script.
+The retail launcher, executables and native libraries stay outside
+the generated root.
+
+A listed loose `override/<resref>.mdl` uses the indexed fixture
+model when `bif_members` contains both the MDL and MDX for the same
+name. This retains an Override file at its original path while keeping
+its vertex data compatible with the MDX stored in the BIF. Loose MDLs
+without that pair remain unsupported.
+For `kq cat --format mdl-ascii`, select the BIF copy with `--from` so
+the exporter reads both model files from the same source.
 
 To generate a named BIF layout, list its `.lyt` in `bif_members` and add
 that layout's ordered room names under `bif_room_layouts`. For example,
@@ -135,6 +152,11 @@ capsules with zero or multiple areas. Patches that
 modify a particular existing instance, table row, or script need
 authored fixtures for those targets. Starter archives keep their original
 contents.
+
+Generated capsule models use the same original triangle as the BIF models
+and keep each listed MDL or MDX in its own archive. This also covers layouts
+that store the two halves in different RIMs. Generated LIP tracks hold a
+neutral mouth shape for the duration of the fixture's silent WAV.
 
 Names ending in `.ncs` resolve to valid bytecode containing a single return
 instruction. Names ending in `.nss` resolve to a comment-only source

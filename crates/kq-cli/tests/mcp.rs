@@ -281,9 +281,10 @@ fn install_layout_round_trips_indexed_names_and_physical_copies() {
     let layout = dir.path().join("input.json");
     std::fs::write(
         &layout,
-        r#"{"game":"k2","files":["data/items.bif","modules/inventory.rim"],
+        r#"{"game":"k2","files":["data/items.bif","modules/inventory.rim","patch.erf","lips/empty.mod","rims/empty.rim"],
           "bif_members":{"data/items.bif":["inventory.uti"]},
-          "capsule_members":{"modules/inventory.rim":["inventory.uti","inventorycopy.uti"]}}"#,
+          "capsule_members":{"modules/inventory.rim":["inventory.uti","inventorycopy.uti","fixture.mdx"],
+                             "patch.erf":["Fixture.mdl","Voice.lip","voice.wav"]}}"#,
     )
     .unwrap();
     let creation = session(
@@ -334,8 +335,15 @@ fn install_layout_round_trips_indexed_names_and_physical_copies() {
     );
     assert_eq!(
         projected["capsule_members"]["modules/inventory.rim"],
-        json!(["inventory copy.uti", "inventory.uti"])
+        json!(["fixture.mdx", "inventory copy.uti", "inventory.uti"])
     );
+    assert_eq!(
+        projected["capsule_members"]["patch.erf"],
+        json!(["Fixture.mdl", "Voice.lip", "voice.wav"])
+    );
+    for empty in ["lips/empty.mod", "rims/empty.rim"] {
+        assert_eq!(projected["capsule_members"][empty], json!([]));
+    }
     let cli = Command::new(env!("CARGO_BIN_EXE_kq"))
         .args(["--no-cache", "-i"])
         .arg(&root)
@@ -358,8 +366,18 @@ fn install_layout_round_trips_indexed_names_and_physical_copies() {
     assert_eq!(
         replay[0]["result"]["structuredContent"]["retail_layout"]["generated_members"]
             ["modules/inventory.rim"],
-        json!(["inventory copy.uti", "inventory.uti"])
+        json!(["fixture.mdx", "inventory copy.uti", "inventory.uti"])
     );
+    assert_eq!(
+        std::fs::read(regenerated.join("patch.erf")).unwrap(),
+        std::fs::read(root.join("patch.erf")).unwrap()
+    );
+    for empty in ["lips/empty.mod", "rims/empty.rim"] {
+        assert_eq!(
+            std::fs::read(regenerated.join(empty)).unwrap(),
+            std::fs::read(root.join(empty)).unwrap()
+        );
+    }
     let replay_member = Command::new(env!("CARGO_BIN_EXE_kq"))
         .args(["--no-cache", "-i"])
         .arg(&regenerated)

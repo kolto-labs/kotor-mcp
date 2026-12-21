@@ -1,6 +1,7 @@
 //! Create the original Sky Study starter project in a fresh game root.
 mod encounter;
 pub use encounter::FIXTURE_RESERVED_ACTION_PREFIX;
+mod fixture_files;
 mod font;
 mod gui;
 mod inventory;
@@ -27,8 +28,8 @@ use serde::Serialize;
 
 use crate::Result;
 
-const STARTER_TALK_TEXT: [&str; 2] = ["Sky Study", "Reed"];
 const STARTER_CURSOR_BIF: &str = "data/cursors.bif";
+const STARTER_TALK_TEXT: [&str; 2] = ["Sky Study", "Reed"];
 
 // The ERF V1.0 writer stamps the current day. Original fixture archives
 // use zero for both build-date fields to keep outputs reproducible.
