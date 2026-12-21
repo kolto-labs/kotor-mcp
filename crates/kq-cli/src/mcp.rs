@@ -1477,7 +1477,7 @@ same ResRef across installs (`other`).",
             "kq_model_build",
             "Build an Odyssey tile model",
             ToolKind::Write,
-            "Encode paired PC tile model files in a fresh directory. Use JSON for a single mesh or ASCII MDL for static meshes, lights and emitters, or supported single-mesh animation clips. Pass dry_run first to preview.",
+            "Encode paired PC tile model files in a fresh directory. Use JSON for a single mesh or ASCII MDL for static meshes, lights, emitters, or supported single-mesh animation clips, and pass dry_run first to preview.",
             json!({
                 "game": { "type": "string", "enum": ["k1", "k2"] },
                 "input": { "type": "string", "description": "Mesh JSON or flat ASCII MDL path." },
