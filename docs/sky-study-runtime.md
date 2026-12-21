@@ -87,6 +87,15 @@ nonwalkable surface and neutral use hooks. These files exercise
 collision resource lookup and replacement. Geometry, transitions,
 and use positions for a specific room or object still need authoring.
 
+To generate a named BIF layout or visibility file, list the `.lyt` or
+`.vis` in `bif_members` and add the ordered room names under
+`bif_room_layouts`, for example `"bif_room_layouts": {"sample": ["room_a", "room_b"]}`.
+List each room's MDL, MDX, and WOK in `bif_members`. kq writes the rooms
+four units apart along the X axis, preserving their input order. Each
+room has an original triangle and walkmesh. The VIS lists each room with
+no edges. Door hooks, room transitions, and retail area behavior require
+separate authoring.
+
 To populate a generated RIM or ERF-family archive, add a
 `capsule_members` object keyed by a path also present in `files`.
 For example, `"capsule_members": {"modules/example.rim": ["room.are", "room.git"]}`
@@ -102,6 +111,13 @@ capsules with zero or multiple areas. Patches that
 modify a particular existing instance, table row, or script need
 authored fixtures for those targets. Starter archives keep their original
 contents.
+
+Names ending in `.ncs` resolve to valid bytecode containing a single return
+instruction. Names ending in `.nss` resolve to a comment-only source
+placeholder. Use these entries to exercise script lookup and replacement.
+A mod that calls a retail script or compiles against its declarations
+needs an authored implementation. The playable study scripts keep their
+original behavior.
 
 When building the module inventory, use
 `kq ls --install /path/to/retail --no-cache --source module-rim`. Group
