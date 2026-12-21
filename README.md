@@ -924,6 +924,18 @@ standing and other capsule resources intact. Use `--in-place` to replace
 the selected file with an automatic backup. The MCP tools are
 `kq_faction_show` and `kq_faction_set_reputation`.
 
+### `kq journal`
+
+Inspect module journal quests and set the completion flag on an existing
+entry. This edits quest definitions in a JRL resource.
+
+```sh
+kq journal show global.jrl
+kq journal set-end global.jrl example_quest 10 completed --dry-run
+```
+
+The MCP equivalents are `kq_journal_show` and `kq_journal_set_end`.
+
 ### `kq sound-convert`
 
 Export a loose or indexed audio resource to WAV, MP3, or Aurora BMU.

@@ -3161,3 +3161,54 @@ fn exports_an_indexed_model_with_its_companion_in_another_bif() {
         assert!(ascii.contains("newmodel splitroom"));
     }
 }
+
+#[test]
+fn mcp_journal_previews_and_edits_one_completion_flag() {
+    use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("example.jrl");
+    let output = dir.path().join("edited.jrl");
+    let mut file = GffFile::new_file("JRL ", "example.jrl");
+    let mut entry = GffStruct::new();
+    entry.add_field(GffField::new("ID", FieldValue::Dword(10)));
+    entry.add_field(GffField::new("End", FieldValue::Word(0)));
+    entry.add_field(GffField::new("XP_Percentage", FieldValue::Float(0.25)));
+    let mut quest = GffStruct::new();
+    quest.add_field(GffField::new(
+        "Tag",
+        FieldValue::ExoString("Example".into()),
+    ));
+    quest.add_field(GffField::new("Picture", FieldValue::Word(12)));
+    quest.add_field(GffField::new("EntryList", FieldValue::List(vec![entry])));
+    file.root
+        .add_field(GffField::new("Categories", FieldValue::List(vec![quest])));
+    let original = file.to_bytes().unwrap();
+    std::fs::write(&target, &original).unwrap();
+    let args = json!({
+        "target": target, "quest": "example", "entry": 10,
+        "state": "completed", "output": output,
+    });
+    let mut preview = args.clone();
+    preview["dry_run"] = json!(true);
+    let replies = session(
+        dir.path(),
+        &[
+            call(1, "kq_journal_show", json!({"target": target})),
+            call(2, "kq_journal_set_end", preview),
+        ],
+    );
+    let quest = &replies[0]["result"]["structuredContent"]["quests"][0];
+    assert_eq!(quest["picture"], 12);
+    assert_eq!(quest["entries"][0]["xp_percentage"], 0.25);
+    assert_eq!(replies[1]["result"]["structuredContent"]["changes"], 1);
+    assert!(!output.exists());
+
+    let applied = session(dir.path(), &[call(3, "kq_journal_set_end", args)]);
+    assert_eq!(applied[0]["result"]["isError"], false);
+    assert!(file
+        .change_field_value(r"Categories\0\EntryList\0\End", "1")
+        .unwrap());
+    assert_eq!(std::fs::read(output).unwrap(), file.to_bytes().unwrap());
+    assert_eq!(std::fs::read(target).unwrap(), original);
+}

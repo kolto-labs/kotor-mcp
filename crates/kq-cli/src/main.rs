@@ -45,6 +45,7 @@ mod cmd {
     pub mod install_diff;
     pub mod install_layout;
     pub mod item_build;
+    pub mod journal;
     pub mod key_pack;
     pub mod kit_build;
     pub mod kit_export;
@@ -210,6 +211,8 @@ enum Command {
     AreaMapSet(cmd::area_map_set::Args),
     /// Inspect or edit directed faction reputations in a KotOR save.
     Faction(cmd::faction::Args),
+    /// Inspect and edit module journal quests.
+    Journal(cmd::journal::Args),
     PlaceableAdd(cmd::placeable_add::Args),
     /// Build a native UTS sound emitter blueprint from JSON.
     SoundBuild(cmd::sound_build::Args),
@@ -382,6 +385,7 @@ fn main() -> ExitCode {
         Command::WaypointBuild(a) => cmd::waypoint_build::run(&ctx, a),
         Command::AreaMapSet(a) => cmd::area_map_set::run(&ctx, a),
         Command::Faction(a) => cmd::faction::run(&ctx, a),
+        Command::Journal(a) => cmd::journal::run(&ctx, a),
         Command::DoorAdd(a) => cmd::door_add::run(&ctx, a),
         Command::PlaceableAdd(a) => cmd::placeable_add::run(&ctx, a),
         Command::SoundBuild(a) => cmd::sound_build::run(&ctx, a),
