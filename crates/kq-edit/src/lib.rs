@@ -1,6 +1,7 @@
 //! Lossless editing, typed JSON (`kq-typed-1`), and safe install writes for
 //! KotOR resources.
 
+pub mod area_lighting;
 pub mod area_map;
 pub mod camera;
 pub mod creature;
