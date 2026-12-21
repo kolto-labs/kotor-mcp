@@ -1332,6 +1332,148 @@ def swoop_vectors(s):
     return replace(s.split("\n", 1)[1].lstrip("\n"), names)
 
 
+def direct_actions(reference):
+    """Index the main routine's ACTION instructions, skipping stored commands."""
+    if reference[:9] != b"NCS V1.0B" or reference[13:19] != bytes.fromhex(
+        "1e 00 00 00 00 08"
+    ):
+        return {}
+    i = 21
+    actions = defaultdict(list)
+    while i + 2 <= len(reference):
+        op, ty = reference[i : i + 2]
+        if op == 0x20:
+            return actions
+        if op == 0x2A and reference[i + 2 : i + 8] == bytes.fromhex(
+            "1e 00 00 00 00 10"
+        ):
+            # SAVEBP, then the wrapper's JSR to main.
+            i += 18
+        elif op == 0x2C:
+            # STORE_STATE followed by JMP over the deferred action body.
+            jump = i + 10
+            if reference[jump : jump + 2] != b"\x1d\x00":
+                return {}
+            size = int.from_bytes(reference[jump + 2 : jump + 6], "big", signed=True)
+            if size < 8 or reference[jump + size - 2 : jump + size] != b"\x20\x00":
+                return {}
+            i = jump + size
+        elif op == 5:
+            actions[reference[i + 2 : i + 5]].append(i)
+            i += 5
+        elif op == 4 and ty == 5:
+            i += 4 + int.from_bytes(reference[i + 2 : i + 4], "big")
+        elif op in (1, 3, 0x21, 0x26, 0x27):
+            i += 8
+        elif op in (4, 0x1B, 0x1D, 0x1E, 0x1F, 0x23, 0x24, 0x25, 0x28, 0x29):
+            i += 6
+        elif op in (0x0B, 0x0C) and ty == 0x24:
+            i += 4
+        elif op == 2 or 6 <= op <= 0x1A or op in (0x22, 0x2B, 0x2D):
+            i += 2
+        else:
+            return {}
+    return {}
+
+
+def order_scene_actions(s, reference):
+    """Restore straight-line K1 scene statements using NCS ACTION positions."""
+    # Only use action numbers with known K1 signatures. Nested actions are
+    # emitted before their enclosing call, including stored commands.
+    actions = {
+        "AssignCommand": (6, 2),
+        "DelayCommand": (7, 2),
+        "ActionMoveToObject": (22, 3),
+        "GetArea": (24, 1),
+        "EffectAssuredHit": (51, 0),
+        "GetLocation": (213, 1),
+        "TalentFeat": (302, 1),
+        "ChangeToStandardFaction": (412, 2),
+        "MusicBackgroundStop": (426, 1),
+        "GetPartyMemberByIndex": (577, 1),
+        "ActionTakeItem": (136, 2),
+        "SetCommandable": (162, 2),
+        "GetObjectByTag": (200, 2),
+        "ActionWait": (202, 1),
+        "ActionStartConversation": (204, 12),
+        "ActionPauseConversation": (205, 0),
+        "ActionResumeConversation": (206, 0),
+        "ActionDoCommand": (294, 1),
+        "SetLocked": (324, 2),
+        "AddJournalQuestEntry": (367, 3),
+        "GetFirstPC": (548, 0),
+        "SetGlobalNumber": (581, 2),
+        "SetLocalBoolean": (680, 3),
+        "GivePlotXP": (714, 2),
+    }
+    code = mask(s)
+    if (
+        "GetObjectByTag(" not in code
+        or "void main()" not in code
+        or len(list(HEADER.finditer(code))) != 1
+    ):
+        return
+    hits = direct_actions(reference)
+    if not hits:
+        return
+    lines = s.splitlines()
+    masked = code.splitlines()
+    if len(masked) != len(lines):
+        return
+    occurrences = defaultdict(list)
+    ranked = {}
+    for i, line in enumerate(lines):
+        match = re.fullmatch(
+            r"([ \t]*)(?:(?:object|location|talent|effect) \w+\s*=\s*)?(\w+)\(.*\);[ \t]*",
+            line,
+        )
+        if not match or ";" in line[:-1] or not masked[i].strip():
+            continue
+        indent, name = match.groups()
+        if name not in actions:
+            continue
+        number, count = actions[name]
+        key = number.to_bytes(2, "big") + bytes([count])
+        tag = re.fullmatch(
+            r'\s*object \w+\s*=\s*GetObjectByTag\("([^"]+)"(?:, 0)?\);\s*', line
+        )
+        if tag:
+            raw = tag[1].encode("latin1")
+            if len(raw) > 65535:
+                continue
+            marker = b"\x04\x05" + len(raw).to_bytes(2, "big") + raw
+            offsets = [
+                pos
+                for pos in hits.get(key, [])
+                if reference[pos - len(marker) : pos] == marker
+            ]
+            if len(offsets) == 1:
+                ranked[i] = (indent, offsets[0])
+        elif name != "GetObjectByTag":
+            occurrences[key].append((i, indent))
+    for key, rows in occurrences.items():
+        if len(rows) == len(hits.get(key, [])):
+            for (i, indent), pos in zip(rows, hits[key]):
+                ranked[i] = (indent, pos)
+    groups = []
+    for i in sorted(ranked):
+        if (
+            not groups
+            or ranked[groups[-1][-1]][0] != ranked[i][0]
+            or any(l.strip() for l in lines[groups[-1][-1] + 1 : i])
+        ):
+            groups.append([])
+        groups[-1].append(i)
+    out = lines.copy()
+    for group in groups:
+        if not any("GetObjectByTag(" in lines[i] for i in group):
+            continue
+        for i, j in zip(group, sorted(group, key=lambda k: ranked[k][1])):
+            out[i] = lines[j]
+    if out != lines:
+        yield "\n".join(out) + "\n"
+
+
 def proposals(path, folder, reference, profile="stock"):
     s = path.read_text("latin1")
     if "\x00" in s:
@@ -1350,6 +1492,8 @@ def proposals(path, folder, reference, profile="stock"):
             yield encode_source(caller)
     for variant in early_combat(s, folder, reference):
         yield encode_source(variant)
+    for scene_order in order_scene_actions(s, reference):
+        yield encode_source(scene_order)
     for variant in switch_variants(s):
         yield encode_source(variant)
     for variant in pillar_variants(s, folder, reference):

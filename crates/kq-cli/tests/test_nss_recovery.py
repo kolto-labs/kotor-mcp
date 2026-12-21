@@ -11,6 +11,7 @@ from recover_nss import (
     treasure_header,
     treasure_caller,
     pillar_variants,
+    order_scene_actions,
     utility_initializers,
     scope_case_vectors,
     replace,
@@ -89,6 +90,41 @@ class RecoveryTests(unittest.TestCase):
             )
             self.assertIn('"k_inc_tres_old"', caller)
             self.assertIsNone(treasure_caller(caller))
+
+    def test_scene_order_ignores_deferred_calls_and_string_payloads(self):
+        loader = b"NCS V1.0B" + bytes(4) + bytes.fromhex("1e00000000082000")
+        move = bytes.fromhex("0500001603")
+        stored = (
+            bytes.fromhex("2c10")
+            + bytes(8)
+            + bytes.fromhex("1d000000000d")
+            + move
+            + b"\x20\x00"
+        )
+        tag = b"\x04\x05\x00\x04Door" + bytes.fromhex("050000c802")
+        pause = bytes.fromhex("050000cd00")
+        ref = (
+            loader
+            + pause
+            + tag
+            + stored
+            + bytes.fromhex("0500000702")
+            + move
+            + b"\x20\x00"
+        )
+        source = 'void main() {\n\tobject oDoor = GetObjectByTag("Door", 0);\n\tActionPauseConversation();\n\tActionMoveToObject(oDoor);\n\tDelayCommand(2.0, ActionMoveToObject(oDoor));\n}'
+        [out] = order_scene_actions(source, ref)
+        self.assertLess(out.index("ActionPause"), out.index("object oDoor"))
+        self.assertLess(out.index("DelayCommand"), out.index("ActionMove"))
+        self.assertFalse(list(order_scene_actions(out, ref)))
+        self.assertFalse(list(order_scene_actions(source, ref[:-1])))
+        self.assertFalse(
+            list(
+                order_scene_actions(
+                    source, ref.replace(tag, b"\x04\x05\x00\x09Door" + tag[-5:])
+                )
+            )
+        )
 
     def test_swoop_stack_order(self):
         source = (
