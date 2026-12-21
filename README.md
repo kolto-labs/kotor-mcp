@@ -889,6 +889,7 @@ describe room layout and visibility.
 | Place an object | `waypoint-add` | `kq_waypoint_add` |
 | Import an asset | `import` | `kq_import` |
 | Save and verify a resource | Preview with `--dry-run`, then apply and check with `which` or `get` | Preview with `dry_run: true`, then apply and check with `kq_which` or `kq_get` |
+| Validate the scene before play | `module-check study --all-areas --layout --blueprints --dialogues --scripts --links` | `kq_module_check` with `module: "study"` and the corresponding boolean options |
 | Play the saved scene | [Launch the game or reone](docs/sky-study-runtime.md) | Launch the runtime separately and use the same project root |
 
 Pass the same `install` on MCP calls when working across projects. See
@@ -1474,3 +1475,10 @@ After importing placed objects, run `kq -i ROOT module-check MODULE --all-areas 
 When a module also has event scripts, run `kq -i ROOT module-check MODULE --all-areas --blueprints --scripts` or add `scripts: true` to `kq_module_check`. This checks declared event bindings in the module IFO, area AREs, GIT placements and their resolved blueprints. The report identifies the owner, field and resolved compiled NCS. A loose NSS source alone won't satisfy an event binding. Blank event slots are skipped. Use `--blueprints` alongside `--scripts` to report missing blueprint files. Combine `--scripts` with `--dialogues` to check scripts in conversations reached through placements. Use `dialogue graph --scripts` to check a particular DLG. Calls made from inside bytecode are outside these checks.
 
 Run `kq -i ROOT module-check MODULE --all-areas --blueprints --dialogues` to check conversations named by placed creatures, doors and placeables. The read-only MCP argument is `dialogues: true`. Each finding gives the placement, the resource that supplied the conversation field, the resolved DLG source, and any missing dialogue or dangling links. An inline GIT conversation takes precedence over the blueprint. The check searches the named module and the installation’s shared resources, or only the supplied capsule when checking a standalone module.
+
+Add `--layout` (MCP `layout: true`) to include the same room and WOK checks as
+`layout-check --walkmeshes` for the selected areas. Each area reports where its
+LYT and VIS resolved, missing room references and any out-of-range WOK
+transitions. Missing or unreadable layout data and invalid references return
+exit 5. Rooms without WOK files and transitions without a matching reverse
+edge are also listed for inspection.
