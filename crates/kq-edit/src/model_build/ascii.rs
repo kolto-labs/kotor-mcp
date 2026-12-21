@@ -146,6 +146,8 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
         collision,
         lights,
         emitters,
+        groups,
+        attachments,
         ..
     } = parse_tile(text)?;
     ensure!(
@@ -157,8 +159,12 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
         "mesh-only ASCII import requires default fog and animation scale"
     );
     ensure!(
-        collision.is_none() && lights.is_empty() && emitters.is_empty(),
-        "mesh-only ASCII import cannot include collision, lights, or emitters"
+        collision.is_none()
+            && lights.is_empty()
+            && emitters.is_empty()
+            && groups.is_empty()
+            && attachments.is_empty(),
+        "mesh-only ASCII import requires a single direct render mesh"
     );
     let [(_, mesh)] =
         <[_; 1]>::try_from(meshes).map_err(|_| anyhow::anyhow!("expected exactly one mesh"))?;
@@ -175,6 +181,8 @@ pub(super) struct TileAscii {
     pub emitters: Vec<super::emitter::EmitterSource>,
     pub animations: Vec<super::animation::Clip>,
     pub settings: TileSettings,
+    pub groups: Vec<super::hierarchy::Group>,
+    pub attachments: Vec<(String, String)>,
 }
 
 pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
@@ -191,6 +199,9 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let mut name = None;
     let mut root_seen = false;
     let mut mesh_name = None;
+    let mut mesh_parent = None;
+    let mut groups = Vec::new();
+    let mut attachments = Vec::new();
     let mut meshes = Vec::new();
     let mut collision = None;
     let mut lights = Vec::new();
@@ -240,6 +251,11 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     seen.clear();
                     section = Section::Root;
                 }
+                (Section::Geometry, "node", [kind, node])
+                    if kind.eq_ignore_ascii_case("dummy") && root_seen =>
+                {
+                    groups.push(super::hierarchy::read(node, &mut lines)?);
+                }
                 (Section::Geometry, "node", [kind, mesh])
                     if kind.eq_ignore_ascii_case("trimesh") && root_seen =>
                 {
@@ -260,26 +276,26 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 (Section::Geometry, "node", [kind, node])
                     if kind.eq_ignore_ascii_case("light") && root_seen =>
                 {
-                    lights.push(super::light::read(
-                        node,
-                        name.context("missing model name")?,
-                        &mut lines,
-                    )?);
+                    let (parent, light) = super::light::read(node, &mut lines)?;
+                    if !parent.eq_ignore_ascii_case(name.context("missing model name")?) {
+                        attachments.push(((*node).to_owned(), parent));
+                    }
+                    lights.push(light);
                 }
                 (Section::Geometry, "node", [kind, node])
                     if kind.eq_ignore_ascii_case("emitter") && root_seen =>
                 {
-                    emitters.push(super::emitter::read(
-                        node,
-                        name.context("missing model name")?,
-                        &mut lines,
-                    )?);
+                    let (parent, emitter) = super::emitter::read(node, &mut lines)?;
+                    if !parent.eq_ignore_ascii_case(name.context("missing model name")?) {
+                        attachments.push(((*node).to_owned(), parent));
+                    }
+                    emitters.push(emitter);
                 }
                 (Section::Root | Section::Mesh, "{", []) if seen.len() == 1 => {
                     braced_node = true;
                 }
                 (Section::Root, "parent", [parent]) if parent.eq_ignore_ascii_case("null") => {}
-                (Section::Mesh, "parent", [parent]) if name == Some(*parent) => {}
+                (Section::Mesh, "parent", [parent]) => mesh_parent = Some(*parent),
                 (Section::Root | Section::Mesh, "position", values)
                     if numbers::<3>(values)? == [0.; 3] => {}
                 (Section::Root | Section::Mesh, "orientation", values) => {
@@ -301,6 +317,10 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     if section == Section::Mesh {
                         inline_vertices = geometry.inline_vertices.is_some();
                         let mesh = mesh_name.take().context("missing mesh node name")?;
+                        let parent = mesh_parent.take().context("missing mesh parent")?;
+                        if !parent.eq_ignore_ascii_case(name.context("missing model name")?) {
+                            attachments.push((mesh.to_owned(), parent.to_owned()));
+                        }
                         meshes.push((mesh.to_owned(), std::mem::take(&mut geometry)));
                     }
                     braced_node = false;
@@ -384,12 +404,17 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     if (!meshes.is_empty()
                         || collision.is_some()
                         || !lights.is_empty()
-                        || !emitters.is_empty())
+                        || !emitters.is_empty()
+                        || !groups.is_empty())
                         && name == Some(*model) =>
                 {
                     section = Section::EndGeometry;
                 }
                 (Section::EndGeometry, "newanim", [label, model]) if name == Some(*model) => {
+                    ensure!(
+                        groups.is_empty() && attachments.is_empty(),
+                        "animation authoring requires flat tile geometry"
+                    );
                     animations.push(super::animation::read_clip(
                         &mut lines,
                         label,
@@ -424,6 +449,8 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         emitters,
         animations,
         settings,
+        groups,
+        attachments,
     })
 }
 
@@ -778,33 +805,42 @@ fn project_flat_tile(
     use std::fmt::Write;
 
     let mut text = tile_header(name, settings);
-    for node in nodes {
+    let ordered = super::hierarchy::ordered_nodes(name, nodes);
+    for &(parent, node) in &ordered {
+        if node.kind == NodeKind::Dummy {
+            super::hierarchy::write(&mut text, node, parent, pykotor)?;
+        }
+    }
+    for (parent, node) in ordered {
+        if node.kind == NodeKind::Dummy {
+            continue;
+        }
         if node.kind == NodeKind::Emitter {
             ensure!(
                 node.children.is_empty(),
                 "emitter node may not have children"
             );
-            super::emitter::write(&mut text, name, node, pykotor)?;
+            super::emitter::write(&mut text, parent, node, pykotor)?;
             continue;
         }
         if node.kind == NodeKind::Light {
             ensure!(node.children.is_empty(), "light node may not have children");
-            super::light::write(&mut text, name, node, pykotor)?;
+            super::light::write(&mut text, parent, node, pykotor)?;
             continue;
         }
         if node.kind == NodeKind::Aabb {
             ensure!(node.children.is_empty(), "AABB node may not have children");
-            super::collision::write(&mut text, name, node, pykotor)?;
+            super::collision::write(&mut text, parent, node, pykotor)?;
             continue;
         }
         ensure!(
             node.kind == NodeKind::Trimesh && node.children.is_empty(),
-            "multi-mesh tile export requires direct trimesh children"
+            "tile export supports only leaf trimeshes"
         );
         let mesh = node.mesh.as_ref().context("model has no mesh geometry")?;
         let positions: Vec<_> = mesh.verts.iter().map(|v| v.position).collect();
         let indices: Vec<_> = (0..positions.len()).collect();
-        write_flat_mesh(&mut text, name, &node.name, mesh, &positions, &indices)?;
+        write_flat_mesh(&mut text, parent, &node.name, mesh, &positions, &indices)?;
     }
     writeln!(text, "endmodelgeom {name}")?;
     text.push_str(animations);
@@ -1045,6 +1081,32 @@ donemodel sample
             assert_eq!(pair.mdx, rebuilt.mdx);
         }
         assert!(parse_tile(&source.replace("node dummy back", "node dummy missing")).is_err());
+    }
+
+    #[test]
+    fn round_trips_static_dummy_groups_and_their_named_children() {
+        let source = "newmodel room\nbeginmodelgeom room\nnode dummy room\nparent NULL\nendnode\n\
+            node dummy anchor\nparent room\nposition 4 2 1\norientation 0 0 1 1.5707964\nendnode\n\
+            node dummy bracket\nparent anchor\nposition 1 0 0\nendnode\n\
+            node trimesh floor\nparent bracket\nbitmap stone\nverts 3\n0 0 0\n1 0 0\n0 1 0\n\
+            faces 1\n0 1 2 1 0 1 2 1\ntverts 3\n0 0\n1 0\n0 1\nendnode\n\
+            endmodelgeom room\ndonemodel room";
+        let path = std::path::Path::new("room.mdl");
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let pair = super::super::encode_tile(game, &parse_tile(source).unwrap()).unwrap();
+            let model = kq_format::mdl::read_with_mdx(&pair.mdl, &pair.mdx, path).unwrap();
+            let root = model.root.unwrap();
+            let anchor = &root.children[0];
+            assert_eq!(anchor.name, "anchor");
+            assert_eq!(anchor.position.x, 4.);
+            assert_eq!(anchor.children[0].children[0].name, "floor");
+            let text = super::super::pykotor_ascii_from_pair(&pair.mdl, &pair.mdx, path).unwrap();
+            let rebuilt = super::super::encode_tile(game, &parse_tile(&text).unwrap()).unwrap();
+            assert_eq!(pair.mdl, rebuilt.mdl);
+            assert_eq!(pair.mdx, rebuilt.mdx);
+            let invalid = source.replace("parent room\nposition", "parent bracket\nposition");
+            assert!(super::super::encode_tile(game, &parse_tile(&invalid).unwrap()).is_err());
+        }
     }
 
     #[test]

@@ -9,10 +9,10 @@ pub struct Args {
     /// PC Odyssey edition.
     #[arg(long, value_parser = ["k1", "k2"])]
     game: String,
-    /// Mesh JSON or a flat ASCII MDL.
+    /// Mesh JSON or an ASCII MDL.
     #[arg(long, value_name = "FILE")]
     input: PathBuf,
-    /// Input format. Flat ASCII accepts static emitters and tile clips with linear or Bézier transform keys.
+    /// Input format. ASCII supports static dummy groups and flat tile clips with linear or Bézier transform keys.
     #[arg(long, value_enum, default_value = "json")]
     input_format: InputFormat,
     /// New directory for the MDL and MDX, under an existing parent.
