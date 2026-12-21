@@ -1059,6 +1059,13 @@ directory with the stock K1 files. For the six Dreshdae scripts, add
 updates that the other omits. The shared party recovery helper is
 `k_inc_revive.nss` in TSL's vanilla Scripts directory.
 
+For the Tomb of Naga Sadow, add the reconstructed module include
+`k_inc_kor39.nss` to the K1 include directory. Recovery looks for the
+utility globals followed by all ten pillar coordinates and facing values.
+If the AI globals come first, the generated script includes the AI library
+first too. Some encounters need `k_inc_gen_early.nss`. Use the matching
+module NCS even when the script name starts with a different area prefix.
+
 For K1 treasure containers, put the stock treasure include and the reconstructed
 `k_inc_util_old.nss` in a working directory. Run the original caller through
 `recover-nss` with `--emit-treasure-include` to print the earlier loot table.

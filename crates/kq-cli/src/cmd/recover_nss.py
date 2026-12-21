@@ -432,8 +432,8 @@ def encode_source(out):
     return "".join(line.rstrip() + "\r\n" for line in out.splitlines()).encode("latin1")
 
 
-def utility_prefix(reference):
-    """Recognize all 27 K1 utility initializers up to SAVEBP."""
+def utility_initializers():
+    """Encode all 27 K1 utility initializers."""
     code = bytearray()
     for value in [*range(20), 1100, -6, -5, -4, -2, -1, 0]:
         # RSADDI, CONSTI, optional NEGI, CPDOWNSP and MOVSP.
@@ -441,7 +441,11 @@ def utility_prefix(reference):
         if value < 0:
             code.extend(b"\x19\x03")
         code.extend(bytes.fromhex("01 01 ff ff ff f8 00 04 1b 00 ff ff ff fc"))
-    code.extend(b"\x2a\x00")
+    return bytes(code)
+
+
+def utility_prefix(reference):
+    code = utility_initializers() + b"\x2a\x00"
     return any(reference.startswith(code, offset) for offset in (21, 23))
 
 
@@ -1007,6 +1011,210 @@ def early_combat(s, folder, reference):
         yield out
 
 
+def pillar_main(s, folder, generic_first):
+    """Identify reachable helper calls in a flattened Korriban encounter."""
+    code = mask(s)
+    names = {}
+    main = None
+    roots = ["k_inc_kor39"]
+    if generic_first:
+        roots.insert(0, "k_inc_generic")
+    for name, sig, body, start in functions(code):
+        opening = code.index("{", start)
+        raw = s[opening + 1 : opening + 1 + len(body)]
+        if name == "main":
+            main = s[start : opening + len(body) + 2].strip()
+        elif "START DETERMINE COMBAT ROUND" in raw and sig == ("void", ("object",)):
+            names[name] = "GN_DetermineCombatRound"
+        elif "AurPostString(" in body and "ShipBuild(" in body:
+            names[name] = "Db_PostString"
+        elif 'SetGlobalNumber("KOR39_SITH_HOSTILE",' in raw:
+            names[name] = "SetSithHostile"
+        elif 'return GetGlobalNumber("KOR39_SITH_HOSTILE");' in raw:
+            names[name] = "GetSithHostile"
+        elif 'return GetGlobalNumber("KOR_PILLARR");' in raw:
+            names[name] = "GetRightPillar"
+        elif (
+            sig == ("void", ("string", "string", "object"))
+            and "ActionStartConversation(" in body
+            and "GetPartyMemberByIndex(" in body
+        ):
+            names[name] = "UT_NPC_InitConversation"
+        elif re.fullmatch(r"\s*return sub\d+\(OBJECT_SELF, intGLOB_1\);\s*", body):
+            names[name] = "GetFlag"
+        elif re.fullmatch(r"\s*sub\d+\(OBJECT_SELF, intGLOB_1, intParam1\);\s*", body):
+            names[name] = "SetFlag"
+    if not main:
+        return
+    names.update(
+        {
+            "oKor39_yuthura": "oYuthura",
+            "oKor39_utharwynn": "oUthar",
+            "oKor39_kor36": "oDoorExit",
+            "oKor39_dooracid": "oDoorAcid",
+            "oK39_door_starmap": "oDoorStarMap",
+            "oKor39_uthar": "oUthar",
+            "oK39_door_trap3": "oDoor3",
+            "oK39_door_trap4": "oDoor4",
+        }
+    )
+    for var, item in re.findall(
+        r'object (object\d+) = GetItemPossessedBy\(\w+, "(\w+)"\);', main
+    ):
+        label = {
+            "G_W_DBLSBR002": "oUtharSaber",
+            "g_w_lghtsbr02": "oYuthuraSaber",
+            "g_w_shortsbr02": "oShortSaber",
+        }.get(item)
+        if label:
+            names[var] = label
+    for var in re.findall(
+        r"object (object\d+) = GetItemInSlot\(4, oKor39_yuthura\);", main
+    ):
+        names[var] = "oYuthuraWeapon"
+    if "GetUserDefinedEventNumber()" in main:
+        names["int1"] = "nUser"
+        for var, tag in re.findall(
+            r'object (object\d+) = GetObjectByTag\("(kor39_kor36|kor39_dooracid|k39_door_starmap)", 0\);',
+            main,
+        ):
+            names[var] = {
+                "kor39_kor36": "oDoorExit",
+                "kor39_dooracid": "oDoorAcid",
+                "k39_door_starmap": "oDoorStarMap",
+            }[tag]
+        main = re.sub(r"SetLocked\((\w+), 0\);", r"SetLocked(\1, FALSE);", main)
+    main = replace(main, names)
+    if re.search(r"\b(?:sub\d+|\w+GLOB_\d+|object\d+)\b", mask(main)):
+        return
+    main = main.replace("GetFlag() == 0", "GetFlag() == FALSE").replace(
+        "SetFlag(1);", "SetFlag(TRUE);"
+    )
+    main = re.sub(
+        r"ChangeToStandardFaction\((\w+), 1\);",
+        r"ChangeToStandardFaction(\1, STANDARD_FACTION_HOSTILE_1);",
+        main,
+    )
+    main = re.sub(r"SetLocked\((\w+), 1\);", r"SetLocked(\1, TRUE);", main)
+    if "Db_PostString(" in main:
+        roots.append("k_inc_debug")
+    variants = (
+        ["k_inc_generic", "k_inc_gen_early", "k_inc_gen_mid"]
+        if "GN_DetermineCombatRound(" in main
+        else [None]
+    )
+    for variant in variants:
+        includes = roots + ([variant] if variant else [])
+        if all((folder / (inc + ".nss")).is_file() for inc in includes):
+            yield "".join(
+                f'#include "{inc}"\n' for inc in includes
+            ) + "\n" + main + "\n"
+
+
+def pillar_variants(s, folder, reference):
+    """Match the tomb's ten initialized floats, independent of script names."""
+    import struct
+
+    header = folder / "k_inc_kor39.nss"
+    if not header.is_file() or '#include "k_inc_kor39"' in s:
+        return
+    library = header.read_text("latin1")
+    coords = re.findall(r"(?m)^float fPillar\w+ = ([\d.]+);", library)
+    if len(coords) != 10:
+        return
+    init = b"".join(
+        b"\x02\x04\x04\x04"
+        + struct.pack(">f", float(x))
+        + bytes.fromhex("01 01 ff ff ff f8 00 04 1b 00 ff ff ff fc")
+        for x in coords
+    )
+    # The utility block and pillar floats are adjacent even when the
+    # generic AI library contributes globals before both of them.
+    offset = reference.find(utility_initializers() + init)
+    if offset < 0:
+        return
+    generic_first = offset not in (21, 23)
+
+    if "floatGLOB_1" in mask(s):
+        yield from pillar_main(s, folder, generic_first)
+        return
+
+    # Compare complete simple accessor bodies, normalizing the parameter only.
+    def accessors(text):
+        code = mask(text)
+        for name, sig, body, start in functions(code):
+            opening = code.index("{", start)
+            end = opening + len(body) + 2
+            raw = text[opening + 1 : end - 1]
+            if sig[1] == ("int",):
+                arg = code[start:opening].split("(")[1].split(")")[0].split()[-1]
+                raw = replace(raw, {arg: "nValue"})
+            if (
+                sig[1] in ((), ("int",))
+                and raw.count(";") == 1
+                and ("Global" in raw or name in ("SetFlag", "GetFlag"))
+            ):
+                yield (sig, raw.strip()), name, start, end
+
+    shared = {key: name for key, name, _, _ in accessors(library)}
+    names = {}
+    for key, name, start, end in reversed(list(accessors(s))):
+        if key in shared:
+            names[name] = shared[key]
+            s = s[:start] + "\n" + s[end:]
+    s = replace(s, names)
+    s = re.sub(r'(?m)^\s*#include "k_inc_utility"\s*$', "\n", s)
+    s = s.removeprefix("// Byte code does not match\n")
+    s = re.sub(r"(?m)^ (?=\S|\t)", "", s)
+    if '"KOR_START_FINAL"' in s:
+        s = replace(s, {"location1": "lUthar", "location3": "lYuthura"})
+    if "GetPiillarStart" in mask(s):
+        s = replace(s, {"GetPiillarStart": "GetPillarStarted", "int1": "nUnused"})
+    s = s.strip()
+    s = (
+        '#include "k_inc_kor39"\n'
+        + ("" if s.startswith("#include") else "\n")
+        + s
+        + "\n"
+    )
+    s = re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", s)
+    yield s
+    if "ActionPlayAnimation(ANIMATION_PLACEABLE_" in mask(s):
+        yield replace(
+            s,
+            {
+                "ANIMATION_PLACEABLE_ACTIVATE": "PILLAR_ANIM_IN",
+                "ANIMATION_PLACEABLE_DEACTIVATE": "PILLAR_ANIM_OUT",
+            },
+        )
+
+    # Adjacent scripts declare the door and waypoint handles at first use.
+    lines = s.splitlines()
+
+    def before(source, target):
+        matches = [l for l in lines if l.strip().startswith(source)]
+        targets = [l for l in lines if l.strip().startswith(target)]
+        if len(matches) == len(targets) == 1 and matches[0] != targets[0]:
+            lines.remove(matches[0])
+            lines.insert(lines.index(targets[0]), matches[0])
+
+    if '"KOR_FINAL_TEST"' in s:
+        for name in ("oDoorExit", "oDoorAcid", "oDoorStarMap"):
+            before("object " + name + " =", "SetLocked(" + name + ",")
+        before("object oWP_Exit =", 'SetGlobalNumber("KOR_FINAL_TEST"')
+    elif '"KOR_START_FINAL"' in s:
+        before('Db_PostString("Final Started"', "object oDoor =")
+        for name in ("oUthar", "oYuthura"):
+            before("object " + name + " =", "if ((!GetIsObjectValid(" + name + ")")
+    elif '"k39_itm_cersaber"' in s:
+        for name in ("oSaber", "oWP_Uthar", "oWP_Yuthura"):
+            before("object " + name + " =", "object oUthar =")
+        before("SetFlag(1);", "object oDoor =")
+    out = re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", "\n".join(lines) + "\n")
+    if out != s:
+        yield out
+
+
 def module_variants(s, folder):
     """Use only helper definitions and historical headers present in the library."""
     if '#include "k_inc_man"' in s and (folder / "k_inc_man_old.nss").is_file():
@@ -1143,6 +1351,8 @@ def proposals(path, folder, reference, profile="stock"):
     for variant in early_combat(s, folder, reference):
         yield encode_source(variant)
     for variant in switch_variants(s):
+        yield encode_source(variant)
+    for variant in pillar_variants(s, folder, reference):
         yield encode_source(variant)
     for variant in module_variants(s, folder):
         yield encode_source(variant)

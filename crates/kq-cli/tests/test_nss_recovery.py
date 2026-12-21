@@ -8,6 +8,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "cmd"))
 from recover_nss import (
     swoop_vectors,
     repair_treasure,
+    treasure_header,
+    treasure_caller,
+    pillar_variants,
+    utility_initializers,
     scope_case_vectors,
     replace,
     generic_positions,
@@ -23,6 +27,69 @@ from recover_nss import (
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_pillar_globals_and_accessor_identity(self):
+        import tempfile
+        import struct
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            coords = "".join(f"float fPillar{i} = {i}.0;\n" for i in range(10))
+            (folder / "k_inc_kor39.nss").write_text(
+                coords + 'int GetLeftPillar() { return GetGlobalNumber("L"); }'
+            )
+            init = b"".join(
+                b"\x02\x04\x04\x04"
+                + struct.pack(">f", i)
+                + bytes.fromhex("01 01 ff ff ff f8 00 04 1b 00 ff ff ff fc")
+                for i in range(10)
+            )
+            ref = bytes(21) + utility_initializers() + init
+            source = (
+                'int Left() { return GetGlobalNumber("L"); }\nvoid main() { Left(); }'
+            )
+            fixed = next(pillar_variants(source, folder, ref))
+            self.assertIn("GetLeftPillar();", fixed)
+            self.assertNotIn("int Left()", fixed)
+            self.assertFalse(list(pillar_variants(fixed, folder, ref)))
+            self.assertFalse(list(pillar_variants(source, folder, ref[:-1])))
+            self.assertIn(
+                "int Left()",
+                next(pillar_variants(source.replace('"L"', '"R"'), folder, ref)),
+            )
+
+            (folder / "k_inc_generic.nss").touch()
+            flat = 'float floatGLOB_1 = 0.0;\nint sub7() { return GetGlobalNumber("KOR39_SITH_HOSTILE"); }\nvoid main() { int nState = sub7(); }'
+            result = next(pillar_variants(flat, folder, bytes(32) + ref))
+            self.assertTrue(
+                result.startswith('#include "k_inc_generic"\n#include "k_inc_kor39"')
+            )
+            self.assertIn("int nState = GetSithHostile();", result)
+            self.assertFalse(list(pillar_variants(flat, folder, bytes(625) + init)))
+
+    def test_treasure_item_order_and_bounds(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "k_inc_treasure.nss").write_text(
+                '// removed parts and spikes from tables\n/*sTemplate = "g_i_parts01"; if(SWTR_InRange(iRoll, 1,2)) return;*/'
+            )
+            record = (
+                bytes.fromhex("04 05 00 0b")
+                + b"g_i_parts01"
+                + bytes.fromhex(
+                    "01 01 ff ff ff e8 00 04 1b 00 ff ff ff fc 02 03 04 03 00 00 00 63 04 03 00 00 00 07"
+                )
+            )
+            self.assertIn(b"iRoll, 7,99", treasure_header(folder, record))
+            self.assertIsNone(treasure_header(folder, record[:-1] + b"\x64"))
+            self.assertIsNone(treasure_header(folder, record.replace(b"01", b"02")))
+            caller = treasure_caller(
+                '#include "k_inc_treasure"\nvoid main() { SWTR_PopulateTreasure(OBJECT_SELF, 1); }'
+            )
+            self.assertIn('"k_inc_tres_old"', caller)
+            self.assertIsNone(treasure_caller(caller))
+
     def test_swoop_stack_order(self):
         source = (
             "// Byte code does not match\nint StartingConditional() {\n"
