@@ -4001,6 +4001,63 @@ fn mcp_texture_conversion_exports_one_flipbook_frame() {
 }
 
 #[test]
+fn mcp_texture_conversion_places_flipbook_frames_in_top_origin_sheet() {
+    use odyssey_formats::tpc::{Flipbook, PixelFormat};
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("cycle.tpc");
+    let output = dir.path().join("sheet.tga");
+    let frame = |bottom: u16, top: u16| {
+        let mut block = vec![0; 8];
+        block[..2].copy_from_slice(&bottom.to_le_bytes());
+        block[2..4].copy_from_slice(&top.to_le_bytes());
+        block[5] = 5;
+        vec![block.clone(), block]
+    };
+    let source = Flipbook::new(
+        2,
+        2,
+        PixelFormat::Bc1,
+        vec![frame(0xf800, 0x07e0), frame(0xffe0, 0x001f)],
+        b"proceduretype cycle\r\nnumx 2\r\nnumy 1\r\nfps 10\r\n".to_vec(),
+    )
+    .to_bytes()
+    .unwrap();
+    std::fs::write(&input, &source).unwrap();
+
+    let responses = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_texture_convert",
+            json!({
+                "input":input,"output":output,"to":"tga","sheet":true
+            }),
+        )],
+    );
+    assert_eq!(
+        responses[0]["result"]["structuredContent"]["exported_sheet"],
+        true
+    );
+    let data = std::fs::read(output).unwrap();
+    assert_eq!(&data[12..18], &[4, 0, 2, 0, 32, 40]);
+    assert_eq!(
+        &data[18..],
+        &[
+            [0, 255, 0, 255],
+            [0, 255, 0, 255],
+            [255, 0, 0, 255],
+            [255, 0, 0, 255],
+            [0, 0, 255, 255],
+            [0, 0, 255, 255],
+            [0, 255, 255, 255],
+            [0, 255, 255, 255],
+        ]
+        .concat()
+    );
+}
+
+#[test]
 fn mcp_flipbook_build_preserves_frame_sequence_and_mips() {
     use odyssey_formats::dds;
     use odyssey_formats::tpc::{Flipbook, PixelFormat};

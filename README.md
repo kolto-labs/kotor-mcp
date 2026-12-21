@@ -245,7 +245,16 @@ legacy value was used.
 kq texture-convert door_field.tpc --frame 2 --to tga -o frame-2.tga
 ```
 
+Use `--sheet --to tga` to export a flipbook as one sprite sheet. Frame zero
+is at the top left. The other frames fill the TXI grid from left to right
+and top to bottom. Each tile has the same orientation you see when
+exporting that frame alone. Use `--level` to export the same mip from
+every frame and `--compatible` for the legacy KotOR II rate spelling.
+The MCP equivalents are `sheet`, `level` and `compatible`.
 
+```sh
+kq texture-convert door_field.tpc --sheet --to tga -o sheet.tga
+```
 
 Use `flipbook-build` or `kq_flipbook_build` to assemble a new TPC from
 ordered compressed DDS frames. Supply a complete mip chain in each frame,
@@ -529,6 +538,13 @@ Use `node danglymesh` for a flexible render mesh. Include `displacement`,
 source vertex. If a UV seam splits a vertex, kq copies its constraint to each
 encoded vertex. Export with `cat --format mdl-ascii` or the matching MCP
 format. PyKotor's ASCII constraint table has a different layout.
+
+Use `node skin` with a `weights` table to bind a render mesh to named bones
+in the same model hierarchy. Give each source vertex one row of up to four
+bone and weight pairs, such as `thigh 0.75 shin 0.25`. Weights must sum to 1.
+kq copies each row to any vertices split at UV seams and derives inverse
+bind poses from the bones' rest transforms. Use `cat --format mdl-ascii` for
+supported binary models whose weights and bind poses can be rebuilt exactly.
 
 Use `node emitter` directly under the root for a static particle emitter.
 The importer accepts MDLOps fields and PyKotor's brace-delimited nodes with
