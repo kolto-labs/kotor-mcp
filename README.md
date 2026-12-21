@@ -354,6 +354,18 @@ Set it to zero to disable the native area map. Supply the matching
 `lbl_map<module>` TGA or TPC separately. The MCP equivalent is
 `kq_area_map_set`, with the same `calibration` object.
 
+For lighting, pass the settings you want to change. Colors use three RGB
+channels from 0 to 255. If you include `sun_fog`, supply its toggle, distance
+pair and color together. Enabled fog needs a far distance greater than its
+near distance.
+
+```bash
+kq --install ./sky-study area-lighting-set atrium.are '{"sun_ambient":[40,64,96],"sun_fog":{"enabled":true,"near":5,"far":20,"color":[12,34,56]}}' --from study.mod --to module:study --dry-run
+```
+
+Remove `--dry-run` to save the ARE. In MCP, use `kq_area_lighting_set` and pass
+the same `lighting` object with the usual write options.
+
 The area's GIT holds music and ambient-audio settings. For example, to assign
 day and night music to different rows in `ambientmusic.2da`:
 
@@ -539,6 +551,13 @@ Use `node danglymesh` for a flexible render mesh. Include `displacement`,
 source vertex. If a UV seam splits a vertex, kq copies its constraint to each
 encoded vertex. Export with `cat --format mdl-ascii` or the matching MCP
 format. PyKotor's ASCII constraint table has a different layout.
+
+Use `node skin` with a `weights` table to bind a render mesh to named bones
+in the same model hierarchy. Give each source vertex one row of up to four
+bone and weight pairs, such as `thigh 0.75 shin 0.25`. Weights must sum to 1.
+kq copies each row to any vertices split at UV seams and derives inverse
+bind poses from the bones' rest transforms. Use `cat --format mdl-ascii` for
+supported binary models whose weights and bind poses can be rebuilt exactly.
 
 Use `node emitter` directly under the root for a static particle emitter.
 The importer accepts MDLOps fields and PyKotor's brace-delimited nodes with

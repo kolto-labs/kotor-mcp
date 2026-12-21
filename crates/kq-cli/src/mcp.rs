@@ -504,6 +504,26 @@ fn all_tool_definitions() -> Vec<Value> {
         "value".into(),
         json!({"type":"integer","minimum":0,"maximum":100}),
     );
+    let mut area_lighting_p = write_props(true);
+    let channel = json!({"type":"integer","minimum":0,"maximum":255});
+    let rgb = json!({"type":"array","minItems":3,"maxItems":3,"items":channel});
+    area_lighting_p.insert(
+        "target".into(),
+        json!({"type":"string","description":"Area ARE path or ResRef."}),
+    );
+    area_lighting_p.insert(
+        "lighting".into(),
+        json!({
+            "type":"object","minProperties":1,"additionalProperties":false,"properties":{
+                "sun_ambient":rgb, "sun_diffuse":rgb, "dynamic_ambient":rgb,
+                "sun_shadows":{"type":"boolean"}, "shadow_opacity":channel,
+                "sun_fog":{"type":"object","additionalProperties":false,
+                    "required":["enabled","near","far","color"],
+                    "properties":{"enabled":{"type":"boolean"},"near":{"type":"number","minimum":0},
+                                 "far":{"type":"number","minimum":0},"color":rgb}}
+            }
+        }),
+    );
     let mut area_audio_p = write_props(true);
     let native_int = json!({"type":"integer","minimum":i32::MIN,"maximum":i32::MAX});
     area_audio_p.insert(
@@ -1444,6 +1464,7 @@ same ResRef across installs (`other`).",
         ),
         tool("kq_faction_show", "Read saved faction reputations", ToolKind::Read, "Read faction slots and directional reputation records from a save folder, SAVEGAME.sav or loose FAC.", json!({"target":{"type":"string"}}), &["target"]),
         tool("kq_faction_set_reputation", "Edit a saved faction reputation", ToolKind::Write, "Update how one faction perceives another in a save capsule or loose FAC; pass dry_run first to preview.", Value::Object(faction_write), &["target","observer","subject","value"]),
+        tool("kq_area_lighting_set", "Set area lighting", ToolKind::Write, "Edit native ARE sun and dynamic lighting or sun fog; pass dry_run first to preview.", Value::Object(area_lighting_p), &["target","lighting"]),
         tool("kq_area_audio_set", "Set area audio", ToolKind::Write, "Edit native GIT area music, ambient sounds and audio properties; pass dry_run first to preview.", Value::Object(area_audio_p), &["target","audio"]),
         tool("kq_area_map_set", "Calibrate an area automap", ToolKind::Write, "Write native ARE map and world anchors, north axis, resolution and zoom; pass dry_run first to preview.", Value::Object(area_map_p), &["target","calibration"]),
         tool("kq_waypoint_build", "Build a waypoint blueprint", ToolKind::Write, "Build a reusable native UTW with a name and map note; pass dry_run first to preview.", Value::Object(waypoint_build_p), &["blueprint"]),
@@ -2269,6 +2290,17 @@ pub fn build_argv(
                 .ok_or_else(|| "`value` must be an integer between 0 and 100".to_string())?;
             positionals.push(value.to_string());
         }
+        "kq_area_lighting_set" => {
+            argv.push("area-lighting-set".into());
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            let lighting = args
+                .get("lighting")
+                .filter(|value| value.is_object())
+                .ok_or_else(|| "`lighting` must be an object".to_string())?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.push(lighting.to_string());
+        }
         "kq_area_audio_set" => {
             argv.push("area-audio-set".into());
             opt(&mut argv, "from", a.str("from")?);
@@ -2971,6 +3003,7 @@ mod tests {
             "kq_install_layout",
             "kq_journal_set_end",
             "kq_faction_set_reputation",
+            "kq_area_lighting_set",
             "kq_area_audio_set",
             "kq_area_map_set",
             "kq_waypoint_build",
