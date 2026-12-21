@@ -163,6 +163,13 @@ fn walk_node_refs(
         }
     }
 
+    // A reference node has only the common header before its model name.
+    if flags == (FLAG_HEADER | FLAG_REFERENCE) && r.seek(off + NODE_HEADER).is_ok() {
+        if let Ok(name) = r.fixed_string_cased(32) {
+            push_reference(&mut out.attached_models, &name);
+        }
+    }
+
     if child_count > 0
         && ptr_ok(children_off, geom.len(), child_count * 4)
         && r.seek(children_off).is_ok()

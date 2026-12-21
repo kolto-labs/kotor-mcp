@@ -89,6 +89,7 @@ pub(super) fn check(index: &Index, module: Option<&str>, layout: &LytFile) -> Ve
             ("texture", references.textures, image_kinds.as_slice()),
             ("lightmap", references.lightmaps, image_kinds.as_slice()),
             ("supermodel", references.supermodels, &[mdl_kind]),
+            ("attached_model", references.attached_models, &[mdl_kind]),
         ] {
             for asset in assets {
                 let entry = find(&asset, types);

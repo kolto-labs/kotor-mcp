@@ -152,13 +152,21 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         );
         let references = mdl::model_references(&mdl);
         if args.connected {
-            for parent in references.supermodels {
-                models.push(resref(&parent)?);
+            for dependency in references
+                .supermodels
+                .into_iter()
+                .chain(references.attached_models)
+            {
+                models.push(resref(&dependency)?);
             }
         } else {
             ensure!(
                 references.supermodels.is_empty(),
                 "{filename} depends on an animation parent; kit export supports standalone room models"
+            );
+            ensure!(
+                references.attached_models.is_empty(),
+                "{filename} references other models; use --connected to include those dependencies"
             );
         }
         write_asset(folder.join(filename), &mdl)?;
