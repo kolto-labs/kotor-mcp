@@ -605,6 +605,11 @@ files are created. Use a native binary editing command when you need to
 preserve the original layout. The default `json` format still takes the
 single-mesh input shown above.
 
+On a render mesh, use `alpha 0.625` for static opacity and
+`selfillumcolor 0.25 0.5 0.75` for its static RGB self-illumination. These
+become time-zero native controllers. The decoded JSON uses the corresponding
+controller rows. Omit a row to leave that controller absent.
+
 If the ASCII contains `setsupermodel child base`, supply the compiled
 `base.mdl` from the same KotOR edition. kq uses it to bind the geometry and
 animation nodes. Keep the parent in the game resources when you install the

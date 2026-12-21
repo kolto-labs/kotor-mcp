@@ -4,7 +4,9 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{bail, ensure, Context, Result};
-use odyssey_formats::mdl::{MeshUvAnimation, ModelClassification, TileSettings};
+use odyssey_formats::mdl::{
+    MeshUvAnimation, ModelClassification, TileMeshAppearance, TileSettings,
+};
 
 use super::{MeshLightmap, MeshVertex, StaticMesh};
 
@@ -22,6 +24,8 @@ struct Geometry {
     position: [f32; 3],
     orientation: Option<[f32; 4]>,
     scale: Option<f32>,
+    alpha: Option<f32>,
+    self_illumination: Option<[f32; 3]>,
     positions: Vec<Position>,
     inline_vertices: Option<Vec<InlineVertex>>,
     index_count: Option<usize>,
@@ -201,6 +205,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
     let TileAscii {
         meshes,
         mesh_transforms,
+        mesh_appearance,
         face_materials,
         dangly,
         skins,
@@ -235,6 +240,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
             && groups.is_empty()
             && attachments.is_empty()
             && mesh_transforms.is_empty()
+            && mesh_appearance.is_empty()
             && face_materials.is_empty(),
         "mesh-only ASCII import requires a single direct render mesh"
     );
@@ -257,6 +263,7 @@ pub(super) struct TileAscii {
     pub supermodel: Option<String>,
     pub meshes: Vec<NamedMesh>,
     pub mesh_transforms: Vec<odyssey_formats::mdl::TileMeshTransform>,
+    pub mesh_appearance: Vec<TileMeshAppearance>,
     pub face_materials: Vec<(usize, Vec<u32>)>,
     pub dangly: Vec<(usize, Dangly)>,
     pub skins: Vec<(usize, Vec<kq_format::mdl::Weight>)>,
@@ -436,6 +443,13 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 (Section::Mesh, "parent", [parent]) => mesh_parent = Some(*parent),
                 (Section::Root, "position", values) if numbers::<3>(values)? == [0.; 3] => {}
                 (Section::Mesh, "position", values) => geometry.position = numbers(values)?,
+                (Section::Mesh, "alpha", values) => {
+                    let [alpha] = numbers(values)?;
+                    geometry.alpha = Some(alpha);
+                }
+                (Section::Mesh, "selfillumcolor", values) => {
+                    geometry.self_illumination = Some(numbers(values)?);
+                }
                 (Section::Mesh, "scale", values) => {
                     let [scale] = numbers(values)?;
                     geometry.scale = Some(scale);
@@ -722,6 +736,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let name = name.context("missing model name")?;
     let mut encoded_meshes = Vec::with_capacity(meshes.len());
     let mut mesh_transforms = Vec::new();
+    let mut mesh_appearance = Vec::new();
     let mut face_materials = Vec::new();
     let mut deformations = Vec::new();
     let mut skins = Vec::new();
@@ -761,6 +776,13 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 scale: geometry.scale,
             });
         }
+        if geometry.alpha.is_some() || geometry.self_illumination.is_some() {
+            mesh_appearance.push(TileMeshAppearance {
+                mesh_index: index,
+                alpha: geometry.alpha,
+                self_illumination: geometry.self_illumination,
+            });
+        }
         let uv = geometry.uv_animation;
         if uv.enabled
             || [uv.direction[0], uv.direction[1], uv.jitter, uv.jitter_speed]
@@ -789,6 +811,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         supermodel,
         meshes: encoded_meshes,
         mesh_transforms,
+        mesh_appearance,
         face_materials,
         dangly: deformations,
         skins,
@@ -1263,7 +1286,7 @@ pub(super) fn project_model(model: &kq_format::mdl::Model) -> Result<String> {
         let supported = |kind| match node.kind {
             NodeKind::Emitter | NodeKind::Light => true,
             NodeKind::Trimesh | NodeKind::Danglymesh | NodeKind::Skin | NodeKind::Lightsaber => {
-                matches!(kind, 8 | 20 | 36)
+                matches!(kind, 8 | 20 | 36 | 100 | 132)
             }
             _ => matches!(kind, 8 | 20),
         };
@@ -1533,6 +1556,37 @@ fn has_mesh_transform(position: [f32; 3], orientation: [f32; 4]) -> bool {
         || orientation.map(f32::to_bits) != [0, 0, 0, 1_f32.to_bits()]
 }
 
+fn mesh_static_value<const N: usize>(
+    node: &kq_format::mdl::Node,
+    kind: u32,
+    label: &str,
+) -> Result<Option<[f32; N]>> {
+    let mut controllers = node
+        .controllers
+        .iter()
+        .filter(|row| row.controller_type == kind);
+    let Some(controller) = controllers.next() else {
+        return Ok(None);
+    };
+    ensure!(
+        controllers.next().is_none(),
+        "duplicate mesh static {label} controller"
+    );
+    let [row] = controller.rows.as_slice() else {
+        bail!("mesh static {label} requires one time-zero row");
+    };
+    ensure!(
+        row.time == 0. && !controller.bezier,
+        "mesh static {label} requires a non-Bezier time-zero row"
+    );
+    let values = row
+        .data
+        .as_slice()
+        .try_into()
+        .with_context(|| format!("mesh static {label} requires {N} values"))?;
+    Ok(Some(values))
+}
+
 fn write_mesh_transform(
     text: &mut String,
     node: &kq_format::mdl::Node,
@@ -1542,21 +1596,13 @@ fn write_mesh_transform(
 
     let position = [node.position.x, node.position.y, node.position.z];
     let q = node.orientation;
-    let scale = node
-        .controllers
-        .iter()
-        .find(|controller| controller.controller_type == 36)
-        .map(|controller| {
-            let [row] = controller.rows.as_slice() else {
-                bail!("mesh static scale requires one time-zero row");
-            };
-            let [scale] = row.data.as_slice() else {
-                bail!("mesh static scale requires one scalar");
-            };
-            ensure!(row.time == 0., "mesh static scale requires a time-zero row");
-            Ok(*scale)
-        })
-        .transpose()?;
+    let scale = mesh_static_value::<1>(node, 36, "scale")?.map(|[scale]| scale);
+    if let Some([alpha]) = mesh_static_value(node, 132, "alpha")? {
+        writeln!(text, "  alpha {alpha}")?;
+    }
+    if let Some([r, g, b]) = mesh_static_value(node, 100, "selfillumcolor")? {
+        writeln!(text, "  selfillumcolor {r} {g} {b}")?;
+    }
     if scale.is_none() && !has_mesh_transform(position, [q.x, q.y, q.z, q.w]) {
         return Ok(());
     }
