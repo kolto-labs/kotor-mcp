@@ -628,6 +628,7 @@ pub(super) fn export(
     mdx: &[u8],
     path: &std::path::Path,
     allow_animations: bool,
+    counted_aabb: bool,
 ) -> Result<String> {
     use kq_format::mdl::{self, NodeKind};
     ensure!(mdl::sniff_binary(mdl), "expected a PC binary MDL");
@@ -647,7 +648,7 @@ pub(super) fn export(
             model.animations.is_empty(),
             "multi-mesh ASCII export requires a static tile"
         );
-        let text = project_static_tile(&model.name, &root.children, settings)?;
+        let text = project_static_tile(&model.name, &root.children, settings, counted_aabb)?;
         let tile = parse_tile(&text)?;
         let compiled = super::encode_static_meshes(game, &tile)?;
         ensure!(
@@ -762,6 +763,7 @@ fn project_static_tile(
     name: &str,
     nodes: &[kq_format::mdl::Node],
     settings: TileSettings,
+    counted_aabb: bool,
 ) -> Result<String> {
     use kq_format::mdl::NodeKind;
     use std::fmt::Write;
@@ -770,7 +772,7 @@ fn project_static_tile(
     for node in nodes {
         if node.kind == NodeKind::Aabb {
             ensure!(node.children.is_empty(), "AABB node may not have children");
-            super::collision::write(&mut text, name, node)?;
+            super::collision::write(&mut text, name, node, counted_aabb)?;
             continue;
         }
         ensure!(

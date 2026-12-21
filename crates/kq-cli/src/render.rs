@@ -31,6 +31,8 @@ pub enum Format {
     Json,
     /// Recompilable ASCII for a supported static or animated MDL/MDX pair.
     MdlAscii,
+    /// Recompilable model ASCII with PyKotor's counted AABB header.
+    MdlAsciiPykotor,
     /// Editable input for walkmesh-build.
     WalkmeshSource,
     /// MDLOps text for a rebuildable area or placeable walkmesh.
@@ -234,7 +236,9 @@ pub fn render(decoded: &Decoded, format: Format, root: &str) -> Result<String> {
     match (decoded, format) {
         (_, Format::WalkmeshAscii) => anyhow::bail!("walkmesh-ascii requires a binary WOK or PWK"),
         (_, Format::WalkmeshSource) => anyhow::bail!("walkmesh-source requires a binary walkmesh"),
-        (_, Format::MdlAscii) => anyhow::bail!("mdl-ascii requires a matching binary MDL/MDX pair"),
+        (_, Format::MdlAscii | Format::MdlAsciiPykotor) => {
+            anyhow::bail!("mdl-ascii requires a matching binary MDL/MDX pair")
+        }
         (Decoded::Value(value), Format::Gron) => text::gron(root, value, &mut s)?,
         (Decoded::Value(value), Format::Outline) => text::outline(value, &mut s)?,
         (Decoded::Value(value), Format::Json) => {

@@ -937,8 +937,8 @@ TLK entries, NCS as decompiled NSS (or disassembly with `disasm`). Reads the loa
                 "type": { "type": "string", "description": "Resource type when the name is ambiguous." },
                 "format": {
                     "type": "string",
-                    "enum": ["json", "gron", "outline", "mdl-ascii", "walkmesh-source", "walkmesh-ascii"],
-                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported PC tile MDL/MDX pair. walkmesh-source: editable JSON for walkmesh-build. walkmesh-ascii: MDLOps text for an area WOK or placeable PWK."
+                    "enum": ["json", "gron", "outline", "mdl-ascii", "mdl-ascii-pykotor", "walkmesh-source", "walkmesh-ascii"],
+                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported PC tile MDL/MDX pair. mdl-ascii-pykotor: use PyKotor's counted AABB header. walkmesh-source: editable JSON for walkmesh-build. walkmesh-ascii: MDLOps text for an area WOK or placeable PWK."
                 },
                 "from": { "type": "string", "description": "Container label from kq_which, or a resource/archive file path." },
                 "module": { "type": "string", "description": "Read the highest-precedence copy from this module root." },
@@ -1807,11 +1807,12 @@ pub fn build_argv(
                         | "gron"
                         | "outline"
                         | "mdl-ascii"
+                        | "mdl-ascii-pykotor"
                         | "walkmesh-source"
                         | "walkmesh-ascii"
                 ) {
                     return Err(format!(
-                        "`format` must be json, gron, outline, mdl-ascii, walkmesh-source, or walkmesh-ascii (got {f})"
+                        "`format` must be json, gron, outline, mdl-ascii, mdl-ascii-pykotor, walkmesh-source, or walkmesh-ascii (got {f})"
                     ));
                 }
             }
@@ -2537,7 +2538,7 @@ fn call_tool(
         && name == "kq_cat"
         && matches!(
             args.get("format").and_then(Value::as_str),
-            Some("mdl-ascii" | "walkmesh-ascii")
+            Some("mdl-ascii" | "mdl-ascii-pykotor" | "walkmesh-ascii")
         )
     {
         let preview = truncate(run.stdout.clone());

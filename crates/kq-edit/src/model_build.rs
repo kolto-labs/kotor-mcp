@@ -256,10 +256,18 @@ fn mesh_lightmap(mesh: &StaticMesh) -> Option<Lightmap<'_>> {
 
 /// Export a static tile only when the ASCII compiler can reproduce both input files.
 pub fn static_ascii_from_pair(mdl: &[u8], mdx: &[u8], path: &Path) -> Result<String> {
-    ascii::export(mdl, mdx, path, false).map_err(|err| crate::EditError::Format(format!("{err:#}")))
+    ascii::export(mdl, mdx, path, false, false)
+        .map_err(|err| crate::EditError::Format(format!("{err:#}")))
 }
 
 /// Export a PC tile and its supported clips only if the result recompiles exactly.
 pub fn ascii_from_pair(mdl: &[u8], mdx: &[u8], path: &Path) -> Result<String> {
-    ascii::export(mdl, mdx, path, true).map_err(|err| crate::EditError::Format(format!("{err:#}")))
+    ascii::export(mdl, mdx, path, true, false)
+        .map_err(|err| crate::EditError::Format(format!("{err:#}")))
+}
+
+/// Export an exactly recompilable tile using the counted AABB header PyKotor reads.
+pub fn pykotor_ascii_from_pair(mdl: &[u8], mdx: &[u8], path: &Path) -> Result<String> {
+    ascii::export(mdl, mdx, path, true, true)
+        .map_err(|err| crate::EditError::Format(format!("{err:#}")))
 }

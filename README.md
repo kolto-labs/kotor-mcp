@@ -370,11 +370,14 @@ An unanimated tile can also have one `node aabb` directly under the dummy
 root. Supply its vertex positions, face surface IDs in the last column of
 `faces`, and an explicit `aabb` tree. The tree starts with the root and
 lists each left subtree before its right subtree. The importer accepts both
-the inline first row used by MDLOps and PyKotor’s counted header. Each row gives the
+the inline first row used by MDLOps and the counted header in PyKotor’s brace-delimited output. Each row gives the
 minimum and maximum XYZ bounds and a zero-based face ID, or `-1` for a
 branch. An optional final column preserves a nondefault split plane.
 `cat --format mdl-ascii` exports this layout for models that recompile
-byte for byte. This node lives in the MDL. Area WOK files use the separate
+byte for byte. Use `cat --format mdl-ascii-pykotor` (or the corresponding
+MCP `format`) to write the counted header so PyKotor loads the tree.
+For an exact rebuild, keep the original KQ export. PyKotor’s ASCII
+writer omits split-plane metadata. This node lives in the MDL. Area WOK files use the separate
 walkmesh commands.
 
 Use `ignorefog 1` for a tile that should ignore fog, or `ignorefog 0` for

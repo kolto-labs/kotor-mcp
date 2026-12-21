@@ -40,17 +40,53 @@ pub(super) fn read<'a>(
     };
     let mut positions = Vec::new();
     let mut parent_seen = false;
+    let mut braced = false;
     let mut seen = std::collections::HashSet::new();
     while let Some((line, fields)) = lines.next() {
         let result = (|| -> Result<bool> {
             let key = fields[0].to_ascii_lowercase();
             ensure!(seen.insert(key.clone()), "duplicate AABB directive {key}");
             match (key.as_str(), &fields[1..]) {
+                ("{", []) if seen.len() == 1 => braced = true,
                 ("parent", [value]) if value.eq_ignore_ascii_case(root) => parent_seen = true,
                 ("render", ["0"]) => {}
                 ("bitmap", [value]) if value.eq_ignore_ascii_case("null") => {}
                 ("position", values) if numbers::<3>(values)? == [0.; 3] => {}
-                ("orientation", values) if numbers::<4>(values)?[3] == 0. => {}
+                ("orientation", values) => {
+                    let orientation = numbers::<4>(values)?;
+                    let identity = if braced {
+                        orientation == [0., 0., 0., 1.] || orientation == [0., 0., 0., -1.]
+                    } else {
+                        orientation[3] == 0.
+                    };
+                    ensure!(identity, "AABB node must use identity orientation");
+                }
+                ("bmin" | "bmax" | "average", values) => {
+                    numbers::<3>(values)?;
+                }
+                ("radius" | "area", values) => {
+                    numbers::<1>(values)?;
+                }
+                ("ambient" | "diffuse", values) if numbers::<3>(values)? == [1.; 3] => {}
+                (
+                    "transparencyhint" | "shadow" | "beaming" | "backgroundgeometry"
+                    | "rotatetexture" | "lightmapped",
+                    ["0"],
+                ) => {}
+                ("verts", [count]) if braced => {
+                    let mut index = 0;
+                    positions = rows(lines, count, |row| {
+                        let [id, xyz @ ..] = row else {
+                            bail!("expected indexed collision vertex");
+                        };
+                        ensure!(
+                            id.parse::<usize>()? == index,
+                            "collision vertex indices must be sequential"
+                        );
+                        index += 1;
+                        numbers::<3>(xyz)
+                    })?;
+                }
                 ("verts", [count]) => positions = rows(lines, count, numbers::<3>)?,
                 ("faces", [count]) => {
                     for (indices, surface) in rows(lines, count, |row| {
@@ -86,7 +122,7 @@ pub(super) fn read<'a>(
                     }
                     collision.tree = link_preorder(entries)?;
                 }
-                ("endnode", []) => return Ok(true),
+                ("endnode" | "}", []) if (key == "}") == braced => return Ok(true),
                 _ => bail!("unsupported AABB directive or value: {}", fields.join(" ")),
             }
             Ok(false)
@@ -185,7 +221,7 @@ fn vertices_with_normals(positions: &[[f32; 3]], triangles: &[[u16; 3]]) -> Resu
         .collect()
 }
 
-pub(super) fn write(out: &mut String, root: &str, node: &Node) -> Result<()> {
+pub(super) fn write(out: &mut String, root: &str, node: &Node, counted: bool) -> Result<()> {
     let mesh = node
         .mesh
         .as_ref()
@@ -223,7 +259,12 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node) -> Result<()> {
     }
     ensure!(roots == [0], "binary AABB rows must describe a single tree");
     let mut pending = vec![0];
-    let mut prefix = "  aabb";
+    let mut prefix = if counted {
+        writeln!(out, "  aabb {}", node.aabb.len())?;
+        "      "
+    } else {
+        "  aabb"
+    };
     while let Some(index) = pending.pop() {
         let AabbNode {
             bmin,
