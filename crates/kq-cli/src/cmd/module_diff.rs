@@ -13,6 +13,8 @@ use crate::{exit, read, Ctx};
 
 #[derive(clap::Args)]
 pub struct Args {
+    #[command(flatten)]
+    view: super::delta::inventory::Inventory,
     /// Left archive filename, including the extension.
     left: String,
     /// Right archive filename. Defaults to the left name when --other is used.
@@ -97,6 +99,11 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         right_install.as_ref().unwrap_or(&left_install),
         args.right.as_deref().unwrap_or(&args.left),
     )?;
+    let (left_path, right_path) = if args.view.reverse {
+        (right_path, left_path)
+    } else {
+        (left_path, right_path)
+    };
     let left_bytes = read::map_file(&left_path)?;
     let right_bytes = read::map_file(&right_path)?;
     let before = archive_resources(&left_bytes, &left_path)?;
@@ -127,6 +134,19 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             after_size: right.map(|bytes| bytes.len() as u64),
         });
     }
+    entries.retain(|row| args.view.accepts(row.before_size, row.after_size));
+    let code = if entries.is_empty() {
+        exit::OK
+    } else {
+        exit::DIFFER
+    };
+    if args.view.render(
+        entries
+            .iter()
+            .map(|row| (row.filename.as_ref(), row.before_size, row.after_size)),
+    )? {
+        return Ok(code);
+    }
     if ctx.out.text {
         println!("--- {}", left_path.display());
         println!("+++ {}", right_path.display());
@@ -147,9 +167,5 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             "changes": entries,
         }))?;
     }
-    Ok(if entries.is_empty() {
-        exit::OK
-    } else {
-        exit::DIFFER
-    })
+    Ok(code)
 }

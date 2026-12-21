@@ -1,0 +1,17 @@
+[package]
+name = "kq-reconstruct"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Deterministic, bytecode-verified NWScript source reconstruction and include recovery."
+
+[dependencies]
+anyhow.workspace = true
+kotor-ncs.workspace = true
+rayon.workspace = true
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tempfile = "3"
