@@ -9,10 +9,10 @@ mod light;
 use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
-    encode_animated_tile_hierarchy_with_references, encode_static_mesh,
+    encode_animated_tile_hierarchy_with_lightsabers, encode_static_mesh,
     encode_static_mesh_with_lightmap, set_pc_model_uv_animations, DanglyMesh, Edition, Lightmap,
-    ModelBytes, SkinInfluence, SkinMesh, StaticTileMesh, TileAnimationNode, TileHierarchy,
-    TileHierarchyAnimation, TileParent, Vertex,
+    LightsaberMesh, ModelBytes, SkinInfluence, SkinMesh, StaticTileMesh, TileAnimationNode,
+    TileHierarchy, TileHierarchyAnimation, TileParent, Vertex,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -294,7 +294,32 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
             weights,
         })
         .collect();
-    let pair = encode_animated_tile_hierarchy_with_references(
+    let blade_vertices: Vec<Vec<_>> = tile
+        .lightsabers
+        .iter()
+        .map(|(_, blade)| {
+            blade
+                .vertices
+                .iter()
+                .map(|vertex| Vertex {
+                    position: vertex.position,
+                    normal: vertex.normal,
+                    uv: vertex.uv,
+                })
+                .collect()
+        })
+        .collect();
+    let lightsabers: Vec<_> = tile
+        .lightsabers
+        .iter()
+        .zip(&blade_vertices)
+        .map(|((mesh_index, blade), vertices)| LightsaberMesh {
+            mesh_index: *mesh_index,
+            vertices,
+            sequence_counters: blade.sequence_counters,
+        })
+        .collect();
+    let pair = encode_animated_tile_hierarchy_with_lightsabers(
         edition(game),
         &tile.name,
         &nodes,
@@ -308,6 +333,7 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
         &clips,
         &dangly,
         &skins,
+        &lightsabers,
         &references,
     );
     pair.and_then(|pair| pair.with_tile_settings(tile.header.settings))
