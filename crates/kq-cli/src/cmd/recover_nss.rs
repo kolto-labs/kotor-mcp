@@ -12,11 +12,14 @@ pub struct Args {
     #[arg(long, default_value = "1", value_parser = ["1","2"])]
     game: String,
     /// Historical declaration to test in a temporary copy of nwscript.
-    #[arg(long, default_value = "stock", value_parser = ["stock","conversation","party-gui","join","bark","module","pazaak","conversation-5"])]
+    #[arg(long, default_value = "stock", value_parser = ["stock","conversation","party-gui","join","bark","module","pazaak","conversation-5","alignment"])]
     profile: String,
     /// Print the reconstructed K1 or TSL treasure include after verifying its caller.
     #[arg(long)]
     emit_treasure_include: bool,
+    /// Test a same-name NSS from another archive against the original reference.
+    #[arg(long, conflicts_with = "emit_treasure_include")]
+    counterpart: Option<PathBuf>,
     /// Original NCS from the same archive.
     #[arg(long)]
     reference: PathBuf,
@@ -62,6 +65,11 @@ fn declarations(game: &str, profile: &str, mut bytes: Vec<u8>) -> anyhow::Result
         ("1", "pazaak") => (
             "void PlayPazaak(",
             ", object oOpponent=OBJECT_INVALID);",
+            ");",
+        ),
+        ("2", "alignment") => (
+            "void AdjustAlignment(",
+            ", int bDontModifyNPCs = FALSE);",
             ");",
         ),
         ("2", "bark") => (
@@ -127,6 +135,8 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
         .arg(&a.includes)
         .arg(&a.reference)
         .arg(&a.profile)
+        .args(a.counterpart.as_ref().map(|_| "counterpart"))
+        .args(&a.counterpart)
         .args(a.emit_treasure_include.then_some(if a.game == "2" {
             "treasure2"
         } else {

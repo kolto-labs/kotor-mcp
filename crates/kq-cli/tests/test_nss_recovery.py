@@ -6,6 +6,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "cmd"))
 from recover_nss import (
+    counterpart_source,
+    scene_scopes,
     swoop_vectors,
     repair_treasure,
     treasure_header,
@@ -38,6 +40,34 @@ from recover_nss import (
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_same_name_counterpart_is_idempotent(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "scene.nss"
+            source.write_text("void main() {}")
+            other = Path(tmp) / "SCENE.NSS"
+            other.write_text("void main() { return; }")
+            (candidate,) = counterpart_source(source, other)
+            source.write_bytes(candidate)
+            self.assertEqual(list(counterpart_source(source, other)), [])
+            with self.assertRaises(ValueError):
+                list(counterpart_source(source, Path(tmp) / "other.nss"))
+            other.write_bytes(b"bad\0input")
+            with self.assertRaises(ValueError):
+                list(counterpart_source(source, other))
+
+    def test_scoped_trap_prefers_separated_globals(self):
+        s = (
+            '\t\tobject oG_T_TRAP006 = GetObjectByTag("G_T_TRAP006", int3);\n'
+            "\t\tSetTrapDetectedBy(oG_T_TRAP006, GetPartyLeader());\n"
+            "\t\treturn;\n\t\t(int3++);\n"
+        )
+        self.assertEqual(list(scene_scopes("int intGLOB_1;\n" + s)), [])
+        (candidate,) = scene_scopes(s)
+        self.assertIn("\t\t}\n\t\t(nIndex++);", candidate)
+        self.assertEqual(list(scene_scopes(candidate)), [])
+
     def test_pillar_globals_and_accessor_identity(self):
         import tempfile
         import struct

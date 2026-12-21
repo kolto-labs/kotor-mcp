@@ -1024,6 +1024,13 @@ the destination before kq reads the source. The command prints raw NSS only
 when the compiler reproduces every byte. Exit 3 means no proposal, 5 means
 different bytes, and 1 means an input or compiler error.
 
+If another archive has a script with the same filename, pass its path with
+`--counterpart`. Keep `--reference` pointed at the NCS you're trying to
+reproduce. For example, you can check a copy of `k_ai_master.nss` from
+`scripts.bif` against the NCS from `global.rim`. The command checks the
+counterpart in a temporary directory and leaves both inputs alone. The MCP
+argument is `counterpart`.
+
 The matcher compares parameter types, calls, literals, and known layouts of
 global variables. It infers local names from their initializers. A byte match
 doesn't establish original spellings, comments, or include boundaries. Some
@@ -1048,6 +1055,7 @@ alternative changes one declaration in a temporary copy of the specified
 | `module` | K1 | StartNewModule with a waypoint and two movie arguments |
 | `pazaak` | K1 | PlayPazaak without the opponent object |
 | `bark` | TSL | BarkString with the creature and string reference |
+| `alignment` | TSL | AdjustAlignment without bDontModifyNPCs |
 
 Keep the profile with your results. A script verified with `join`, for
 example, may fail to compile with the current two-argument AddPartyMember.
