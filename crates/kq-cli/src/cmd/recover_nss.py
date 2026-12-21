@@ -3975,6 +3975,30 @@ def restore_duel_gender_check(s, reference):
     yield replace(out, {"int1": "nGender", "int3": "bMatchesGender"})
 
 
+def restore_starmap_helper(s, folder, reference):
+    """Select the earlier Star Map helper when the NCS retains its diagnostic."""
+    utility = '#include "k_inc_utility"'
+    call = "UT_StarMap4RunStarMap()"
+    if (
+        not (folder / "k_inc_map_old.nss").is_file()
+        or not (
+            b"K_STAR_MAP Before = " in reference
+            and b"v3.0 - K_STAR_MAP Before = " not in reference
+        )
+        or s.count(utility) != 1
+        or s.count(call) != 1
+    ):
+        return
+    header = '#include "k_inc_map_old"'
+    if (
+        b"K_TAT_STAR_MAP" in reference
+        and '"tat18_wp_map1"' in s
+        and (folder / "k_inc_tat.nss").is_file()
+    ):
+        header = '#include "k_inc_tat"\n' + header
+    yield s.replace(utility, header).replace(call, "UT_StarMap4RunStarMapEarly()")
+
+
 def restore_zone_sources(s, folder, reference):
     """Use the earlier zone globals and preserve the failed-transition jump."""
     if (
@@ -4204,6 +4228,8 @@ def proposals(path, folder, reference, profile="stock"):
         yield encode_source(candidate)
     if profile == "stock":
         for candidate in restore_duel_gender_check(s, reference):
+            yield encode_source(candidate)
+        for candidate in restore_starmap_helper(s, folder, reference):
             yield encode_source(candidate)
         for candidate in restore_zone_sources(s, folder, reference):
             yield encode_source(candidate)
