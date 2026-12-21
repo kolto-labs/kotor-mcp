@@ -310,6 +310,84 @@ fn module_check_audits_store_and_event_script_references() {
 }
 
 #[test]
+fn module_dialogue_check_follows_inline_conversations_and_scripts() {
+    use odyssey_formats::erf::{extension_to_res_type, ArchiveKind, ErfFile, Resource};
+    use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("study.mod");
+    let mut ifo = GffFile::new_file("IFO ", "module.ifo");
+    ifo.root
+        .add_field(GffField::new("Mod_Entry_Area", F::ResRef("study".into())));
+    let mut git = GffFile::new_file("GIT ", "study.git");
+    let placements = ["fixture", ""].map(|name| {
+        let mut row = GffStruct::new();
+        row.add_field(GffField::new(
+            "TemplateResRef",
+            F::ResRef("blueprint".into()),
+        ));
+        row.add_field(GffField::new("Conversation", F::ResRef(name.into())));
+        row
+    });
+    git.root
+        .add_field(GffField::new("Creature List", F::List(placements.into())));
+    let mut blueprint = GffFile::new_file("UTC ", "blueprint.utc");
+    blueprint
+        .root
+        .add_field(GffField::new("Conversation", F::ResRef("ignored".into())));
+    let mut dlg = GffFile::new_file("DLG ", "fixture.dlg");
+    dlg.root
+        .add_field(GffField::new("EndConversation", F::ResRef("finish".into())));
+    let mut capsule = ErfFile::create("study.mod", ArchiveKind::Mod);
+    for (name, extension, file) in [
+        ("module", "ifo", ifo),
+        ("study", "git", git),
+        ("study", "are", GffFile::new_file("ARE ", "study.are")),
+        ("blueprint", "utc", blueprint),
+        ("fixture", "dlg", dlg),
+    ] {
+        capsule
+            .upsert_resource(Resource {
+                resref: name.into(),
+                res_type: extension_to_res_type(extension),
+                reserved_erf: 0,
+                reserved_rim: 0,
+                data: file.to_bytes().unwrap(),
+            })
+            .unwrap();
+    }
+    let original = capsule.to_bytes().unwrap();
+    std::fs::write(&path, &original).unwrap();
+
+    let replies = session(
+        &path,
+        &[
+            call(1, "kq_module_check", json!({"dialogues": true})),
+            call(
+                2,
+                "kq_module_check",
+                json!({"dialogues": true, "scripts": true}),
+            ),
+        ],
+    );
+    let scope = &replies[0]["result"]["structuredContent"];
+    assert_eq!(scope["valid"], true);
+    let dialogues = scope["dialogues"].as_array().unwrap();
+    assert_eq!(dialogues.len(), 1);
+    assert_eq!(dialogues[0]["dialogue"], "fixture.dlg");
+    assert_eq!(dialogues[0]["index"], 0);
+    assert!(dialogues[0]["owner"]
+        .as_str()
+        .unwrap()
+        .ends_with("study.git"));
+    let scripts = &replies[1]["result"]["structuredContent"];
+    assert_eq!(scripts["valid"], false);
+    assert_eq!(scripts["scripts"][0]["script"], "finish.ncs");
+    assert_eq!(scripts["scripts"][0]["problem"], "missing compiled script");
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+}
+
+#[test]
 fn mcp_init_game_previews_and_creates_original_menu_assets() {
     let dir = tempfile::tempdir().unwrap();
     for (game, layout) in [

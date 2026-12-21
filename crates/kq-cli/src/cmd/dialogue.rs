@@ -1,6 +1,6 @@
 //! Inspect and retarget KotOR dialogue links.
 
-mod scripts;
+pub(super) mod scripts;
 mod twine;
 
 use std::{fs, io, path::PathBuf};
@@ -10,6 +10,7 @@ use kq_edit::{camera, dialogue, path::GffPath, to_typed_json, Doc};
 use odyssey_formats::dlg::{redirect_link, DialogueGraph, Link, LinkSite, Node};
 use serde_json::{json, Value};
 
+use super::script_audit::ScriptAudit;
 use crate::edit_target::{commit_doc_write, load_doc, write_blueprint, WriteFlags};
 use crate::{exit, Ctx};
 
@@ -157,7 +158,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                     .as_deref()
                     .or(loaded.module_root.as_deref());
                 scripts::check_scope(&index, module)?;
-                let bindings = scripts::audit(&index, module, &loaded.label, file)?;
+                let mut audit = ScriptAudit::new(&index, module);
+                scripts::scan(&mut audit, &loaded.label, file)?;
+                let bindings = audit.checks;
                 if bindings.iter().any(|binding| !binding.valid()) {
                     exit_code = exit::DIFFER;
                 }
