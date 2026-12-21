@@ -41,6 +41,10 @@ pub struct RetailLayout {
     #[serde(default)]
     pub bif_room_layouts: BTreeMap<String, Vec<String>>,
     #[serde(default)]
+    pub bif_visibility_rooms: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub bif_missing_room_resources: Vec<String>,
+    #[serde(default)]
     pub dialog_tlk: Option<TalkTableShape>,
 }
 
@@ -208,6 +212,10 @@ pub struct RetailLayoutReport {
     pub shaped_bif_tables: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub bif_room_layouts: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub bif_visibility_rooms: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bif_missing_room_resources: Vec<String>,
     #[serde(skip)]
     table_shapes: BTreeMap<String, TableShape>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -226,6 +234,8 @@ fn invalid(path: &str, message: &str) -> EditError {
 fn model_name(name: &str) -> bool {
     (1..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
+
+const EMPTY_ROOM: &str = "****";
 
 pub(super) fn portable_segment(segment: &str) -> bool {
     let base = segment.split('.').next().unwrap_or("").to_ascii_uppercase();
@@ -343,6 +353,8 @@ pub(super) fn plan(
         unsupported_members: BTreeMap::new(),
         shaped_bif_tables: Vec::new(),
         bif_room_layouts: BTreeMap::new(),
+        bif_visibility_rooms: BTreeMap::new(),
+        bif_missing_room_resources: Vec::new(),
         table_shapes: BTreeMap::new(),
         dialog_tlk_entry_count: layout.dialog_tlk.as_ref().map(|shape| shape.entry_count),
         dialog_tlk_text: layout
@@ -394,24 +406,47 @@ pub(super) fn plan(
         .map(|path| (path.to_ascii_lowercase(), path))
         .collect();
     for (area, rooms) in &layout.bif_room_layouts {
-        if !model_name(area) || rooms.is_empty() {
-            return Err(invalid(area, "expected an area name and at least one room"));
+        if !model_name(area) {
+            return Err(invalid(area, "expected an area name"));
         }
-        let mut seen = BTreeSet::new();
-        let mut normalized = Vec::with_capacity(rooms.len());
-        for room in rooms {
-            let name = room.to_ascii_lowercase();
-            if !model_name(&name) || !seen.insert(name.clone()) {
-                return Err(invalid(room, "expected a unique room model name"));
-            }
-            normalized.push(name);
-        }
+        let normalized = rooms
+            .iter()
+            .map(|room| {
+                if room != EMPTY_ROOM && !model_name(room) {
+                    return Err(invalid(room, "expected a room model name"));
+                }
+                Ok(room.to_ascii_lowercase())
+            })
+            .collect::<Result<Vec<_>>>()?;
         if report
             .bif_room_layouts
             .insert(area.to_ascii_lowercase(), normalized)
             .is_some()
         {
             return Err(invalid(area, "duplicate area room layout"));
+        }
+    }
+    for (area, observers) in &layout.bif_visibility_rooms {
+        if !model_name(area) {
+            return Err(invalid(area, "expected a visibility resource name"));
+        }
+        let mut normalized = BTreeSet::new();
+        for observer in observers {
+            if (observer != EMPTY_ROOM && !model_name(observer))
+                || !normalized.insert(observer.to_ascii_lowercase())
+            {
+                return Err(invalid(
+                    observer,
+                    "expected a unique visibility observer name",
+                ));
+            }
+        }
+        if report
+            .bif_visibility_rooms
+            .insert(area.to_ascii_lowercase(), normalized.into_iter().collect())
+            .is_some()
+        {
+            return Err(invalid(area, "duplicate visibility resource"));
         }
     }
     let mut seen_bif_members = BTreeSet::new();
@@ -481,8 +516,14 @@ pub(super) fn plan(
                 && companion
                     .is_some_and(|ext| bif_model_parts.contains(&format!("{resref}.{ext}")));
             let room_layout = is_bif
-                && matches!(ext, "lyt" | "vis")
-                && report.bif_room_layouts.contains_key(resref);
+                && match ext {
+                    "lyt" => report.bif_room_layouts.contains_key(resref),
+                    "vis" => {
+                        report.bif_visibility_rooms.contains_key(resref)
+                            || report.bif_room_layouts.contains_key(resref)
+                    }
+                    _ => false,
+                };
             if let (Some(kind), true) = (
                 kind,
                 model_pair || room_layout || resource(&name)?.is_some(),
@@ -591,22 +632,44 @@ pub(super) fn plan(
         }
     }
     report.shaped_bif_dialogues = report.bif_dialogues.keys().cloned().collect();
+    for area in report.bif_visibility_rooms.keys() {
+        if !generated_bif_names.contains(&format!("{area}.vis")) {
+            return Err(invalid(area, "expected a listed BIF VIS resource"));
+        }
+    }
+    let mut allowed_missing = BTreeSet::new();
+    for name in &layout.bif_missing_room_resources {
+        if !allowed_missing.insert(name.to_ascii_lowercase()) {
+            return Err(invalid(name, "duplicate missing BIF room resource"));
+        }
+    }
+    let mut missing = BTreeSet::new();
     for (area, rooms) in &report.bif_room_layouts {
-        if ["lyt", "vis"]
-            .iter()
-            .all(|ext| !generated_bif_names.contains(&format!("{area}.{ext}")))
+        if !(generated_bif_names.contains(&format!("{area}.lyt"))
+            || (generated_bif_names.contains(&format!("{area}.vis"))
+                && !report.bif_visibility_rooms.contains_key(area)))
         {
             return Err(invalid(area, "expected a listed BIF LYT or VIS resource"));
         }
-        for room in rooms {
+        for room in rooms.iter().filter(|room| room.as_str() != EMPTY_ROOM) {
             for ext in ["mdl", "mdx", "wok"] {
                 let member = format!("{room}.{ext}");
                 if !generated_bif_names.contains(&member) {
-                    return Err(invalid(&member, "expected a generated BIF room resource"));
+                    if !allowed_missing.contains(&member) {
+                        return Err(invalid(&member, "expected a generated BIF room resource"));
+                    }
+                    missing.insert(member);
                 }
             }
         }
     }
+    if let Some(name) = allowed_missing.difference(&missing).next() {
+        return Err(invalid(
+            name,
+            "expected an absent BIF room resource referenced by a layout",
+        ));
+    }
+    report.bif_missing_room_resources = missing.into_iter().collect();
     for (name, shape) in &layout.bif_table_shapes {
         let normalized = name.to_ascii_lowercase();
         if !bif_tables.contains(&normalized) {
@@ -830,7 +893,10 @@ pub(super) fn bif_member<'a>(
         }
         .to_bytes()?,
         ("vis", _) => VisFile {
-            rooms: layout.bif_room_layouts[resref]
+            rooms: layout
+                .bif_visibility_rooms
+                .get(resref)
+                .unwrap_or_else(|| &layout.bif_room_layouts[resref])
                 .iter()
                 .map(|room| (room.clone(), BTreeSet::new()))
                 .collect(),
@@ -926,6 +992,8 @@ mod tests {
                 ),
             ]),
             bif_room_layouts: BTreeMap::from([("Sample".into(), vec!["Example".into()])]),
+            bif_visibility_rooms: BTreeMap::new(),
+            bif_missing_room_resources: Vec::new(),
             dialog_tlk: Some(TalkTableShape {
                 entry_count: 8,
                 entries: vec![TalkTableText {
@@ -1183,6 +1251,8 @@ mod tests {
                 bif_members: BTreeMap::new(),
                 bif_table_shapes: BTreeMap::new(),
                 bif_room_layouts: BTreeMap::new(),
+                bif_visibility_rooms: BTreeMap::new(),
+                bif_missing_room_resources: Vec::new(),
                 dialog_tlk: None,
             };
             assert!(init_game_with_layout(

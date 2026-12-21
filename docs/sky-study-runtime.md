@@ -91,14 +91,26 @@ Listed LTR name tables use original cumulative letter probabilities that
 alternate consonants and vowels. The generated tables share this name
 pattern across resource names and game editions.
 
-To generate a named BIF layout or visibility file, list the `.lyt` or
-`.vis` in `bif_members` and add the ordered room names under
-`bif_room_layouts`, for example `"bif_room_layouts": {"sample": ["room_a", "room_b"]}`.
-List each room's MDL, MDX, and WOK in `bif_members`. kq writes the rooms
-four units apart along the X axis, preserving their input order. Each
-room has an original triangle and walkmesh. The VIS lists each room with
-no edges. Door hooks, room transitions, and retail area behavior require
-separate authoring.
+To generate a named BIF layout, list its `.lyt` in `bif_members` and add
+that layout's ordered room names under `bif_room_layouts`. For example,
+`"bif_room_layouts": {"sample": ["room_a", "room_b", "room_a"]}` preserves
+all three slots. An empty list writes a layout with zero rooms. kq places
+the rooms four units apart along the X axis.
+
+List each room's MDL, MDX, and WOK in `bif_members` to supply original
+models and walkmeshes. If the inventory itself lacks a dependency, list
+its exact resource name in `bif_missing_room_resources`, for example
+`"bif_missing_room_resources": ["room_b.wok"]`. kq preserves the room
+reference, leaves the dependency absent, and reports the gap.
+The literal `****` placeholder is kept as a slot without a model dependency.
+
+To generate a named visibility file, list its `.vis` in `bif_members`.
+`bif_visibility_rooms` can name the observers independently of the LYT.
+For example, `"bif_visibility_rooms": {"sample": ["room_a"]}` writes only
+that observer, with no edges. A VIS can have observers without a
+companion LYT. When no explicit list is supplied, a listed VIS uses the
+distinct room names from `bif_room_layouts`. Door hooks, room transitions,
+and retail area behavior require separate authoring.
 
 Set `dialog_tlk` to pad the root talk table to a specific entry count.
 For example, `"dialog_tlk": {"entry_count": 100, "entries": [{"strref": 42, "text": "Original caption"}]}`
