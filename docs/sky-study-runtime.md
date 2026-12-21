@@ -127,6 +127,15 @@ A mod that calls a retail script or compiles against its declarations
 needs an authored implementation. The playable study scripts keep their
 original behavior.
 
+Use `capsule_area_rooms` to populate the ordered `Rooms` list of an
+ARE. It is keyed by archive path and ARE filename, for example
+`"capsule_area_rooms": {"modules/example.rim": {"room.are": ["room_b", "room_a"]}}`.
+The ARE order is independent of the LYT order. Supply the order from
+the ARE inventory if a patch addresses a room by index. The generator
+preserves each room name and writes neutral ambient and audio defaults
+with the native field types for each edition. Room-specific audio and
+weather behavior need authored values.
+
 When building the module inventory, use
 `kq ls --install /path/to/retail --no-cache --source module-rim`. Group
 the emitted member names by their root-relative archive paths. The
