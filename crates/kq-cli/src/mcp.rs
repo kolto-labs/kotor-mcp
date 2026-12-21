@@ -1371,6 +1371,22 @@ same ResRef across installs (`other`).",
             &["game", "input", "output"],
         ),
         tool(
+            "kq_model_header_set",
+            "Edit a PC Odyssey model header",
+            ToolKind::Write,
+            "Set fog or animation scale on an existing binary MDL while preserving its other bytes; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "Binary MDL path or indexed resource name." },
+                "from": { "type": "string", "description": "Read from this archive or module." },
+                "affected_by_fog": { "type": "boolean" },
+                "animation_scale": { "type": "number" },
+                "output": { "type": "string", "description": "Destination .mdl file." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" }
+            }),
+            &["target", "output"],
+        ),
+        tool(
             "kq_ltr_edit",
             "Edit KotOR name probabilities",
             ToolKind::Write,
@@ -2101,6 +2117,26 @@ pub fn build_argv(
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
+        "kq_model_header_set" => {
+            argv.push("model-header-set".into());
+            opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "output", a.str("output")?);
+            if let Some(value) = args.get("affected_by_fog").filter(|value| !value.is_null()) {
+                let value = value
+                    .as_bool()
+                    .ok_or_else(|| "`affected_by_fog` must be a boolean".to_string())?;
+                argv.push(format!("--affected-by-fog={value}"));
+            }
+            if let Some(value) = args.get("animation_scale").filter(|value| !value.is_null()) {
+                let value = value
+                    .as_f64()
+                    .ok_or_else(|| "`animation_scale` must be a number".to_string())?;
+                argv.push(format!("--animation-scale={value}"));
+            }
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
         "kq_path_build" => {
             argv.push("path-build".into());
             let file = a.str("file")?;
@@ -2537,6 +2573,7 @@ mod tests {
             "kq_ltr_edit",
             "kq_path_build",
             "kq_model_build",
+            "kq_model_header_set",
             "kq_walkmesh_build",
             "kq_texture_convert",
             "kq_import",
