@@ -1082,18 +1082,7 @@ pub(super) fn export_with_supermodel(
     );
     let game = kq_index::Game::parse(&model.game).context("unknown model edition")?;
     let root = model.root.as_deref().context("model has no root node")?;
-    let header = AsciiHeader {
-        class: ModelClassification::parse(&model.classification)
-            .context("unknown Odyssey model classification")?,
-        subclass: model
-            .classification_unk1
-            .try_into()
-            .context("invalid classification byte")?,
-        settings: TileSettings {
-            affected_by_fog: model.ignorefog == 0,
-            animation_scale: model.animation_scale,
-        },
-    };
+    let header = decoded_header(&model)?;
     ensure!(
         allow_animations || model.animations.is_empty(),
         "static ASCII export requires an unanimated model"
@@ -1240,6 +1229,87 @@ fn project(
     text.push_str(animations);
     writeln!(text, "donemodel {name}")?;
     Ok(text)
+}
+
+fn decoded_header(model: &kq_format::mdl::Model) -> Result<AsciiHeader> {
+    Ok(AsciiHeader {
+        class: ModelClassification::parse(&model.classification)
+            .context("unknown Odyssey model classification")?,
+        subclass: model
+            .classification_unk1
+            .try_into()
+            .context("invalid classification byte")?,
+        settings: TileSettings {
+            affected_by_fog: model.ignorefog == 0,
+            animation_scale: model.animation_scale,
+        },
+    })
+}
+
+pub(super) fn project_model(model: &kq_format::mdl::Model) -> Result<String> {
+    use kq_format::mdl::NodeKind;
+    let root = model.root.as_deref().context("model has no root node")?;
+    ensure!(
+        root.kind == NodeKind::Dummy && root.name == model.name && !root.children.is_empty(),
+        "model needs a named dummy root and at least one child"
+    );
+    ensure!(
+        root.controllers
+            .iter()
+            .all(|row| matches!(row.controller_type, 8 | 20)),
+        "model root has unsupported static controllers"
+    );
+    for (_, node) in super::hierarchy::ordered_nodes(&model.name, &root.children) {
+        let supported = |kind| match node.kind {
+            NodeKind::Emitter | NodeKind::Light => true,
+            NodeKind::Trimesh | NodeKind::Danglymesh | NodeKind::Skin | NodeKind::Lightsaber => {
+                matches!(kind, 8 | 20 | 36)
+            }
+            _ => matches!(kind, 8 | 20),
+        };
+        if let Some(controller) = node
+            .controllers
+            .iter()
+            .find(|row| !supported(row.controller_type))
+        {
+            bail!(
+                "node {} has unsupported static controller {} ({})",
+                node.name,
+                controller.name,
+                controller.controller_type
+            );
+        }
+    }
+    let position = root.position;
+    let orientation = root.orientation;
+    ensure!(
+        [position.x, position.y, position.z] == [0.; 3]
+            && [orientation.x, orientation.y, orientation.z, orientation.w] == [0., 0., 0., 1.],
+        "model root must use the identity transform"
+    );
+    // This projection uses line-oriented, unquoted Odyssey ASCII tokens.
+    // Reject text that could be interpreted as a new directive or comment.
+    let document = serde_json::to_value(model)?;
+    let mut values = vec![&document];
+    while let Some(value) = values.pop() {
+        match value {
+            serde_json::Value::Object(fields) => values.extend(fields.values()),
+            serde_json::Value::Array(items) => values.extend(items),
+            serde_json::Value::String(text) => ensure!(
+                !text.contains(['\r', '\n', '#', '\0']),
+                "model document contains text that cannot be represented in Odyssey ASCII"
+            ),
+            _ => {}
+        }
+    }
+    let supermodel = if model.supermodel.is_empty() {
+        "NULL"
+    } else {
+        &model.supermodel
+    };
+    let header = model_header(&model.name, supermodel, decoded_header(model)?);
+    let clips = super::animation::project_clips(model, &root.children, &Default::default())?;
+    project_tile(&model.name, &root.children, &clips, header, false, false)
 }
 
 fn model_header(name: &str, supermodel: &str, header: AsciiHeader) -> String {

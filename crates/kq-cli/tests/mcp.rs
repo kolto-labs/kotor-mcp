@@ -4438,6 +4438,79 @@ fn reconstruction_is_read_only_and_handles_header_inputs() {
 }
 
 #[test]
+fn model_build_accepts_decoded_effect_json_over_cli_and_mcp() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().canonicalize().unwrap();
+    let source = dir.join("source.mdl");
+    let original = dir.join("original");
+    let input = dir.join("model.json");
+    let cli = dir.join("cli");
+    let mcp = dir.join("mcp");
+    std::fs::write(
+        &source,
+        "newmodel spark\nclassification effect\nbeginmodelgeom spark\n\
+         node dummy spark\nparent NULL\nendnode\n\
+         node emitter plume\nparent spark\ntexture glow\nemitterreserved 63\nbirthrate 4\nendnode\n\
+         endmodelgeom spark\nnewanim pulse spark\nlength 1\nanimroot spark\n\
+         node dummy spark\nparent NULL\nendnode\n\
+         node dummy plume\nparent spark\norientationkey 2\n0 0 0 1 0\n1 0 0 1 1.25\nendnode\n\
+         doneanim pulse spark\ndonemodel spark\n",
+    )
+    .unwrap();
+    let kq = env!("CARGO_BIN_EXE_kq");
+    let build = |source: &std::path::Path, format, dest: &std::path::Path| {
+        let result = Command::new(kq)
+            .args([
+                "model-build",
+                "--game",
+                "k1",
+                "--input-format",
+                format,
+                "--input",
+            ])
+            .arg(source)
+            .arg("--output")
+            .arg(dest)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    };
+    build(&source, "ascii", &original);
+    let decoded = Command::new(kq)
+        .arg("cat")
+        .arg(original.join("spark.mdl"))
+        .output()
+        .unwrap();
+    assert!(decoded.status.success(), "{decoded:?}");
+    std::fs::write(&input, decoded.stdout).unwrap();
+    build(&input, "model-json", &cli);
+    for dry_run in [true, false] {
+        let reply = session(
+            &dir,
+            &[call(
+                1,
+                "kq_model_build",
+                json!({
+                    "game":"k1", "input":input, "input_format":"model-json",
+                    "output":mcp, "dry_run":dry_run
+                }),
+            )],
+        );
+        assert_eq!(reply[0]["result"]["isError"], false, "{reply:?}");
+        assert_eq!(mcp.exists(), !dry_run);
+    }
+    for member in ["spark.mdl", "spark.mdx"] {
+        let expected = std::fs::read(original.join(member)).unwrap();
+        assert_eq!(std::fs::read(cli.join(member)).unwrap(), expected);
+        assert_eq!(std::fs::read(mcp.join(member)).unwrap(), expected);
+    }
+}
+
+#[test]
 fn model_build_accepts_static_ascii_over_mcp() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("floor.mdl");
