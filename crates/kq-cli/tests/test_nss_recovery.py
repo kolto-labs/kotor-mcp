@@ -22,6 +22,7 @@ from recover_nss import (
     order_scene_actions,
     short_circuit_variants,
     encounter_conditions,
+    academy_scenes,
     missing_user_event,
     delay_precision,
     early_plot_sources,
@@ -336,6 +337,21 @@ void main() { sub1(intGLOB_3); }
         self.assertLess(out.index("1011"), out.index("44"))
         self.assertFalse(list(missing_user_event(out, ref)))
         self.assertFalse(list(missing_user_event(s, ref[:-1])))
+
+    def test_academy_initializer_and_idempotence(self):
+        import tempfile
+        from pathlib import Path
+
+        s = "void main() { SetState(TRUE); }"
+        ref = bytes(3027) + b"k35_itm_sithrwrd"
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            self.assertFalse(list(academy_scenes(s, folder, ref)))
+            (folder / "k_inc_kor35.nss").touch()
+            [out] = academy_scenes(s, folder, ref)
+            self.assertIn("SetEncounterState(TRUE)", out)
+            self.assertFalse(list(academy_scenes(out, folder, ref)))
+            self.assertFalse(list(academy_scenes(s, folder, ref[:-1])))
 
     def test_multiline_encounter(self):
         raw = "// Byte code does not match\nif (a && IsNPCPartyMember(b) == TRUE\n || IsNPCPartyMember(c) == TRUE)"

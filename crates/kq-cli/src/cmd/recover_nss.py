@@ -3267,6 +3267,234 @@ def repeated_tag_lookups(s, reference):
     yield re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", out)
 
 
+def academy_events(s, reference):
+    """Restore local events that don't use the Academy globals."""
+    if 'GetItemPossessedBy(oPC, "k35_itm_sithdata")' in s:
+        line = '\tobject oExitWP = GetObjectByTag("k35_way_entrance", 0);\n'
+        at = "\t\t\tActionMoveToObject(oExitWP, TRUE);"
+        if (
+            s.count(line) == 1
+            and s.count(at) == 1
+            and s.find("if (GetIsObjectValid(oDatapad))") > s.index(line)
+        ):
+            yield s.replace(line, "").replace(at, "\t\t" + line + at)
+    if (
+        '"k35_way_uthleave"' in s
+        and b"\x04\x05\x00\x07Arrived" in reference
+        and "Db_PostString" not in s
+    ):
+        yield '#include "k_inc_debug"\n\n' + s.replace(
+            "ActionResumeConversation();",
+            'ActionDoCommand(Db_PostString("Arrived", 5, 5, 10.0));\n\tActionResumeConversation();',
+        )
+    if '"kor35_carth2"' in s and '#include "k_inc_switch"' in s:
+        events = re.findall(r"if \(\(int1 == (\d+)\)\)", s)
+        start = s.find("if (IsNPCPartyMember(2))")
+        end = s.find("}", start)
+        if events != list(map(str, range(1001, 1011))) or start < 0 or end < 0:
+            return
+        carth = [
+            l.strip().replace("IsNPCPartyMember(2)", "IsNPCPartyMember(NPC_CARTH)")
+            for l in s[start : end + 1].splitlines()
+        ]
+        lines = [
+            '#include "k_inc_generic"',
+            "",
+            "void main() {",
+            "\tint nUser = GetUserDefinedEventNumber();",
+            "",
+        ]
+        for event in events:
+            keyword = "if" if event == "1001" else "else if"
+            lines.append(f"\t{keyword} (nUser == {event}) {{")
+            if event == "1007":
+                lines.extend(
+                    ("\t\t" if i in (0, len(carth) - 1) else "\t\t\t") + line
+                    for i, line in enumerate(carth)
+                )
+            lines.append("\t}")
+        yield "\n".join(lines + ["}", ""])
+
+
+def academy_scenes(s, folder, reference):
+    """Recover Academy callers with the Sith sword global in the initializer."""
+    header = folder / "k_inc_kor35.nss"
+    if "k_inc_kor35" in s or not header.is_file():
+        return
+    # StartingConditional reserves a return slot before the initializer.
+    if reference[3029:3045] == b"k35_itm_sithrwrd" and "int StartingConditional()" in s:
+
+        def getters(text):
+            return {
+                key: name
+                for name, key in re.findall(
+                    r'int (\w+)\(\)\s*\{\s*return GetGlobalNumber\("(\w+)"\);\s*\}',
+                    text,
+                )
+            }
+
+        known = getters(header.read_text("latin1"))
+        names = {
+            name: known[key]
+            for key, name in getters(s).items()
+            if key in known and re.fullmatch(r"sub\d+", name)
+        }
+        if names:
+            body = s[s.index("int StartingConditional()") :]
+            yield '#include "k_inc_kor35"\n\n' + replace(
+                body, {**names, "int1": "bResult"}
+            )
+        return
+    if reference[3027:3043] != b"k35_itm_sithrwrd" or s.count("void main()") != 1:
+        return
+    body = s[s.index("void main()") :]
+    if "void PlaceObject(" in s and "void SpawnDustil()" in s:
+        body = (
+            s[s.index("void PlaceObject(") :]
+            .replace("location sLocation", "location lLocation")
+            .replace(", sLocation,", ", lLocation,")
+        )
+        # Each spawn follows its own waypoint lookup and location declaration.
+        order = [
+            'SetGlobalBoolean("KOR_DUSTIL_SPAWN"',
+            "object oWP_Dustil ",
+            "location lDustil ",
+            "PlaceObject(OBJECT_TYPE_CREATURE",
+            "object oWP_Locker ",
+            "location lLocker ",
+            "PlaceObject(OBJECT_TYPE_PLACEABLE",
+        ]
+        start = body.find("void SpawnDustil() {")
+        end = body.find("\n}", start)
+        lines = [
+            line.strip() for line in body[start:end].splitlines()[1:] if line.strip()
+        ]
+        sorted_lines = [
+            line for prefix in order for line in lines if line.startswith(prefix)
+        ]
+        if (
+            start < 0
+            or end < 0
+            or len(lines) != len(order)
+            or sorted(lines) != sorted(sorted_lines)
+        ):
+            return
+        body = (
+            body[:start]
+            + "void SpawnDustil() {\n\t"
+            + "\n\t".join(sorted_lines)
+            + body[end:]
+        )
+    if (
+        "void sub1(int intParam1)" in s
+        and "UT_SetTalkedToBooleanFlag(OBJECT_SELF, TRUE);" in s
+    ):
+        body = (
+            s[s.index("void sub1(") :]
+            .replace("sub1(int intParam1)", "SetUtharTalkedTo(int nUnused)")
+            .replace("sub1(1)", "SetUtharTalkedTo(TRUE)")
+        )
+    if 'UT_NPC_InitConversation("kor35_yuthura"' in body and "GetFirstPC()" not in body:
+        body = body.replace(
+            "object oPM0 =", "object oPC = GetFirstPC();\n\tobject oPM0 ="
+        )
+    body = re.sub(r"\b(Get|Set)(?:Flag|State)\(", r"\1EncounterState(", body)
+    body = re.sub(
+        r"\bToggleAI\(\s*(?:62|SW_FLAG_AI_OFF),",
+        "GN_SetSpawnInCondition(SW_FLAG_AI_OFF,",
+        body,
+    )
+    if "SetKelDoubt(4)" in body:
+        body = body.replace("ALIGNMENT_DARK_SIDE", "ALIGNMENT_LIGHT_SIDE")
+    for prefix, target in [
+        (
+            "effect eVFX = EffectVisualEffect(VFX_IMP_CHOKE)",
+            "DelayCommand(1.0, AssignCommand",
+        ),
+        (
+            "object oShaardan =",
+            "ApplyEffectToObject(DURATION_TYPE_INSTANT, EffectDeath()",
+        ),
+        ("object oArea =", "MusicBattleStop"),
+    ]:
+        lines = [
+            line for line in body.splitlines(True) if line.strip().startswith(prefix)
+        ]
+        if len(lines) == 1 and body.count("\t" + target) == 1:
+            body = body.replace(lines[0], "").replace(
+                "\t" + target, lines[0] + "\t" + target
+            )
+    if 'SetGlobalBoolean("KOR_PRESTIGE_END"' in body:
+        a, b, c = map(body.find, ["\tobject oPC", "\tPatrol();", "\tif ("])
+        if not 0 < a < b < c:
+            return
+        body = body[:a] + body[b:c] + body[a:b] + body[c:]
+    if '"k35_itm_sithpass"' in body and "Patrol();" in body:
+        body = academy_arrival(body)
+        if not body:
+            return
+    includes = '#include "k_inc_kor35"\n'
+    if "Db_" in body:
+        includes += '#include "k_inc_debug"\n'
+    body = re.sub(r"(?m)^ +(?=[\t}])", "", body)
+    yield includes + "\n" + re.sub(r"\n(?:[ \t]*\n)+", "\n\n", body)
+
+
+def academy_arrival(body):
+    """Move each student's declarations next to their jump, preserving party branches."""
+    lines = body.splitlines()
+
+    def take(prefix):
+        found = [line for line in lines if line.strip().startswith(prefix)]
+        if len(found) != 1:
+            raise ValueError
+        return found[0].strip()
+
+    try:
+        start = body.index("CreateItemOnObject")
+        end = body.index("AssignCommand(oLashowe, ActionDoCommand")
+        if start >= end:
+            return
+        intro = [
+            take("Patrol();"),
+            take('SetGlobalNumber("KOR_SITHJOIN",').replace(
+                'SetGlobalNumber("KOR_SITHJOIN", ', "SetJoinSith("
+            ),
+            take('SetGlobalNumber("KOR_SITHTEST",').replace(
+                'SetGlobalNumber("KOR_SITHTEST", ', "SetTestState("
+            ),
+        ]
+        intro.extend(take("object oWP_" + name + " =") for name in ("PC", "PM1", "PM2"))
+        intro.append(take("SetMapPinEnabled("))
+        intro.extend(take("object o" + name + " =") for name in ("PC", "PM1", "PM2"))
+        party = (
+            body[start:end]
+            .strip()
+            .replace(
+                "AssignCommand(oPC, ActionJump",
+                take("SetGlobalFadeOut(") + "\n\tAssignCommand(oPC, ActionJump",
+            )
+        )
+        result = ["void main() {\n\t" + "\n\t".join(intro), "\t" + party]
+        for name, wp in [
+            ("Yuthura", "Yuth"),
+            ("Lashowe", "Lash"),
+            ("Mekel", "Meke"),
+            ("Shaardan", "Shaa"),
+            ("Hijata", "Hija"),
+        ]:
+            group = [take("object o" + name + " ="), take("object oWP_" + wp + " =")]
+            for action in ("ClearAllActions", "ActionJumpToObject", "ActionDoCommand"):
+                prefix = f"AssignCommand(o{name}, {action}"
+                if prefix in body:
+                    group.append(take(prefix))
+            result.append("\t" + "\n\t".join(group))
+        result.append("\t" + take("SetGlobalFadeIn(") + "\n}\n")
+        return "\n\n".join(result)
+    except ValueError:
+        return
+
+
 def obelisk_setup(s, reference):
     """The setup retains the two locals also used by the destruction script."""
     music = (
@@ -3538,6 +3766,10 @@ def proposals(path, folder, reference, profile="stock"):
     for candidate in repeated_tag_lookups(s, reference):
         yield encode_source(candidate)
     for candidate in missing_user_event(s, reference):
+        yield encode_source(candidate)
+    for candidate in academy_events(s, reference):
+        yield encode_source(candidate)
+    for candidate in academy_scenes(s, folder, reference):
         yield encode_source(candidate)
     for candidate in obelisk_setup(s, reference):
         yield encode_source(candidate)
