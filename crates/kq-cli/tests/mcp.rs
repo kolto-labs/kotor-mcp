@@ -257,6 +257,81 @@ fn unpack_key_resolves_named_members_across_bifs() {
 }
 
 #[test]
+fn module_audio_audit_uses_positional_rows_and_the_matching_stream_bank() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("fixture");
+    let init = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["init-game", "--game", "k2", "--output"])
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(init.status.success(), "{:?}", init.stderr);
+    let module = root.join("modules/study.mod");
+    let music = dir.path().join("music.csv");
+    std::fs::write(&music, "row,resource\n40,****\n32,study_tone\n").unwrap();
+    let setup = session(
+        &root,
+        &[
+            call(
+                1,
+                "kq_import",
+                json!({"file":music, "as":"ambientmusic.2da"}),
+            ),
+            call(
+                2,
+                "kq_set",
+                json!({
+                    "target":"atrium.git", "path":"AreaProperties.MusicDay",
+                    "value":"1", "from":"study.mod", "to":"module:study"
+                }),
+            ),
+        ],
+    );
+    for response in setup {
+        assert_eq!(response["result"]["isError"], false, "{response}");
+    }
+
+    let wrong_bank = root.join("streamsounds");
+    std::fs::create_dir_all(&wrong_bank).unwrap();
+    std::fs::write(wrong_bank.join("study_tone.wav"), b"fixture bytes").unwrap();
+    let original = std::fs::read(&module).unwrap();
+    let audit = || {
+        session(
+            &root,
+            &[call(
+                3,
+                "kq_module_check",
+                json!({"module":"study","audio":true}),
+            )],
+        )
+    };
+    let replies = audit();
+    let report = &replies[0]["result"]["structuredContent"];
+    let day = &report["audio"][0];
+    assert_eq!(report["valid"], false);
+    assert_eq!(day["field"], "MusicDay");
+    assert_eq!(day["row"], 1);
+    assert_eq!(day["asset"], "study_tone");
+    assert_eq!(day["problem"], "referenced audio resource was not found");
+
+    let music_bank = root.join("streammusic");
+    std::fs::create_dir_all(&music_bank).unwrap();
+    std::fs::rename(
+        wrong_bank.join("study_tone.wav"),
+        music_bank.join("study_tone.wav"),
+    )
+    .unwrap();
+    let replies = audit();
+    let report = &replies[0]["result"]["structuredContent"];
+    assert_eq!(report["valid"], true);
+    assert!(report["audio"][0]["asset_source"]
+        .as_str()
+        .unwrap()
+        .contains("streammusic"));
+    assert_eq!(std::fs::read(module).unwrap(), original);
+}
+
+#[test]
 fn module_check_audits_store_and_event_script_references() {
     use odyssey_formats::erf::{extension_to_res_type, ArchiveKind, ErfFile, Resource};
     use odyssey_formats::gff::{FieldValue as F, GffField, GffFile, GffStruct};
