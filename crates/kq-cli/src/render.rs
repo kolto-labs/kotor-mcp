@@ -29,6 +29,14 @@ pub enum Format {
     Outline,
     /// The decoded value as JSON.
     Json,
+    /// Recompilable ASCII for a supported static or animated MDL/MDX pair.
+    MdlAscii,
+    /// Recompilable model ASCII with PyKotor's counted AABB header.
+    MdlAsciiPykotor,
+    /// Editable input for walkmesh-build.
+    WalkmeshSource,
+    /// MDLOps text for a rebuildable area or placeable walkmesh.
+    WalkmeshAscii,
     /// The resource's exact bytes.
     Raw,
 }
@@ -78,6 +86,9 @@ pub fn decode_resource_mode(
 fn companion_mdx(index: &Index, r: &Resource) -> Option<Vec<u8>> {
     if r.restype.extension() != Some("mdl") {
         return None;
+    }
+    if index.kind == kq_index::RootKind::File {
+        return read::loose_mdx(index.file(r)).ok().flatten();
     }
     for ext in ["mdx", "mdx2"] {
         let Some(ty) = ResType::from_extension(ext) else {
@@ -223,6 +234,11 @@ pub fn render(decoded: &Decoded, format: Format, root: &str) -> Result<String> {
     use std::fmt::Write;
     let mut s = String::new();
     match (decoded, format) {
+        (_, Format::WalkmeshAscii) => anyhow::bail!("walkmesh-ascii requires a binary WOK or PWK"),
+        (_, Format::WalkmeshSource) => anyhow::bail!("walkmesh-source requires a binary walkmesh"),
+        (_, Format::MdlAscii | Format::MdlAsciiPykotor) => {
+            anyhow::bail!("mdl-ascii requires a matching binary MDL/MDX pair")
+        }
         (Decoded::Value(value), Format::Gron) => text::gron(root, value, &mut s)?,
         (Decoded::Value(value), Format::Outline) => text::outline(value, &mut s)?,
         (Decoded::Value(value), Format::Json) => {

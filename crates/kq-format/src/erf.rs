@@ -11,7 +11,7 @@ use std::path::Path;
 
 use crate::container::Entry;
 use crate::error::{FormatError, Result};
-use crate::reader::{decode_fixed, Reader};
+use crate::reader::{decode_cstr, decode_fixed, Reader};
 use crate::restype::ResType;
 use crate::shared::format_error;
 
@@ -45,12 +45,25 @@ pub fn read_entries(data: &[u8], path: &Path) -> Result<Vec<Entry>> {
 }
 
 pub(crate) fn directory_entries(data: &[u8], path: &Path) -> Result<Vec<Entry>> {
+    read_directory(data, path, decode_fixed)
+}
+
+/// Read physical capsule members for a layout export, preserving their case.
+pub fn native_directory_entries(data: &[u8], path: &Path) -> Result<Vec<Entry>> {
+    read_directory(data, path, |raw| decode_cstr(raw, 0))
+}
+
+fn read_directory(
+    data: &[u8],
+    path: &Path,
+    decode_resref: impl Fn(&[u8]) -> String,
+) -> Result<Vec<Entry>> {
     let directory = ArchiveDirectory::parse(data, &path.to_string_lossy())
         .map_err(|error| format_error(error, path))?;
     Ok(directory
         .entries()
         .map(|entry| Entry {
-            resref: decode_fixed(entry.resref),
+            resref: decode_resref(entry.resref),
             restype: ResType(entry.res_type),
             file: path.to_path_buf(),
             offset: u64::from(entry.offset),

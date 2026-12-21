@@ -1171,9 +1171,9 @@ impl Parser {
         } else {
             n.node.controllers.push(Controller {
                 name: name.to_string(),
+                controller_type: controller_id(n.node.kind, name).unwrap_or_default(),
                 bezier,
                 rows: vec![row],
-                ..Controller::default()
             });
         }
     }
@@ -1197,6 +1197,14 @@ impl Parser {
                 };
             }
         }
+        bind_dummy_animation_controllers(
+            model.root.as_deref(),
+            &mut model.animations,
+            |kind, controller| {
+                controller.controller_type =
+                    controller_id(kind, &controller.name).unwrap_or_default();
+            },
+        );
         Ok(model)
     }
 }
@@ -1294,17 +1302,7 @@ fn quat_tok(tokens: &[String], i: usize) -> Quat {
 
 // A flat Odyssey orientation is an axis followed by an angle in radians.
 fn axis_angle(rotation: Quat) -> Quat {
-    let length = rotation.x.hypot(rotation.y).hypot(rotation.z);
-    if length == 0.0 {
-        return Quat::default();
-    }
-    let (sin, cos) = (rotation.w * 0.5).sin_cos();
-    Quat {
-        x: rotation.x / length * sin,
-        y: rotation.y / length * sin,
-        z: rotation.z / length * sin,
-        w: cos,
-    }
+    Quat::from_axis_angle([rotation.x, rotation.y, rotation.z], rotation.w)
 }
 
 fn tokens_to_property(tokens: &[String]) -> Property {

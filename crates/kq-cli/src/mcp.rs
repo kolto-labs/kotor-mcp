@@ -298,7 +298,12 @@ fn tool(
             | "kq_path_build"
             | "kq_model_build"
             | "kq_walkmesh_build"
-            | "kq_texture_convert"
+            | "kq_save_globals"
+            | "kq_save_set_global"
+            | "kq_save_party"
+            | "kq_save_set_party"
+            | "kq_save_inventory"
+            | "kq_save_set_inventory"
     ) {
         properties.insert("install".into(), install_prop());
     }
@@ -396,7 +401,7 @@ fn all_tool_definitions() -> Vec<Value> {
         "Pack a directory of resource files into a `.mod`, `.erf`, `.rim`, or `.sav` archive.{WRITE_SUFFIX}"
     );
     let unpack_desc = format!(
-        "Extract all resources from an archive (`.mod`, `.erf`, `.rim`, `.sav`, `.bif`) into a directory.{WRITE_SUFFIX}"
+        "Extract resources from a KEY/BIF index or archive (`.mod`, `.erf`, `.rim`, `.sav`, `.bif`) into a directory.{WRITE_SUFFIX}"
     );
     let rm_desc = format!(
         "Remove a resource from `override` or from a writable container archive.{WRITE_SUFFIX}"
@@ -442,6 +447,20 @@ fn all_tool_definitions() -> Vec<Value> {
     dialogue_import.insert(
         "resref".into(),
         json!({ "type": "string", "description": "ResRef for the new DLG, without the extension." }),
+    );
+    let mut journal_end = write_props(true);
+    journal_end.insert(
+        "target".into(),
+        json!({"type":"string","description":"JRL resource name or file path."}),
+    );
+    journal_end.insert(
+        "quest".into(),
+        json!({"type":"string","description":"Existing quest tag."}),
+    );
+    journal_end.insert("entry".into(), json!({"type":"integer","minimum":0,"maximum":u32::MAX,"description":"Existing entry state ID."}));
+    journal_end.insert(
+        "state".into(),
+        json!({"type":"string","enum":["active","completed"]}),
     );
     let mut dialogue_redirect = dialogue_write;
     dialogue_redirect.insert(
@@ -917,8 +936,8 @@ TLK entries, NCS as decompiled NSS (or disassembly with `disasm`). Reads the loa
                 "type": { "type": "string", "description": "Resource type when the name is ambiguous." },
                 "format": {
                     "type": "string",
-                    "enum": ["json", "gron", "outline"],
-                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree."
+                    "enum": ["json", "gron", "outline", "mdl-ascii", "mdl-ascii-pykotor", "walkmesh-source", "walkmesh-ascii"],
+                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported PC tile MDL/MDX pair. mdl-ascii-pykotor: use PyKotor's counted AABB header. walkmesh-source: editable JSON for walkmesh-build. walkmesh-ascii: MDLOps text for an area WOK or placeable PWK."
                 },
                 "from": { "type": "string", "description": "Container label from kq_which, or a resource/archive file path." },
                 "module": { "type": "string", "description": "Read the highest-precedence copy from this module root." },
@@ -987,6 +1006,19 @@ same ResRef across installs (`other`).",
                 "other": { "type": "string", "description": "Look up `right` (or the same ResRef) in this other install." },
             }),
             &["left"],
+        ),
+        tool(
+            "kq_install_layout",
+            "Export indexed installation layout",
+            ToolKind::Write,
+            "Write a JSON layout usable by init-game. Captures physical archive member names and optional BIF 2DA labels. Resource payloads and table cells are excluded; pass dry_run first to preview.",
+            json!({
+                "output": {"type": "string", "description": "Destination layout JSON file."},
+                "table_shapes": {"type": "boolean", "description": "Include BIF 2DA column names and row labels."},
+                "dry_run": {"type": "boolean"},
+                "no_backup": {"type": "boolean"}
+            }),
+            &["output"],
         ),
         tool(
             "kq_install_diff",
@@ -1176,6 +1208,86 @@ same ResRef across installs (`other`).",
             &["target", "link", "index"],
         ),
         tool(
+            "kq_save_globals",
+            "Inspect save globals",
+            ToolKind::Read,
+            "Read the named global variables in a KotOR save.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, GLOBALVARS.res, or SAVEGAME.sav path." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_save_set_global",
+            "Set a save global",
+            ToolKind::Write,
+            "Change an existing global variable in a KotOR save. Explicit output or in_place is required for writes; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, GLOBALVARS.res, or SAVEGAME.sav path." },
+                "name": { "type": "string", "description": "Existing global variable name." },
+                "value": { "description": "Boolean, integer from 0 to 255, string, or a location with position and orientation arrays of three numbers each." },
+                "output": { "type": "string", "description": "Output file path." },
+                "in_place": { "type": "boolean" },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" },
+            }),
+            &["target", "name", "value"],
+        ),
+        tool(
+            "kq_save_party",
+            "Inspect a saved party",
+            ToolKind::Read,
+            "Read the roster, credits, experience, and available companion state from a KotOR save.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, PARTYTABLE.res, or SAVEGAME.sav path." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_save_set_party",
+            "Set a saved party value",
+            ToolKind::Write,
+            "Edit credits, experience pool, components, chemicals, or companion influence. Use output or in_place to write; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, PARTYTABLE.res, or SAVEGAME.sav path." },
+                "field": { "type": "string", "enum": ["credits", "experience-pool", "components", "chemicals", "influence"] },
+                "value": { "type": "integer", "minimum": i32::MIN, "maximum": u32::MAX },
+                "npc_slot": { "type": "integer", "minimum": 0, "description": "Required only when changing companion influence." },
+                "output": { "type": "string", "description": "Output file path." },
+                "in_place": { "type": "boolean" },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" },
+            }),
+            &["target", "field", "value"],
+        ),
+        tool(
+            "kq_save_inventory",
+            "Inspect saved inventory",
+            ToolKind::Read,
+            "List saved inventory items and nested container contents in inventory order.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, INVENTORY.res, or SAVEGAME.sav path." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_save_set_inventory",
+            "Set a saved inventory value",
+            ToolKind::Write,
+            "Change an existing stack size or charge count. Use output or in_place to write; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, INVENTORY.res, or SAVEGAME.sav path." },
+                "item": { "type": "string", "description": "Zero-based item path separated by dots, e.g. 2.0." },
+                "field": { "type": "string", "enum": ["stack-size", "charges"] },
+                "value": { "type": "integer", "minimum": 0, "maximum": u16::MAX },
+                "output": { "type": "string", "description": "Output file path." },
+                "in_place": { "type": "boolean" },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" },
+            }),
+            &["target", "item", "field", "value"],
+        ),
+        tool(
             "kq_mod_install",
             "Install a KotOR mod",
             ToolKind::Write,
@@ -1259,6 +1371,25 @@ same ResRef across installs (`other`).",
             Value::Object(add_p),
             &["target", "path", "json"],
         ),
+        tool(
+            "kq_journal_show",
+            "Inspect a module journal",
+            ToolKind::Read,
+            "List quest categories, entry states, localized text and Odyssey plot metadata.",
+            json!({
+                "target": { "type": "string", "description": "JRL resource name or file path." },
+                "from": { "type": "string", "description": "Container to read the resource from." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_journal_set_end",
+            "Set journal entry completion",
+            ToolKind::Write,
+            &format!("Set the completion flag on an existing quest entry.{WRITE_SUFFIX}"),
+            Value::Object(journal_end),
+            &["target", "quest", "entry", "state"],
+        ),
         tool("kq_faction_show", "Read saved faction reputations", ToolKind::Read, "Read faction slots and directional reputation records from a save folder, SAVEGAME.sav or loose FAC.", json!({"target":{"type":"string"}}), &["target"]),
         tool("kq_faction_set_reputation", "Edit a saved faction reputation", ToolKind::Write, "Update how one faction perceives another in a save capsule or loose FAC; pass dry_run first to preview.", Value::Object(faction_write), &["target","observer","subject","value"]),
         tool("kq_area_map_set", "Calibrate an area automap", ToolKind::Write, "Write native ARE map and world anchors, north axis, resolution and zoom; pass dry_run first to preview.", Value::Object(area_map_p), &["target","calibration"]),
@@ -1335,6 +1466,7 @@ same ResRef across installs (`other`).",
             json!({
                 "game": { "type": "string", "enum": ["k1","k2"], "description": "Game edition." },
                 "output": { "type": "string", "description": "New directory in an existing parent." },
+                "layout": { "type": "string", "description": "Path to names-only retail layout JSON." },
                 "menu": { "type": "boolean", "description": "Include the original title screen for compatible runtimes." },
                 "dry_run": { "type": "boolean", "description": "List the files and directories to create." },
                 "no_backup": { "type": "boolean", "description": "Accepted for write-tool compatibility. This operation only creates a fresh root." }
@@ -1343,9 +1475,9 @@ same ResRef across installs (`other`).",
         ),
         tool(
             "kq_model_build",
-            "Build a static Odyssey model",
+            "Build an Odyssey tile model",
             ToolKind::Write,
-            "Encode a textured mesh from JSON or static ASCII MDL to paired MDL/MDX files in a fresh directory; pass dry_run first to preview.",
+            "Encode paired PC tile model files in a fresh directory. Use JSON for a single mesh or flat ASCII MDL for named static meshes and supported single-mesh animation clips; pass dry_run first to preview.",
             json!({
                 "game": { "type": "string", "enum": ["k1", "k2"] },
                 "input": { "type": "string", "description": "Mesh JSON or flat ASCII MDL path." },
@@ -1355,6 +1487,41 @@ same ResRef across installs (`other`).",
                 "no_backup": { "type": "boolean", "description": "Compatibility flag for fresh output." }
             }),
             &["game", "input", "output"],
+        ),
+        tool(
+            "kq_model_header_set",
+            "Edit a PC Odyssey model header",
+            ToolKind::Write,
+            "Set fog or animation scale on an existing binary MDL while preserving its other bytes; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "Binary MDL path or indexed resource name." },
+                "from": { "type": "string", "description": "Read from this archive or module." },
+                "affected_by_fog": { "type": "boolean" },
+                "animation_scale": { "type": "number" },
+                "output": { "type": "string", "description": "Destination .mdl file." },
+                "to": { "type": "string", "description": "Install destination (override or module:<name>). Use this or output." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" }
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_model_material_set",
+            "Replace a PC Odyssey model texture",
+            ToolKind::Write,
+            "Replace a diffuse texture or lightmap reference in all matching meshes of an existing binary MDL; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "Binary MDL path or indexed resource name." },
+                "from": { "type": "string", "description": "Read from this archive or module." },
+                "slot": { "type": "string", "enum": ["diffuse", "lightmap"] },
+                "old": { "type": "string", "description": "Existing texture ResRef to match, ignoring case." },
+                "new": { "type": "string", "description": "Replacement texture ResRef." },
+                "output": { "type": "string", "description": "Destination .mdl file." },
+                "to": { "type": "string", "description": "Install destination (override or module:<name>). Use this or output." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" }
+            }),
+            &["target", "slot", "old", "new"],
         ),
         tool(
             "kq_ltr_edit",
@@ -1398,7 +1565,9 @@ same ResRef across installs (`other`).",
             ToolKind::Write,
             "Build a native .wok, .dwk, or .pwk from typed JSON; pass dry_run first to preview.",
             json!({
-                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position. Each triangle provides vertices and material. WOK accepts walkable and transitions; DWK and PWK accept relative_hooks and absolute_hooks on the mesh." },
+                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position, or an ASCII WOK, PWK, or combined MDLOps DWK." },
+                "input_format": { "type": "string", "enum": ["json", "ascii"], "description": "Default json. Use ascii for supported WOK, PWK and DWK text." },
+                "door_state": { "type": "string", "enum": ["closed", "open1", "open2"], "description": "Required for ASCII DWK output. Select one collision state from the combined file." },
                 "output": { "type": "string", "description": "Output area (.wok), door (.dwk), or placeable (.pwk) walkmesh path." },
                 "dry_run": { "type": "boolean", "description": "Validate and report the encoded size without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up an existing walkmesh." }
@@ -1409,12 +1578,13 @@ same ResRef across installs (`other`).",
             "kq_texture_convert",
             "Convert a 2D texture",
             ToolKind::Write,
-            "Convert a TGA to TPC or export an uncompressed TPC mip level to TGA; pass dry_run first to preview.",
+            "Convert TGA to TPC, export a TGA mip, or interchange compressed TPC and DDS; pass dry_run first to preview.",
             json!({
-                "input": { "type": "string", "description": "Source file." },
-                "to": { "type": "string", "enum": ["tga", "tpc"], "description": "Output format." },
+                "input": { "type": "string", "description": "Source file or indexed texture resource." },
+                "from": { "type": "string", "description": "Container to read the indexed texture from." },
+                "to": { "type": "string", "enum": ["tga", "tpc", "dds", "bioware-dds"], "description": "Output format. dds is Microsoft DDS and bioware-dds uses the compact native header." },
                 "output": { "type": "string", "description": "Output file." },
-                "level": { "type": "integer", "minimum": 0, "description": "TPC mip level to export, default 0." },
+                "level": { "type": "integer", "minimum": 0, "description": "Source mip level to export as TGA, default 0." },
                 "dry_run": { "type": "boolean", "description": "Preview without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up existing output." }
             }),
@@ -1458,6 +1628,8 @@ same ResRef across installs (`other`).",
             json!({
                 "archive": { "type": "string", "description": "Archive file path or install container label." },
                 "output": { "type": "string", "description": "Destination directory for extracted files." },
+                "key_file": { "type": "string", "description": "KEY file to resolve member names when extracting one BIF." },
+                "filter": { "type": "string", "description": "Case-insensitive member ResRef or filename pattern. Use * and ? as wildcards, or plain text for a substring." },
                 "dry_run": { "type": "boolean", "description": "List entries without extracting." },
             }),
             &["archive", "output"],
@@ -1629,8 +1801,19 @@ pub fn build_argv(
             opt(&mut argv, "tag", a.str("tag")?);
             flag(&mut argv, "disasm", a.bool("disasm")?);
             if let Some(f) = a.str("format")? {
-                if !matches!(f, "json" | "gron" | "outline") {
-                    return Err(format!("`format` must be json, gron, or outline (got {f})"));
+                if !matches!(
+                    f,
+                    "json"
+                        | "gron"
+                        | "outline"
+                        | "mdl-ascii"
+                        | "mdl-ascii-pykotor"
+                        | "walkmesh-source"
+                        | "walkmesh-ascii"
+                ) {
+                    return Err(format!(
+                        "`format` must be json, gron, outline, mdl-ascii, mdl-ascii-pykotor, walkmesh-source, or walkmesh-ascii (got {f})"
+                    ));
                 }
             }
             if a.str("resref")?.is_none() && a.str("tag")?.is_none() {
@@ -1676,6 +1859,13 @@ pub fn build_argv(
             flag(&mut argv, "shadow", a.bool("shadow")?);
             positionals.extend(a.str("left")?.map(str::to_string));
             positionals.extend(a.str("right")?.map(str::to_string));
+        }
+        "kq_install_layout" => {
+            argv.push("install-layout".into());
+            flag(&mut argv, "table-shapes", a.bool("table_shapes")?);
+            opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
         "kq_install_diff" => {
             argv.push("install-diff".into());
@@ -1806,6 +1996,38 @@ pub fn build_argv(
             positionals.extend(a.str("link")?.map(str::to_string));
             positionals.extend(a.uint("index")?.map(|index| index.to_string()));
         }
+        "kq_save_globals" | "kq_save_party" | "kq_save_inventory" => {
+            let action = match name {
+                "kq_save_globals" => "globals",
+                "kq_save_party" => "party",
+                _ => "inventory",
+            };
+            argv.extend(["save".into(), action.into()]);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_save_set_global" | "kq_save_set_party" => {
+            let global = name == "kq_save_set_global";
+            let action = if global { "set-global" } else { "set-party" };
+            argv.extend(["save".into(), action.into()]);
+            write_flags(&mut argv, &a)?;
+            if let Some(slot) = a.uint("npc_slot")? {
+                argv.push(format!("--npc-slot={slot}"));
+            }
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.extend(
+                a.str(if global { "name" } else { "field" })?
+                    .map(str::to_string),
+            );
+            positionals.extend(args.get("value").map(Value::to_string));
+        }
+        "kq_save_set_inventory" => {
+            argv.extend(["save".into(), "set-inventory".into()]);
+            write_flags(&mut argv, &a)?;
+            for key in ["target", "item", "field"] {
+                positionals.extend(a.str(key)?.map(str::to_string));
+            }
+            positionals.extend(a.uint("value")?.map(|value| value.to_string()));
+        }
         "kq_mod_install" => {
             argv.extend(["mod".into(), "install".into()]);
             if let Some(namespace) = a.uint("namespace")? {
@@ -1876,6 +2098,20 @@ pub fn build_argv(
             positionals.extend(a.str("target")?.map(str::to_string));
             positionals.extend(a.str("path")?.map(str::to_string));
             positionals.extend(a.str("json")?.map(str::to_string));
+        }
+        "kq_journal_show" => {
+            argv.extend(["journal".into(), "show".into()]);
+            opt(&mut argv, "from", a.str("from")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_journal_set_end" => {
+            argv.extend(["journal".into(), "set-end".into()]);
+            opt(&mut argv, "from", a.str("from")?);
+            write_flags(&mut argv, &a)?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+            positionals.extend(a.str("quest")?.map(str::to_string));
+            positionals.extend(a.uint("entry")?.map(|id| id.to_string()));
+            positionals.extend(a.str("state")?.map(str::to_string));
         }
         "kq_faction_show" => {
             argv.extend(["faction".into(), "show".into()]);
@@ -2048,6 +2284,7 @@ pub fn build_argv(
             }
             opt(&mut argv, "game", game);
             opt(&mut argv, "output", a.str("output")?);
+            opt(&mut argv, "layout", a.str("layout")?);
             flag(&mut argv, "menu", a.bool("menu")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
@@ -2065,6 +2302,39 @@ pub fn build_argv(
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
+        "kq_model_header_set" => {
+            argv.push("model-header-set".into());
+            opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "output", a.str("output")?);
+            opt(&mut argv, "to", a.str("to")?);
+            if let Some(value) = args.get("affected_by_fog").filter(|value| !value.is_null()) {
+                let value = value
+                    .as_bool()
+                    .ok_or_else(|| "`affected_by_fog` must be a boolean".to_string())?;
+                argv.push(format!("--affected-by-fog={value}"));
+            }
+            if let Some(value) = args.get("animation_scale").filter(|value| !value.is_null()) {
+                let value = value
+                    .as_f64()
+                    .ok_or_else(|| "`animation_scale` must be a number".to_string())?;
+                argv.push(format!("--animation-scale={value}"));
+            }
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_model_material_set" => {
+            argv.push("model-material-set".into());
+            opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "output", a.str("output")?);
+            opt(&mut argv, "to", a.str("to")?);
+            opt(&mut argv, "slot", a.str("slot")?);
+            flag(&mut argv, "dry-run", a.bool("dry_run")?);
+            flag(&mut argv, "no-backup", a.bool("no_backup")?);
+            for key in ["target", "old", "new"] {
+                positionals.extend(a.str(key)?.map(str::to_string));
+            }
+        }
         "kq_path_build" => {
             argv.push("path-build".into());
             let file = a.str("file")?;
@@ -2080,8 +2350,26 @@ pub fn build_argv(
             argv.push("walkmesh-build".into());
             let file = a.str("file")?;
             if file == Some("-") {
-                return Err("`file` must be a JSON file path".into());
+                return Err("`file` must be a file path".into());
             }
+            let input_format = a.str("input_format")?;
+            if let Some(format) = input_format {
+                if !matches!(format, "json" | "ascii") {
+                    return Err(format!(
+                        "`input_format` must be json or ascii (got {format})"
+                    ));
+                }
+            }
+            opt(&mut argv, "input-format", input_format);
+            let door_state = a.str("door_state")?;
+            if let Some(state) = door_state {
+                if !matches!(state, "closed" | "open1" | "open2") {
+                    return Err(format!(
+                        "door_state must be closed, open1, or open2 (got {state})"
+                    ));
+                }
+            }
+            opt(&mut argv, "door-state", door_state);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
@@ -2089,6 +2377,7 @@ pub fn build_argv(
         }
         "kq_texture_convert" => {
             argv.push("texture-convert".into());
+            opt(&mut argv, "from", a.str("from")?);
             opt(&mut argv, "to", a.str("to")?);
             opt(&mut argv, "output", a.str("output")?);
             if let Some(level) = a.uint("level")? {
@@ -2148,6 +2437,8 @@ pub fn build_argv(
         "kq_unpack" => {
             argv.push("unpack".into());
             opt(&mut argv, "output", a.str("output")?);
+            opt(&mut argv, "key-file", a.str("key_file")?);
+            opt(&mut argv, "filter", a.str("filter")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             positionals.extend(a.str("archive")?.map(str::to_string));
         }
@@ -2244,6 +2535,20 @@ fn call_tool(
         Ok(run) => run,
         Err(e) => return Ok(tool_result(format!("could not run kq: {e:#}"), true)),
     };
+    if run.code == exit::OK
+        && name == "kq_cat"
+        && matches!(
+            args.get("format").and_then(Value::as_str),
+            Some("mdl-ascii" | "mdl-ascii-pykotor" | "walkmesh-ascii")
+        )
+    {
+        let preview = truncate(run.stdout.clone());
+        return Ok(tool_result_with_structured(
+            preview,
+            false,
+            Some(json!({"ascii": run.stdout})),
+        ));
+    }
     Ok(interpret(run))
 }
 
@@ -2441,6 +2746,8 @@ mod tests {
             "kq_add",
             "kq_new",
             "kq_init_game",
+            "kq_install_layout",
+            "kq_journal_set_end",
             "kq_faction_set_reputation",
             "kq_area_map_set",
             "kq_waypoint_build",
@@ -2466,6 +2773,8 @@ mod tests {
             "kq_ltr_edit",
             "kq_path_build",
             "kq_model_build",
+            "kq_model_header_set",
+            "kq_model_material_set",
             "kq_walkmesh_build",
             "kq_texture_convert",
             "kq_import",
@@ -2473,6 +2782,9 @@ mod tests {
             "kq_unpack",
             "kq_rm",
             "kq_sound_convert",
+            "kq_save_set_global",
+            "kq_save_set_party",
+            "kq_save_set_inventory",
             "kq_generate_patch",
         ];
         let tools = tool_definitions();
@@ -2513,7 +2825,12 @@ mod tests {
                         | "kq_path_build"
                         | "kq_model_build"
                         | "kq_walkmesh_build"
-                        | "kq_texture_convert"
+                        | "kq_save_globals"
+                        | "kq_save_set_global"
+                        | "kq_save_party"
+                        | "kq_save_set_party"
+                        | "kq_save_inventory"
+                        | "kq_save_set_inventory"
                 )
             );
         }
@@ -2526,6 +2843,16 @@ mod tests {
     fn read_only_mode_hides_and_blocks_write_tools() {
         let ro_tools = tool_definitions_for(false);
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_layout_check"));
+        assert!(ro_tools.iter().any(|t| t["name"] == "kq_journal_show"));
+        assert!(!ro_tools.iter().any(|t| t["name"] == "kq_journal_set_end"));
+        assert!(ro_tools.iter().any(|t| t["name"] == "kq_save_inventory"));
+        assert!(!ro_tools
+            .iter()
+            .any(|t| t["name"] == "kq_save_set_inventory"));
+        assert!(ro_tools.iter().any(|t| t["name"] == "kq_save_party"));
+        assert!(!ro_tools.iter().any(|t| t["name"] == "kq_save_set_party"));
+        assert!(ro_tools.iter().any(|t| t["name"] == "kq_save_globals"));
+        assert!(!ro_tools.iter().any(|t| t["name"] == "kq_save_set_global"));
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_set"));
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_walkmesh_build"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_get"));

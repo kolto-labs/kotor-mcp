@@ -43,7 +43,9 @@ mod cmd {
     pub mod info;
     pub mod init_game;
     pub mod install_diff;
+    pub mod install_layout;
     pub mod item_build;
+    pub mod journal;
     pub mod key_pack;
     pub mod kit_build;
     pub mod kit_export;
@@ -55,6 +57,7 @@ mod cmd {
     pub mod merge;
     pub mod mod_install;
     pub mod model_build;
+    pub mod model_edit;
     pub mod module_check;
     pub mod module_diff;
     pub mod module_entry;
@@ -65,6 +68,7 @@ mod cmd {
     pub mod placeable_add;
     pub mod placeable_build;
     pub mod rm;
+    pub mod save;
     pub mod set;
     pub mod sound_add;
     pub mod sound_build;
@@ -193,6 +197,8 @@ struct Cli {
 enum Command {
     /// Create an original Sky Study game root in a new directory.
     InitGame(cmd::init_game::Args),
+    /// Export indexed installation paths and archive member names for init-game.
+    InstallLayout(cmd::install_layout::Args),
     /// Place a polygon trigger referencing an existing UTT in an area GIT.
     TriggerAdd(cmd::trigger_add::Args),
     /// Place a UTD door in an area GIT.
@@ -205,6 +211,8 @@ enum Command {
     AreaMapSet(cmd::area_map_set::Args),
     /// Inspect or edit directed faction reputations in a KotOR save.
     Faction(cmd::faction::Args),
+    /// Inspect and edit module journal quests.
+    Journal(cmd::journal::Args),
     PlaceableAdd(cmd::placeable_add::Args),
     /// Build a native UTS sound emitter blueprint from JSON.
     SoundBuild(cmd::sound_build::Args),
@@ -244,15 +252,21 @@ enum Command {
     ModuleEntry(cmd::module_entry::Args),
     /// Build an Odyssey navigation path graph (.pth) from typed JSON.
     PathBuild(cmd::path_build::Args),
-    /// Build a static PC Odyssey MDL and MDX pair from typed JSON.
+    /// Build a PC Odyssey MDL and MDX pair from JSON or flat ASCII.
     ModelBuild(cmd::model_build::Args),
+
+    /// Edit fog or animation scale in an existing binary MDL.
+    ModelHeaderSet(cmd::model_edit::HeaderArgs),
+
+    /// Replace a diffuse texture or lightmap in an existing binary MDL.
+    ModelMaterialSet(cmd::model_edit::MaterialArgs),
     /// Build an Odyssey area or object walkmesh from typed JSON.
     WalkmeshBuild(cmd::walkmesh_build::Args),
     /// Check visibility and door-hook references against room placements.
     LayoutCheck(cmd::layout_check::Args),
     /// Verify a module's entry IFO and its corresponding ARE and GIT resources.
     ModuleCheck(cmd::module_check::Args),
-    /// Convert a standalone Odyssey texture between TGA and TPC
+    /// Convert a loose or indexed Odyssey texture between TGA, TPC and DDS
     TextureConvert(cmd::texture_convert::Args),
     /// Resize an Odyssey GUI layout and its nested controls.
     GuiResize(cmd::gui_resize::Args),
@@ -273,6 +287,8 @@ enum Command {
     TxiSet(cmd::txi::SetArgs),
     /// Inspect or retarget links in a KotOR dialogue.
     Dialogue(cmd::dialogue::Args),
+    /// Inspect or edit a KotOR save.
+    Save(cmd::save::Args),
     /// Compile an NWScript resource with an installed odynsscomp.
     Compile(cmd::compile::Args),
     /// Compare two decoded resources.
@@ -360,12 +376,16 @@ fn main() -> ExitCode {
         Command::ModuleEntry(a) => cmd::module_entry::run(&ctx, a),
         Command::PathBuild(a) => cmd::path_build::run(&ctx, a),
         Command::ModelBuild(a) => cmd::model_build::run(&ctx, a),
+        Command::ModelHeaderSet(a) => cmd::model_edit::header(&ctx, a),
+        Command::ModelMaterialSet(a) => cmd::model_edit::material(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
+        Command::InstallLayout(a) => cmd::install_layout::run(&ctx, a),
         Command::TriggerAdd(a) => cmd::trigger_add::run(&ctx, a),
         Command::WaypointAdd(a) => cmd::waypoint_add::run(&ctx, a),
         Command::WaypointBuild(a) => cmd::waypoint_build::run(&ctx, a),
         Command::AreaMapSet(a) => cmd::area_map_set::run(&ctx, a),
         Command::Faction(a) => cmd::faction::run(&ctx, a),
+        Command::Journal(a) => cmd::journal::run(&ctx, a),
         Command::DoorAdd(a) => cmd::door_add::run(&ctx, a),
         Command::PlaceableAdd(a) => cmd::placeable_add::run(&ctx, a),
         Command::SoundBuild(a) => cmd::sound_build::run(&ctx, a),
@@ -393,6 +413,7 @@ fn main() -> ExitCode {
         Command::CheckTxi(a) => cmd::txi::check(&ctx, a),
         Command::TxiSet(a) => cmd::txi::set(&ctx, a),
         Command::Dialogue(a) => cmd::dialogue::run(&ctx, a),
+        Command::Save(a) => cmd::save::run(&ctx, a),
         Command::Compile(a) => cmd::compile::run(&ctx, a),
         Command::Delta(a) => cmd::delta::run(&ctx, a),
         Command::ModuleDiff(a) => cmd::module_diff::run(&ctx, a),

@@ -48,7 +48,7 @@ The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revi
 | `kq_waypoint_add` | `kq waypoint-add` | Write | Place a named waypoint in an area GIT with a position, bearing and optional map note |
 | `kq_module_entry` | `kq module-entry` | Write | Change an IFO's entry `area`, `position`, or `facing_degrees` using an `entry` object. Select the source with `from` for indexed IFOs |
 | `kq_walkmesh_build` | `kq walkmesh-build` | Write | Build a [native area walkmesh](../README.md#kq-walkmesh-build-file--o-roomwok) from a JSON `file` on the server into a `.wok` `output` path |
-| `kq_texture_convert` | `kq texture-convert` | Write | Convert standalone TGA and uncompressed TPC textures with an output path and dry run |
+| `kq_texture_convert` | `kq texture-convert` | Write | Convert loose or indexed TGA, TPC and DDS textures, with separate Microsoft and compact BioWare DDS output |
 | `kq_gui_resize` | `kq gui-resize` | Write | Resize a loose or indexed GUI layout to explicit width and height with a dry run |
 | `kq_ltr_edit` | `kq ltr-edit` | Write | Edit selected KotOR name probabilities with an output path and dry run |
 | `kq_txi_set` | `kq txi-set` | Write | Set a scalar or coordinate block in loose or indexed TXI metadata with an explicit output and dry run |
@@ -57,7 +57,7 @@ The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revi
 | `kq_new` | `kq new` | Write | Create a blank or cloned GFF, 2DA, TLK, SSF, or archive |
 | `kq_import` | `kq import` | Write | Import `kq-typed-1` JSON, 2DA CSV, or native bytes into native format |
 | `kq_pack` | `kq pack` | Write | Pack a directory into an archive. An optional `kind` overrides the output extension |
-| `kq_unpack` | `kq unpack` | Write | Extract resources from `.mod`, `.erf`, `.rim`, `.sav`, or `.bif` |
+| `kq_unpack` | `kq unpack` | Write | Extract resources from a KEY/BIF index or a standalone archive. Pass `key_file` to name resources in one BIF. Use `filter` to match member ResRefs or filenames and `dry_run` to preview. |
 | `kq_rm` | `kq rm` | Write | Remove a resource from `override` or a writable container |
 
 Each call runs the `kq` binary itself, so output and behavior match the CLI exactly, and the on-disk

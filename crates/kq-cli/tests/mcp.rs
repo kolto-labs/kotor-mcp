@@ -33,6 +33,176 @@ fn call(id: u64, name: &str, arguments: Value) -> Value {
 }
 
 #[test]
+fn unpack_filter_previews_and_extracts_only_matching_members() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input");
+    let archive = dir.path().join("demo.mod");
+    let output = dir.path().join("output");
+    let missing = dir.path().join("missing");
+    std::fs::create_dir(&input).unwrap();
+    std::fs::write(input.join("hello.nss"), b"void main() {}").unwrap();
+    std::fs::write(input.join("notes.txt"), b"archive notes").unwrap();
+
+    let replies = session(
+        dir.path(),
+        &[
+            call(1, "kq_pack", json!({"dir": input, "output": archive})),
+            call(
+                2,
+                "kq_unpack",
+                json!({"archive": archive, "output": output, "filter": "*.NSS", "dry_run": true}),
+            ),
+            call(
+                3,
+                "kq_unpack",
+                json!({"archive": archive, "output": missing, "filter": "*.utc"}),
+            ),
+        ],
+    );
+    for reply in &replies {
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+    }
+    assert_eq!(
+        replies[1]["result"]["structuredContent"]["files"],
+        json!(["hello.nss"])
+    );
+    assert_eq!(replies[2]["result"]["content"][0]["text"], "No matches.");
+    assert!(!missing.exists());
+    assert!(!output.exists());
+
+    let replies = session(
+        dir.path(),
+        &[call(
+            4,
+            "kq_unpack",
+            json!({"archive": archive, "output": output, "filter": "hell?"}),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(
+        std::fs::read(output.join("hello.nss")).unwrap(),
+        b"void main() {}"
+    );
+    assert!(!output.join("notes.txt").exists());
+
+    let all = dir.path().join("all");
+    let replies = session(
+        dir.path(),
+        &[call(
+            5,
+            "kq_unpack",
+            json!({"archive": archive, "output": all}),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(
+        std::fs::read(all.join("notes.txt")).unwrap(),
+        b"archive notes"
+    );
+    assert!(all.join("hello.nss").is_file());
+}
+
+#[test]
+fn unpack_key_resolves_named_members_across_bifs() {
+    let dir = tempfile::tempdir().unwrap();
+    let scratch = dir.path().canonicalize().unwrap();
+    let input = scratch.join("source");
+    let root = scratch.join("game");
+    let output = scratch.join("output");
+    std::fs::create_dir_all(input.join("scripts")).unwrap();
+    std::fs::create_dir_all(input.join("notes")).unwrap();
+    std::fs::write(input.join("scripts/example.nss"), b"void main() {}").unwrap();
+    std::fs::write(input.join("notes/example.txt"), b"notes").unwrap();
+    let key = root.join("chitin.key");
+    let replies = session(
+        &scratch,
+        &[
+            call(1, "kq_key_pack", json!({"input": input, "output": root})),
+            call(
+                2,
+                "kq_unpack",
+                json!({"archive": key, "output": output, "filter": "exampl?", "dry_run": true}),
+            ),
+        ],
+    );
+    for reply in &replies {
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+    }
+    assert!(!output.exists());
+    assert_eq!(replies[1]["result"]["structuredContent"]["count"], 2);
+
+    let replies = session(
+        &scratch,
+        &[call(
+            3,
+            "kq_unpack",
+            json!({"archive": key, "output": output, "filter": "exampl?"}),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(
+        std::fs::read(output.join("example.nss")).unwrap(),
+        b"void main() {}"
+    );
+    assert_eq!(std::fs::read(output.join("example.txt")).unwrap(), b"notes");
+
+    let named = scratch.join("named");
+    let archive = root.join("data/scripts.bif");
+    let unrelated = scratch.join("other.bif");
+    std::fs::copy(&archive, &unrelated).unwrap();
+    let rejected = scratch.join("rejected");
+    let bare = scratch.join("bare");
+    let replies = session(
+        &scratch,
+        &[
+            call(
+                4,
+                "kq_unpack",
+                json!({"archive": archive, "output": named, "key_file": key, "filter": "exampl?"}),
+            ),
+            call(
+                5,
+                "kq_unpack",
+                json!({"archive": unrelated, "output": rejected, "key_file": key}),
+            ),
+            call(6, "kq_unpack", json!({"archive": archive, "output": bare})),
+        ],
+    );
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["files"],
+        json!(["example.nss"])
+    );
+    assert_eq!(
+        std::fs::read(named.join("example.nss")).unwrap(),
+        b"void main() {}"
+    );
+    assert_eq!(replies[1]["result"]["isError"], true, "{replies:?}");
+    assert!(!rejected.exists());
+    assert_eq!(
+        std::fs::read(bare.join("0.nss")).unwrap(),
+        b"void main() {}"
+    );
+
+    // A filtered read only needs the BIFs that contain matching resources.
+    std::fs::remove_file(root.join("data/notes.bif")).unwrap();
+    let scripts = scratch.join("scripts");
+    let replies = session(
+        &scratch,
+        &[call(
+            7,
+            "kq_unpack",
+            json!({"archive": key, "output": scripts, "filter": "*.nss"}),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(
+        std::fs::read(scripts.join("example.nss")).unwrap(),
+        b"void main() {}"
+    );
+    assert!(!scripts.join("example.txt").exists());
+}
+
+#[test]
 fn mcp_init_game_previews_and_creates_original_menu_assets() {
     let dir = tempfile::tempdir().unwrap();
     for (game, layout) in [
@@ -75,6 +245,161 @@ fn mcp_init_game_previews_and_creates_original_menu_assets() {
 }
 
 #[test]
+fn mcp_init_game_reports_retail_layout_gaps() {
+    let dir = tempfile::tempdir().unwrap();
+    let layout = dir.path().join("layout.json");
+    std::fs::write(
+        &layout,
+        r#"{"game":"k2","files":["streamvoice/example.wav","swkotor2.exe"]}"#,
+    )
+    .unwrap();
+    let root = dir.path().join("game");
+    let replies = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game": "k2", "output": root, "layout": layout}),
+        )],
+    );
+    let result = &replies[0]["result"];
+    assert_eq!(result["isError"], false, "{result}");
+    let report = &result["structuredContent"]["retail_layout"];
+    assert_eq!(
+        report["generated_files"],
+        json!(["streamvoice/example.wav"])
+    );
+    assert_eq!(report["unsupported_files"], json!(["swkotor2.exe"]));
+    assert!(root.join("streamvoice/example.wav").is_file());
+    assert!(!root.join("swkotor2.exe").exists());
+}
+
+#[test]
+fn install_layout_round_trips_indexed_names_and_physical_copies() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("source");
+    let layout = dir.path().join("input.json");
+    std::fs::write(
+        &layout,
+        r#"{"game":"k2","files":["data/items.bif","modules/inventory.rim","patch.erf","lips/empty.mod","rims/empty.rim"],
+          "bif_members":{"data/items.bif":["inventory.uti"]},
+          "capsule_members":{"modules/inventory.rim":["inventory.uti","inventorycopy.uti","fixture.mdx"],
+                             "patch.erf":["Fixture.mdl","Voice.lip","voice.wav"]}}"#,
+    )
+    .unwrap();
+    let creation = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game": "k2", "output": root, "layout": layout}),
+        )],
+    );
+    assert_eq!(creation[0]["result"]["isError"], false, "{creation:?}");
+
+    // Stock ERFs can contain embedded spaces even when the authoring API
+    // normalizes them. Supply an independent native RIM directory name.
+    let rim = root.join("modules/inventory.rim");
+    let mut original = std::fs::read(&rim).unwrap();
+    let mut old_name = [0; 16];
+    old_name[..13].copy_from_slice(b"inventorycopy");
+    let at = original
+        .windows(16)
+        .position(|key| key == old_name)
+        .unwrap();
+    original[at..at + 14].copy_from_slice(b"inventory copy");
+    std::fs::write(rim, original).unwrap();
+
+    let exported = dir.path().join("projected.json");
+    let preview = session(
+        &root,
+        &[call(
+            2,
+            "kq_install_layout",
+            json!({"output": exported, "dry_run": true}),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["isError"], false, "{preview:?}");
+    assert!(!exported.exists());
+    let export = session(
+        &root,
+        &[call(3, "kq_install_layout", json!({"output": exported}))],
+    );
+    assert_eq!(export[0]["result"]["isError"], false, "{export:?}");
+    let bytes = std::fs::read(&exported).unwrap();
+    let projected: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(projected["game"], "k2");
+    assert_eq!(
+        projected["bif_members"]["data/items.bif"],
+        json!(["inventory.uti"])
+    );
+    assert_eq!(
+        projected["capsule_members"]["modules/inventory.rim"],
+        json!(["fixture.mdx", "inventory copy.uti", "inventory.uti"])
+    );
+    assert_eq!(
+        projected["capsule_members"]["patch.erf"],
+        json!(["Fixture.mdl", "Voice.lip", "voice.wav"])
+    );
+    for empty in ["lips/empty.mod", "rims/empty.rim"] {
+        assert_eq!(projected["capsule_members"][empty], json!([]));
+    }
+    let cli = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["--no-cache", "-i"])
+        .arg(&root)
+        .arg("install-layout")
+        .output()
+        .unwrap();
+    assert!(cli.status.success(), "{:?}", cli.stderr);
+    assert_eq!(cli.stdout, bytes);
+
+    let regenerated = dir.path().join("regenerated");
+    let replay = session(
+        dir.path(),
+        &[call(
+            4,
+            "kq_init_game",
+            json!({"game": "k2", "output": regenerated, "layout": exported}),
+        )],
+    );
+    assert_eq!(replay[0]["result"]["isError"], false, "{replay:?}");
+    assert_eq!(
+        replay[0]["result"]["structuredContent"]["retail_layout"]["generated_members"]
+            ["modules/inventory.rim"],
+        json!(["fixture.mdx", "inventory copy.uti", "inventory.uti"])
+    );
+    assert_eq!(
+        std::fs::read(regenerated.join("patch.erf")).unwrap(),
+        std::fs::read(root.join("patch.erf")).unwrap()
+    );
+    for empty in ["lips/empty.mod", "rims/empty.rim"] {
+        assert_eq!(
+            std::fs::read(regenerated.join(empty)).unwrap(),
+            std::fs::read(root.join(empty)).unwrap()
+        );
+    }
+    let replay_member = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["--no-cache", "-i"])
+        .arg(&regenerated)
+        .args(["cat", "inventory copy.uti", "--from", "inventory.rim"])
+        .output()
+        .unwrap();
+    assert!(
+        replay_member.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replay_member.stderr)
+    );
+    let document: Value = serde_json::from_slice(&replay_member.stdout).unwrap();
+    assert_eq!(document["name"], "inventory copy.uti");
+    assert!(regenerated.join("modules/inventory.rim").is_file());
+    assert!(regenerated.join("data/items.bif").is_file());
+    assert_eq!(
+        std::fs::read(regenerated.join("modules/study.mod")).unwrap(),
+        std::fs::read(root.join("modules/study.mod")).unwrap()
+    );
+}
+
+#[test]
 fn walkmesh_build_supports_object_outputs_and_preview() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("hooks.json");
@@ -104,7 +429,22 @@ fn walkmesh_build_supports_object_outputs_and_preview() {
         assert_eq!(reply["result"]["isError"], false, "{reply}");
     }
     assert!(!pwk.exists());
-    let bytes = std::fs::read(dwk).unwrap();
+    let bytes = std::fs::read(&dwk).unwrap();
+    let exported = session(
+        dir.path(),
+        &[call(
+            3,
+            "kq_cat",
+            json!({"resref":"hinge0.dwk","from":dwk,"format":"walkmesh-source"}),
+        )],
+    );
+    let result = &exported[0]["result"];
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(
+        result["structuredContent"]["relative_hooks"],
+        json!([[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+    );
+    std::fs::write(&source, result["structuredContent"].to_string()).unwrap();
     assert_eq!(&bytes[..12], b"BWM V1.0\0\0\0\0");
     assert_eq!(bytes.len(), 136);
     let result = Command::new(env!("CARGO_BIN_EXE_kq"))
@@ -1672,6 +2012,98 @@ fn mcp_sound_convert_previews_and_wraps_indexed_mp3_without_transcoding() {
 }
 
 #[test]
+fn mcp_texture_convert_preserves_dds_blocks_and_native_alpha() {
+    use odyssey_formats::{
+        bioware_dds::{self, BlockCompression},
+        dds,
+        tpc::Texture,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("compact.dds");
+    let standard = dir.path().join("standard.dds");
+    let tpc_file = dir.path().join("texture.tpc");
+    let blocks = [[0x10; 16], [0x20; 16], [0x30; 16]];
+    let native = bioware_dds::Texture {
+        width: 4,
+        height: 4,
+        compression: BlockCompression::Bc3,
+        alpha_bits: 0.25f32.to_bits(),
+        levels: blocks.iter().map(|level| level.as_slice()).collect(),
+        trailing: &[],
+    };
+    std::fs::write(&input, native.to_bytes().unwrap()).unwrap();
+    let request = json!({"input": input, "output": tpc_file, "to": "tpc"});
+    let mut preview = request.clone();
+    preview["dry_run"] = json!(true);
+    let replies = session(dir.path(), &[call(1, "kq_texture_convert", preview)]);
+    let reply = &replies[0]["result"];
+    assert_eq!(reply["isError"], false, "{reply}");
+    assert!(!tpc_file.exists());
+
+    let replies = session(
+        dir.path(),
+        &[
+            call(2, "kq_texture_convert", request),
+            call(
+                3,
+                "kq_texture_convert",
+                json!({"input": tpc_file, "output": standard, "to": "dds"}),
+            ),
+        ],
+    );
+    assert!(
+        replies.iter().all(|r| r["result"]["isError"] == false),
+        "{replies:?}"
+    );
+    let tpc = Texture::parse(&std::fs::read(tpc_file).unwrap()).unwrap();
+    assert_eq!(tpc.alpha_test.to_bits(), native.alpha_bits);
+    let encoded = std::fs::read(&standard).unwrap();
+    let dds = dds::Texture::parse(&encoded).unwrap();
+    assert_eq!(dds.levels, native.levels);
+
+    let tga = dir.path().join("mip.tga");
+    let replies = session(
+        dir.path(),
+        &[call(
+            7,
+            "kq_texture_convert",
+            json!({"input": standard, "output": tga, "to": "tga", "level": 1}),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false);
+    let bytes = std::fs::read(tga).unwrap();
+    assert_eq!(&bytes[12..16], &[2, 0, 2, 0]);
+    assert_eq!(bytes[17] & 0x20, 0x20);
+
+    let orphan = dir.path().join("suffix.dds");
+    let rejected = dir.path().join("rejected.dds");
+    let retained = dir.path().join("retained.dds");
+    let mut native = native;
+    native.trailing = b"opaque";
+    let bytes = native.to_bytes().unwrap();
+    std::fs::write(&orphan, &bytes).unwrap();
+    let replies = session(
+        dir.path(),
+        &[
+            call(
+                4,
+                "kq_texture_convert",
+                json!({"input": orphan, "output": rejected, "to": "dds"}),
+            ),
+            call(
+                5,
+                "kq_texture_convert",
+                json!({"input": orphan, "output": retained, "to": "bioware-dds"}),
+            ),
+        ],
+    );
+    assert_eq!(replies[0]["result"]["isError"], true);
+    assert!(!rejected.exists());
+    assert_eq!(replies[1]["result"]["isError"], false);
+    assert_eq!(std::fs::read(retained).unwrap(), bytes);
+}
+
+#[test]
 fn mcp_generate_patch_previews_and_writes_an_override_change() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().join("base");
@@ -2124,6 +2556,191 @@ fn mcp_import_and_export_odyssey_lip() {
 }
 
 #[test]
+fn mcp_save_globals_previews_and_updates_a_named_boolean() {
+    use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("GLOBALVARS.RES");
+    let output = dir.path().join("copy.res");
+
+    let mut name = GffStruct::new();
+    name.add_field(GffField::new("Name", FieldValue::ExoString("FLAG".into())));
+    let mut table = GffFile::new_file("GVT ", "globalvars.res");
+    table
+        .root
+        .add_field(GffField::new("CatBoolean", FieldValue::List(vec![name])));
+    table
+        .root
+        .add_field(GffField::new("ValBoolean", FieldValue::Void(vec![0x81])));
+    let original = table.to_bytes().unwrap();
+    std::fs::write(&input, &original).unwrap();
+
+    let requests = [
+        call(1, "kq_save_globals", json!({"target": dir.path()})),
+        call(
+            2,
+            "kq_save_set_global",
+            json!({
+                "target": dir.path(), "name": "flag", "value": false, "dry_run": true, "output": output,
+            }),
+        ),
+    ];
+    let replies = session(dir.path(), &requests);
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["globals"][0]["value"],
+        true
+    );
+    assert_eq!(replies[1]["result"]["structuredContent"]["changes"], 1);
+    assert!(!output.exists());
+
+    let applied = session(
+        dir.path(),
+        &[call(
+            3,
+            "kq_save_set_global",
+            json!({
+                "target": dir.path(), "name": "flag", "value": false, "output": output,
+            }),
+        )],
+    );
+    assert_eq!(applied[0]["result"]["isError"], false);
+    let copy = GffFile::parse(&std::fs::read(output).unwrap(), "copy.res").unwrap();
+    assert_eq!(
+        copy.root.field("ValBoolean").unwrap().value,
+        FieldValue::Void(vec![0x01])
+    );
+    assert_eq!(std::fs::read(input).unwrap(), original);
+}
+
+#[test]
+fn mcp_save_party_keeps_member_and_experience_field_types() {
+    use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("PARTYTABLE.RES");
+    let output = dir.path().join("copy.res");
+    let mut table = GffFile::new_file("PT  ", "partytable.res");
+    let mut member = GffStruct::new();
+    member.add_field(GffField::new("PT_MEMBER_ID", FieldValue::Int(-1)));
+    member.add_field(GffField::new("PT_IS_LEADER", FieldValue::Byte(1)));
+    table
+        .root
+        .add_field(GffField::new("PT_GOLD", FieldValue::Dword(20)));
+    table
+        .root
+        .add_field(GffField::new("PT_XP_POOL", FieldValue::Int(1200)));
+    table
+        .root
+        .add_field(GffField::new("PT_NUM_MEMBERS", FieldValue::Byte(1)));
+    table
+        .root
+        .add_field(GffField::new("PT_MEMBERS", FieldValue::List(vec![member])));
+    let original = table.to_bytes().unwrap();
+    std::fs::write(&input, &original).unwrap();
+
+    let requests = [
+        call(1, "kq_save_party", json!({"target": dir.path()})),
+        call(
+            2,
+            "kq_save_set_party",
+            json!({
+                "target": dir.path(), "field": "credits", "value": 50, "dry_run": true, "output": output,
+            }),
+        ),
+    ];
+    let replies = session(dir.path(), &requests);
+    let party = &replies[0]["result"]["structuredContent"]["party"];
+    assert_eq!(party["credits"], 20);
+    assert_eq!(party["members"][0]["npc_slot"], -1);
+    assert_eq!(replies[1]["result"]["structuredContent"]["changes"], 1);
+    assert!(!output.exists());
+
+    let applied = session(
+        dir.path(),
+        &[call(
+            3,
+            "kq_save_set_party",
+            json!({
+                "target": dir.path(), "field": "credits", "value": 50, "output": output,
+            }),
+        )],
+    );
+    assert_eq!(applied[0]["result"]["isError"], false);
+    let copy = GffFile::parse(&std::fs::read(output).unwrap(), "copy.res").unwrap();
+    assert_eq!(
+        copy.root.field("PT_GOLD").unwrap().value,
+        FieldValue::Dword(50)
+    );
+    assert_eq!(
+        copy.root.field("PT_XP_POOL").unwrap().value,
+        FieldValue::Int(1200)
+    );
+    assert_eq!(
+        copy.root.field("PT_NUM_MEMBERS").unwrap().value,
+        FieldValue::Byte(1)
+    );
+    assert_eq!(std::fs::read(input).unwrap(), original);
+}
+
+#[test]
+fn mcp_save_inventory_edits_a_nested_item_without_rebuilding_it() {
+    use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("INVENTORY.RES");
+    let output = dir.path().join("copy.res");
+    let mut table = GffFile::new_file("INV ", "inventory.res");
+    let mut container = GffStruct::new();
+    let mut item = GffStruct::new();
+    item.add_field(GffField::new("StackSize", FieldValue::Word(2)));
+    item.add_field(GffField::new("Charges", FieldValue::Byte(3)));
+    item.add_field(GffField::new("MaxCharges", FieldValue::Byte(8)));
+    item.add_field(GffField::new("UpgradeSlot0", FieldValue::Int(17)));
+    container.add_field(GffField::new("ItemList", FieldValue::List(vec![item])));
+    table
+        .root
+        .add_field(GffField::new("ItemList", FieldValue::List(vec![container])));
+    let original = table.to_bytes().unwrap();
+    std::fs::write(&input, &original).unwrap();
+
+    let mut args = json!({
+        "target": dir.path(), "item": "0.0", "field": "stack-size", "value": 12, "output": output,
+    });
+    let mut preview = args.clone();
+    preview["dry_run"] = json!(true);
+    let replies = session(
+        dir.path(),
+        &[
+            call(1, "kq_save_inventory", json!({"target": dir.path()})),
+            call(2, "kq_save_set_inventory", preview),
+        ],
+    );
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["inventory"][0]["contents"][0]["stack_size"],
+        2
+    );
+    assert_eq!(replies[1]["result"]["structuredContent"]["changes"], 1);
+    assert!(!output.exists());
+
+    args["value"] = json!(0);
+    let replies = session(
+        dir.path(),
+        &[call(3, "kq_save_set_inventory", args.clone())],
+    );
+    assert_eq!(replies[0]["result"]["isError"], true);
+    assert!(!output.exists());
+
+    args["value"] = json!(12);
+    let replies = session(dir.path(), &[call(4, "kq_save_set_inventory", args)]);
+    assert_eq!(replies[0]["result"]["isError"], false);
+    assert!(table
+        .change_field_value(r"ItemList\0\ItemList\0\StackSize", "12")
+        .unwrap());
+    assert_eq!(std::fs::read(output).unwrap(), table.to_bytes().unwrap());
+    assert_eq!(std::fs::read(input).unwrap(), original);
+}
+
+#[test]
 fn mcp_texture_conversion_uses_the_same_native_pixels_as_cli() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("color.tga");
@@ -2547,4 +3164,181 @@ fn model_build_accepts_static_ascii_over_mcp() {
     let mesh = root.children[0].mesh.as_ref().unwrap();
     assert_eq!(mesh.faces.len(), 1);
     assert_eq!(mesh.tverts.len(), 3);
+
+    std::fs::remove_file(output.join("floor.mdx")).unwrap();
+    std::fs::write(output.join("FLOOR.MDX"), &mdx).unwrap();
+    let inspected = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_cat",
+            json!({"resref":"floor.mdl","from":output.join("floor.mdl")}),
+        )],
+    );
+    assert_eq!(inspected[0]["result"]["isError"], false, "{inspected:?}");
+    let uvs = &inspected[0]["result"]["structuredContent"]["content"]["root"]["children"][0]
+        ["mesh"]["tverts"];
+    assert_eq!(uvs.as_array().unwrap().len(), 3);
+
+    let exported = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_cat",
+            json!({"resref":"floor.mdl","from":output.join("floor.mdl"),"format":"mdl-ascii"}),
+        )],
+    );
+    assert_eq!(exported[0]["result"]["isError"], false, "{exported:?}");
+    let ascii = exported[0]["result"]["structuredContent"]["ascii"]
+        .as_str()
+        .unwrap();
+    let rebuilt = dir.path().join("rebuilt");
+    std::fs::write(&input, ascii).unwrap();
+    let result = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_model_build",
+            json!({"game":"k2","input":input,"input_format":"ascii","output":rebuilt}),
+        )],
+    );
+    assert_eq!(result[0]["result"]["isError"], false, "{result:?}");
+    assert_eq!(std::fs::read(rebuilt.join("floor.mdl")).unwrap(), mdl);
+    assert_eq!(std::fs::read(rebuilt.join("floor.mdx")).unwrap(), mdx);
+}
+
+#[test]
+fn exports_an_indexed_model_with_its_companion_in_another_bif() {
+    let dir = tempfile::tempdir().unwrap();
+    for game in ["k1", "k2"] {
+        let root = dir.path().join(game);
+        let layout = dir.path().join(format!("{game}.json"));
+        std::fs::write(
+            &layout,
+            json!({
+                "game": game,
+                "files": ["data/models.bif", "data/geometry.bif"],
+                "bif_members": {
+                    "data/models.bif": ["splitroom.mdl"],
+                    "data/geometry.bif": ["splitroom.mdx"]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let generated = session(
+            dir.path(),
+            &[call(
+                1,
+                "kq_init_game",
+                json!({"game": game, "output": root, "layout": layout}),
+            )],
+        );
+        assert_eq!(generated[0]["result"]["isError"], false, "{generated:?}");
+
+        // The selected MDL belongs to chitin.key, so a loose MDX must not win.
+        std::fs::write(root.join("override/splitroom.mdx"), b"not the companion").unwrap();
+        let exported = session(
+            &root,
+            &[call(
+                1,
+                "kq_cat",
+                json!({"resref": "splitroom.mdl", "format": "mdl-ascii"}),
+            )],
+        );
+        assert_eq!(exported[0]["result"]["isError"], false, "{exported:?}");
+        let ascii = exported[0]["result"]["structuredContent"]["ascii"]
+            .as_str()
+            .unwrap();
+        assert!(ascii.contains("newmodel splitroom"));
+    }
+}
+
+#[test]
+fn mcp_journal_previews_and_edits_one_completion_flag() {
+    use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
+
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("example.jrl");
+    let output = dir.path().join("edited.jrl");
+    let mut file = GffFile::new_file("JRL ", "example.jrl");
+    let mut entry = GffStruct::new();
+    entry.add_field(GffField::new("ID", FieldValue::Dword(10)));
+    entry.add_field(GffField::new("End", FieldValue::Word(0)));
+    entry.add_field(GffField::new("XP_Percentage", FieldValue::Float(0.25)));
+    let mut quest = GffStruct::new();
+    quest.add_field(GffField::new(
+        "Tag",
+        FieldValue::ExoString("Example".into()),
+    ));
+    quest.add_field(GffField::new("Picture", FieldValue::Word(12)));
+    quest.add_field(GffField::new("EntryList", FieldValue::List(vec![entry])));
+    file.root
+        .add_field(GffField::new("Categories", FieldValue::List(vec![quest])));
+    let original = file.to_bytes().unwrap();
+    std::fs::write(&target, &original).unwrap();
+    let args = json!({
+        "target": target, "quest": "example", "entry": 10,
+        "state": "completed", "output": output,
+    });
+    let mut preview = args.clone();
+    preview["dry_run"] = json!(true);
+    let replies = session(
+        dir.path(),
+        &[
+            call(1, "kq_journal_show", json!({"target": target})),
+            call(2, "kq_journal_set_end", preview),
+        ],
+    );
+    let quest = &replies[0]["result"]["structuredContent"]["quests"][0];
+    assert_eq!(quest["picture"], 12);
+    assert_eq!(quest["entries"][0]["xp_percentage"], 0.25);
+    assert_eq!(replies[1]["result"]["structuredContent"]["changes"], 1);
+    assert!(!output.exists());
+
+    let applied = session(dir.path(), &[call(3, "kq_journal_set_end", args)]);
+    assert_eq!(applied[0]["result"]["isError"], false);
+    assert!(file
+        .change_field_value(r"Categories\0\EntryList\0\End", "1")
+        .unwrap());
+    assert_eq!(std::fs::read(output).unwrap(), file.to_bytes().unwrap());
+    assert_eq!(std::fs::read(target).unwrap(), original);
+}
+
+#[test]
+fn mcp_texture_conversion_exports_one_compressed_mip() {
+    use odyssey_formats::tpc::{PixelFormat, Texture};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("k1");
+    let replies = session(
+        dir.path(),
+        &[call(1, "kq_init_game", json!({"game":"k1","output":root}))],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false);
+    let input = root.join("override/example.tpc");
+    let output = dir.path().join("example.tga");
+    let mut block = [0; 16];
+    block[..2].copy_from_slice(&[250, 3]);
+    block[2..8].copy_from_slice(&[0x92, 0x24, 0x49, 0x92, 0x24, 0x49]);
+    block[8..10].copy_from_slice(&0xf800u16.to_le_bytes());
+    let mut texture = Texture::new(4, 4, PixelFormat::Bc3, block.to_vec());
+    texture.levels.push(block.to_vec());
+    let original = texture.to_bytes().unwrap();
+    std::fs::write(&input, &original).unwrap();
+
+    let args =
+        json!({"input":"example.tpc", "from":"override", "to":"tga", "output": output, "level": 1});
+    let mut preview = args.clone();
+    preview["dry_run"] = json!(true);
+    let replies = session(&root, &[call(1, "kq_texture_convert", preview)]);
+    assert_eq!(replies[0]["result"]["isError"], false);
+    assert!(!output.exists());
+
+    let replies = session(&root, &[call(2, "kq_texture_convert", args)]);
+    assert_eq!(replies[0]["result"]["isError"], false);
+    let data = std::fs::read(output).unwrap();
+    assert_eq!(&data[12..18], &[2, 0, 2, 0, 32, 8]);
+    assert_eq!(&data[18..], [0, 0, 255, 214].repeat(4));
+    assert_eq!(std::fs::read(input).unwrap(), original);
 }

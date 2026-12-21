@@ -58,9 +58,14 @@ pub(super) fn write(root: &Path, game: Game) -> Result<()> {
     Ok(())
 }
 
-fn tone(frequency: u32, milliseconds: u32) -> Vec<u8> {
-    const RATE: u32 = 22_050;
-    let frames = RATE * milliseconds / 1_000;
+pub(super) const SAMPLE_RATE: u32 = 22_050;
+
+pub(super) fn tone_frame_count(milliseconds: u32) -> u32 {
+    SAMPLE_RATE * milliseconds / 1_000
+}
+
+pub(super) fn tone(frequency: u32, milliseconds: u32) -> Vec<u8> {
+    let frames = tone_frame_count(milliseconds);
     let bytes = frames * 2;
     let mut wave = Vec::with_capacity(44 + bytes as usize);
     wave.extend(b"RIFF");
@@ -69,18 +74,22 @@ fn tone(frequency: u32, milliseconds: u32) -> Vec<u8> {
     wave.extend(16u32.to_le_bytes());
     wave.extend(1u16.to_le_bytes()); // PCM
     wave.extend(1u16.to_le_bytes()); // mono
-    wave.extend(RATE.to_le_bytes());
-    wave.extend((RATE * 2).to_le_bytes());
+    wave.extend(SAMPLE_RATE.to_le_bytes());
+    wave.extend((SAMPLE_RATE * 2).to_le_bytes());
     wave.extend(2u16.to_le_bytes()); // bytes per frame
     wave.extend(16u16.to_le_bytes());
     wave.extend(b"data");
     wave.extend(bytes.to_le_bytes());
     for frame in 0..frames {
-        let phase = (frame * frequency) % RATE;
-        let triangle = (2 * phase.min(RATE - phase)) as i32 - (RATE / 2) as i32;
+        if frequency == 0 {
+            wave.extend([0, 0]);
+            continue;
+        }
+        let phase = (frame * frequency) % SAMPLE_RATE;
+        let triangle = (2 * phase.min(SAMPLE_RATE - phase)) as i32 - (SAMPLE_RATE / 2) as i32;
         let decay = ((frames - frame) * 3_000 / frames) as i32;
         let envelope = decay * frame.min(64) as i32 / 64;
-        let sample = triangle * envelope / (RATE / 2) as i32;
+        let sample = triangle * envelope / (SAMPLE_RATE / 2) as i32;
         wave.extend((sample as i16).to_le_bytes());
     }
     wave

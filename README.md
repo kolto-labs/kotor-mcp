@@ -188,14 +188,34 @@ numeric ACTION routine IDs, but it cannot add names or signatures from the game.
 ## Convert an Odyssey texture
 
 `texture-convert` converts an uncompressed grayscale, RGB, or RGBA TGA to
-a single-level TPC. It can also export one level of an uncompressed TPC to
-TGA. Use the JSON receipt to see the source mip count and TXI byte count.
-The TGA output contains only the selected pixels.
+a single-level TPC. It can also export one mip of a 2D TPC to TGA, including
+BC1 (DXT1) and BC3 (DXT5) textures. Use the JSON receipt to see the source
+mip count and TXI byte count.
+The TGA output contains only the selected pixels. Texture inputs can be files
+or indexed resources. Use `--from` to read from a specific container.
 
 ```bash
 kq texture-convert floor.tga --to tpc -o floor.tpc
 kq texture-convert floor.tpc --to tga --level 0 -o floor.tga --dry-run
 ```
+
+Use `--to dds` for Microsoft DDS interchange or `--to bioware-dds` for
+the compact BioWare resource. DDS import accepts both containers and can write
+a TPC or export a single TGA mip. DDS output retains the full compressed mip
+chain and source block order. An external editor may display a different
+vertical orientation. TPC TXI text stays in the source, and Microsoft DDS has
+no field for the BioWare alpha value.
+
+```sh
+kq texture-convert texture.tpc --to dds -o texture.dds --dry-run
+kq texture-convert texture.dds --to tpc -o texture.tpc
+kq texture-convert texture.tpc --to bioware-dds -o compact.dds
+```
+
+The same two output choices are available in `kq_texture_convert`. Give an
+indexed DDS resource with its `.dds` extension. A compact DDS with opaque
+trailing bytes can be rewritten as compact DDS or viewed as TGA. Other
+conversions reject that suffix to avoid dropping its bytes.
 
 ## Resize a GUI layout
 
@@ -349,7 +369,7 @@ A room can set `"lightmap": {"texture": "my_lightmap", "coordinates": [[0, 0], [
 on the JSON input, with one coordinate pair per vertex. Provide that
 lightmap resource in the game alongside the diffuse texture.
 
-The second command publishes `floor.mdl` and `floor.mdx` together in the new directory. Use `--game k2` for the PC sequel. This writer supports one static mesh, a diffuse texture and optional lightmap coordinates. Supply both textures and any room collision separately. The MCP tool `kq_model_build` accepts the same game, input file and output directory.
+The second command publishes `floor.mdl` and `floor.mdx` together in the new directory. Use `--game k2` for the PC sequel. The JSON input describes one static mesh, a diffuse texture and optional lightmap coordinates. Supply both textures and any room collision separately. The MCP tool `kq_model_build` accepts the same game, input file and output directory.
 
 For a flat ASCII MDL, select the ASCII input format explicitly:
 
@@ -357,13 +377,127 @@ For a flat ASCII MDL, select the ASCII input format explicitly:
 kq model-build --game k2 --input floor-ascii.mdl --input-format ascii --output floor-assets --dry-run
 ```
 
-The ASCII importer accepts a dummy root named after the model and one
-untransformed, textured tile mesh. It splits UV seams and hard edges and
+The ASCII importer accepts a dummy root named after the model and one or
+more untransformed, textured meshes directly below it. It splits UV seams and hard edges and
 computes area-weighted normals within each smoothing group. It accepts
-single-bit smoothing groups and material 1. ASCII lightmaps, animations,
-additional nodes and custom material properties produce an error. The
-generated pair uses the standard static mesh node name. Pass
-`"input_format": "ascii"` for the same behavior through MCP.
+single-bit smoothing groups and material 1. To include a lightmap, give
+its texture with `lightmap` and its UVs with `tverts1`. The importer also
+accepts `bitmap2` in existing files. Use
+`texindices1` for a separate UV index triplet per face. Without that table,
+both UV channels use the indices in `faces`. Static tiles with multiple
+meshes keep their individual mesh names and materials. Single-mesh tiles use
+the standard mesh node name. Pass `"input_format": "ascii"` for the same
+behavior through MCP.
+
+An unanimated tile can also have one `node aabb` directly under the dummy
+root. Supply its vertex positions, face surface IDs in the last column of
+`faces`, and an explicit `aabb` tree. The tree starts with the root and
+lists each left subtree before its right subtree. The importer accepts both
+the inline first row used by MDLOps and the counted header in PyKotor’s brace-delimited output. Each row gives the
+minimum and maximum XYZ bounds and a zero-based face ID, or `-1` for a
+branch. An optional final column preserves a nondefault split plane.
+`cat --format mdl-ascii` exports this layout for models that recompile
+byte for byte. Use `cat --format mdl-ascii-pykotor` (or the corresponding
+MCP `format`) to write the counted header so PyKotor loads the tree.
+For an exact rebuild, keep the original KQ export. PyKotor’s ASCII
+writer omits split-plane metadata. This node lives in the MDL. Area WOK files use the separate
+walkmesh commands.
+
+An unanimated tile can also include `node light` children directly under
+the root. Use `position`, `color`, `radius`, `shadowradius`,
+`verticaldisplacement`, or `multiplier` for static controllers. Flare
+textures, sizes, positions, and color shifts must have matching counts.
+Light nodes can appear alongside render and AABB meshes. A light-only tile
+has an empty MDX companion. KQ can import PyKotor's brace-delimited light
+nodes and single-row, time-zero controller keys. Keep the original KQ
+export for exact rebuilds. Use `mdl-ascii-pykotor` to keep radius and flare
+radius distinct in PyKotor. PyKotor can still omit dynamic-light fields
+when it rewrites ASCII.
+
+Use `ignorefog 1` for a tile that should ignore fog, or `ignorefog 0` for
+one that should receive it. `setanimationscale` sets the scale in the model
+header. Omit the directives for the defaults of `ignorefog 0` and
+`setanimationscale 1`. ASCII export writes both values so another editor
+can preserve them.
+
+For a tile with one mesh, place `newanim` blocks between `endmodelgeom` and
+`donemodel` to add clips.
+Give each clip a length in seconds. You can add timed events, a transition time,
+and linear `positionkey`, `orientationkey`, and `scalekey` tracks. For
+`positionbezierkey` and `scalebezierkey`, each row gives the time, the value,
+and both handles in Odyssey file order. A position row has 10 numbers (time
+and three XYZ tuples). A scale row has four numbers (time and three scalars).
+Use a single track for each property on a node. For example, choose either
+`scalekey` or `scalebezierkey` for the mesh scale. Orientation rows use an axis
+and an angle in radians. Name the two animation targets after
+the model root and `mesh` (`geometry` if the model itself is named `mesh`).
+Unsupported directives produce an error before the output directory is created.
+For a door that uses the first open state, name the clips `opening1` and
+`closing1` so the normal open and close actions can find them.
+
+To export a supported PC tile as recompilable ASCII:
+
+```sh
+kq cat floor.mdl --from floor-assets/floor.mdl --format mdl-ascii > floor-ascii.mdl
+```
+
+Keep the loose MDX beside the MDL, or select the archive that contains both
+resources. kq checks that rebuilding the exported text reproduces the
+original MDL and MDX byte for byte before printing it. This also works for
+supported tile clips. If the compiler cannot reproduce a model, kq returns
+an error. MCP `kq_cat` accepts
+`"format": "mdl-ascii"` and returns the full text in
+`structuredContent.ascii`.
+
+To inspect an exported tile in a PyKotor script, read the ASCII file with
+`read_mdl("floor-ascii.mdl", file_format=ToolsetFormat.MDL_ASCII)`.
+For an editable round trip, keep that ASCII file and pass it back to
+`kq model-build --input-format ascii`. The same command accepts PyKotor's
+flat tile export with indexed positions and diffuse UVs. If the export omits
+normals, kq computes them from the faces and smoothing groups. If the mesh
+has a lightmap, include a second UV pair on every vertex and name the
+lightmap texture. Keep the original pair if you need to recover custom
+normals or other data omitted by an external exporter.
+
+### Edit an existing model header
+
+Use `model-header-set` to edit fog or inherited animation scale in a binary
+PC Odyssey MDL. You can use a loose file or a resource from a KotOR install,
+including models with multiple meshes or extra node types.
+
+```sh
+kq -i ~/kotor model-header-set room.mdl --affected-by-fog false --output room-edited.mdl --dry-run
+```
+
+Remove `--dry-run` to write the MDL. If you install it under a new name,
+keep the original MDX bytes in the companion file with that same basename.
+MCP exposes the same operation as `kq_model_header_set`.
+
+Use `model-material-set` to replace a texture or lightmap reference without
+rebuilding the model. It updates every matching mesh in the selected slot.
+The replacement is a resource name, so the texture file must also be
+available in the game install.
+
+```sh
+kq -i ~/kotor model-material-set room.mdl old_wall new_wall --slot diffuse --output room-edited.mdl --dry-run
+```
+
+Select `--slot lightmap` to update only lightmaps. MCP exposes
+`kq_model_material_set`.
+
+To change the existing resource in a module, select the source and destination
+explicitly. Both model editors accept `--to module:NAME` and `--to override`.
+The MDL keeps its resource name and the write leaves its MDX companion alone.
+
+```sh
+kq -i ~/kotor model-material-set room.mdl old_wall new_wall --slot diffuse \
+  --from study.mod --to module:study --dry-run
+```
+
+Remove `--dry-run` to apply the edit. kq backs up the module before replacing
+it. MCP accepts the same install destinations in the `to` argument. When
+writing a module copy, check `shadowed_by` in the result if you also have a
+copy in Override.
 
 ## Build KEY/BIF archives
 
@@ -435,6 +569,50 @@ defines indexed `vertices` and a `material`. The object JSON accepts optional
 ```sh
 kq walkmesh-build door-collision.json -o study_gate0.dwk --dry-run
 ```
+
+To get editable JSON from a rebuildable walkmesh:
+
+```bash
+kq cat ./room.wok --format walkmesh-source > room.json
+kq walkmesh-build room.json -o rebuilt.wok
+```
+
+Use the same output extension as the original. The JSON preserves indexed
+geometry, surface materials, walkability, area transitions and object hooks.
+The builder regenerates face planes, adjacency tables and the area AABB tree.
+The export checks that the builder accepts the source before printing it.
+In MCP, pass `"format": "walkmesh-source"` to `kq_cat` and use its
+`structuredContent` as the builder input.
+
+For MDLOps ASCII interchange, use `walkmesh-ascii` and select ASCII input
+when rebuilding:
+
+```bash
+kq cat room.wok --from room.wok --format walkmesh-ascii > room.wok.ascii
+kq walkmesh-build room.wok.ascii --input-format ascii -o rebuilt.wok
+```
+
+Area ASCII accepts a single WOK node, including counted MDLOps `roomlinks` and
+PyKotor `node aabb` output. The builder derives its own AABB and adjacency
+tables. For a placeable, run the same commands with a PWK and use
+`use01` and `use02` dummy positions for the relative hooks. Use JSON for
+absolute PWK hooks and custom area walkability. MCP `kq_cat`
+returns ASCII in `structuredContent.ascii`, and `kq_walkmesh_build`
+accepts `"input_format": "ascii"`.
+
+To compile a combined MDLOps ASCII DWK, select each door state explicitly:
+
+```bash
+kq walkmesh-build door.dwk.ascii --input-format ascii --door-state closed -o door0.dwk
+kq walkmesh-build door.dwk.ascii --input-format ascii --door-state open1 -o door1.dwk
+kq walkmesh-build door.dwk.ascii --input-format ascii --door-state open2 -o door2.dwk
+```
+
+The combined file must provide three named meshes and the four door hook
+dummies. The output uses the selected mesh and derives its hook slots
+using the MDLOps conventions. Pass `"door_state"` to `kq_walkmesh_build`
+for the same selection. To extract editable source from an individual
+binary DWK, use `cat --format walkmesh-source`.
 
 ### `kq info`
 
@@ -683,6 +861,9 @@ kq import appearance.csv --as appearance.2da
 kq pack ./my_mod_dir -o modules/mymod.mod
 kq pack ./save_members --kind erf -o savegame.sav
 kq unpack modules/mymod.mod -o ./extracted
+kq unpack modules/mymod.mod -o ./scripts --filter '*.nss' --dry-run
+kq unpack ./chitin.key -o ./scripts --filter '*.nss'
+kq unpack ./data/scripts.bif --key-file ./chitin.key -o ./scripts
 kq rm custom.utc --from override
 ```
 
@@ -791,6 +972,18 @@ standing and other capsule resources intact. Use `--in-place` to replace
 the selected file with an automatic backup. The MCP tools are
 `kq_faction_show` and `kq_faction_set_reputation`.
 
+### `kq journal`
+
+Inspect module journal quests and set the completion flag on an existing
+entry. This edits quest definitions in a JRL resource.
+
+```sh
+kq journal show global.jrl
+kq journal set-end global.jrl example_quest 10 completed --dry-run
+```
+
+The MCP equivalents are `kq_journal_show` and `kq_journal_set_end`.
+
 ### `kq sound-convert`
 
 Export a loose or indexed audio resource to WAV, MP3, or Aurora BMU.
@@ -806,6 +999,49 @@ Dry runs show whether conversion needs FFmpeg without invoking it.
 Output uses the normal backup and atomic write behavior. The equivalent
 `kq_sound_convert` MCP tool requires write access.
 
+### `kq save`
+
+List and edit named boolean, number, string, and location globals in a KotOR
+save. Pass a save folder, a loose `GLOBALVARS.res`, or a `SAVEGAME.sav` that
+contains that resource. A loose global variable table takes precedence when
+both files are present.
+
+```bash
+kq save globals ./saves/slot1
+kq save set-global ./saves/slot1 SAMPLE_FLAG true --dry-run
+kq save set-global ./saves/slot1 SAMPLE_FLAG true --in-place
+```
+
+The new value uses JSON. Quote strings and use an object with three-number
+`position` and `orientation` arrays for locations. For instance,
+`'{"position":[1,2,3],"orientation":[0,1,0]}'` describes one location.
+An edit writes to an explicit output file or updates the input atomically
+with an automatic backup. The MCP equivalents are `kq_save_globals` and
+`kq_save_set_global`.
+
+Use `kq save party` to inspect party credits, experience, roster, and
+companion slots in `PARTYTABLE.res`. KotOR II saves can also carry components,
+chemicals, and companion influence. Pass a save folder, a loose party table,
+or a capsule containing the table.
+
+```bash
+kq save party ./saves/slot1
+kq save set-party ./saves/slot1 credits 1200 --dry-run
+kq save set-party ./saves/slot1 influence 60 --npc-slot 2 --in-place
+```
+
+The MCP equivalents are `kq_save_party` and `kq_save_set_party`.
+
+```sh
+kq save inventory ./saves/slot1
+kq save set-inventory ./saves/slot1 2.0 stack-size 12 --dry-run
+kq save set-inventory ./saves/slot1 2.0 charges 4 --in-place
+```
+
+Item paths use zero-based indices. `2.0` selects the first item inside the third
+top-level item. The MCP equivalents are `kq_save_inventory` and
+`kq_save_set_inventory`.
+
 ### `kq generate-patch`
 
 Generate a package for selected differences between two installations of the
@@ -818,7 +1054,10 @@ installations. Pass explicit resources or scan the archive. Other copies of
 those resources do not affect the comparison. The generated GFF sections
 target that archive through `!Destination`. New resources go into the target
 archive through `InstallList` and preserve any conflicting copy already
-installed there. Repeat `--module` to include more
+installed there. Changed MDL, MDX, TGA, TPC and TXI assets use whole-file
+replacement in the selected archive or in Override. Select the changed
+model and any companion files or textures it needs.
+Repeat `--module` to include more
 archives in the same package. Scan mode discovers changes in each archive,
 while explicit resource names must exist in every selected archive. The
 command reports unsupported changes, including removals, before writing.
@@ -829,6 +1068,8 @@ kq generate-patch ./clean ./modified --resource camerastyle.2da \
 kq generate-patch ./clean ./modified --scan --output ./my-patch --dry-run
 kq generate-patch ./clean ./modified --module study.mod --resource module.ifo \
   --output ./module-patch --dry-run
+kq generate-patch ./clean ./modified --module study.mod --resource room.mdl \
+  --resource new_wall.tga --output ./material-patch --dry-run
 kq generate-patch ./clean ./modified --module study.mod --module second.mod \
   --scan --output ./multi-module-patch --dry-run
 ```
@@ -966,7 +1207,7 @@ them. The MCP equivalent is `kq_layout_check` with `walkmeshes: true`.
 | PyKotor task | kq workflow |
 | --- | --- |
 | Read an archive member | `kq cat NAME.EXT --from ARCHIVE`. Use `--raw` for the original bytes. |
-| List or extract an archive | `kq --install ARCHIVE ls` or `kq unpack ARCHIVE -o DIRECTORY`. |
+| List or extract an archive | `kq --install ARCHIVE ls` lists members. `kq unpack ARCHIVE -o DIRECTORY` extracts them. Add `--filter '*.utc'` to extract only creature templates, or filter by ResRef with a pattern such as `--filter 'p_cand??'`. |
 | Find the copy a game loads | `kq --install ROOT which NAME.EXT`, followed by `cat` or `get`. |
 | Inspect an area's room references | `kq --install ROOT layout-check --area AREA --module MODULE`. Existing LYT/VIS paths also work. |
 | Verify a module's entry area | `kq --install ROOT module-check MODULE` or `kq --install MODULE.mod module-check`. Checks the IFO and the entry area's ARE and GIT within the selected module or capsule. Add `--all-areas` to check the IFO area list and the ARE/GIT pair for every declared area. Exit 5 reports invalid relationships or resources. |
