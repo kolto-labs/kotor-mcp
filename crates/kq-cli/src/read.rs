@@ -6,8 +6,42 @@
 use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
+use kq_format::ResType;
+
+use crate::{container, parse_ref, Ctx};
 
 pub use kq_index::read_resource as read;
+
+pub fn read_named(
+    ctx: &Ctx,
+    target: &str,
+    from: Option<&str>,
+    extension: &str,
+) -> Result<(String, Vec<u8>)> {
+    let path = Path::new(target);
+    if from.is_none() && path.is_file() {
+        return Ok((
+            target.to_owned(),
+            std::fs::read(path).with_context(|| format!("cannot read {target}"))?,
+        ));
+    }
+    let kind = ResType::from_extension(extension).context("unknown resource type")?;
+    let label = extension.to_ascii_uppercase();
+    let (name, restype) = parse_ref(target, None)?;
+    ensure!(
+        restype.is_none_or(|value| value == kind),
+        "expected a {label} resource"
+    );
+    let index = ctx.index()?;
+    let resource = match from {
+        Some(container) => container::find(&index, &name, Some(kind), "--from", container)
+            .map_err(anyhow::Error::msg)?,
+        None => index
+            .resolve(&name, Some(kind))
+            .with_context(|| format!("{label} resource {name} was not found"))?,
+    };
+    Ok((index.virt_path(resource), read(&index, resource)?))
+}
 
 /// Memory-map an archive (or loose file) for sequential resource reads.
 pub fn map_file(path: &Path) -> Result<memmap2::Mmap> {

@@ -56,6 +56,7 @@ mod cmd {
     pub mod merge;
     pub mod mod_install;
     pub mod model_build;
+    pub mod model_header_set;
     pub mod module_check;
     pub mod module_diff;
     pub mod module_entry;
@@ -249,6 +250,9 @@ enum Command {
     PathBuild(cmd::path_build::Args),
     /// Build a PC Odyssey MDL and MDX pair from JSON or flat ASCII.
     ModelBuild(cmd::model_build::Args),
+
+    /// Edit fog or animation scale in an existing binary MDL.
+    ModelHeaderSet(cmd::model_header_set::Args),
     /// Build an Odyssey area or object walkmesh from typed JSON.
     WalkmeshBuild(cmd::walkmesh_build::Args),
     /// Check visibility and door-hook references against room placements.
@@ -363,6 +367,7 @@ fn main() -> ExitCode {
         Command::ModuleEntry(a) => cmd::module_entry::run(&ctx, a),
         Command::PathBuild(a) => cmd::path_build::run(&ctx, a),
         Command::ModelBuild(a) => cmd::model_build::run(&ctx, a),
+        Command::ModelHeaderSet(a) => cmd::model_header_set::run(&ctx, a),
         Command::InitGame(a) => cmd::init_game::run(&ctx, a),
         Command::InstallLayout(a) => cmd::install_layout::run(&ctx, a),
         Command::TriggerAdd(a) => cmd::trigger_add::run(&ctx, a),

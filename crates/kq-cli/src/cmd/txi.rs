@@ -1,17 +1,13 @@
 //! Validate and edit texture-info sidecars or indexed TXI resources.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::PathBuf;
 
 use anyhow::{ensure, Context, Result};
 use kq_edit::write_to_file;
-use kq_format::ResType;
 use odyssey_formats::txi::{Coordinate, Corners, TxiFile};
 use serde_json::json;
 
-use crate::{container, exit, parse_ref, read, Ctx};
+use crate::{exit, read::read_named, Ctx};
 
 #[derive(clap::Args)]
 pub struct CheckArgs {
@@ -20,7 +16,7 @@ pub struct CheckArgs {
 }
 
 pub fn check(ctx: &Ctx, args: CheckArgs) -> Result<i32> {
-    let (label, bytes) = load(ctx, &args.target, None)?;
+    let (label, bytes) = read_named(ctx, &args.target, None, "txi")?;
     let result = TxiFile::parse(&bytes).and_then(|file| {
         file.validate()?;
         let upper_left = file
@@ -96,7 +92,7 @@ pub fn set(ctx: &Ctx, args: SetArgs) -> Result<i32> {
             .is_some_and(|ext| ext.eq_ignore_ascii_case("txi")),
         "TXI output must have a .txi extension"
     );
-    let (source, bytes) = load(ctx, &args.target, args.from.as_deref())?;
+    let (source, bytes) = read_named(ctx, &args.target, args.from.as_deref(), "txi")?;
     let mut file = TxiFile::parse(&bytes).with_context(|| format!("reading {source}"))?;
     let corners = match args.directive.to_ascii_lowercase().as_str() {
         "upperleftcoords" => Some(Corners::UpperLeft),
@@ -137,30 +133,4 @@ pub fn set(ctx: &Ctx, args: SetArgs) -> Result<i32> {
         }))?;
     }
     Ok(exit::OK)
-}
-
-fn load(ctx: &Ctx, target: &str, from: Option<&str>) -> Result<(String, Vec<u8>)> {
-    let path = Path::new(target);
-    if from.is_none() && path.is_file() {
-        return Ok((
-            target.to_owned(),
-            fs::read(path).with_context(|| format!("cannot read {target}"))?,
-        ));
-    }
-
-    let txi = ResType::from_extension("txi").expect("TXI resource type");
-    let (name, restype) = parse_ref(target, None)?;
-    ensure!(
-        restype.is_none_or(|kind| kind == txi),
-        "expected a TXI resource"
-    );
-    let index = ctx.index()?;
-    let resource = match from {
-        Some(label) => container::find(&index, &name, Some(txi), "--from", label)
-            .map_err(anyhow::Error::msg)?,
-        None => index
-            .resolve(&name, Some(txi))
-            .with_context(|| format!("TXI resource {name} was not found"))?,
-    };
-    Ok((index.virt_path(resource), read::read(&index, resource)?))
 }

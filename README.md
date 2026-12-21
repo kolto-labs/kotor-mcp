@@ -409,6 +409,20 @@ has a lightmap, include a second UV pair on every vertex and name the
 lightmap texture. Keep the original pair if you need to recover custom
 normals or other data omitted by an external exporter.
 
+### Edit an existing model header
+
+Use `model-header-set` to edit fog or inherited animation scale in a binary
+PC Odyssey MDL. You can use a loose file or a resource from a KotOR install,
+including models with multiple meshes or extra node types.
+
+```sh
+kq -i ~/kotor model-header-set room.mdl --affected-by-fog false --output room-edited.mdl --dry-run
+```
+
+Remove `--dry-run` to write the MDL. If you install it under a new name,
+keep the original MDX bytes in the companion file with that same basename.
+MCP exposes the same operation as `kq_model_header_set`.
+
 ## Build KEY/BIF archives
 
 Put each archive's resources directly under its own directory. For example,
