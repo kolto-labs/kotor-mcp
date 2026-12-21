@@ -372,6 +372,18 @@ Set it to zero to disable the native area map. Supply the matching
 `lbl_map<module>` TGA or TPC separately. The MCP equivalent is
 `kq_area_map_set`, with the same `calibration` object.
 
+For lighting, pass the settings you want to change. Colors use three RGB
+channels from 0 to 255. If you include `sun_fog`, supply its toggle, distance
+pair and color together. Enabled fog needs a far distance greater than its
+near distance.
+
+```bash
+kq --install ./sky-study area-lighting-set atrium.are '{"sun_ambient":[40,64,96],"sun_fog":{"enabled":true,"near":5,"far":20,"color":[12,34,56]}}' --from study.mod --to module:study --dry-run
+```
+
+Remove `--dry-run` to save the ARE. In MCP, use `kq_area_lighting_set` and pass
+the same `lighting` object with the usual write options.
+
 ## Place an area waypoint
 
 ```bash
