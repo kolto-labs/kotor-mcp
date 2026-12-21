@@ -1599,7 +1599,10 @@ Broken pipes (`kq ls | head`) are silent success, not an error.
 
 ## Runtime and media support
 
-- Not an image or audio exporter. TPC/WAV metadata only.
+- `cat` shows TPC metadata and embedded TXI. For native flipbooks it also
+  shows the frame grid, playback rate and mip levels per frame.
+- `texture-convert` handles TGA, TPC and DDS. `sound-convert` handles WAVE,
+  MP3 and BMU.
 - Not a Windows-only tool. It is an ordinary Rust CLI; it does not launch
   the game.
 
