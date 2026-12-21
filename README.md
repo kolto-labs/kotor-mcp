@@ -390,7 +390,7 @@ lightmap resource in the game alongside the diffuse texture.
 
 The second command publishes `floor.mdl` and `floor.mdx` together in the new directory. Use `--game k2` for the PC sequel. The JSON input describes one static mesh, a diffuse texture and optional lightmap coordinates. Supply both textures and any room collision separately. The MCP tool `kq_model_build` accepts the same game, input file and output directory.
 
-For a flat ASCII MDL, select the ASCII input format explicitly:
+For an ASCII MDL, select the ASCII input format explicitly:
 
 ```sh
 kq model-build --game k2 --input floor-ascii.mdl --input-format ascii --output floor-assets --dry-run
@@ -406,6 +406,13 @@ accepts `bitmap2` in existing files. Use
 both UV channels use the indices in `faces`. Named ASCII meshes keep
 their individual names and materials. Pass `"input_format": "ascii"` for the same
 behavior through MCP.
+
+For static geometry, add named dummy nodes to group render meshes,
+lights, and emitters. Give each dummy a parent, local XYZ `position`, and
+`orientation`. The MDLOps form uses an axis followed by an angle in
+radians. The brace-delimited PyKotor form uses an XYZW quaternion.
+Use the group's name as the parent of its children. AABB collision stays
+under the root, and animation authoring currently requires flat geometry.
 
 A tile can also have one static `node aabb` directly under the dummy
 root. Supply its vertex positions, face surface IDs in the last column of

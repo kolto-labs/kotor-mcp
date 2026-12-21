@@ -3,13 +3,15 @@ mod animation;
 mod ascii;
 mod collision;
 mod emitter;
+mod hierarchy;
 mod light;
 
 use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
-    encode_animated_tile, encode_static_mesh, encode_static_mesh_with_lightmap, Edition, Lightmap,
-    ModelBytes, StaticTileMesh, TileAnimation, TileAnimationMesh, Vertex,
+    encode_animated_tile, encode_static_mesh, encode_static_mesh_with_lightmap,
+    encode_static_tile_hierarchy, Edition, Lightmap, ModelBytes, StaticTileMesh, TileAnimation,
+    TileAnimationMesh, TileHierarchy, TileParent, Vertex,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -90,7 +92,7 @@ pub fn model_build(
     publish_pair(report, pair)
 }
 
-/// Build flat ASCII tile geometry and optional root and render-mesh tracks.
+/// Build ASCII tile geometry and optional clips on flat tiles.
 pub fn model_build_ascii(
     game: Game,
     source: &str,
@@ -168,6 +170,29 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
         .map(|(emitter, rows)| emitter.as_emitter(rows))
         .collect();
     let collision = tile.collision.as_ref().map(collision::Collision::as_mesh);
+    if !tile.groups.is_empty() || !tile.attachments.is_empty() {
+        let groups: Vec<_> = tile.groups.iter().map(hierarchy::Group::as_wire).collect();
+        let attachments: Vec<_> = tile
+            .attachments
+            .iter()
+            .map(|(node, parent)| TileParent { node, parent })
+            .collect();
+        let pair = encode_static_tile_hierarchy(
+            edition(game),
+            &tile.name,
+            &nodes,
+            collision.as_ref(),
+            &lights,
+            &emitters,
+            TileHierarchy {
+                groups: &groups,
+                attachments: &attachments,
+            },
+        );
+        return pair
+            .and_then(|pair| pair.with_tile_settings(tile.settings))
+            .map_err(|err| crate::EditError::Format(err.to_string()));
+    }
     let root_tracks: Vec<_> = tile
         .animations
         .iter()

@@ -115,15 +115,14 @@ fn controller_values(kind: u32, values: &[&str], axis_angle: bool) -> Result<Vec
 
 pub(super) fn read<'a>(
     name: &str,
-    root: &str,
     lines: &mut impl Iterator<Item = (usize, Vec<&'a str>)>,
-) -> Result<EmitterSource> {
+) -> Result<(String, EmitterSource)> {
     let mut emitter = EmitterSource {
         name: name.into(),
         ..Default::default()
     };
     let mut braced = false;
-    let mut seen_parent = false;
+    let mut parent = None;
     let mut seen = HashSet::new();
     let mut rest = [None, None];
     let mut named_flags = false;
@@ -169,7 +168,7 @@ pub(super) fn read<'a>(
             }
             match (key.as_str(), values) {
                 ("{", []) if seen.len() == 1 => braced = true,
-                ("parent", [parent]) if root.eq_ignore_ascii_case(parent) => seen_parent = true,
+                ("parent", [value]) => parent = Some((*value).to_owned()),
                 ("endnode" | "}", []) if (key == "}") == braced => return Ok(true),
                 ("deadspace", values) => emitter.header.dead_space = numbers::<1>(values)?[0],
                 ("blastradius", values) => emitter.header.blast_radius = numbers::<1>(values)?[0],
@@ -242,7 +241,6 @@ pub(super) fn read<'a>(
             Ok(false)
         })();
         if result.with_context(|| format!("ASCII MDL line {line}"))? {
-            ensure!(seen_parent, "emitter needs its root parent");
             // PyKotor writes rest transforms before the controller lists.
             // The time-zero rows are more precise than its rounded rest fields.
             for (index, (kind, default, values)) in [
@@ -260,7 +258,7 @@ pub(super) fn read<'a>(
                     }
                 }
             }
-            return Ok(emitter);
+            return Ok((parent.context("emitter needs a parent")?, emitter));
         }
     }
     bail!("unterminated emitter node")

@@ -255,7 +255,7 @@ enum Command {
     ModuleEntry(cmd::module_entry::Args),
     /// Build an Odyssey navigation path graph (.pth) from typed JSON.
     PathBuild(cmd::path_build::Args),
-    /// Build a PC Odyssey MDL and MDX pair from JSON or flat ASCII.
+    /// Build a PC Odyssey MDL and MDX pair from JSON or ASCII.
     ModelBuild(cmd::model_build::Args),
 
     /// Edit fog or animation scale in an existing binary MDL.

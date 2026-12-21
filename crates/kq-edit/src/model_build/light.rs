@@ -45,15 +45,14 @@ impl LightSource {
 
 pub(super) fn read<'a>(
     name: &str,
-    root: &str,
     lines: &mut impl Iterator<Item = (usize, Vec<&'a str>)>,
-) -> Result<LightSource> {
+) -> Result<(String, LightSource)> {
     let mut light = LightSource {
         name: name.into(),
         ..Default::default()
     };
     let mut braced = false;
-    let mut parent = false;
+    let mut parent = None;
     let mut flare_count = None;
     let mut seen = HashSet::new();
     while let Some((line, fields)) = lines.next() {
@@ -109,7 +108,7 @@ pub(super) fn read<'a>(
             );
             match (key, values) {
                 ("{", []) if seen.len() == 1 => braced = true,
-                ("parent", [value]) if value.eq_ignore_ascii_case(root) => parent = true,
+                ("parent", [value]) => parent = Some((*value).to_owned()),
                 ("position", values) => light.fields.position = numbers(values)?,
                 ("orientation", values) => {
                     let orientation = numbers::<4>(values)?;
@@ -156,7 +155,6 @@ pub(super) fn read<'a>(
             Ok(false)
         })();
         if result.with_context(|| format!("ASCII MDL line {line}"))? {
-            ensure!(parent, "light needs its root parent");
             ensure!(
                 flare_count.is_none_or(|n| n == light.textures.len()),
                 "lensflares count does not match flare arrays"
@@ -167,7 +165,7 @@ pub(super) fn read<'a>(
                     .all(|&count| count == light.textures.len()),
                 "light flare arrays must contain the same number of entries"
             );
-            return Ok(light);
+            return Ok((parent.context("light needs a parent")?, light));
         }
     }
     bail!("unterminated light node")

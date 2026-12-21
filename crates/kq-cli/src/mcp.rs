@@ -1507,7 +1507,7 @@ same ResRef across installs (`other`).",
             "Encode paired PC tile model files in a fresh directory. Use JSON for a single mesh or ASCII MDL for static meshes, lights, emitters, or supported single-mesh animation clips, and pass dry_run first to preview.",
             json!({
                 "game": { "type": "string", "enum": ["k1", "k2"] },
-                "input": { "type": "string", "description": "Mesh JSON or flat ASCII MDL path." },
+                "input": { "type": "string", "description": "Mesh JSON or ASCII MDL path." },
                 "input_format": { "type": "string", "enum": ["json", "ascii"], "default": "json" },
                 "output": { "type": "string", "description": "Fresh directory under an existing parent." },
                 "dry_run": { "type": "boolean", "description": "Validate and report encoded sizes without writing." },
