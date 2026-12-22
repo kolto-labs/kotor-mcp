@@ -15,6 +15,7 @@ use odyssey_formats::{
     vis::VisFile,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value as JsonValue;
 
 use super::{encounter, fixture_files, gui, menu, scene, Game};
 use crate::{dialogue::DialogueShape, new_doc, EditError, Result};
@@ -48,6 +49,8 @@ pub struct RetailLayout {
     #[serde(default)]
     pub bif_members: BTreeMap<String, Vec<String>>,
     #[serde(default)]
+    pub resource_cardinalities: BTreeMap<String, ResourceCardinality>,
+    #[serde(default)]
     pub bif_table_shapes: BTreeMap<String, TableShape>,
     #[serde(default)]
     pub bif_room_layouts: BTreeMap<String, Vec<String>>,
@@ -59,6 +62,21 @@ pub struct RetailLayout {
     pub bif_missing_room_resources: Vec<String>,
     #[serde(default)]
     pub dialog_tlk: Option<TalkTableShape>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ResourceCardinality {
+    pub gff_lists: BTreeMap<String, usize>,
+    pub gff_fields: BTreeMap<String, GffFieldCardinality>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GffFieldCardinality {
+    #[serde(rename = "type")]
+    pub field_type: String,
+    pub value: JsonValue,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -1692,6 +1710,7 @@ mod tests {
             game: Game::K2,
             bmp_sizes: BTreeMap::from([("launcher/sample.bmp".into(), [7, 3])]),
             riff_mp3_files: BTreeSet::new(),
+            resource_cardinalities: BTreeMap::new(),
             files: [
                 "data/templates.bif",
                 "data/models.bif",
@@ -2056,6 +2075,7 @@ mod tests {
                 game: Game::K1,
                 bmp_sizes: BTreeMap::new(),
                 riff_mp3_files: BTreeSet::new(),
+                resource_cardinalities: BTreeMap::new(),
                 files: paths.into_iter().map(str::to_owned).collect(),
                 capsule_members: BTreeMap::new(),
                 capsule_area_rooms: BTreeMap::new(),
