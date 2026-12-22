@@ -117,6 +117,9 @@ pattern across resource names and game editions.
 Listed BMPs use an original uncompressed 24-bit pattern. Set
 `"bmp_sizes": {"launcher/example.bmp": [182, 52]}` to preserve the
 width and height for a listed path. BMPs without dimensions are 8×8.
+Listed DDS files use the compact BioWare header and original 8×8 BC3
+artwork with a complete mip chain.
+
 Listed MP3 paths use an original fade-in and fade-out tone, encoded as mono
 MPEG Layer III audio at 22,050 Hz. kq embeds the 731-byte clip so generating
 the root needs no audio encoder. Reproduce it with FFmpeg 8.0.1 and libmp3lame:
