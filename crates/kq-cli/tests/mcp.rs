@@ -765,7 +765,9 @@ fn install_layout_exports_room_names_for_fresh_generation() {
         "bif_room_layouts":{"relay":["room_a","****","room_a"]},
         "bif_visibility_rooms":{"relay":["room_b"]},
         "bif_missing_room_resources":["room_a.wok"],
-        "capsule_members":{"modules/inventory.rim":["relay.are"]},
+        "capsule_members":{"modules/inventory.rim":["relay.are","relay.lyt","relay.vis"]},
+        "capsule_room_layouts":{"modules/inventory.rim":{"relay.lyt":["room_b","****","room_b"]}},
+        "capsule_visibility_rooms":{"modules/inventory.rim":{"relay.vis":["room_c"]}},
         "capsule_area_rooms":{"modules/inventory.rim":{"relay.are":["room_b","room_a"]}}
     });
     std::fs::write(&layout, serde_json::to_vec(&source).unwrap()).unwrap();
@@ -787,7 +789,7 @@ fn install_layout_exports_room_names_for_fresh_generation() {
         )],
     );
     assert_eq!(preview[0]["result"]["isError"], false, "{preview:?}");
-    assert_eq!(preview[0]["result"]["structuredContent"]["room_shapes"], 3);
+    assert_eq!(preview[0]["result"]["structuredContent"]["room_shapes"], 5);
     assert!(!exported.exists());
 
     let export = session(
@@ -806,6 +808,8 @@ fn install_layout_exports_room_names_for_fresh_generation() {
         "bif_visibility_rooms",
         "bif_missing_room_resources",
         "capsule_area_rooms",
+        "capsule_room_layouts",
+        "capsule_visibility_rooms",
     ] {
         assert_eq!(projected[field], source[field], "{field}");
     }
