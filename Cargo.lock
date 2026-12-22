@@ -417,7 +417,6 @@ dependencies = [
  "encoding_rs",
  "kotor-diff",
  "kotor-ncs",
- "kotor-ncs-isa",
  "odyssey-formats",
  "serde",
  "serde_json",
