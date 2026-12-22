@@ -46,16 +46,15 @@ play() {
     sleep 1
     xdotool mousemove --window "$window" 400 358 click 1
     await_event "Loading module 'study'"
-    sleep 2
-    xdotool keydown w
-    await_event "Study threshold crossed for the first time."
-    # Continue past the trigger before reversing direction.
-    sleep 1
-    xdotool keyup w
-    xdotool keydown s
-    # Reone can buffer the last script messages until shutdown.
-    sleep 5
-    xdotool keyup s
+    # Refresh the input after loading and inspect both crossings after shutdown.
+    for key in w s; do
+        for ((pulse = 0; pulse < 12; pulse++)); do
+            xdotool keydown "$key"
+            sleep 0.9
+            xdotool keyup "$key"
+            sleep 0.1
+        done
+    done
 
     # Deliver the same window-close request a window manager would send.
     # xdotool windowclose destroys the window without requesting a clean exit.
@@ -110,8 +109,9 @@ PY
     ffmpeg -nostdin -loglevel error -xerror -i gameplay.mp4 -f null -
     rm -- capture.mkv
     trap - EXIT
-    if ! grep -F "[global] Study threshold crossed again." engine.log >/dev/null; then
-        printf 'Runtime did not report the repeat crossing after exit. See %s/engine.log\n' "$PWD" >&2
+    if ! grep -F "[global] Study threshold crossed for the first time." engine.log >/dev/null ||
+       ! grep -F "[global] Study threshold crossed again." engine.log >/dev/null; then
+        printf 'Runtime did not report both threshold crossings after exit. See %s/engine.log\n' "$PWD" >&2
         return 1
     fi
 }

@@ -51,7 +51,7 @@ pub struct RetailLayout {
     pub dialog_tlk: Option<TalkTableShape>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TableShape {
     pub columns: Vec<String>,
@@ -70,6 +70,29 @@ pub struct TableCell {
 }
 
 impl TableShape {
+    fn fill_starter_row(&mut self, row: usize, fields: &[(&str, &str)]) {
+        for &(column, value) in fields {
+            if !self
+                .columns
+                .iter()
+                .any(|key| key.eq_ignore_ascii_case(column))
+            {
+                self.columns.push(column.into());
+            }
+            if !self
+                .cells
+                .iter()
+                .any(|cell| cell.row == row && cell.column.eq_ignore_ascii_case(column))
+            {
+                self.cells.push(TableCell {
+                    row,
+                    column: column.into(),
+                    value: value.into(),
+                });
+            }
+        }
+    }
+
     pub(super) fn validate(&self, name: &str) -> Result<()> {
         if self.columns.is_empty()
             || self.columns.iter().any(|column| {
@@ -239,35 +262,51 @@ pub(super) fn starter_table(
     let mut shape = report
         .and_then(|report| report.table_shapes.get(name))
         .cloned()
-        .unwrap_or_else(|| TableShape {
-            columns: Vec::new(),
-            row_labels: Vec::new(),
-            cells: Vec::new(),
-        });
+        .unwrap_or_default();
     if shape.row_labels.is_empty() {
         shape.row_labels.push(fallback_row_label.into());
     }
-    for &(column, value) in fields {
-        if !shape
-            .columns
-            .iter()
-            .any(|key| key.eq_ignore_ascii_case(column))
-        {
-            shape.columns.push(column.into());
-        }
-        if !shape
-            .cells
-            .iter()
-            .any(|cell| cell.row == 0 && cell.column.eq_ignore_ascii_case(column))
-        {
-            shape.cells.push(TableCell {
-                row: 0,
-                column: column.into(),
-                value: value.into(),
-            });
-        }
-    }
+    shape.fill_starter_row(0, fields);
     shape.encode(name)
+}
+
+/// Keep the patcher's append index and reserve a row for the original script variable.
+pub(super) fn global_catalog(report: Option<&RetailLayoutReport>) -> Result<Vec<u8>> {
+    const NAME: &str = "globalcat.2da";
+    const GATE: &str = "STUDY_GATE";
+    let mut shape = report
+        .and_then(|report| report.table_shapes.get(NAME))
+        .cloned()
+        .unwrap_or_default();
+    let gate = shape.cells.iter().find(|cell| {
+        cell.column.eq_ignore_ascii_case("Name") && cell.value.eq_ignore_ascii_case(GATE)
+    });
+    let row = if let Some(gate) = gate {
+        if shape.cells.iter().any(|cell| {
+            cell.row == gate.row
+                && cell.column.eq_ignore_ascii_case("Type")
+                && !cell.value.eq_ignore_ascii_case("Boolean")
+        }) {
+            return Err(invalid(NAME, "STUDY_GATE must have Boolean type"));
+        }
+        gate.row
+    } else {
+        let occupied: BTreeSet<_> = shape.cells.iter().map(|cell| cell.row).collect();
+        (0..shape.row_labels.len())
+            .find(|row| !occupied.contains(row))
+            .unwrap_or_else(|| {
+                let labels: BTreeSet<_> = shape.row_labels.iter().collect();
+                let row = shape.row_labels.len();
+                let label = (row..)
+                    .map(|index| index.to_string())
+                    .find(|label| !labels.contains(label))
+                    .unwrap();
+                shape.row_labels.push(label);
+                row
+            })
+    };
+    shape.fill_starter_row(row, &[("Name", GATE), ("Type", "Boolean")]);
+    shape.encode(NAME)
 }
 
 fn invalid(path: &str, message: &str) -> EditError {
@@ -996,6 +1035,9 @@ pub(super) fn bif_member<'a>(
     if let Some(bytes) = layout.bif_dialogues.get(name) {
         return Ok((resref, kind.0, bytes.clone()));
     }
+    if name == "globalcat.2da" {
+        return Ok((resref, kind.0, global_catalog(Some(layout))?));
+    }
     let data = match (ext, layout.table_shapes.get(name)) {
         ("2da", Some(shape)) => shape.encode(name)?,
         ("mdl", _) => scene::fixture_model(game, resref)?.mdl,
@@ -1032,6 +1074,49 @@ pub(super) fn bif_member<'a>(
 mod tests {
     use super::*;
     use crate::template::{init_game_with_layout, GameRootOptions};
+
+    #[test]
+    fn indexed_global_catalog_keeps_the_append_position_and_authored_cells() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("fixture");
+        let layout = serde_json::from_value(serde_json::json!({
+            "game": "k2",
+            "files": ["data/2DA.bif"],
+            "bif_members": {"data/2DA.bif": ["GlobalCat.2DA"]},
+            "bif_table_shapes": {
+                "GlobalCat.2DA": {
+                    "columns": ["name", "type"],
+                    "row_labels": ["0", "4", "8"],
+                    "cells": [
+                        {"row": 0, "column": "name", "value": "another_study_variable"},
+                        {"row": 0, "column": "type", "value": "Number"}
+                    ]
+                }
+            }
+        }))
+        .unwrap();
+        let result =
+            init_game_with_layout(Game::K2, &root, &GameRootOptions::default(), Some(&layout))
+                .unwrap();
+
+        let loose = "override/globalcat.2da";
+        assert!(!result.files.contains(&loose));
+        assert!(!root.join(loose).exists());
+        let index = kq_index::index::build(&kq_index::discover::open(&root).unwrap()).unwrap();
+        let resource = index
+            .resolve("globalcat", ResType::from_extension("2da"))
+            .unwrap();
+        assert_eq!(index.source(resource).kind, kq_index::SourceKind::Chitin);
+        let bytes = kq_index::read_resource(&index, resource).unwrap();
+        let table = twoda::TwoDaFile::parse(&bytes, "globalcat.2da").unwrap();
+        assert_eq!(table.row_count(), 3);
+        assert_eq!(table.row_label(1).unwrap(), "4");
+        assert_eq!(table.row_label(2).unwrap(), "8");
+        assert_eq!(table.cell(0, 0).unwrap(), "another_study_variable");
+        assert_eq!(table.cell(0, 1).unwrap(), "Number");
+        assert_eq!(table.cell(1, 0).unwrap(), "STUDY_GATE");
+        assert_eq!(table.cell(1, 1).unwrap(), "Boolean");
+    }
 
     #[test]
     fn appearance_override_keeps_projected_rows_and_starter_cells() {

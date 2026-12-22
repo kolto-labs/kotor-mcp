@@ -126,6 +126,20 @@ pub fn init_game_with_layout(
         bark_path,
         dialogue_path,
     ];
+    let loose_global_catalog = layout.is_none_or(|layout| {
+        layout
+            .files
+            .iter()
+            .any(|path| path.eq_ignore_ascii_case("override/globalcat.2da"))
+            || !layout
+                .bif_members
+                .values()
+                .flatten()
+                .any(|name| name.eq_ignore_ascii_case("globalcat.2da"))
+    });
+    if !loose_global_catalog {
+        files.retain(|path| *path != "override/globalcat.2da");
+    }
     // A layout can put the interface in its original BIF. Otherwise give
     // the starter project a loose header for the compiler to resolve.
     let loose_script_interface = layout.is_none_or(|layout| {
@@ -266,6 +280,12 @@ pub fn init_game_with_layout(
         }
     }
     fs::write(root.join("dialog.tlk"), tlk.to_bytes()?)?;
+    if loose_global_catalog {
+        fs::write(
+            root.join("override/globalcat.2da"),
+            retail_layout::global_catalog(report.retail_layout.as_ref())?,
+        )?;
+    }
     fs::write(
         root.join("override/appearance.2da"),
         retail_layout::starter_table(
@@ -283,10 +303,6 @@ pub fn init_game_with_layout(
         )?,
     )?;
     let tables = [
-        (
-            "globalcat",
-            twoda::build(&["Name", "Type"], &[("0", vec!["STUDY_GATE", "Boolean"])]),
-        ),
         (
             "camerastyle",
             twoda::build(
