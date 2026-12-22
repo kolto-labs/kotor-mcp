@@ -6,13 +6,16 @@ use std::path::Path;
 use kq_index::{index::native_capsule_entries, read_resource, Game, Index, RootKind, SourceKind};
 use odyssey_formats::gff::{FieldValue, GffFile, GffParseOptions};
 use odyssey_formats::lyt::LytFile;
+use odyssey_formats::tlk::TlkFile;
 use odyssey_formats::twoda::TwoDaFile;
 use odyssey_formats::vis::VisFile;
 use serde::Serialize;
 
 use crate::{EditError, Result};
 
-use super::retail_layout::{portable_member, portable_segment, TableShape, EMPTY_ROOM};
+use super::retail_layout::{
+    portable_member, portable_segment, TableShape, TalkTableShape, EMPTY_ROOM,
+};
 use super::{STARTER_CURSOR_BIF, STARTER_MODULE};
 
 /// The names-only subset accepted by `init-game --layout`.
@@ -36,6 +39,8 @@ pub struct IndexedLayout {
     pub capsule_room_layouts: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub capsule_visibility_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dialog_tlk: Option<TalkTableShape>,
 }
 
 /// Capture indexed file paths and physical archive members. No payloads are read.
@@ -139,6 +144,7 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
         capsule_area_rooms: BTreeMap::new(),
         capsule_room_layouts: BTreeMap::new(),
         capsule_visibility_rooms: BTreeMap::new(),
+        dialog_tlk: None,
     })
 }
 
@@ -175,6 +181,25 @@ pub fn capture_all_file_paths(index: &Index, layout: &mut IndexedLayout) -> Resu
         }
     }
     layout.files = files.into_values().collect();
+    Ok(())
+}
+
+/// Capture only the entry count of the installation's master talk table.
+pub fn capture_talk_table_shape(index: &Index, layout: &mut IndexedLayout) -> Result<()> {
+    let path = kq_index::discover::child(&index.root, "dialog.tlk").ok_or_else(|| {
+        invalid(
+            "dialog.tlk",
+            "master talk table is missing from the installation root",
+        )
+    })?;
+    let table = TlkFile::parse(&fs::read(&path)?, &path.to_string_lossy())?;
+    let shape = TalkTableShape {
+        entry_count: u32::try_from(table.entries().len())
+            .map_err(|_| invalid("dialog.tlk", "entry count exceeds the native limit"))?,
+        entries: Vec::new(),
+    };
+    shape.plan()?;
+    layout.dialog_tlk = Some(shape);
     Ok(())
 }
 

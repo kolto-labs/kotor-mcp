@@ -39,7 +39,7 @@ To start from an existing install's indexed file and resource names, export
 the layout and use it as the input for a separate generated root.
 
 ```sh
-kq -i /path/to/kotor install-layout --all-files --room-shapes --table-shapes --output k1-layout.json
+kq -i /path/to/kotor install-layout --all-files --room-shapes --table-shapes --talk-table-shape --output k1-layout.json
 kq init-game --game k1 --layout k1-layout.json --output sky-study-k1 --menu
 ```
 
@@ -168,7 +168,10 @@ filename. For example, `"capsule_room_layouts": {"modules/sample.mod":
 {"sample.lyt": ["room_a", "****"]}}` generates two ordered room slots inside
 that MOD. The separate VIS observer list can differ from the LYT rooms.
 
-Set `dialog_tlk` to pad the root talk table to a specific entry count.
+Use `install-layout --talk-table-shape`, or `talk_table_shape: true` in MCP,
+to record the entry count of the source installation's `dialog.tlk`.
+The export omits text, voice references, and other entry payloads.
+Set `dialog_tlk` directly to pad a fixture to an authored count.
 For example, `"dialog_tlk": {"entry_count": 100, "entries": [{"strref": 42, "text": "Original caption"}]}`
 leaves entries 0 and 1 intact for the playable study and gives index 42
 original text. Other padded entries are blank. The first appended entry
