@@ -33,7 +33,9 @@ An empty module archive can exercise archive handling. Patches that
 expect stock module members or table rows need fixtures with those
 structures. The JSON report separates `starter_files`, `generated_files`,
 and `unsupported_files`. It leaves unsupported executable and codec
-paths absent. Paths shared with Sky Study use the starter's casing.
+paths absent. Directories containing Sky Study files keep their starter
+spelling. Empty starter directories use the spelling from the layout
+when its file paths agree.
 
 To start from an existing install's indexed file and resource names, export
 the layout and use it as the input for a separate generated root.
@@ -177,6 +179,13 @@ its exact resource name in `bif_missing_room_resources`, for example
 `"bif_missing_room_resources": ["room_b.wok"]`. kq preserves the room
 reference, leaves the dependency absent, and reports the gap.
 The literal `****` placeholder is kept as a slot without a model dependency.
+
+Loose LYT and VIS files in Override are exported under `loose_room_shapes`
+using their file paths as keys. The export keeps the room names and ordering
+from each LYT and the observer names from each VIS. kq regenerates those
+files at the listed paths with original room spacing and empty visibility
+edges. List any loose room models and walkmeshes separately when the test
+needs to resolve them.
 
 To generate a named visibility file, list its `.vis` in `bif_members`.
 `bif_visibility_rooms` can name the observers independently of the LYT.

@@ -878,6 +878,10 @@ pub(super) fn parse_tile_with_controller_order(
             None => {}
         }
     }
+    if let Some(collision) = &collision {
+        mesh_transforms.extend(collision.transform(encoded_meshes.len()));
+        mesh_appearance.extend(collision.appearance(encoded_meshes.len()));
+    }
     header.subclass = subclass.unwrap_or_else(|| header.class.default_subclass());
     Ok(TileAscii {
         name: name.into(),
@@ -1393,7 +1397,11 @@ pub(super) fn project_model(model: &kq_format::mdl::Model) -> Result<String> {
     for (_, node) in super::hierarchy::ordered_nodes(&model.name, &root.children) {
         let supported = |kind| match node.kind {
             NodeKind::Emitter | NodeKind::Light => true,
-            NodeKind::Trimesh | NodeKind::Danglymesh | NodeKind::Skin | NodeKind::Lightsaber => {
+            NodeKind::Trimesh
+            | NodeKind::Danglymesh
+            | NodeKind::Skin
+            | NodeKind::Lightsaber
+            | NodeKind::Aabb => {
                 matches!(kind, 8 | 20 | 36 | 100 | 132)
             }
             _ => matches!(kind, 8 | 20),
@@ -1689,12 +1697,12 @@ fn weld_vertices<T: Eq + std::hash::Hash>(
     (positions, indices, source_rows)
 }
 
-fn has_mesh_transform(position: [f32; 3], orientation: [f32; 4]) -> bool {
+pub(super) fn has_mesh_transform(position: [f32; 3], orientation: [f32; 4]) -> bool {
     position.map(f32::to_bits) != [0; 3]
         || orientation.map(f32::to_bits) != [0, 0, 0, 1_f32.to_bits()]
 }
 
-fn mesh_static_value<const N: usize>(
+pub(super) fn mesh_static_value<const N: usize>(
     node: &kq_format::mdl::Node,
     kind: u32,
     label: &str,
@@ -1725,7 +1733,7 @@ fn mesh_static_value<const N: usize>(
     Ok(Some(values))
 }
 
-fn write_mesh_transform(
+pub(super) fn write_mesh_transform(
     text: &mut String,
     node: &kq_format::mdl::Node,
     pykotor: bool,

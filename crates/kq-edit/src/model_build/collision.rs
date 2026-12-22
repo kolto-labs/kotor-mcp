@@ -4,9 +4,15 @@ use std::fmt::Write;
 
 use anyhow::{bail, ensure, Context, Result};
 use kq_format::mdl::{AabbNode, Node};
-use odyssey_formats::mdl::{AabbEntry, AabbKind, AabbTileMesh, MeshHeaderAppearance, Vertex};
+use odyssey_formats::mdl::{
+    AabbEntry, AabbKind, AabbTileMesh, MeshHeaderAppearance, TileMeshAppearance, TileMeshTransform,
+    Vertex,
+};
 
-use super::ascii::{numbers, read_header_appearance, rows, write_header_appearance};
+use super::ascii::{
+    has_mesh_transform, mesh_static_value, numbers, read_header_appearance, rows,
+    write_header_appearance, write_mesh_transform,
+};
 
 #[derive(Default)]
 pub(super) struct Collision {
@@ -15,11 +21,38 @@ pub(super) struct Collision {
     pub triangles: Vec<[u16; 3]>,
     pub header_appearance: MeshHeaderAppearance,
     pub has_uv1: bool,
+    position: [f32; 3],
+    orientation: Option<[f32; 4]>,
+    explicit_quaternion: bool,
+    scale: Option<f32>,
+    alpha: Option<f32>,
+    self_illumination: Option<[f32; 3]>,
     surfaces: Vec<u32>,
     tree: Vec<AabbEntry>,
 }
 
 impl Collision {
+    pub fn transform(&self, mesh_index: usize) -> Option<TileMeshTransform> {
+        let orientation = self.orientation.unwrap_or([0., 0., 0., 1.]);
+        (self.explicit_quaternion
+            || self.scale.is_some()
+            || has_mesh_transform(self.position, orientation))
+        .then_some(TileMeshTransform {
+            mesh_index,
+            position: self.position,
+            orientation,
+            scale: self.scale,
+        })
+    }
+
+    pub fn appearance(&self, mesh_index: usize) -> Option<TileMeshAppearance> {
+        (self.alpha.is_some() || self.self_illumination.is_some()).then_some(TileMeshAppearance {
+            mesh_index,
+            alpha: self.alpha,
+            self_illumination: self.self_illumination,
+        })
+    }
+
     pub fn as_mesh(&self) -> AabbTileMesh<'_> {
         AabbTileMesh {
             node_name: &self.name,
@@ -55,16 +88,41 @@ pub(super) fn read<'a>(
                 ("parent", [value]) if value.eq_ignore_ascii_case(root) => parent_seen = true,
                 ("render", ["0"]) => {}
                 ("bitmap", [value]) if value.eq_ignore_ascii_case("null") => {}
-                ("position", values) if numbers::<3>(values)? == [0.; 3] => {}
-                ("orientation", values) => {
-                    let orientation = numbers::<4>(values)?;
-                    let identity = if braced {
-                        orientation == [0., 0., 0., 1.] || orientation == [0., 0., 0., -1.]
-                    } else {
-                        orientation[3] == 0.
-                    };
-                    ensure!(identity, "AABB node must use identity orientation");
+                ("position", values) => collision.position = numbers(values)?,
+                ("orientationquat", values) => {
+                    ensure!(!seen.contains("orientation"), "duplicate AABB orientation");
+                    collision.orientation = Some(numbers(values)?);
+                    collision.explicit_quaternion = true;
                 }
+                ("orientation", values) => {
+                    ensure!(
+                        !seen.contains("orientationquat"),
+                        "duplicate AABB orientation"
+                    );
+                    let [x, y, z, w] = numbers(values)?;
+                    if braced {
+                        if [x, y, z, w] != [0., 0., 0., -1.] {
+                            collision.orientation = Some([x, y, z, w]);
+                        }
+                    } else if w != 0. {
+                        let length = x.hypot(y).hypot(z);
+                        ensure!(
+                            length.is_finite() && length > 0.,
+                            "invalid AABB rotation axis"
+                        );
+                        let q = kq_format::mdl::Quat::from_axis_angle([x, y, z], w);
+                        collision.orientation = Some([q.x, q.y, q.z, q.w]);
+                    }
+                }
+                ("scale", values) => {
+                    let [scale] = numbers(values)?;
+                    collision.scale = Some(scale);
+                }
+                ("alpha", values) => {
+                    let [alpha] = numbers(values)?;
+                    collision.alpha = Some(alpha);
+                }
+                ("selfillumcolor", values) => collision.self_illumination = Some(numbers(values)?),
                 ("bmin" | "bmax" | "average", values) => {
                     numbers::<3>(values)?;
                 }
@@ -299,6 +357,26 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node, counted: bool) ->
         node.name
     )?;
     write_header_appearance(out, mesh)?;
+    let position = [node.position.x, node.position.y, node.position.z];
+    let q = node.orientation;
+    let orientation = [q.x, q.y, q.z, q.w];
+    let position_row = mesh_static_value::<3>(node, 8, "position")?;
+    let orientation_row = mesh_static_value::<4>(node, 20, "orientation")?;
+    let has_header_transform = has_mesh_transform(position, orientation);
+    let has_scale = mesh_static_value::<1>(node, 36, "scale")?.is_some();
+    if position_row.is_some() || orientation_row.is_some() || has_header_transform || has_scale {
+        ensure!(
+            position_row.map(|values| values.map(f32::to_bits)) == Some(position.map(f32::to_bits))
+                && orientation_row.map(|values| values.map(f32::to_bits))
+                    == Some(orientation.map(f32::to_bits)),
+            "AABB node {} has position or orientation controllers that differ from its header",
+            node.name,
+        );
+        if !has_header_transform && !has_scale && !counted {
+            writeln!(out, "  orientationquat {} {} {} {}", q.x, q.y, q.z, q.w)?;
+        }
+    }
+    write_mesh_transform(out, node, counted)?;
     writeln!(out, "  verts {}", mesh.verts.len())?;
     for vertex in &mesh.verts {
         let p = vertex.position;
