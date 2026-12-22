@@ -178,6 +178,13 @@ its exact resource name in `bif_missing_room_resources`, for example
 reference, leaves the dependency absent, and reports the gap.
 The literal `****` placeholder is kept as a slot without a model dependency.
 
+Loose LYT and VIS files in Override are exported under `loose_room_shapes`
+using their file paths as keys. The export keeps the room names and ordering
+from each LYT and the observer names from each VIS. kq regenerates those
+files at the listed paths with original room spacing and empty visibility
+edges. List any loose room models and walkmeshes separately when the test
+needs to resolve them.
+
 To generate a named visibility file, list its `.vis` in `bif_members`.
 `bif_visibility_rooms` can name the observers independently of the LYT.
 For example, `"bif_visibility_rooms": {"sample": ["room_a"]}` writes only

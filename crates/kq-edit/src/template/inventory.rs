@@ -31,6 +31,8 @@ pub struct IndexedLayout {
     pub bif_room_layouts: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub bif_visibility_rooms: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub loose_room_shapes: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub bif_missing_room_resources: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -140,6 +142,7 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
         bif_table_shapes: BTreeMap::new(),
         bif_room_layouts: BTreeMap::new(),
         bif_visibility_rooms: BTreeMap::new(),
+        loose_room_shapes: BTreeMap::new(),
         bif_missing_room_resources: Vec::new(),
         capsule_area_rooms: BTreeMap::new(),
         capsule_room_layouts: BTreeMap::new(),
@@ -263,21 +266,35 @@ pub fn capture_room_shapes(index: &Index, layout: &mut IndexedLayout) -> Result<
         let invalid_format =
             |error: odyssey_formats::error::PatchError| invalid(&locator(), &error.to_string());
         let (directory, names) = match (source, extension) {
-            (SourceKind::Chitin, Some("lyt")) => {
-                let (lyt, _) = LytFile::parse_compatible(&read_resource(index, resource)?)
-                    .map_err(invalid_format)?;
-                (
-                    &mut layout.bif_room_layouts,
-                    lyt.rooms.into_iter().map(|room| room.model).collect(),
-                )
-            }
-            (SourceKind::Chitin, Some("vis")) => {
-                let (vis, _) = VisFile::parse_compatible(&read_resource(index, resource)?)
-                    .map_err(invalid_format)?;
-                (
-                    &mut layout.bif_visibility_rooms,
-                    vis.rooms.into_keys().collect(),
-                )
+            (SourceKind::Chitin | SourceKind::Override, Some(ext @ ("lyt" | "vis"))) => {
+                let bytes = read_resource(index, resource)?;
+                let names = if ext == "lyt" {
+                    let (lyt, _) = LytFile::parse_compatible(&bytes).map_err(invalid_format)?;
+                    lyt.rooms.into_iter().map(|room| room.model).collect()
+                } else {
+                    let (vis, _) = VisFile::parse_compatible(&bytes).map_err(invalid_format)?;
+                    vis.rooms.into_keys().collect()
+                };
+                if source == SourceKind::Override {
+                    let relative =
+                        index
+                            .file(resource)
+                            .strip_prefix(&index.root)
+                            .map_err(|_| {
+                                invalid(&locator(), "room file is outside the installation")
+                            })?;
+                    let path = portable_path(relative)?;
+                    if layout.loose_room_shapes.insert(path, names).is_some() {
+                        return Err(invalid(&locator(), "duplicate loose room shape"));
+                    }
+                    continue;
+                }
+                let directory = if ext == "lyt" {
+                    &mut layout.bif_room_layouts
+                } else {
+                    &mut layout.bif_visibility_rooms
+                };
+                (directory, names)
             }
             (SourceKind::ModuleRim | SourceKind::ModuleMod, Some("lyt" | "vis")) => {
                 let relative = index
