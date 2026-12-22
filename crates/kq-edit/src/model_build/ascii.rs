@@ -1375,7 +1375,10 @@ fn decoded_header(model: &kq_format::mdl::Model) -> Result<AsciiHeader> {
     })
 }
 
-pub(super) fn parse_model(model: &kq_format::mdl::Model) -> Result<TileAscii> {
+pub(super) fn parse_model(
+    model: &kq_format::mdl::Model,
+    use_stored_vertices: bool,
+) -> Result<TileAscii> {
     use kq_format::mdl::NodeKind;
     let root = model.root.as_deref().context("model has no root node")?;
     ensure!(
@@ -1452,6 +1455,9 @@ pub(super) fn parse_model(model: &kq_format::mdl::Model) -> Result<TileAscii> {
             mode,
         )
     };
+    if use_stored_vertices {
+        return parse_tile(&project(VertexProjectionMode::Stored)?);
+    }
     let flat = project(VertexProjectionMode::Flat)?;
     match parse_tile(&flat) {
         Err(error) if error.is::<CancelledSmoothingNormal>() => {
@@ -2177,7 +2183,7 @@ donemodel room
             let pair = super::super::encode_tile(game, &parse_tile(source).unwrap()).unwrap();
             let path = std::path::Path::new("room.mdl");
             let model = kq_format::mdl::read_with_mdx(&pair.mdl, &pair.mdx, path).unwrap();
-            let document = parse_model(&model).unwrap();
+            let document = parse_model(&model, false).unwrap();
             let rebuilt = super::super::encode_tile(game, &document).unwrap();
             assert_eq!((rebuilt.mdl, rebuilt.mdx), (pair.mdl, pair.mdx));
         }

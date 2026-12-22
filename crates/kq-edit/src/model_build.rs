@@ -141,20 +141,21 @@ pub fn model_build_ascii_with_sources(
     output: &Path,
     dry_run: bool,
 ) -> Result<ModelReport> {
-    build_ascii(game, source, sources, output, dry_run, None)
+    model_build_ascii_with_mdx_layout(game, source, sources, output, dry_run, None)
 }
 
-fn build_ascii(
+/// Build ASCII with optional source MDX offsets and padding.
+pub fn model_build_ascii_with_mdx_layout(
     game: Game,
     source: &str,
     sources: ModelBuildSources<'_>,
     output: &Path,
     dry_run: bool,
-    authored_bounds: Option<&kq_format::mdl::Model>,
+    mdx_layout: Option<&ModelBytes>,
 ) -> Result<ModelReport> {
     let tile =
         ascii::parse_tile(source).map_err(|err| crate::EditError::Format(format!("{err:#}")))?;
-    build_tile(game, &tile, sources, output, dry_run, authored_bounds)
+    build_tile(game, &tile, sources, output, dry_run, None, mdx_layout)
 }
 
 fn build_tile(
@@ -164,6 +165,7 @@ fn build_tile(
     output: &Path,
     dry_run: bool,
     authored_bounds: Option<&kq_format::mdl::Model>,
+    mdx_layout: Option<&ModelBytes>,
 ) -> Result<ModelReport> {
     let name = &tile.name;
     let output = fresh_root::destination(output)?;
@@ -179,6 +181,11 @@ fn build_tile(
     if let Some(source) = sources.node_numbering {
         pair = pair
             .with_source_node_numbering(source)
+            .map_err(|error| crate::EditError::Format(error.to_string()))?;
+    }
+    if let Some(source) = mdx_layout {
+        pair = pair
+            .with_source_mdx_layout(source)
             .map_err(|error| crate::EditError::Format(error.to_string()))?;
     }
     if let Some(original) = sources.controller_layout {
@@ -298,7 +305,28 @@ pub fn model_build_document_with_sources(
     dry_run: bool,
     preserve_bounds: bool,
 ) -> Result<ModelReport> {
-    let tile = ascii::parse_model(model)
+    model_build_document_with_mdx_layout(
+        game,
+        model,
+        sources,
+        output,
+        dry_run,
+        preserve_bounds,
+        None,
+    )
+}
+
+/// Build decoded JSON with optional source MDX offsets and stored vertex rows.
+pub fn model_build_document_with_mdx_layout(
+    game: Game,
+    model: &kq_format::mdl::Model,
+    sources: ModelBuildSources<'_>,
+    output: &Path,
+    dry_run: bool,
+    preserve_bounds: bool,
+    mdx_layout: Option<&ModelBytes>,
+) -> Result<ModelReport> {
+    let tile = ascii::parse_model(model, mdx_layout.is_some())
         .map_err(|error| crate::EditError::Format(format!("{error:#}")))?;
     build_tile(
         game,
@@ -307,6 +335,7 @@ pub fn model_build_document_with_sources(
         output,
         dry_run,
         preserve_bounds.then_some(model),
+        mdx_layout,
     )
 }
 

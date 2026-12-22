@@ -634,6 +634,13 @@ JSON, pass `--preserve-bounds` if the source bounds differ from the values
 computed by a rebuild. KQ previews and validates the edited pair before
 writing. Changes to model data outside the controller arrays are rejected.
 
+Use `--mdx-layout-from original.mdl` or MCP `mdx_layout_from` to place
+rebuilt vertex rows at their original MDX offsets and retain bytes between
+the rows. Keep the companion `original.mdx` next to the MDL. Decoded
+`model-json` input uses its stored vertex rows in this mode. The source
+and rebuilt meshes must match in node paths, vertex counts, strides, and
+channel layouts. The MDL is still rebuilt.
+
 On a render mesh, use `alpha 0.625` for static opacity and
 `selfillumcolor 0.25 0.5 0.75` for its static RGB self-illumination. These
 become time-zero native controllers. The decoded JSON uses the corresponding
