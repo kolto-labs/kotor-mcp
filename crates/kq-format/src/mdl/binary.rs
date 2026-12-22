@@ -1242,6 +1242,7 @@ impl<'a> Ctx<'a, '_> {
             }
             let data_at = data.saturating_add(data_off.saturating_mul(4));
             let mut rows = Vec::new();
+            let mut packed_orientation_words = Vec::new();
             if type_id == 20 && column_count == 2 {
                 self.compress_quaternions = 1;
                 if ptr_ok(data_at, self.geom.len(), keys.len() * 4) {
@@ -1252,6 +1253,9 @@ impl<'a> Ctx<'a, '_> {
                         .map(|(clip, packed)| packed.entry((clip, node_id)).or_default());
                     for time in keys {
                         let word = dr.u32()?;
+                        if self.animation_index.is_some() {
+                            packed_orientation_words.push(word);
+                        }
                         if let Some(packed) = capture.as_deref_mut() {
                             packed.push(PackedOrientationKey { time, word });
                         }
@@ -1284,6 +1288,7 @@ impl<'a> Ctx<'a, '_> {
                 controller_type: type_id,
                 bezier,
                 rows,
+                packed_orientation_words,
             });
         }
         Ok(out)

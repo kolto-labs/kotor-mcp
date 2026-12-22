@@ -3,8 +3,9 @@
 use anyhow::{bail, ensure, Context, Result};
 use kq_format::mdl::{controller_id, controller_name, NodeKind, Quat};
 use odyssey_formats::mdl::{
-    emitter_animation_columns, AnimationEvent, AnimationTrack, EmitterCurve, Keyframe,
-    LightScalarProperty, PackedOrientationKey, TileLightTrack, TileNodeTrack,
+    decode_packed_orientation, emitter_animation_columns, AnimationEvent, AnimationTrack,
+    EmitterCurve, Keyframe, LightScalarProperty, PackedOrientationKey, TileLightTrack,
+    TileNodeTrack,
 };
 use std::iter::Peekable;
 
@@ -543,6 +544,41 @@ pub(super) fn project_clips(
     Ok(text)
 }
 
+fn document_packed_keys(
+    controller: &kq_format::mdl::Controller,
+) -> Result<Option<Vec<PackedOrientationKey>>> {
+    if controller.packed_orientation_words.is_empty() {
+        return Ok(None);
+    }
+    ensure!(
+        controller.controller_type == 20
+            && !controller.bezier
+            && controller.packed_orientation_words.len() == controller.rows.len(),
+        "packed rotation words require one word per linear orientation key"
+    );
+    let keys = controller
+        .rows
+        .iter()
+        .zip(&controller.packed_orientation_words)
+        .map(|(row, &word)| {
+            let rotation: [f32; 4] = row
+                .data
+                .as_slice()
+                .try_into()
+                .context("packed orientation needs an XYZW quaternion")?;
+            if rotation.map(f32::to_bits) == decode_packed_orientation(word).map(f32::to_bits) {
+                Ok(PackedOrientationKey {
+                    time: row.time,
+                    word,
+                })
+            } else {
+                Ok(PackedOrientationKey::from_quaternion(row.time, rotation)?)
+            }
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Some(keys))
+}
+
 fn project_node(
     text: &mut String,
     node: &kq_format::mdl::Node,
@@ -558,7 +594,11 @@ fn project_node(
     writeln!(text, "  node dummy {}", node.name)?;
     writeln!(text, "    parent {parent}")?;
     for controller in &node.controllers {
-        if let (20, Some(keys)) = (controller.controller_type, packed) {
+        let document_keys = document_packed_keys(controller)?;
+        if let (20, Some(keys)) = (
+            controller.controller_type,
+            packed.or(document_keys.as_deref()),
+        ) {
             ensure!(
                 keys.len() == controller.rows.len(),
                 "invalid packed orientation rows"
