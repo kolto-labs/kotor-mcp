@@ -641,6 +641,11 @@ the rows. Keep the companion `original.mdx` next to the MDL. Decoded
 and rebuilt meshes must match in node paths, vertex counts, strides, and
 channel layouts. The MDL is still rebuilt.
 
+Pass `--face-metadata-from original.mdl` or MCP `face_metadata_from` to keep
+source face planes and neighbor indices when the positions and ordered face
+indices match. Surface IDs still come from the rebuilt model. This works
+alongside MDX layout preservation.
+
 On a render mesh, use `alpha 0.625` for static opacity and
 `selfillumcolor 0.25 0.5 0.75` for its static RGB self-illumination. These
 become time-zero native controllers. The decoded JSON uses the corresponding

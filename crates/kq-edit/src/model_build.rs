@@ -103,6 +103,13 @@ pub struct ModelBuildSources<'a> {
     pub controller_layout: Option<&'a ModelBytes>,
 }
 
+/// Optional source data for preserving portions of a rebuilt mesh.
+#[derive(Clone, Copy, Default)]
+pub struct ModelMeshSources<'a> {
+    pub mdx_layout: Option<&'a ModelBytes>,
+    pub face_metadata: Option<&'a [u8]>,
+}
+
 /// Build ASCII tile geometry and clips.
 pub fn model_build_ascii(
     game: Game,
@@ -153,9 +160,31 @@ pub fn model_build_ascii_with_mdx_layout(
     dry_run: bool,
     mdx_layout: Option<&ModelBytes>,
 ) -> Result<ModelReport> {
+    model_build_ascii_with_mesh_sources(
+        game,
+        source,
+        sources,
+        output,
+        dry_run,
+        ModelMeshSources {
+            mdx_layout,
+            ..Default::default()
+        },
+    )
+}
+
+/// Build ASCII with optional source vertex layout and face metadata.
+pub fn model_build_ascii_with_mesh_sources(
+    game: Game,
+    source: &str,
+    sources: ModelBuildSources<'_>,
+    output: &Path,
+    dry_run: bool,
+    meshes: ModelMeshSources<'_>,
+) -> Result<ModelReport> {
     let tile =
         ascii::parse_tile(source).map_err(|err| crate::EditError::Format(format!("{err:#}")))?;
-    build_tile(game, &tile, sources, output, dry_run, None, mdx_layout)
+    build_tile(game, &tile, sources, output, dry_run, None, meshes)
 }
 
 fn build_tile(
@@ -165,7 +194,7 @@ fn build_tile(
     output: &Path,
     dry_run: bool,
     authored_bounds: Option<&kq_format::mdl::Model>,
-    mdx_layout: Option<&ModelBytes>,
+    meshes: ModelMeshSources<'_>,
 ) -> Result<ModelReport> {
     let name = &tile.name;
     let output = fresh_root::destination(output)?;
@@ -183,9 +212,14 @@ fn build_tile(
             .with_source_node_numbering(source)
             .map_err(|error| crate::EditError::Format(error.to_string()))?;
     }
-    if let Some(source) = mdx_layout {
+    if let Some(source) = meshes.mdx_layout {
         pair = pair
             .with_source_mdx_layout(source)
+            .map_err(|error| crate::EditError::Format(error.to_string()))?;
+    }
+    if let Some(source) = meshes.face_metadata {
+        pair = pair
+            .with_source_face_metadata(source)
             .map_err(|error| crate::EditError::Format(error.to_string()))?;
     }
     if let Some(original) = sources.controller_layout {
@@ -326,7 +360,31 @@ pub fn model_build_document_with_mdx_layout(
     preserve_bounds: bool,
     mdx_layout: Option<&ModelBytes>,
 ) -> Result<ModelReport> {
-    let tile = ascii::parse_model(model, mdx_layout.is_some())
+    model_build_document_with_mesh_sources(
+        game,
+        model,
+        sources,
+        output,
+        dry_run,
+        preserve_bounds,
+        ModelMeshSources {
+            mdx_layout,
+            ..Default::default()
+        },
+    )
+}
+
+/// Build decoded JSON with optional source vertex layout and face metadata.
+pub fn model_build_document_with_mesh_sources(
+    game: Game,
+    model: &kq_format::mdl::Model,
+    sources: ModelBuildSources<'_>,
+    output: &Path,
+    dry_run: bool,
+    preserve_bounds: bool,
+    meshes: ModelMeshSources<'_>,
+) -> Result<ModelReport> {
+    let tile = ascii::parse_model(model, meshes.mdx_layout.is_some())
         .map_err(|error| crate::EditError::Format(format!("{error:#}")))?;
     build_tile(
         game,
@@ -335,7 +393,7 @@ pub fn model_build_document_with_mdx_layout(
         output,
         dry_run,
         preserve_bounds.then_some(model),
-        mdx_layout,
+        meshes,
     )
 }
 

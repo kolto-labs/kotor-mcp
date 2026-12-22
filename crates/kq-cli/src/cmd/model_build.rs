@@ -1,8 +1,8 @@
 use crate::{exit, Ctx};
 use anyhow::{Context, Result};
 use kq_edit::model_build::{
-    model_build, model_build_ascii_with_mdx_layout, model_build_document_with_mdx_layout,
-    ModelBuildSources, StaticMesh,
+    model_build, model_build_ascii_with_mesh_sources, model_build_document_with_mesh_sources,
+    ModelBuildSources, ModelMeshSources, StaticMesh,
 };
 use kq_index::Game;
 use odyssey_formats::mdl::ModelBytes;
@@ -34,6 +34,9 @@ pub struct Args {
     /// Original PC pair that supplies MDX offsets and padding. Model JSON uses its stored vertex rows.
     #[arg(long, value_name = "FILE")]
     mdx_layout_from: Option<PathBuf>,
+    /// Original PC MDL that supplies face planes and neighbors for unchanged geometry.
+    #[arg(long, value_name = "FILE")]
+    face_metadata_from: Option<PathBuf>,
     /// New directory for the MDL and MDX, under an existing parent.
     #[arg(long, value_name = "DIR")]
     output: PathBuf,
@@ -84,6 +87,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             args.mdx_layout_from.is_none(),
             "--mdx-layout-from requires ascii or model-json input"
         );
+        anyhow::ensure!(
+            args.face_metadata_from.is_none(),
+            "--face-metadata-from requires ascii or model-json input"
+        );
     }
     let read_binary = |path: Option<&PathBuf>| {
         path.map(|path| fs::read(path).with_context(|| format!("opening {}", path.display())))
@@ -111,6 +118,11 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     };
     let layout = read_pair(args.controller_layout_from.as_ref())?;
     let mdx_layout = read_pair(args.mdx_layout_from.as_ref())?;
+    let face_metadata = read_binary(args.face_metadata_from.as_ref())?;
+    let meshes = ModelMeshSources {
+        mdx_layout: mdx_layout.as_ref(),
+        face_metadata: face_metadata.as_deref(),
+    };
     let sources = ModelBuildSources {
         controller_layout: layout.as_ref(),
         supermodel: parent.as_deref(),
@@ -127,13 +139,13 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 .with_context(|| format!("reading mesh JSON from {}", args.input.display()))?;
             model_build(game, &mesh, &args.output, args.dry_run)?
         }
-        InputFormat::Ascii => model_build_ascii_with_mdx_layout(
+        InputFormat::Ascii => model_build_ascii_with_mesh_sources(
             game,
             std::str::from_utf8(&bytes)?,
             sources,
             &args.output,
             args.dry_run,
-            mdx_layout.as_ref(),
+            meshes,
         )
         .with_context(|| format!("compiling ASCII MDL from {}", args.input.display()))?,
         InputFormat::ModelJson => {
@@ -157,14 +169,14 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 serde_json::from_value(model_value).with_context(|| {
                     format!("reading decoded MDL document from {}", args.input.display())
                 })?;
-            model_build_document_with_mdx_layout(
+            model_build_document_with_mesh_sources(
                 game,
                 &model,
                 sources,
                 &args.output,
                 args.dry_run,
                 args.preserve_bounds,
-                mdx_layout.as_ref(),
+                meshes,
             )
             .with_context(|| format!("compiling model JSON from {}", args.input.display()))?
         }
