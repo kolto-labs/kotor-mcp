@@ -28,6 +28,8 @@ pub struct RetailLayout {
     #[serde(default)]
     pub bmp_sizes: BTreeMap<String, [u16; 2]>,
     #[serde(default)]
+    pub riff_mp3_files: BTreeSet<String>,
+    #[serde(default)]
     pub capsule_members: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub capsule_area_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
@@ -224,6 +226,8 @@ pub struct RetailLayoutReport {
     pub unsupported_files: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub bmp_sizes: BTreeMap<String, [u16; 2]>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub riff_mp3_files: BTreeSet<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub generated_members: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -494,6 +498,7 @@ pub(super) fn plan(
         generated_files: Vec::new(),
         unsupported_files: Vec::new(),
         bmp_sizes: BTreeMap::new(),
+        riff_mp3_files: BTreeSet::new(),
         generated_members: BTreeMap::new(),
         capsule_area_rooms: BTreeMap::new(),
         capsule_room_layouts: BTreeMap::new(),
@@ -601,6 +606,20 @@ pub(super) fn plan(
         .iter()
         .map(|path| (path.to_ascii_lowercase(), path))
         .collect();
+    for path in &layout.riff_mp3_files {
+        let Some(actual) = generated
+            .get(&path.to_ascii_lowercase())
+            .filter(|path| extension(path) == "mp3")
+        else {
+            return Err(invalid(
+                path,
+                "expected a listed MP3 file for RIFF wrapping",
+            ));
+        };
+        if !report.riff_mp3_files.insert((*actual).clone()) {
+            return Err(invalid(path, "duplicate RIFF MP3 file"));
+        }
+    }
     for (bitmap, size) in &layout.bmp_sizes {
         let Some(path) = generated
             .get(&bitmap.to_ascii_lowercase())
@@ -1152,6 +1171,8 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
             } else {
                 fixture_vis(rooms)?
             }
+        } else if report.riff_mp3_files.contains(path) {
+            include_bytes!("media/study_riff_mp3.wav").to_vec()
         } else if let Some(size) = report.bmp_sizes.get(path) {
             fixture_files::bmp(*size)
         } else if let Some((name, is_mdl)) = override_model_part(path) {
@@ -1482,6 +1503,7 @@ mod tests {
         let layout = RetailLayout {
             game: Game::K2,
             bmp_sizes: BTreeMap::from([("launcher/sample.bmp".into(), [7, 3])]),
+            riff_mp3_files: BTreeSet::new(),
             files: [
                 "data/templates.bif",
                 "data/models.bif",
@@ -1844,6 +1866,7 @@ mod tests {
             let layout = RetailLayout {
                 game: Game::K1,
                 bmp_sizes: BTreeMap::new(),
+                riff_mp3_files: BTreeSet::new(),
                 files: paths.into_iter().map(str::to_owned).collect(),
                 capsule_members: BTreeMap::new(),
                 capsule_area_rooms: BTreeMap::new(),

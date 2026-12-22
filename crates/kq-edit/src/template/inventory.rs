@@ -1,6 +1,7 @@
 //! Project an installation index into names-only template inputs.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 use kq_index::{index::native_capsule_entries, read_resource, Game, Index, RootKind, SourceKind};
@@ -23,6 +24,8 @@ use super::{STARTER_CURSOR_BIF, STARTER_MODULE};
 pub struct IndexedLayout {
     pub game: Game,
     pub files: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub riff_mp3_files: BTreeSet<String>,
     pub capsule_members: BTreeMap<String, BTreeSet<String>>,
     pub bif_members: BTreeMap<String, BTreeSet<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -137,6 +140,7 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
     Ok(IndexedLayout {
         game: index.game,
         files: files.into_values().collect(),
+        riff_mp3_files: BTreeSet::new(),
         capsule_members,
         bif_members,
         bif_table_shapes: BTreeMap::new(),
@@ -184,6 +188,36 @@ pub fn capture_all_file_paths(index: &Index, layout: &mut IndexedLayout) -> Resu
         }
     }
     layout.files = files.into_values().collect();
+    Ok(())
+}
+
+/// Find listed MP3 files whose MPEG frames are wrapped in RIFF/WAVE.
+pub fn capture_audio_shapes(index: &Index, layout: &mut IndexedLayout) -> Result<()> {
+    const WAVE_FORMAT_MPEGLAYER3: u16 = 0x0055;
+
+    for path in &layout.files {
+        let relative = Path::new(path);
+        if !relative
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("mp3"))
+        {
+            continue;
+        }
+        let absolute = index.root.join(relative);
+        let mut file = fs::File::open(&absolute)?;
+        let mut bytes = Vec::with_capacity(12);
+        (&mut file).take(12).read_to_end(&mut bytes)?;
+        if !bytes.starts_with(b"RIFF") || bytes.get(8..12) != Some(b"WAVE") {
+            continue;
+        }
+        file.read_to_end(&mut bytes)?;
+        let info = kq_format::wav::read(&bytes, &absolute)
+            .map_err(|error| invalid(path, &error.to_string()))?;
+        if info.encoding == Some(WAVE_FORMAT_MPEGLAYER3) {
+            layout.riff_mp3_files.insert(path.clone());
+        }
+    }
     Ok(())
 }
 
