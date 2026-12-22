@@ -1,7 +1,7 @@
 use crate::{exit, Ctx};
 use anyhow::{Context, Result};
 use kq_edit::model_build::{
-    model_build, model_build_ascii_with_mesh_sources, model_build_document_with_mesh_sources,
+    model_build, model_build_ascii_with_statistics, model_build_document_with_mesh_sources,
     ModelBuildSources, ModelMeshSources, StaticMesh,
 };
 use kq_index::Game;
@@ -43,6 +43,9 @@ pub struct Args {
     /// Keep the bounds and radii from a decoded model JSON document.
     #[arg(long)]
     preserve_bounds: bool,
+    /// Keep explicit ASCII bounds, radii, mesh centroids, and surface areas.
+    #[arg(long)]
+    preserve_ascii_statistics: bool,
     /// Encode and report both resources without publishing them.
     #[arg(long)]
     dry_run: bool,
@@ -65,6 +68,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     anyhow::ensure!(
         !args.preserve_bounds || matches!(args.input_format, InputFormat::ModelJson),
         "--preserve-bounds requires model-json input"
+    );
+    anyhow::ensure!(
+        !args.preserve_ascii_statistics || matches!(args.input_format, InputFormat::Ascii),
+        "--preserve-ascii-statistics requires ascii input"
     );
     if matches!(args.input_format, InputFormat::Json) {
         anyhow::ensure!(
@@ -139,13 +146,14 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 .with_context(|| format!("reading mesh JSON from {}", args.input.display()))?;
             model_build(game, &mesh, &args.output, args.dry_run)?
         }
-        InputFormat::Ascii => model_build_ascii_with_mesh_sources(
+        InputFormat::Ascii => model_build_ascii_with_statistics(
             game,
             std::str::from_utf8(&bytes)?,
             sources,
             &args.output,
             args.dry_run,
             meshes,
+            args.preserve_ascii_statistics,
         )
         .with_context(|| format!("compiling ASCII MDL from {}", args.input.display()))?,
         InputFormat::ModelJson => {

@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::{bail, ensure, Context, Result};
 use odyssey_formats::mdl::{
-    MeshHeaderAppearance, MeshUvAnimation, ModelClassification, TileMeshAppearance, TileSettings,
+    set_pc_model_bounds, set_pc_model_mesh_statistics, MeshHeaderAppearance, MeshStatistics,
+    MeshUvAnimation, ModelBounds, ModelClassification, TileMeshAppearance, TileSettings,
 };
 
 use super::{MeshLightmap, MeshVertex, StaticMesh};
@@ -34,7 +35,38 @@ struct Face {
 }
 
 #[derive(Default)]
+pub(super) struct StoredStatistics {
+    min: Option<Position>,
+    max: Option<Position>,
+    radius: Option<f32>,
+    mesh: MeshStatistics,
+}
+
+impl StoredStatistics {
+    pub(super) fn read(&mut self, directive: &str, fields: &[&str]) -> Result<()> {
+        match directive {
+            "bmin" => self.min = Some(numbers(fields)?),
+            "bmax" => self.max = Some(numbers(fields)?),
+            "radius" => self.radius = Some(numbers::<1>(fields)?[0]),
+            "average" => self.mesh.centroid = Some(numbers(fields)?),
+            "area" => self.mesh.surface_area = Some(numbers::<1>(fields)?[0]),
+            _ => unreachable!("unexpected stored statistics directive"),
+        }
+        Ok(())
+    }
+
+    fn bounds(&self, name: &str) -> Result<Option<ModelBounds>> {
+        match (self.min, self.max, self.radius) {
+            (None, None, None) => Ok(None),
+            (Some(min), Some(max), Some(radius)) => Ok(Some(ModelBounds { min, max, radius })),
+            _ => bail!("{name} needs bmin, bmax and radius to preserve stored bounds"),
+        }
+    }
+}
+
+#[derive(Default)]
 struct Geometry {
+    statistics: StoredStatistics,
     position: [f32; 3],
     orientation: Option<[f32; 4]>,
     scale: Option<f32>,
@@ -368,6 +400,8 @@ pub(super) struct AsciiHeader {
 
 pub(super) struct TileAscii {
     pub name: String,
+    model_statistics: StoredStatistics,
+    mesh_statistics: Vec<(String, StoredStatistics)>,
     pub supermodel: Option<String>,
     pub meshes: Vec<NamedMesh>,
     pub mesh_transforms: Vec<odyssey_formats::mdl::TileMeshTransform>,
@@ -387,6 +421,36 @@ pub(super) struct TileAscii {
     pub header: AsciiHeader,
     pub groups: Vec<super::hierarchy::Group>,
     pub attachments: Vec<(String, String)>,
+}
+
+impl TileAscii {
+    pub(super) fn apply_stored_statistics(&self, mdl: &mut [u8]) -> Result<()> {
+        let meshes = self
+            .mesh_statistics
+            .iter()
+            .map(|(name, stats)| (name.as_str(), stats))
+            .chain(
+                self.collision
+                    .iter()
+                    .map(|node| (node.name.as_str(), &node.statistics)),
+            );
+        let mut bounds = Vec::new();
+        let mut statistics = Vec::new();
+        for (name, values) in meshes {
+            if let Some(value) = values.bounds(name)? {
+                bounds.push((name, value));
+            }
+            if values.mesh != MeshStatistics::default() {
+                statistics.push((name, values.mesh));
+            }
+        }
+        let model_bounds = self.model_statistics.bounds(&self.name)?;
+        if model_bounds.is_some() || !bounds.is_empty() {
+            set_pc_model_bounds(mdl, model_bounds, &bounds)?;
+        }
+        set_pc_model_mesh_statistics(mdl, &statistics)?;
+        Ok(())
+    }
 }
 
 pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
@@ -416,6 +480,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let mut inline_vertices = false;
     let mut animations = Vec::new();
     let mut header = AsciiHeader::default();
+    let mut model_statistics = StoredStatistics::default();
     let mut subclass = None;
     let mut compress_quaternions = None;
     let mut section = Section::Header;
@@ -606,11 +671,11 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     braced_node = false;
                     section = Section::Geometry;
                 }
-                (Section::Geometry | Section::Mesh, "bmin" | "bmax" | "average", values) => {
-                    numbers::<3>(values)?;
+                (Section::Geometry, "bmin" | "bmax" | "radius" | "average" | "area", values) => {
+                    model_statistics.read(&key, values)?;
                 }
-                (Section::Geometry | Section::Mesh, "radius" | "area", values) => {
-                    numbers::<1>(values)?;
+                (Section::Mesh, "bmin" | "bmax" | "radius" | "average" | "area", values) => {
+                    geometry.statistics.read(&key, values)?;
                 }
                 (Section::Mesh, "ambient" | "diffuse" | "transparencyhint", values) => {
                     read_header_appearance(&mut geometry.header_appearance, &key, values)?;
@@ -847,6 +912,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let mut lightsabers = Vec::new();
     let mut uv_animations = Vec::new();
     let mut inverted_counters = Vec::new();
+    let mut mesh_statistics = Vec::with_capacity(meshes.len());
     for (index, (node, mut geometry)) in meshes.into_iter().enumerate() {
         if let Some(blade) = geometry.lightsaber.take() {
             ensure!(
@@ -908,6 +974,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 geometry.faces.iter().map(|face| face.material).collect(),
             ));
         }
+        mesh_statistics.push((node.clone(), std::mem::take(&mut geometry.statistics)));
         let (mesh, deformation) = geometry.into_mesh(name)?;
         encoded_meshes.push((node, mesh));
         match deformation {
@@ -926,6 +993,8 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     header.subclass = subclass.unwrap_or_else(|| header.class.default_subclass());
     Ok(TileAscii {
         name: name.into(),
+        model_statistics,
+        mesh_statistics,
         supermodel,
         meshes: encoded_meshes,
         mesh_transforms,

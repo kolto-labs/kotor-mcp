@@ -1705,6 +1705,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
                 "input": { "type": "string", "description": "Path to a mesh JSON, decoded MDL JSON or ASCII MDL." },
                 "input_format": { "type": "string", "enum": ["json", "ascii", "model-json"], "default": "json" },
                 "preserve_bounds": { "type": "boolean", "description": "Keep explicit bounds and radii from model-json input." },
+                "preserve_ascii_statistics": { "type": "boolean", "description": "Keep explicit ASCII bounds, radii, mesh centroids, and surface areas." },
                 "controller_metadata_from": { "type": "string", "description": "Original PC MDL whose unchanged controller records supply native metadata." },
                 "node_numbering_from": { "type": "string", "description": "Standalone original PC MDL that supplies node IDs and name order." },
                 "controller_layout_from": { "type": "string", "description": "Original PC MDL with companion MDX whose physical layout receives controller edits." },
@@ -2722,6 +2723,11 @@ pub fn build_argv(
             opt(&mut argv, "supermodel", a.str("supermodel")?);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "preserve-bounds", a.bool("preserve_bounds")?);
+            flag(
+                &mut argv,
+                "preserve-ascii-statistics",
+                a.bool("preserve_ascii_statistics")?,
+            );
             opt(
                 &mut argv,
                 "controller-metadata-from",

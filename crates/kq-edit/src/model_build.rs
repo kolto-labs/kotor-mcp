@@ -182,9 +182,35 @@ pub fn model_build_ascii_with_mesh_sources(
     dry_run: bool,
     meshes: ModelMeshSources<'_>,
 ) -> Result<ModelReport> {
+    model_build_ascii_with_statistics(game, source, sources, output, dry_run, meshes, false)
+}
+
+/// Build ASCII and optionally keep stored model bounds and mesh statistics.
+pub fn model_build_ascii_with_statistics(
+    game: Game,
+    source: &str,
+    sources: ModelBuildSources<'_>,
+    output: &Path,
+    dry_run: bool,
+    meshes: ModelMeshSources<'_>,
+    preserve_statistics: bool,
+) -> Result<ModelReport> {
     let tile =
         ascii::parse_tile(source).map_err(|err| crate::EditError::Format(format!("{err:#}")))?;
-    build_tile(game, &tile, sources, output, dry_run, None, meshes)
+    build_tile(
+        game,
+        &tile,
+        sources,
+        output,
+        dry_run,
+        preserve_statistics.then_some(AuthoredHeader::Ascii),
+        meshes,
+    )
+}
+
+enum AuthoredHeader<'a> {
+    Ascii,
+    DocumentBounds(&'a kq_format::mdl::Model),
 }
 
 fn build_tile(
@@ -193,14 +219,18 @@ fn build_tile(
     sources: ModelBuildSources<'_>,
     output: &Path,
     dry_run: bool,
-    authored_bounds: Option<&kq_format::mdl::Model>,
+    authored_header: Option<AuthoredHeader<'_>>,
     meshes: ModelMeshSources<'_>,
 ) -> Result<ModelReport> {
     let name = &tile.name;
     let output = fresh_root::destination(output)?;
     let mut pair = encode_tile_with_supermodel(game, tile, sources.supermodel)?;
-    if let Some(model) = authored_bounds {
-        apply_document_bounds(&mut pair.mdl, model)?;
+    match authored_header {
+        Some(AuthoredHeader::Ascii) => tile
+            .apply_stored_statistics(&mut pair.mdl)
+            .map_err(|error| crate::EditError::Format(format!("{error:#}")))?,
+        Some(AuthoredHeader::DocumentBounds(model)) => apply_document_bounds(&mut pair.mdl, model)?,
+        None => {}
     }
     if let Some(source) = sources.controller_metadata {
         pair = pair
@@ -392,7 +422,7 @@ pub fn model_build_document_with_mesh_sources(
         sources,
         output,
         dry_run,
-        preserve_bounds.then_some(model),
+        preserve_bounds.then_some(AuthoredHeader::DocumentBounds(model)),
         meshes,
     )
 }

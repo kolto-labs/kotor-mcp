@@ -614,6 +614,12 @@ to keep the model's `bmin`, `bmax` and `radius` and the bounds and radius of
 each mesh that has bounds in the document. Without the flag, the writer
 calculates these values from the geometry.
 
+For ASCII input, pass `--preserve-ascii-statistics` or MCP
+`preserve_ascii_statistics: true` to keep explicit model and mesh bounds and
+radii as well as mesh `average` (centroid) and `area` values. If you supply bounds
+for the model or a mesh, include `bmin`, `bmax` and `radius` together. Fields
+omitted from the source keep the generated values.
+
 Pass `--controller-metadata-from original.mdl` or MCP
 `controller_metadata_from: "original.mdl"` with ASCII or decoded model JSON
 to retain the source MDL's controller metadata. The rebuild must have the same
