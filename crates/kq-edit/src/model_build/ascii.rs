@@ -458,6 +458,10 @@ impl TileAscii {
 }
 
 pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
+    parse_tile_geometry(text, false)
+}
+
+fn parse_tile_geometry(text: &str, allow_empty_render_mesh: bool) -> Result<TileAscii> {
     let mut lines = text
         .trim_start_matches('\u{feff}')
         .lines()
@@ -989,7 +993,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
             ));
         }
         mesh_statistics.push((node.clone(), std::mem::take(&mut geometry.statistics)));
-        let (mesh, deformation) = geometry.into_mesh(name)?;
+        let (mesh, deformation) = geometry.into_mesh(name, allow_empty_render_mesh)?;
         encoded_meshes.push((node, mesh));
         match deformation {
             Some(Deformation::Dangly(dangly)) => deformations.push((index, dangly)),
@@ -1048,7 +1052,11 @@ enum Deformation {
 struct CancelledSmoothingNormal(usize);
 
 impl Geometry {
-    fn into_mesh(mut self, name: &str) -> Result<(StaticMesh, Option<Deformation>)> {
+    fn into_mesh(
+        mut self,
+        name: &str,
+        allow_empty_render_mesh: bool,
+    ) -> Result<(StaticMesh, Option<Deformation>)> {
         let source_vertices = self
             .inline_vertices
             .as_ref()
@@ -1067,7 +1075,15 @@ impl Geometry {
                 .transpose()?
         };
         let texture = self.texture.context("missing diffuse texture")?;
-        ensure!(!self.faces.is_empty(), "missing triangle faces");
+        let empty_render_mesh = allow_empty_render_mesh
+            && deformation.is_none()
+            && self.lightsaber.is_none()
+            && self.lightmap.is_none()
+            && source_vertices == 0;
+        ensure!(
+            !self.faces.is_empty() || empty_render_mesh,
+            "missing triangle faces"
+        );
         if let Some(lightmapped) = self.lightmapped {
             ensure!(
                 lightmapped == self.lightmap.is_some(),
@@ -1512,6 +1528,7 @@ fn decoded_header(model: &kq_format::mdl::Model) -> Result<AsciiHeader> {
 pub(super) fn parse_model(
     model: &kq_format::mdl::Model,
     use_stored_vertices: bool,
+    allow_empty_render_mesh: bool,
 ) -> Result<TileAscii> {
     use kq_format::mdl::NodeKind;
     let root = model.root.as_deref().context("model has no root node")?;
@@ -1590,7 +1607,10 @@ pub(super) fn parse_model(
         )
     };
     if use_stored_vertices {
-        return parse_tile(&project(VertexProjectionMode::Stored)?);
+        return parse_tile_geometry(
+            &project(VertexProjectionMode::Stored)?,
+            allow_empty_render_mesh,
+        );
     }
     let flat = project(VertexProjectionMode::Flat)?;
     match parse_tile(&flat) {
@@ -2335,7 +2355,7 @@ donemodel room
             let pair = super::super::encode_tile(game, &parse_tile(source).unwrap()).unwrap();
             let path = std::path::Path::new("room.mdl");
             let model = kq_format::mdl::read_with_mdx(&pair.mdl, &pair.mdx, path).unwrap();
-            let document = parse_model(&model, false).unwrap();
+            let document = parse_model(&model, false, false).unwrap();
             let rebuilt = super::super::encode_tile(game, &document).unwrap();
             assert_eq!((rebuilt.mdl, rebuilt.mdx), (pair.mdl, pair.mdx));
         }

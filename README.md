@@ -658,7 +658,7 @@ indices match. Surface IDs still come from the rebuilt model. This works
 alongside MDX layout preservation.
 
 To edit controllers in decoded model JSON for a stock room with zero-area
-render faces, point `--controller-layout-from`, `--mdx-layout-from`, and
+render faces or an empty render mesh, point `--controller-layout-from`, `--mdx-layout-from`, and
 `--face-metadata-from` at the same original MDL with its companion MDX. KQ
 checks the ordered faces, inline positions, and stored vertex rows before
 preserving the original geometry. If you edit a vertex or use a different

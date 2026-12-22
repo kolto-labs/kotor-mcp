@@ -223,6 +223,7 @@ enum AuthoredHeader<'a> {
         model: &'a kq_format::mdl::Model,
         bounds: bool,
         mesh_statistics: bool,
+        geometry_source: Option<&'a ModelBytes>,
     },
 }
 
@@ -237,17 +238,10 @@ fn build_tile(
 ) -> Result<ModelReport> {
     let name = &tile.name;
     let output = fresh_root::destination(output)?;
-    let geometry_source = match (
-        &authored_header,
-        sources.controller_layout,
-        meshes.mdx_layout,
-        meshes.face_metadata,
-    ) {
-        (Some(AuthoredHeader::Document { .. }), Some(layout), Some(mdx), Some(faces))
-            if layout.mdl == mdx.mdl && layout.mdx == mdx.mdx && layout.mdl == faces =>
-        {
-            Some(layout)
-        }
+    let geometry_source = match authored_header {
+        Some(AuthoredHeader::Document {
+            geometry_source, ..
+        }) => geometry_source,
         _ => None,
     };
     let mut pair = encode_tile_with_supermodel(game, tile, sources.supermodel, geometry_source)?;
@@ -259,6 +253,7 @@ fn build_tile(
             model,
             bounds,
             mesh_statistics,
+            ..
         }) if bounds || mesh_statistics => {
             apply_document_header(&mut pair.mdl, model, bounds, mesh_statistics)?;
         }
@@ -492,8 +487,24 @@ pub fn model_build_document_with_options(
     dry_run: bool,
     options: ModelDocumentOptions<'_>,
 ) -> Result<ModelReport> {
-    let tile = ascii::parse_model(model, options.meshes.mdx_layout.is_some())
-        .map_err(|error| crate::EditError::Format(format!("{error:#}")))?;
+    let geometry_source = match (
+        sources.controller_layout,
+        options.meshes.mdx_layout,
+        options.meshes.face_metadata,
+    ) {
+        (Some(layout), Some(mdx), Some(faces))
+            if layout.mdl == mdx.mdl && layout.mdx == mdx.mdx && layout.mdl == faces =>
+        {
+            Some(layout)
+        }
+        _ => None,
+    };
+    let tile = ascii::parse_model(
+        model,
+        options.meshes.mdx_layout.is_some(),
+        geometry_source.is_some(),
+    )
+    .map_err(|error| crate::EditError::Format(format!("{error:#}")))?;
     build_tile(
         game,
         &tile,
@@ -504,6 +515,7 @@ pub fn model_build_document_with_options(
             model,
             bounds: options.preserve_bounds,
             mesh_statistics: options.preserve_mesh_statistics,
+            geometry_source,
         }),
         options.meshes,
     )
