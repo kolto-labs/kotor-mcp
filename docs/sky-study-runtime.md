@@ -114,6 +114,8 @@ pattern across resource names and game editions.
 Listed BMPs use an original uncompressed 24-bit pattern. Set
 `"bmp_sizes": {"launcher/example.bmp": [182, 52]}` to preserve the
 width and height for a listed path. BMPs without dimensions are 8×8.
+Listed DDS files use the compact BioWare header and original 8×8 BC3
+artwork with a complete mip chain.
 Listed PDF and RTF paths contain original fixture documentation.
 An app-ID `*_install.vdf` contains an empty Steam install script.
 The retail launcher, executables and native libraries stay outside

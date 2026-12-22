@@ -944,6 +944,13 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
         "wok" => scene::fixture_area_walkmesh()?,
         "dwk" | "pwk" => scene::fixture_object_walkmesh()?,
         "tga" => image(),
+        "dds" => crate::texture_convert::compress_tga(
+            &image(),
+            crate::texture_convert::BlockCompression::Bc3,
+            true,
+        )
+        .and_then(|texture| crate::texture_convert::to_bioware_dds(&texture, &[]))
+        .map_err(|error| EditError::Format(error.to_string()))?,
         "tpc" => crate::texture_convert::from_tga(&image())
             .and_then(|texture| texture.to_bytes())
             .map_err(|error| EditError::Format(error.to_string()))?,
@@ -1253,6 +1260,34 @@ mod tests {
         assert_eq!(table.cell(0, 0).unwrap(), "reed");
         assert_eq!(table.cell(0, 2).unwrap(), "explorer");
         assert_eq!(table.cell(1, 0).unwrap(), "another_study_actor");
+    }
+
+    #[test]
+    fn generates_compact_dds_textures_with_a_complete_mip_chain() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("fixture");
+        let layout = serde_json::from_value(serde_json::json!({
+            "game": "k2",
+            "files": ["Override/FixtureTexture.DDS"],
+        }))
+        .unwrap();
+        init_game_with_layout(Game::K2, &root, &GameRootOptions::default(), Some(&layout)).unwrap();
+        let bytes = fs::read(root.join("override/FixtureTexture.DDS")).unwrap();
+        let texture = odyssey_formats::bioware_dds::Texture::parse(&bytes).unwrap();
+        assert_eq!((texture.width, texture.height), (8, 8));
+        assert_eq!(
+            texture.compression,
+            crate::texture_convert::BlockCompression::Bc3
+        );
+        assert_eq!(
+            texture
+                .levels
+                .iter()
+                .map(|level| level.len())
+                .collect::<Vec<_>>(),
+            [64, 16, 16, 16]
+        );
+        assert!(texture.trailing.is_empty());
     }
 
     #[test]
