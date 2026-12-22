@@ -11,9 +11,10 @@ use kq_index::Game;
 use odyssey_formats::mdl::{
     encode_animated_tile_hierarchy_with_collision_options, encode_static_mesh,
     encode_static_mesh_with_lightmap, set_pc_model_bounds, set_pc_model_mesh_header_appearances,
-    set_pc_model_mesh_inverted_counters, set_pc_model_uv_animations, DanglyMesh, Edition, Lightmap,
-    LightsaberMesh, MeshHeaderAppearance, ModelBounds, ModelBytes, SkinInfluence, SkinMesh,
-    StaticTileMesh, TileAnimationNode, TileHierarchy, TileHierarchyAnimation, TileParent, Vertex,
+    set_pc_model_mesh_inverted_counters, set_pc_model_mesh_statistics, set_pc_model_uv_animations,
+    DanglyMesh, Edition, Lightmap, LightsaberMesh, MeshHeaderAppearance, MeshStatistics,
+    ModelBounds, ModelBytes, SkinInfluence, SkinMesh, StaticTileMesh, TileAnimationNode,
+    TileHierarchy, TileHierarchyAnimation, TileParent, Vertex,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -108,6 +109,14 @@ pub struct ModelBuildSources<'a> {
 pub struct ModelMeshSources<'a> {
     pub mdx_layout: Option<&'a ModelBytes>,
     pub face_metadata: Option<&'a [u8]>,
+}
+
+/// Opt-in preservation for decoded Odyssey model JSON.
+#[derive(Clone, Copy, Default)]
+pub struct ModelDocumentOptions<'a> {
+    pub preserve_bounds: bool,
+    pub preserve_mesh_statistics: bool,
+    pub meshes: ModelMeshSources<'a>,
 }
 
 /// Build ASCII tile geometry and clips.
@@ -210,7 +219,11 @@ pub fn model_build_ascii_with_statistics(
 
 enum AuthoredHeader<'a> {
     Ascii,
-    DocumentBounds(&'a kq_format::mdl::Model),
+    Document {
+        model: &'a kq_format::mdl::Model,
+        bounds: bool,
+        mesh_statistics: bool,
+    },
 }
 
 fn build_tile(
@@ -229,7 +242,11 @@ fn build_tile(
         Some(AuthoredHeader::Ascii) => tile
             .apply_stored_statistics(&mut pair.mdl)
             .map_err(|error| crate::EditError::Format(format!("{error:#}")))?,
-        Some(AuthoredHeader::DocumentBounds(model)) => apply_document_bounds(&mut pair.mdl, model)?,
+        Some(AuthoredHeader::Document {
+            model,
+            bounds,
+            mesh_statistics,
+        }) => apply_document_header(&mut pair.mdl, model, bounds, mesh_statistics)?,
         None => {}
     }
     if let Some(source) = sources.controller_metadata {
@@ -414,7 +431,29 @@ pub fn model_build_document_with_mesh_sources(
     preserve_bounds: bool,
     meshes: ModelMeshSources<'_>,
 ) -> Result<ModelReport> {
-    let tile = ascii::parse_model(model, meshes.mdx_layout.is_some())
+    model_build_document_with_options(
+        game,
+        model,
+        sources,
+        output,
+        dry_run,
+        ModelDocumentOptions {
+            preserve_bounds,
+            meshes,
+            ..Default::default()
+        },
+    )
+}
+
+pub fn model_build_document_with_options(
+    game: Game,
+    model: &kq_format::mdl::Model,
+    sources: ModelBuildSources<'_>,
+    output: &Path,
+    dry_run: bool,
+    options: ModelDocumentOptions<'_>,
+) -> Result<ModelReport> {
+    let tile = ascii::parse_model(model, options.meshes.mdx_layout.is_some())
         .map_err(|error| crate::EditError::Format(format!("{error:#}")))?;
     build_tile(
         game,
@@ -422,29 +461,37 @@ pub fn model_build_document_with_mesh_sources(
         sources,
         output,
         dry_run,
-        preserve_bounds.then_some(AuthoredHeader::DocumentBounds(model)),
-        meshes,
+        (options.preserve_bounds || options.preserve_mesh_statistics).then_some(
+            AuthoredHeader::Document {
+                model,
+                bounds: options.preserve_bounds,
+                mesh_statistics: options.preserve_mesh_statistics,
+            },
+        ),
+        options.meshes,
     )
 }
 
-fn apply_document_bounds(mdl: &mut [u8], model: &kq_format::mdl::Model) -> Result<()> {
+fn apply_document_header(
+    mdl: &mut [u8],
+    model: &kq_format::mdl::Model,
+    preserve_bounds: bool,
+    preserve_mesh_statistics: bool,
+) -> Result<()> {
     fn components(point: kq_format::mdl::Vec3) -> [f32; 3] {
         [point.x, point.y, point.z]
     }
 
-    let model_bounds = ModelBounds {
-        min: components(model.bmin),
-        max: components(model.bmax),
-        radius: model.radius,
-    };
     let mut pending: Vec<_> = model.root.iter().map(Box::as_ref).collect();
-    let mut meshes = Vec::new();
+    let mut bounds = Vec::new();
+    let mut statistics = Vec::new();
     while let Some(node) = pending.pop() {
         pending.extend(&node.children);
-        if let Some(mesh) = &node.mesh {
+        let Some(mesh) = &node.mesh else { continue };
+        if preserve_bounds {
             match (mesh.bmin, mesh.bmax) {
                 (None, None) => {}
-                (Some(min), Some(max)) => meshes.push((
+                (Some(min), Some(max)) => bounds.push((
                     node.name.as_str(),
                     ModelBounds {
                         min: components(min),
@@ -460,9 +507,32 @@ fn apply_document_bounds(mdl: &mut [u8], model: &kq_format::mdl::Model) -> Resul
                 }
             }
         }
+        if preserve_mesh_statistics {
+            if let Some(average) = mesh.average {
+                statistics.push((
+                    node.name.as_str(),
+                    MeshStatistics {
+                        centroid: Some(components(average)),
+                        surface_area: Some(mesh.area),
+                    },
+                ));
+            }
+        }
     }
-    set_pc_model_bounds(mdl, Some(model_bounds), &meshes)
-        .map_err(|error| crate::EditError::Format(error.to_string()))
+    if preserve_bounds {
+        let model_bounds = ModelBounds {
+            min: components(model.bmin),
+            max: components(model.bmax),
+            radius: model.radius,
+        };
+        set_pc_model_bounds(mdl, Some(model_bounds), &bounds)
+            .map_err(|error| crate::EditError::Format(error.to_string()))?;
+    }
+    if preserve_mesh_statistics {
+        set_pc_model_mesh_statistics(mdl, &statistics)
+            .map_err(|error| crate::EditError::Format(error.to_string()))?;
+    }
+    Ok(())
 }
 
 fn encode_tile_with_supermodel(

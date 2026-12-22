@@ -614,6 +614,11 @@ to keep the model's `bmin`, `bmax` and `radius` and the bounds and radius of
 each mesh that has bounds in the document. Without the flag, the writer
 calculates these values from the geometry.
 
+With decoded model JSON, pass `--preserve-mesh-statistics` or MCP
+`preserve_mesh_statistics: true` to keep the stored centroid and surface area
+of each mesh that supplies an `average`. Otherwise the writer computes both
+from the rebuilt geometry.
+
 For ASCII input, pass `--preserve-ascii-statistics` or MCP
 `preserve_ascii_statistics: true` to keep explicit model and mesh bounds and
 radii as well as mesh `average` (centroid) and `area` values. If you supply bounds
