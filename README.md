@@ -634,6 +634,9 @@ JSON, pass `--preserve-bounds` if the source bounds differ from the values
 computed by a rebuild. KQ previews and validates the edited pair before
 writing. Changes to model data outside the controller arrays are rejected.
 
+Both controller donor options keep the authored controller order in braced
+PyKotor light blocks. A regular ASCII build uses the canonical light order.
+
 On a render mesh, use `alpha 0.625` for static opacity and
 `selfillumcolor 0.25 0.5 0.75` for its static RGB self-illumination. These
 become time-zero native controllers. The decoded JSON uses the corresponding
