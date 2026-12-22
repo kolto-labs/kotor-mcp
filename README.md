@@ -750,6 +750,11 @@ Use `diffuse R G B`, `ambient R G B` and `transparencyhint N` on render
 or AABB nodes to preserve their mesh-header appearance. Omitted values use the
 usual mesh defaults.
 
+An AABB node can also include `tverts` and face UV indices when the collision
+mesh stores its first UV channel. Two face corners that reference the same
+stored vertex must use the same UV. Omit `tverts` for collision meshes without
+UVs.
+
 Use `animateuv 1` on a mesh with `uvdirectionx` and `uvdirectiony` for
 scrolling UVs. `uvjitter` and `uvjitterspeed` carry the additional native
 settings. Native ASCII export preserves them so the editable source can
