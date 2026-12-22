@@ -115,6 +115,17 @@ pattern across resource names and game editions.
 Listed BMPs use an original uncompressed 24-bit pattern. Set
 `"bmp_sizes": {"launcher/example.bmp": [182, 52]}` to preserve the
 width and height for a listed path. BMPs without dimensions are 8×8.
+Listed MP3 paths use an original fade-in and fade-out tone, encoded as mono
+MPEG Layer III audio at 22,050 Hz. kq embeds the 731-byte clip so generating
+the root needs no audio encoder. Reproduce it with FFmpeg 8.0.1 and libmp3lame:
+
+```sh
+ffmpeg -hide_banner -loglevel error -nostdin -f lavfi \
+  -i 'sine=frequency=440:sample_rate=22050:duration=0.125,afade=t=in:d=0.02,afade=t=out:st=0.095:d=0.03' \
+  -map_metadata -1 -c:a libmp3lame -b:a 32k -write_xing 0 -id3v2_version 0 \
+  -f mp3 study_tone.mp3
+```
+
 Listed PDF and RTF paths contain original fixture documentation.
 An app-ID `*_install.vdf` contains an empty Steam install script.
 The retail launcher, executables and native libraries stay outside

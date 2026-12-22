@@ -972,6 +972,7 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
     };
     let bytes = match ext.as_str() {
         "wav" => menu::tone(0, FIXTURE_WAVE_MILLISECONDS),
+        "mp3" => include_bytes!("media/study_tone.mp3").to_vec(),
         "lip" => LipFile {
             length: menu::tone_frame_count(FIXTURE_WAVE_MILLISECONDS) as f32
                 / menu::SAMPLE_RATE as f32,
@@ -1340,6 +1341,7 @@ mod tests {
                 "Override/Orphan.MDL",
                 "Override/SaveLoad_P.GUI",
                 "streamvoice/sample.wav",
+                "streammusic/OriginalTone.MP3",
                 "swkotor2.exe",
                 "dialog.tlk",
             ]
@@ -1654,6 +1656,8 @@ mod tests {
                 matches!(&field.value, odyssey_formats::gff::FieldValue::ExoString(tag) if tag == "LB_GAMES")
             }) && control.field("PROTOITEM").is_some()
         }));
+        let tone = fs::read(root.join("streammusic/OriginalTone.MP3")).unwrap();
+        assert_eq!(tone, include_bytes!("media/study_tone.mp3"));
         let sound = fs::read(root.join("streamvoice/sample.wav")).unwrap();
         assert_eq!(&sound[..4], b"RIFF");
         assert!(sound[44..].iter().all(|byte| *byte == 0));
