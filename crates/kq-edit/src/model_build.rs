@@ -803,6 +803,12 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
                 .map(|(name, orientation)| (name.as_str(), *orientation))
                 .collect();
             pair.set_mesh_orientation_controllers(&orientations)?;
+            let light_orientations: Vec<_> = tile
+                .lights
+                .iter()
+                .filter_map(|light| Some((light.name.as_str(), light.rest_orientation?)))
+                .collect();
+            pair.set_light_rest_orientations(&light_orientations)?;
             Ok(pair)
         })
         .map_err(|err| crate::EditError::Format(err.to_string()))

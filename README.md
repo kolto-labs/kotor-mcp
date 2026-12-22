@@ -777,6 +777,10 @@ controller, use `cat --format mdl-ascii` or decoded JSON to keep both. Native
 ASCII writes the controller as `controllerorientationquat X Y Z W`. The
 ordinary mesh transform describes the node header.
 
+For lights, native ASCII writes the node-header orientation as
+`restorientationquat X Y Z W`. The optional `orientationquat` row still
+describes the time-zero controller. Decoded model JSON retains both.
+
 Use `diffuse R G B`, `ambient R G B` and `transparencyhint N` on render
 or AABB nodes to preserve their mesh-header appearance. Omitted values use the
 usual mesh defaults.
