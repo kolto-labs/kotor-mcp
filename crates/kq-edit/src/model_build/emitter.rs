@@ -323,27 +323,14 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node, pykotor: bool) ->
             let [x, y, z, w] = row.data.as_slice() else {
                 bail!("invalid emitter orientation width")
             };
-            let length = x.hypot(*y).hypot(*z);
-            let axis = if length == 0. {
-                [0.; 3]
-            } else {
-                [x / length, y / length, z / length]
-            };
-            let angle = 2. * length.atan2(*w);
-            let q = Quat::from_axis_angle(axis, angle);
-            if [q.x, q.y, q.z, q.w].map(f32::to_bits) == [*x, *y, *z, *w].map(f32::to_bits) {
+            if let Some([x, y, z, angle]) = super::ascii::exact_axis_angle([*x, *y, *z, *w]) {
                 if pykotor {
                     writeln!(
                         out,
-                        "  orientationkey\n    0 {} {} {} {angle}\n  endlist",
-                        axis[0], axis[1], axis[2]
+                        "  orientationkey\n    0 {x} {y} {z} {angle}\n  endlist"
                     )?;
                 } else {
-                    writeln!(
-                        out,
-                        "  orientation {} {} {} {angle}",
-                        axis[0], axis[1], axis[2]
-                    )?;
+                    writeln!(out, "  orientation {x} {y} {z} {angle}")?;
                 }
             } else {
                 ensure!(!pykotor, "use mdl-ascii for an exact emitter quaternion");
