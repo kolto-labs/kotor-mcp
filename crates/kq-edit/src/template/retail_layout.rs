@@ -150,15 +150,15 @@ impl TableShape {
 }
 
 /// Preserve the original fixture strings and pad to the requested TLK length.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TalkTableShape {
     pub entry_count: u32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<TalkTableText>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TalkTableText {
     pub strref: u32,
@@ -166,7 +166,7 @@ pub struct TalkTableText {
 }
 
 impl TalkTableShape {
-    fn plan(&self) -> Result<BTreeMap<u32, String>> {
+    pub(super) fn plan(&self) -> Result<BTreeMap<u32, String>> {
         let mut byte_count = 20u64 + 40u64 * u64::from(self.entry_count);
         let starter_count = super::STARTER_TALK_TEXT.len() as u32;
         if self.entry_count < starter_count {
@@ -358,13 +358,19 @@ fn model_name(name: &str) -> bool {
 
 pub(super) const EMPTY_ROOM: &str = "****";
 
-fn override_model_name(path: &str) -> Option<&str> {
+fn override_model_part(path: &str) -> Option<(&str, bool)> {
     let (directory, filename) = path.split_once('/')?;
     let (name, ext) = filename.rsplit_once('.')?;
-    (directory.eq_ignore_ascii_case("override")
-        && ext.eq_ignore_ascii_case("mdl")
-        && model_name(name))
-    .then_some(name)
+    if !directory.eq_ignore_ascii_case("override") || !model_name(name) {
+        return None;
+    }
+    if ext.eq_ignore_ascii_case("mdl") {
+        Some((name, true))
+    } else if ext.eq_ignore_ascii_case("mdx") {
+        Some((name, false))
+    } else {
+        None
+    }
 }
 
 pub(super) fn portable_segment(segment: &str) -> bool {
@@ -520,8 +526,8 @@ pub(super) fn plan(
         .filter(|name| matches!(extension(name).as_str(), "mdl" | "mdx"))
         .map(|name| name.to_ascii_lowercase())
         .collect();
-    for (key, path) in requested {
-        if let Some((actual, true)) = tree.get(&key) {
+    for (key, path) in &requested {
+        if let Some((actual, true)) = tree.get(key) {
             report.starter_files.push(actual.clone());
             continue;
         }
@@ -545,10 +551,12 @@ pub(super) fn plan(
                 tree.insert(prefix.clone(), (actual.clone(), is_file));
             }
         }
-        let paired_override = override_model_name(&actual).is_some_and(|name| {
+        let paired_override = override_model_part(&actual).is_some_and(|(name, is_mdl)| {
             let name = name.to_ascii_lowercase();
-            bif_model_parts.contains(&format!("{name}.mdl"))
-                && bif_model_parts.contains(&format!("{name}.mdx"))
+            let companion = if is_mdl { "mdx" } else { "mdl" };
+            requested.contains_key(&format!("override/{name}.{companion}"))
+                || (bif_model_parts.contains(&format!("{name}.mdl"))
+                    && bif_model_parts.contains(&format!("{name}.mdx")))
         });
         if extension(&actual) == "bif" || paired_override || resource(&actual)?.is_some() {
             report.generated_files.push(actual);
@@ -991,6 +999,7 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
     };
     let bytes = match ext.as_str() {
         "wav" => menu::tone(0, FIXTURE_WAVE_MILLISECONDS),
+        "bik" => include_bytes!("media/study.bik").to_vec(),
         "mp3" => include_bytes!("media/study_tone.mp3").to_vec(),
         "lip" => LipFile {
             length: menu::tone_frame_count(FIXTURE_WAVE_MILLISECONDS) as f32
@@ -1113,9 +1122,13 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
             include_bytes!("media/study_riff_mp3.wav").to_vec()
         } else if let Some(size) = report.bmp_sizes.get(path) {
             fixture_files::bmp(*size)
-        } else if let Some(name) = override_model_name(path) {
-            // Use the same original geometry as its indexed MDX companion.
-            scene::fixture_model(game, &name.to_ascii_lowercase())?.mdl
+        } else if let Some((name, is_mdl)) = override_model_part(path) {
+            let model = scene::fixture_model(game, &name.to_ascii_lowercase())?;
+            if is_mdl {
+                model.mdl
+            } else {
+                model.mdx
+            }
         } else {
             resource(path)?.ok_or_else(|| invalid(path, "planned resource has no writer"))?
         };
@@ -1347,6 +1360,42 @@ mod tests {
     }
 
     #[test]
+    fn generates_paired_loose_override_models_in_both_editions() {
+        for game in [Game::K1, Game::K2] {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().join("fixture");
+            let layout = RetailLayout {
+                game,
+                files: [
+                    "Override/Original.MDL",
+                    "override/original.MDX",
+                    "override/orphan.MDX",
+                ]
+                .map(String::from)
+                .to_vec(),
+                ..serde_json::from_value(serde_json::json!({"game": game, "files": []})).unwrap()
+            };
+            let report =
+                init_game_with_layout(game, &root, &GameRootOptions::default(), Some(&layout))
+                    .unwrap()
+                    .retail_layout
+                    .unwrap();
+
+            let model = scene::fixture_model(game, "original").unwrap();
+            assert_eq!(
+                fs::read(root.join("override/Original.MDL")).unwrap(),
+                model.mdl
+            );
+            assert_eq!(
+                fs::read(root.join("override/original.MDX")).unwrap(),
+                model.mdx
+            );
+            assert_eq!(report.unsupported_files, ["override/orphan.MDX"]);
+            assert!(!root.join("override/orphan.MDX").exists());
+        }
+    }
+
+    #[test]
     fn generates_native_files_and_reports_missing_proprietary_inputs() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("fixture");
@@ -1363,6 +1412,7 @@ mod tests {
                 "Override/Orphan.MDL",
                 "Override/SaveLoad_P.GUI",
                 "streamvoice/sample.wav",
+                "Movies/Sample.BIK",
                 "streammusic/OriginalTone.MP3",
                 "swkotor2.exe",
                 "dialog.tlk",
@@ -1462,6 +1512,9 @@ mod tests {
                 .unwrap();
         assert_eq!(report.starter_files, ["dialog.tlk"]);
         assert_eq!(report.dialog_tlk_entry_count, Some(8));
+        let movie = fs::read(root.join("Movies/Sample.BIK")).unwrap();
+        assert_eq!(movie, include_bytes!("media/study.bik"));
+        assert_eq!(&movie[..4], b"BIKi");
         let tlk =
             odyssey_formats::tlk::TlkFile::load(root.join("dialog.tlk").to_str().unwrap()).unwrap();
         assert_eq!(tlk.count(), 8);

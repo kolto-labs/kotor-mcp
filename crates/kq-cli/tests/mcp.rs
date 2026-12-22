@@ -908,6 +908,83 @@ fn install_layout_includes_unindexed_paths_only_when_requested() {
 }
 
 #[test]
+fn install_layout_preserves_talk_table_count_without_source_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let layout = dir.path().join("source-layout.json");
+    let root = dir.path().join("source");
+    let exported = dir.path().join("talk-table.json");
+    let regenerated = dir.path().join("regenerated");
+    std::fs::write(
+        &layout,
+        r#"{"game":"k1","files":["dialog.tlk"],"dialog_tlk":
+            {"entry_count":12,"entries":[{"strref":11,"text":"Original source-only caption"}]}}"#,
+    )
+    .unwrap();
+    let creation = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game":"k1","output":root,"layout":layout}),
+        )],
+    );
+    assert_eq!(creation[0]["result"]["isError"], false, "{creation:?}");
+    let preview = session(
+        &root,
+        &[call(
+            2,
+            "kq_install_layout",
+            json!({"output":exported,"talk_table_shape":true,"dry_run":true}),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["isError"], false, "{preview:?}");
+    assert_eq!(
+        preview[0]["result"]["structuredContent"]["talk_table_entries"],
+        12
+    );
+    assert!(!exported.exists());
+
+    let export = session(
+        &root,
+        &[call(
+            3,
+            "kq_install_layout",
+            json!({"output":exported,"talk_table_shape":true}),
+        )],
+    );
+    assert_eq!(export[0]["result"]["isError"], false, "{export:?}");
+    let bytes = std::fs::read(&exported).unwrap();
+    let projected: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(projected["dialog_tlk"], json!({"entry_count":12}));
+    assert!(!String::from_utf8_lossy(&bytes).contains("Original source-only caption"));
+    let cli = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["--no-cache", "-i"])
+        .arg(&root)
+        .args(["install-layout", "--talk-table-shape"])
+        .output()
+        .unwrap();
+    assert!(cli.status.success(), "{:?}", cli.stderr);
+    assert_eq!(cli.stdout, bytes);
+
+    let replay = session(
+        dir.path(),
+        &[call(
+            4,
+            "kq_init_game",
+            json!({"game":"k1","output":regenerated,"layout":exported}),
+        )],
+    );
+    assert_eq!(replay[0]["result"]["isError"], false, "{replay:?}");
+    let pure =
+        odyssey_formats::tlk::TlkFile::load(regenerated.join("dialog.tlk").to_str().unwrap())
+            .unwrap();
+    assert_eq!(pure.count(), 12);
+    assert_eq!(pure.entry(0).unwrap().text, "Sky Study");
+    assert_eq!(pure.entry(11).unwrap().flags, 0);
+    assert!(pure.entry(11).unwrap().text.is_empty());
+}
+
+#[test]
 fn install_layout_round_trips_indexed_names_and_physical_copies() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("source");

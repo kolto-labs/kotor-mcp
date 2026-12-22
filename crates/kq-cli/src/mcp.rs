@@ -1175,11 +1175,12 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             "kq_install_layout",
             "Export indexed installation layout",
             ToolKind::Write,
-            "Write a JSON layout usable by init-game. Captures physical archive member names, optional unindexed file paths, optional BIF 2DA labels, and optional room inventories. Resource payloads and table cells are excluded; pass dry_run first to preview.",
+            "Write a JSON layout usable by init-game. Captures physical archive member names, optional unindexed file paths, optional BIF 2DA labels, room inventories, and the master talk table entry count. Resource payloads and table cells are excluded; pass dry_run first to preview.",
             json!({
                 "output": {"type": "string", "description": "Destination layout JSON file."},
                 "table_shapes": {"type": "boolean", "description": "Include BIF 2DA column names and row labels."},
                 "room_shapes": {"type": "boolean", "description": "Include archived LYT/VIS names and ARE room order."},
+                "talk_table_shape": {"type": "boolean", "description": "Include the master talk table entry count without exporting strings."},
                 "all_files": {"type": "boolean", "description": "Include unindexed regular file paths from the installation."},
                 "audio_shapes": {"type": "boolean", "description": "Identify loose MP3 paths that use a RIFF/WAVE container."},
                 "dry_run": {"type": "boolean"},
@@ -2209,6 +2210,7 @@ pub fn build_argv(
             flag(&mut argv, "table-shapes", a.bool("table_shapes")?);
             flag(&mut argv, "room-shapes", a.bool("room_shapes")?);
             flag(&mut argv, "audio-shapes", a.bool("audio_shapes")?);
+            flag(&mut argv, "talk-table-shape", a.bool("talk_table_shape")?);
             flag(&mut argv, "all-files", a.bool("all_files")?);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
