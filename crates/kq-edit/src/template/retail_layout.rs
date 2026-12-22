@@ -26,6 +26,8 @@ pub struct RetailLayout {
     pub game: Game,
     pub files: Vec<String>,
     #[serde(default)]
+    pub loose_camera_models: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
     pub bmp_sizes: BTreeMap<String, [u16; 2]>,
     #[serde(default)]
     pub riff_mp3_files: BTreeSet<String>,
@@ -223,6 +225,8 @@ pub struct GitInstances {
 pub struct RetailLayoutReport {
     pub starter_files: Vec<String>,
     pub generated_files: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub loose_camera_models: BTreeMap<String, Vec<String>>,
     pub unsupported_files: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub bmp_sizes: BTreeMap<String, [u16; 2]>,
@@ -362,6 +366,10 @@ fn model_name(name: &str) -> bool {
 
 pub(super) const EMPTY_ROOM: &str = "****";
 
+pub(super) fn override_model_name(path: &str) -> Option<&str> {
+    override_model_part(path).and_then(|(name, is_mdl)| is_mdl.then_some(name))
+}
+
 fn override_model_part(path: &str) -> Option<(&str, bool)> {
     let (directory, filename) = path.split_once('/')?;
     let (name, ext) = filename.rsplit_once('.')?;
@@ -496,6 +504,7 @@ pub(super) fn plan(
     let mut report = RetailLayoutReport {
         starter_files: Vec::new(),
         generated_files: Vec::new(),
+        loose_camera_models: BTreeMap::new(),
         unsupported_files: Vec::new(),
         bmp_sizes: BTreeMap::new(),
         riff_mp3_files: BTreeSet::new(),
@@ -560,6 +569,33 @@ pub(super) fn plan(
         .filter(|name| matches!(extension(name).as_str(), "mdl" | "mdx"))
         .map(|name| name.to_ascii_lowercase())
         .collect();
+    let mut loose_camera_models = BTreeMap::new();
+    for (path, clips) in &layout.loose_camera_models {
+        let key = path.to_ascii_lowercase();
+        let Some(name) = override_model_name(&key) else {
+            return Err(invalid(path, "expected an Override MDL path"));
+        };
+        let mdx = format!("{name}.mdx");
+        if !requested.contains_key(&key)
+            || tree.get(&key).is_some_and(|(_, is_file)| *is_file)
+            || requested.contains_key(&format!("override/{mdx}"))
+            || bif_model_parts.contains(&mdx)
+            || layout
+                .capsule_members
+                .values()
+                .flatten()
+                .any(|member| member.eq_ignore_ascii_case(&mdx))
+            || !super::camera_model::valid_clips(clips)
+        {
+            return Err(invalid(
+                path,
+                "expected a listed standalone camera MDL with distinct clip names",
+            ));
+        }
+        if loose_camera_models.insert(key, clips.clone()).is_some() {
+            return Err(invalid(path, "duplicate standalone camera model"));
+        }
+    }
     for (key, path) in &requested {
         if let Some((actual, true)) = tree.get(key) {
             report.starter_files.push(actual.clone());
@@ -584,6 +620,11 @@ pub(super) fn plan(
                 actual.push_str(part);
                 tree.insert(prefix.clone(), (actual.clone(), is_file));
             }
+        }
+        if let Some(clips) = loose_camera_models.remove(key) {
+            report.loose_camera_models.insert(actual.clone(), clips);
+            report.generated_files.push(actual);
+            continue;
         }
         let paired_override = override_model_part(&actual).is_some_and(|(name, is_mdl)| {
             let name = name.to_ascii_lowercase();
@@ -1176,6 +1217,10 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
             include_bytes!("media/study_riff_mp3.wav").to_vec()
         } else if let Some(size) = report.bmp_sizes.get(path) {
             fixture_files::bmp(*size)
+        } else if let Some(clips) = report.loose_camera_models.get(path) {
+            let name = override_model_name(path)
+                .ok_or_else(|| invalid(path, "planned camera model is not an Override MDL"))?;
+            super::camera_model::fixture(game, &name.to_ascii_lowercase(), clips)?
         } else if let Some((name, is_mdl)) = override_model_part(path) {
             let model = scene::fixture_model(game, &name.to_ascii_lowercase())?;
             if is_mdl {
@@ -1598,6 +1643,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("fixture");
         let layout = RetailLayout {
+            loose_camera_models: BTreeMap::new(),
             game: Game::K2,
             bmp_sizes: BTreeMap::from([("launcher/sample.bmp".into(), [7, 3])]),
             riff_mp3_files: BTreeSet::new(),
@@ -1961,6 +2007,7 @@ mod tests {
             vec!["dialog.tlk/nested.wav"],
         ] {
             let layout = RetailLayout {
+                loose_camera_models: BTreeMap::new(),
                 game: Game::K1,
                 bmp_sizes: BTreeMap::new(),
                 riff_mp3_files: BTreeSet::new(),
