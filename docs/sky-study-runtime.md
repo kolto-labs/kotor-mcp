@@ -116,6 +116,29 @@ An app-ID `*_install.vdf` contains an empty Steam install script.
 The retail launcher, executables and native libraries stay outside
 the generated root.
 
+Listed BIK movie paths use the same original silent Bink 1 clip. It is
+one second long, with a solid background for six frames followed by
+six frames with a colored square. The generator includes the 1,460-byte
+clip and needs no video encoder or retail footage at runtime.
+
+To reproduce the clip, use FFmpeg 8.0.1 to make the source frames and
+[mobipeg v5.0](https://github.com/quatric/mobipeg/releases/tag/v5.0) for
+the Bink 1 encode. The commands use separate executables named
+`ffmpeg` and `mobipeg`.
+
+```sh
+ffmpeg -hide_banner -loglevel error -nostdin -f lavfi \
+  -i 'color=c=0x0f2740:s=64x64:r=12:d=1,drawbox=x=16:y=16:w=32:h=32:color=0xe9b44c:t=fill:enable=gte(n\,6)' \
+  -pix_fmt yuv420p -f rawvideo study.yuv
+mobipeg -hide_banner -loglevel error -nostdin -f rawvideo \
+  -pixel_format yuv420p -video_size 64x64 -framerate 12 -i study.yuv \
+  -c:v binkvideo -threads 1 -an -f bink study.bik
+```
+
+The resulting `BIKi` clip has SHA-256
+`a0ea8fbe4f248d41ea9fe4d0361eaa25830e798c4dce971b976728256acc5cd6`.
+FFmpeg 8.0.1 decodes all 12 frames.
+
 A listed loose `override/<resref>.mdl` uses the indexed fixture
 model when `bif_members` contains both the MDL and MDX for the same
 name. This retains an Override file at its original path while keeping
