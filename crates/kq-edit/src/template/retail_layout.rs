@@ -1575,6 +1575,51 @@ mod tests {
     }
 
     #[test]
+    fn preserves_stock_k2_module_and_sound_directory_spelling_with_starter_assets() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("fixture");
+        let layout = serde_json::from_value(serde_json::json!({
+            "game": "k2",
+            "files": ["Modules/Example.MOD", "StreamSounds/Ambient.WAV"],
+        }))
+        .unwrap();
+        let report =
+            init_game_with_layout(Game::K2, &root, &GameRootOptions::default(), Some(&layout))
+                .unwrap();
+        for path in [
+            "Modules/study.mod",
+            "Modules/Example.MOD",
+            "StreamSounds/study_hover.wav",
+            "StreamSounds/study_click.wav",
+            "StreamSounds/Ambient.WAV",
+        ] {
+            assert!(root.join(path).is_file(), "{path}");
+        }
+        assert!(report.files.contains(&"Modules/study.mod"));
+        assert!(report.files.contains(&"StreamSounds/study_hover.wav"));
+        let physical_directories = fs::read_dir(&root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<Vec<_>>();
+        assert!(!physical_directories
+            .iter()
+            .any(|name| name == "modules" || name == "streamsounds"));
+
+        let mixed = serde_json::from_value(serde_json::json!({
+            "game": "k2",
+            "files": ["Modules/Upper.MOD", "modules/lower.mod"],
+        }))
+        .unwrap();
+        let root = temp.path().join("mixed");
+        let report =
+            init_game_with_layout(Game::K2, &root, &GameRootOptions::default(), Some(&mixed))
+                .unwrap();
+        assert!(report.files.contains(&"modules/study.mod"));
+        assert!(root.join("modules/Upper.MOD").is_file());
+        assert!(root.join("modules/lower.mod").is_file());
+    }
+
+    #[test]
     fn generates_compact_dds_textures_with_a_complete_mip_chain() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("fixture");
