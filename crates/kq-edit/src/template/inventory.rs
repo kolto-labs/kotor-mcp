@@ -16,7 +16,8 @@ use serde_json::Value as JsonValue;
 use crate::{EditError, Result};
 
 use super::retail_layout::{
-    portable_member, portable_segment, TableShape, TalkTableShape, EMPTY_ROOM,
+    portable_member, portable_segment, GffFieldCardinality, ResourceCardinality, TableShape,
+    TalkTableShape, EMPTY_ROOM,
 };
 use super::{camera_model, STARTER_CURSOR_BIF, STARTER_MODULE};
 
@@ -54,19 +55,6 @@ pub struct IndexedLayout {
     pub capsule_visibility_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dialog_tlk: Option<TalkTableShape>,
-}
-
-#[derive(Debug, Serialize, PartialEq)]
-pub struct ResourceCardinality {
-    pub gff_lists: BTreeMap<String, usize>,
-    pub gff_fields: BTreeMap<String, GffFieldCardinality>,
-}
-
-#[derive(Debug, Serialize, PartialEq)]
-pub struct GffFieldCardinality {
-    #[serde(rename = "type")]
-    pub field_type: &'static str,
-    pub value: JsonValue,
 }
 
 /// Capture indexed file paths and physical archive members. No payloads are read.
@@ -227,7 +215,7 @@ fn capture_gff_struct(
                     cardinality.gff_fields.insert(
                         field_path,
                         GffFieldCardinality {
-                            field_type,
+                            field_type: field_type.to_string(),
                             value: integer_field_value(value),
                         },
                     );
@@ -264,41 +252,6 @@ fn integer_field_value(value: &FieldValue) -> JsonValue {
         FieldValue::Int64(value) => serde_json::json!(*value),
         FieldValue::StrRef { value, .. } => serde_json::json!(*value),
         _ => unreachable!("integer_field_value called for non-integer GFF field"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn resource_cardinality_json_uses_stable_contract() {
-        let mut gff_fields = BTreeMap::new();
-        gff_fields.insert(
-            "/Root/FileN".to_string(),
-            GffFieldCardinality {
-                field_type: "Int",
-                value: serde_json::json!(3),
-            },
-        );
-        let mut resource_cardinalities = BTreeMap::new();
-        resource_cardinalities.insert(
-            "modules/study.mod/module.ifo".to_string(),
-            ResourceCardinality {
-                gff_lists: BTreeMap::from([(String::from("/Root/FileList"), 3)]),
-                gff_fields,
-            },
-        );
-
-        let encoded = serde_json::to_value(&resource_cardinalities).unwrap();
-        assert_eq!(
-            encoded["modules/study.mod/module.ifo"]["gff_lists"]["/Root/FileList"],
-            serde_json::json!(3)
-        );
-        assert_eq!(
-            encoded["modules/study.mod/module.ifo"]["gff_fields"]["/Root/FileN"],
-            serde_json::json!({"type": "Int", "value": 3})
-        );
     }
 }
 
@@ -653,5 +606,40 @@ fn invalid(path: &str, message: &str) -> EditError {
     EditError::InvalidPath {
         path: path.into(),
         message: message.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resource_cardinality_json_uses_stable_contract() {
+        let mut gff_fields = BTreeMap::new();
+        gff_fields.insert(
+            "/Root/FileN".to_string(),
+            GffFieldCardinality {
+                field_type: "Int".to_string(),
+                value: serde_json::json!(3),
+            },
+        );
+        let mut resource_cardinalities = BTreeMap::new();
+        resource_cardinalities.insert(
+            "modules/study.mod/module.ifo".to_string(),
+            ResourceCardinality {
+                gff_lists: BTreeMap::from([(String::from("/Root/FileList"), 3)]),
+                gff_fields,
+            },
+        );
+
+        let encoded = serde_json::to_value(&resource_cardinalities).unwrap();
+        assert_eq!(
+            encoded["modules/study.mod/module.ifo"]["gff_lists"]["/Root/FileList"],
+            serde_json::json!(3)
+        );
+        assert_eq!(
+            encoded["modules/study.mod/module.ifo"]["gff_fields"]["/Root/FileN"],
+            serde_json::json!({"type": "Int", "value": 3})
+        );
     }
 }
