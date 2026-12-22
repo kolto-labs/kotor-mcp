@@ -266,24 +266,26 @@ pub fn init_game_with_layout(
         }
     }
     fs::write(root.join("dialog.tlk"), tlk.to_bytes()?)?;
+    fs::write(
+        root.join("override/appearance.2da"),
+        retail_layout::starter_table(
+            report.retail_layout.as_ref(),
+            "appearance.2da",
+            "1",
+            &[
+                ("label", "reed"),
+                ("modeltype", "S"),
+                ("race", "explorer"),
+                ("walkdist", "2"),
+                ("rundist", "4"),
+                ("normalhead", "-1"),
+            ],
+        )?,
+    )?;
     let tables = [
         (
             "globalcat",
             twoda::build(&["Name", "Type"], &[("0", vec!["STUDY_GATE", "Boolean"])]),
-        ),
-        (
-            "appearance",
-            twoda::build(
-                &[
-                    "label",
-                    "modeltype",
-                    "race",
-                    "walkdist",
-                    "rundist",
-                    "normalhead",
-                ],
-                &[("1", vec!["reed", "S", "explorer", "2", "4", "-1"])],
-            ),
         ),
         (
             "camerastyle",
