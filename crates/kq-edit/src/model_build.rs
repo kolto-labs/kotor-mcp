@@ -797,6 +797,12 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
                 }))
                 .collect();
             set_pc_model_mesh_header_appearances(&mut pair.mdl, &appearances)?;
+            let orientations: Vec<_> = tile
+                .mesh_controller_orientations
+                .iter()
+                .map(|(name, orientation)| (name.as_str(), *orientation))
+                .collect();
+            pair.set_mesh_orientation_controllers(&orientations)?;
             Ok(pair)
         })
         .map_err(|err| crate::EditError::Format(err.to_string()))

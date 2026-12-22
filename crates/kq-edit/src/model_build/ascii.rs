@@ -69,6 +69,7 @@ struct Geometry {
     statistics: StoredStatistics,
     position: [f32; 3],
     orientation: Option<[f32; 4]>,
+    controller_orientation: Option<[f32; 4]>,
     scale: Option<f32>,
     alpha: Option<f32>,
     self_illumination: Option<[f32; 3]>,
@@ -341,6 +342,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
     let TileAscii {
         meshes,
         mesh_transforms,
+        mesh_controller_orientations,
         mesh_appearance,
         mesh_header_appearances,
         face_materials,
@@ -379,6 +381,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
             && groups.is_empty()
             && attachments.is_empty()
             && mesh_transforms.is_empty()
+            && mesh_controller_orientations.is_empty()
             && mesh_appearance.is_empty()
             && mesh_header_appearances.is_empty()
             && face_materials.is_empty(),
@@ -405,6 +408,7 @@ pub(super) struct TileAscii {
     pub supermodel: Option<String>,
     pub meshes: Vec<NamedMesh>,
     pub mesh_transforms: Vec<odyssey_formats::mdl::TileMeshTransform>,
+    pub mesh_controller_orientations: Vec<(String, [f32; 4])>,
     pub mesh_appearance: Vec<TileMeshAppearance>,
     pub mesh_header_appearances: Vec<(String, MeshHeaderAppearance)>,
     pub face_materials: Vec<(usize, Vec<u32>)>,
@@ -628,6 +632,9 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 (Section::Mesh, "scale", values) => {
                     let [scale] = numbers(values)?;
                     geometry.scale = Some(scale);
+                }
+                (Section::Mesh, "controllerorientationquat", values) => {
+                    geometry.controller_orientation = Some(numbers(values)?);
                 }
                 (Section::Mesh, "orientationquat", values) => {
                     geometry.orientation = Some(numbers(values)?);
@@ -904,6 +911,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let name = name.context("missing model name")?;
     let mut encoded_meshes = Vec::with_capacity(meshes.len());
     let mut mesh_transforms = Vec::new();
+    let mut mesh_controller_orientations = Vec::new();
     let mut mesh_appearance = Vec::new();
     let mut mesh_header_appearances = Vec::new();
     let mut face_materials = Vec::new();
@@ -939,7 +947,13 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
             ));
         }
         let orientation = geometry.orientation.unwrap_or([0., 0., 0., 1.]);
-        if geometry.scale.is_some() || has_mesh_transform(geometry.position, orientation) {
+        if let Some(controller) = geometry.controller_orientation {
+            mesh_controller_orientations.push((node.clone(), controller));
+        }
+        if geometry.scale.is_some()
+            || geometry.controller_orientation.is_some()
+            || has_mesh_transform(geometry.position, orientation)
+        {
             mesh_transforms.push(odyssey_formats::mdl::TileMeshTransform {
                 mesh_index: index,
                 position: geometry.position,
@@ -998,6 +1012,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         supermodel,
         meshes: encoded_meshes,
         mesh_transforms,
+        mesh_controller_orientations,
         mesh_appearance,
         mesh_header_appearances,
         face_materials,
@@ -1767,6 +1782,7 @@ fn write_lightsaber(text: &mut String, parent: &str, node: &kq_format::mdl::Node
     writeln!(text, "node lightsaber {}\n{{", node.name)?;
     writeln!(text, "  parent {parent}\n  bitmap {}", mesh.bitmap)?;
     write_header_appearance(text, mesh)?;
+    write_distinct_mesh_orientation(text, node, false)?;
     write_mesh_transform(text, node, false)?;
     writeln!(text, "  inv_count {first} {second}")?;
     writeln!(text, "  verts {}", mesh.verts.len())?;
@@ -1873,6 +1889,27 @@ pub(super) fn mesh_static_value<const N: usize>(
     Ok(Some(values))
 }
 
+fn write_distinct_mesh_orientation(
+    text: &mut String,
+    node: &kq_format::mdl::Node,
+    pykotor: bool,
+) -> Result<()> {
+    use std::fmt::Write;
+
+    let q = node.orientation;
+    if let Some(rotation) = mesh_static_value::<4>(node, 20, "orientation")? {
+        if rotation.map(f32::to_bits) != [q.x, q.y, q.z, q.w].map(f32::to_bits) {
+            ensure!(
+                !pykotor,
+                "use native mdl-ascii for distinct mesh orientations"
+            );
+            let [x, y, z, w] = rotation;
+            writeln!(text, "  controllerorientationquat {x} {y} {z} {w}")?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn write_mesh_transform(
     text: &mut String,
     node: &kq_format::mdl::Node,
@@ -1944,6 +1981,7 @@ fn write_mesh(
     }
     writeln!(text, "  parent {name}\n  bitmap {}", mesh.bitmap)?;
     write_header_appearance(text, mesh)?;
+    write_distinct_mesh_orientation(text, node, pykotor)?;
     write_mesh_transform(text, node, pykotor)?;
     write_uv_animation(text, mesh)?;
     write_inverted_counter(text, node)?;

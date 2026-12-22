@@ -772,6 +772,11 @@ Use `scale` for a uniform local scale. The writer leaves the vertices in
 mesh space and computes model bounds from their positions in the full
 hierarchy.
 
+If a mesh stores different orientations in its node header and time-zero
+controller, use `cat --format mdl-ascii` or decoded JSON to keep both. Native
+ASCII writes the controller as `controllerorientationquat X Y Z W`. The
+ordinary mesh transform describes the node header.
+
 Use `diffuse R G B`, `ambient R G B` and `transparencyhint N` on render
 or AABB nodes to preserve their mesh-header appearance. Omitted values use the
 usual mesh defaults.
