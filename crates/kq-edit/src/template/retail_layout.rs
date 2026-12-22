@@ -463,7 +463,7 @@ fn capsule_plans<T: Clone>(
 pub(super) fn plan(
     layout: &RetailLayout,
     game: Game,
-    directories: &[&str],
+    directories: &[String],
     files: &[&str],
 ) -> Result<RetailLayoutReport> {
     if layout.game != game {
@@ -474,7 +474,7 @@ pub(super) fn plan(
     let mut tree = BTreeMap::<String, (String, bool)>::new();
     for (path, is_file) in directories
         .iter()
-        .map(|p| (*p, false))
+        .map(|p| (p.as_str(), false))
         .chain(files.iter().map(|p| (*p, true)))
     {
         tree.insert(path.to_ascii_lowercase(), (path.into(), is_file));
@@ -1382,6 +1382,26 @@ mod tests {
         assert_eq!(table.cell(0, 0).unwrap(), "reed");
         assert_eq!(table.cell(0, 2).unwrap(), "explorer");
         assert_eq!(table.cell(1, 0).unwrap(), "another_study_actor");
+    }
+
+    #[test]
+    fn preserves_requested_spelling_for_empty_starter_directories() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("fixture");
+        let layout = serde_json::from_value(serde_json::json!({
+            "game": "k1",
+            "files": ["Saves/Notes.txt", "TexturePacks/Example.ERF", "Override/StudyExtra.TGA"],
+        }))
+        .unwrap();
+        let report =
+            init_game_with_layout(Game::K1, &root, &GameRootOptions::default(), Some(&layout))
+                .unwrap();
+        assert!(report.directories.iter().any(|dir| dir == "Saves"));
+        assert!(report.directories.iter().any(|dir| dir == "TexturePacks"));
+        assert!(report.directories.iter().any(|dir| dir == "override"));
+        assert!(root.join("Saves/Notes.txt").is_file());
+        assert!(root.join("TexturePacks/Example.ERF").is_file());
+        assert!(root.join("override/StudyExtra.TGA").is_file());
     }
 
     #[test]

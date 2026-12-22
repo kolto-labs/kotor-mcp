@@ -33,7 +33,9 @@ An empty module archive can exercise archive handling. Patches that
 expect stock module members or table rows need fixtures with those
 structures. The JSON report separates `starter_files`, `generated_files`,
 and `unsupported_files`. It leaves unsupported executable and codec
-paths absent. Paths shared with Sky Study use the starter's casing.
+paths absent. Directories containing Sky Study files keep their starter
+spelling. Empty starter directories use the spelling from the layout
+when its file paths agree.
 
 To start from an existing install's indexed file and resource names, export
 the layout and use it as the input for a separate generated root.
