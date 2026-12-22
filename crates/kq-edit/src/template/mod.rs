@@ -6,8 +6,8 @@ mod font;
 mod gui;
 mod inventory;
 pub use inventory::{
-    capture_all_file_paths, capture_indexed_layout, capture_indexed_layout_with_table_shapes,
-    capture_room_shapes, IndexedLayout,
+    capture_all_file_paths, capture_audio_shapes, capture_indexed_layout,
+    capture_indexed_layout_with_table_shapes, capture_room_shapes, IndexedLayout,
 };
 mod menu;
 mod retail_layout;
