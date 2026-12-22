@@ -592,7 +592,7 @@ fn parse_tile_geometry(text: &str, allow_empty_render_mesh: bool) -> Result<Tile
                 (Section::Geometry, "node", [kind, node])
                     if kind.eq_ignore_ascii_case("light") && root_seen =>
                 {
-                    let (parent, light) = super::light::read(node, &mut lines)?;
+                    let (parent, light) = super::light::read(node, &mut lines, false)?;
                     if !parent.eq_ignore_ascii_case(name.context("missing model name")?) {
                         attachments.push(((*node).to_owned(), parent));
                     }
