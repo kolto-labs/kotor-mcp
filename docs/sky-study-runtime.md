@@ -56,7 +56,8 @@ or `table_shapes: true` through MCP, to add the ordered column names and row
 labels from physical KEY/BIF tables. Override copies do not affect the captured
 shapes. The exported layout contains no table cells. Pass `--room-shapes`, or
 `room_shapes: true` through MCP, to add ordered LYT room names, VIS observers,
-and the room names in each physical module ARE. The export records missing
+and the room names in each physical module ARE. The export keeps capsule LYT
+and VIS shapes under their physical archive paths. It records missing
 indexed MDL, MDX, and WOK dependencies. The generated layouts supply original
 room positions and visibility. Use `--all-files`, or `all_files: true` through
 MCP, to include regular files outside the resource index. The export records
@@ -116,16 +117,28 @@ pattern across resource names and game editions.
 Listed BMPs use an original uncompressed 24-bit pattern. Set
 `"bmp_sizes": {"launcher/example.bmp": [182, 52]}` to preserve the
 width and height for a listed path. BMPs without dimensions are 8×8.
+Listed MP3 paths use an original fade-in and fade-out tone, encoded as mono
+MPEG Layer III audio at 22,050 Hz. kq embeds the 731-byte clip so generating
+the root needs no audio encoder. Reproduce it with FFmpeg 8.0.1 and libmp3lame:
+
+```sh
+ffmpeg -hide_banner -loglevel error -nostdin -f lavfi \
+  -i 'sine=frequency=440:sample_rate=22050:duration=0.125,afade=t=in:d=0.02,afade=t=out:st=0.095:d=0.03' \
+  -map_metadata -1 -c:a libmp3lame -b:a 32k -write_xing 0 -id3v2_version 0 \
+  -f mp3 study_tone.mp3
+```
+
 Listed PDF and RTF paths contain original fixture documentation.
 An app-ID `*_install.vdf` contains an empty Steam install script.
 The retail launcher, executables and native libraries stay outside
 the generated root.
 
-A listed loose `override/<resref>.mdl` uses the indexed fixture
-model when `bif_members` contains both the MDL and MDX for the same
-name. This retains an Override file at its original path while keeping
-its vertex data compatible with the MDX stored in the BIF. Loose MDLs
-without that pair remain unsupported.
+Listed loose MDL and MDX files in `override` use the same original
+model geometry as the generated BIF model of the same name. A loose
+file is generated if the layout lists its companion in `override` or
+both halves in `bif_members`. When the companion is in a BIF, the
+generator writes only the listed loose file. It reports unpaired
+models without indexed companions as unsupported.
 For `kq cat --format mdl-ascii`, select the BIF copy with `--from` so
 the exporter reads both model files from the same source.
 
@@ -149,6 +162,13 @@ that observer, with no edges. A VIS can have observers without a
 companion LYT. When no explicit list is supplied, a listed VIS uses the
 distinct room names from `bif_room_layouts`. Door hooks, room transitions,
 and retail area behavior require separate authoring.
+
+For a module-local layout or visibility resource, list it in the archive's
+`capsule_members` and supply its shape under `capsule_room_layouts` or
+`capsule_visibility_rooms`. Each map keys by archive path and then member
+filename. For example, `"capsule_room_layouts": {"modules/sample.mod":
+{"sample.lyt": ["room_a", "****"]}}` generates two ordered room slots inside
+that MOD. The separate VIS observer list can differ from the LYT rooms.
 
 Set `dialog_tlk` to pad the root talk table to a specific entry count.
 For example, `"dialog_tlk": {"entry_count": 100, "entries": [{"strref": 42, "text": "Original caption"}]}`
