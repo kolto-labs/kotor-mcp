@@ -691,7 +691,11 @@ walkmesh commands.
 
 A tile can also include static `node light` children directly under
 the root. Use `position`, `color`, `radius`, `shadowradius`,
-`verticaldisplacement`, or `multiplier` for static controllers. Flare
+`verticaldisplacement`, or `multiplier` for static controllers. Use
+`orientationquat X Y Z W` for an explicit time-zero orientation. Native
+`mdl-ascii` exports include `controllerorder` when a light's records use a
+different order from the encoder default. Keep that line for an exact rebuild
+and update it if you add or remove a controller. Flare
 textures, sizes, positions, and color shifts must have matching counts.
 Light nodes can appear alongside render and AABB meshes. A light-only tile
 has an empty MDX companion. KQ can import PyKotor's brace-delimited light

@@ -12,6 +12,20 @@ use super::{MeshLightmap, MeshVertex, StaticMesh};
 
 type Position = [f32; 3];
 
+pub(super) fn exact_axis_angle(quaternion: [f32; 4]) -> Option<[f32; 4]> {
+    let [x, y, z, w] = quaternion;
+    let length = x.hypot(y).hypot(z);
+    let axis = if length == 0. {
+        [0.; 3]
+    } else {
+        [x / length, y / length, z / length]
+    };
+    let angle = 2. * length.atan2(w);
+    let q = kq_format::mdl::Quat::from_axis_angle(axis, angle);
+    ([q.x, q.y, q.z, q.w].map(f32::to_bits) == quaternion.map(f32::to_bits))
+        .then_some([axis[0], axis[1], axis[2], angle])
+}
+
 struct Face {
     points: [usize; 3],
     uv: [usize; 3],

@@ -39,7 +39,7 @@ To start from an existing install's indexed file and resource names, export
 the layout and use it as the input for a separate generated root.
 
 ```sh
-kq -i /path/to/kotor install-layout --room-shapes --table-shapes --output k1-layout.json
+kq -i /path/to/kotor install-layout --all-files --room-shapes --table-shapes --output k1-layout.json
 kq init-game --game k1 --layout k1-layout.json --output sky-study-k1 --menu
 ```
 
@@ -56,8 +56,11 @@ shapes. The exported layout contains no table cells. Pass `--room-shapes`, or
 `room_shapes: true` through MCP, to add ordered LYT room names, VIS observers,
 and the room names in each physical module ARE. The export records missing
 indexed MDL, MDX, and WOK dependencies. The generated layouts supply original
-room positions and visibility. Add unindexed paths, any original table cell
-values, and dialogue shapes explicitly.
+room positions and visibility. Use `--all-files`, or `all_files: true` through
+MCP, to include regular files outside the resource index. The export records
+their paths without opening their contents. `init-game` reports any listed
+path for which it has no original writer. Add original table cell values and
+dialogue shapes explicitly.
 
 Use `bif_members` to populate a generated BIF listed in `files`.
 For example, `"bif_members": {"data/templates.bif": ["example.uti"]}`
