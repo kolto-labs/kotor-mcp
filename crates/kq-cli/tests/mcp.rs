@@ -765,7 +765,9 @@ fn install_layout_exports_room_names_for_fresh_generation() {
         "bif_room_layouts":{"relay":["room_a","****","room_a"]},
         "bif_visibility_rooms":{"relay":["room_b"]},
         "bif_missing_room_resources":["room_a.wok"],
-        "capsule_members":{"modules/inventory.rim":["relay.are"]},
+        "capsule_members":{"modules/inventory.rim":["relay.are","relay.lyt","relay.vis"]},
+        "capsule_room_layouts":{"modules/inventory.rim":{"relay.lyt":["room_b","****","room_b"]}},
+        "capsule_visibility_rooms":{"modules/inventory.rim":{"relay.vis":["room_c"]}},
         "capsule_area_rooms":{"modules/inventory.rim":{"relay.are":["room_b","room_a"]}}
     });
     std::fs::write(&layout, serde_json::to_vec(&source).unwrap()).unwrap();
@@ -787,7 +789,7 @@ fn install_layout_exports_room_names_for_fresh_generation() {
         )],
     );
     assert_eq!(preview[0]["result"]["isError"], false, "{preview:?}");
-    assert_eq!(preview[0]["result"]["structuredContent"]["room_shapes"], 3);
+    assert_eq!(preview[0]["result"]["structuredContent"]["room_shapes"], 5);
     assert!(!exported.exists());
 
     let export = session(
@@ -806,6 +808,8 @@ fn install_layout_exports_room_names_for_fresh_generation() {
         "bif_visibility_rooms",
         "bif_missing_room_resources",
         "capsule_area_rooms",
+        "capsule_room_layouts",
+        "capsule_visibility_rooms",
     ] {
         assert_eq!(projected[field], source[field], "{field}");
     }
@@ -838,6 +842,69 @@ fn install_layout_exports_room_names_for_fresh_generation() {
             "{path}"
         );
     }
+}
+
+#[test]
+fn install_layout_includes_unindexed_paths_only_when_requested() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("fixture");
+    let output = dir.path().join("layout.json");
+    let result = session(
+        dir.path(),
+        &[call(1, "kq_init_game", json!({"game":"k1","output":root}))],
+    );
+    assert_eq!(result[0]["result"]["isError"], false, "{result:?}");
+    std::fs::create_dir(root.join("runtime")).unwrap();
+    std::fs::write(root.join("runtime/Example.dll"), b"original marker").unwrap();
+
+    let result = session(
+        &root,
+        &[call(
+            2,
+            "kq_install_layout",
+            json!({"output":output,"all_files":true}),
+        )],
+    );
+    assert_eq!(result[0]["result"]["isError"], false, "{result:?}");
+    let bytes = std::fs::read(&output).unwrap();
+    let layout: Value = serde_json::from_slice(&bytes).unwrap();
+    let filename = json!("runtime/Example.dll");
+    assert!(layout["files"].as_array().unwrap().contains(&filename));
+
+    let cli = |flags: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_kq"))
+            .args(["--no-cache", "-i"])
+            .arg(&root)
+            .arg("install-layout")
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    let complete = cli(&["--all-files"]);
+    assert!(complete.status.success(), "{:?}", complete.stderr);
+    assert_eq!(complete.stdout, bytes);
+    let indexed = cli(&[]);
+    assert!(indexed.status.success(), "{:?}", indexed.stderr);
+    let layout: Value = serde_json::from_slice(&indexed.stdout).unwrap();
+    assert!(!layout["files"].as_array().unwrap().contains(&filename));
+
+    let output_root = dir.path().join("generated");
+    let result = session(
+        dir.path(),
+        &[call(
+            3,
+            "kq_init_game",
+            json!({"game":"k1","output":output_root,"layout":output}),
+        )],
+    );
+    assert_eq!(result[0]["result"]["isError"], false, "{result:?}");
+    assert!(
+        result[0]["result"]["structuredContent"]["retail_layout"]["unsupported_files"]
+            .as_array()
+            .unwrap()
+            .contains(&filename)
+    );
+    assert!(!output_root.join("runtime/Example.dll").exists());
 }
 
 #[test]

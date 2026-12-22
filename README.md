@@ -691,7 +691,11 @@ walkmesh commands.
 
 A tile can also include static `node light` children directly under
 the root. Use `position`, `color`, `radius`, `shadowradius`,
-`verticaldisplacement`, or `multiplier` for static controllers. Flare
+`verticaldisplacement`, or `multiplier` for static controllers. Use
+`orientationquat X Y Z W` for an explicit time-zero orientation. Native
+`mdl-ascii` exports include `controllerorder` when a light's records use a
+different order from the encoder default. Keep that line for an exact rebuild
+and update it if you add or remove a controller. Flare
 textures, sizes, positions, and color shifts must have matching counts.
 Light nodes can appear alongside render and AABB meshes. A light-only tile
 has an empty MDX companion. KQ can import PyKotor's brace-delimited light
@@ -734,6 +738,10 @@ A render mesh can parent another render mesh, a dummy group, or an effect
 node. Its `position` and `orientation` are local to the named parent. Flat
 ASCII uses an axis and angle in radians for `orientation`. Native kq
 export uses `orientationquat x y z w` to keep the stored quaternion exactly.
+If the standard mesh projection cannot reproduce the stored normals,
+`cat --format mdl-ascii` can use a braced mesh block with indexed positions,
+normals and UVs. It returns the source only when both rebuilt files match
+byte for byte. Keep those inline vertex rows when editing the native export.
 Use `scale` for a uniform local scale. The writer leaves the vertices in
 mesh space and computes model bounds from their positions in the full
 hierarchy.

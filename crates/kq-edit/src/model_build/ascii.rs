@@ -12,6 +12,20 @@ use super::{MeshLightmap, MeshVertex, StaticMesh};
 
 type Position = [f32; 3];
 
+pub(super) fn exact_axis_angle(quaternion: [f32; 4]) -> Option<[f32; 4]> {
+    let [x, y, z, w] = quaternion;
+    let length = x.hypot(y).hypot(z);
+    let axis = if length == 0. {
+        [0.; 3]
+    } else {
+        [x / length, y / length, z / length]
+    };
+    let angle = 2. * length.atan2(w);
+    let q = kq_format::mdl::Quat::from_axis_angle(axis, angle);
+    ([q.x, q.y, q.z, q.w].map(f32::to_bits) == quaternion.map(f32::to_bits))
+        .then_some([axis[0], axis[1], axis[2], angle])
+}
+
 struct Face {
     points: [usize; 3],
     uv: [usize; 3],
@@ -1128,33 +1142,68 @@ pub(super) fn export_with_supermodel(
         Ok(compiled.mdl == mdl && compiled.mdx == mdx)
     };
     let animations = super::animation::project_clips(&model, &root.children, &packed)?;
+    let flat = verified_flat_projection(
+        &model.name,
+        root,
+        &animations,
+        &header_text,
+        pykotor,
+        &matches_input,
+    );
+    if flat.is_ok() || pykotor || root.kind != NodeKind::Dummy || root.children.is_empty() {
+        return flat;
+    }
+    if let Ok(text) = project_tile(
+        &model.name,
+        &root.children,
+        &animations,
+        header_text,
+        false,
+        VertexProjectionMode::Stored,
+    ) {
+        if matches!(matches_input(&text), Ok(true)) {
+            return Ok(text);
+        }
+    }
+    flat
+}
+
+fn verified_flat_projection(
+    name: &str,
+    root: &kq_format::mdl::Node,
+    animations: &str,
+    header_text: &str,
+    pykotor: bool,
+    matches_input: &impl Fn(&str) -> Result<bool>,
+) -> Result<String> {
+    use kq_format::mdl::{NodeKind, Vec3};
     if !matches!(root.children.as_slice(), [node] if node.kind == NodeKind::Trimesh
-        && node.name == mesh_node_name(&model.name) && node.children.is_empty())
+        && node.name == mesh_node_name(name) && node.children.is_empty())
     {
         ensure!(
             root.kind == NodeKind::Dummy && !root.children.is_empty(),
             "tile ASCII export requires a dummy root and at least one child"
         );
-        let project = |weld_deformation| {
+        let project = |mode| {
             project_tile(
-                &model.name,
+                name,
                 &root.children,
-                &animations,
-                header_text.clone(),
+                animations,
+                header_text.to_owned(),
                 pykotor,
-                weld_deformation,
+                mode,
             )
         };
-        let text = project(false)?;
+        let text = project(VertexProjectionMode::Flat)?;
         if matches_input(&text)? {
             return Ok(text);
         }
         if !pykotor
-            && super::hierarchy::ordered_nodes(&model.name, &root.children)
+            && super::hierarchy::ordered_nodes(name, &root.children)
                 .iter()
                 .any(|(_, node)| matches!(node.kind, NodeKind::Danglymesh | NodeKind::Skin))
         {
-            let welded = project(true)?;
+            let welded = project(VertexProjectionMode::WeldDeformation)?;
             if matches_input(&welded)? {
                 return Ok(welded);
             }
@@ -1180,12 +1229,12 @@ pub(super) fn export_with_supermodel(
     let indices: Vec<_> = (0..positions.len()).collect();
     let project = |positions, indices| {
         project(
-            &model.name,
+            name,
             node,
             positions,
             indices,
-            &animations,
-            header_text.clone(),
+            animations,
+            header_text.to_owned(),
             pykotor,
         )
     };
@@ -1198,7 +1247,7 @@ pub(super) fn export_with_supermodel(
     // and normals so both sides contribute to the same smoothing group.
     let mut welded = Vec::new();
     let mut shared = HashMap::new();
-    let bits = |v: mdl::Vec3| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()];
+    let bits = |v: Vec3| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()];
     let indices: Vec<_> = mesh
         .verts
         .iter()
@@ -1239,12 +1288,11 @@ fn project(
     pykotor: bool,
 ) -> Result<String> {
     use std::fmt::Write;
-    write_flat_mesh(
+    write_mesh(
         &mut text,
         name,
         node,
-        positions,
-        indices,
+        MeshProjection::Flat { positions, indices },
         (MeshRows::Plain, &[]),
         pykotor,
     )?;
@@ -1332,7 +1380,14 @@ pub(super) fn project_model(model: &kq_format::mdl::Model) -> Result<String> {
     };
     let header = model_header(&model.name, supermodel, decoded_header(model)?);
     let clips = super::animation::project_clips(model, &root.children, &Default::default())?;
-    project_tile(&model.name, &root.children, &clips, header, false, false)
+    project_tile(
+        &model.name,
+        &root.children,
+        &clips,
+        header,
+        false,
+        VertexProjectionMode::Flat,
+    )
 }
 
 fn model_header(name: &str, supermodel: &str, header: AsciiHeader) -> String {
@@ -1353,13 +1408,20 @@ fn model_header(name: &str, supermodel: &str, header: AsciiHeader) -> String {
     )
 }
 
+#[derive(Clone, Copy)]
+enum VertexProjectionMode {
+    Flat,
+    WeldDeformation,
+    Stored,
+}
+
 fn project_tile(
     name: &str,
     nodes: &[kq_format::mdl::Node],
     animations: &str,
     mut text: String,
     pykotor: bool,
-    weld_deformation: bool,
+    mode: VertexProjectionMode,
 ) -> Result<String> {
     use kq_format::mdl::NodeKind;
     use std::fmt::Write;
@@ -1434,31 +1496,46 @@ fn project_tile(
             !pykotor || matches!(rows, MeshRows::Plain),
             "deformed meshes require native mdl-ascii for an exact export"
         );
-        let (positions, indices, source_rows) = if weld_deformation {
-            match rows {
-                MeshRows::Constraints(constraints) => {
-                    weld_vertices(mesh, constraints.iter().map(|value| value.to_bits()))
+        if matches!(mode, VertexProjectionMode::Stored) {
+            let source_rows: Vec<_> = (0..mesh.verts.len()).collect();
+            write_mesh(
+                &mut text,
+                parent,
+                node,
+                MeshProjection::Stored,
+                (rows, &source_rows),
+                pykotor,
+            )?;
+            continue;
+        }
+        let (positions, indices, source_rows) =
+            if matches!(mode, VertexProjectionMode::WeldDeformation) {
+                match rows {
+                    MeshRows::Constraints(constraints) => {
+                        weld_vertices(mesh, constraints.iter().map(|value| value.to_bits()))
+                    }
+                    MeshRows::Weights(weights) => weld_vertices(
+                        mesh,
+                        weights.iter().map(|row| {
+                            row.influences
+                                .iter()
+                                .map(|(bone, weight)| (bone, weight.to_bits()))
+                                .collect::<Vec<_>>()
+                        }),
+                    ),
+                    MeshRows::Plain => direct_vertices(mesh),
                 }
-                MeshRows::Weights(weights) => weld_vertices(
-                    mesh,
-                    weights.iter().map(|row| {
-                        row.influences
-                            .iter()
-                            .map(|(bone, weight)| (bone, weight.to_bits()))
-                            .collect::<Vec<_>>()
-                    }),
-                ),
-                MeshRows::Plain => direct_vertices(mesh),
-            }
-        } else {
-            direct_vertices(mesh)
-        };
-        write_flat_mesh(
+            } else {
+                direct_vertices(mesh)
+            };
+        write_mesh(
             &mut text,
             parent,
             node,
-            &positions,
-            &indices,
+            MeshProjection::Flat {
+                positions: &positions,
+                indices: &indices,
+            },
             (rows, &source_rows),
             pykotor,
         )?;
@@ -1626,12 +1703,19 @@ fn write_mesh_transform(
     Ok(())
 }
 
-fn write_flat_mesh(
+enum MeshProjection<'a> {
+    Flat {
+        positions: &'a [kq_format::mdl::Vec3],
+        indices: &'a [usize],
+    },
+    Stored,
+}
+
+fn write_mesh(
     text: &mut String,
     name: &str,
     node: &kq_format::mdl::Node,
-    positions: &[kq_format::mdl::Vec3],
-    indices: &[usize],
+    projection: MeshProjection<'_>,
     (rows, source_rows): (MeshRows<'_>, &[usize]),
     pykotor: bool,
 ) -> Result<()> {
@@ -1644,11 +1728,12 @@ fn write_flat_mesh(
         MeshRows::Constraints(_) => "danglymesh",
         MeshRows::Weights(_) => "skin",
     };
-    writeln!(
-        text,
-        "node {kind} {}\n  parent {name}\n  bitmap {}",
-        node.name, mesh.bitmap
-    )?;
+    let stored = matches!(projection, MeshProjection::Stored);
+    writeln!(text, "node {kind} {}", node.name)?;
+    if stored {
+        writeln!(text, "{{")?;
+    }
+    writeln!(text, "  parent {name}\n  bitmap {}", mesh.bitmap)?;
     write_mesh_transform(text, node, pykotor)?;
     if let Some(animation) = mesh.uv_animation {
         writeln!(text, "  animateuv {}", u8::from(animation.enabled))?;
@@ -1661,42 +1746,72 @@ fn write_flat_mesh(
         writeln!(text, "  lightmap {}", mesh.lightmap)?;
         writeln!(text, "  lightmapped 1")?;
     }
-    writeln!(text, "  verts {}", positions.len())?;
-    for p in positions {
-        writeln!(text, "    {} {} {}", p.x, p.y, p.z)?;
-    }
-    writeln!(text, "  tverts {}", mesh.tverts.len())?;
-    for uv in &mesh.tverts {
-        writeln!(text, "    {} {}", uv.x, uv.y)?;
-    }
-    if lightmapped {
-        writeln!(text, "  tverts1 {}", mesh.tverts1.len())?;
-        for uv in &mesh.tverts1 {
-            writeln!(text, "    {} {}", uv.x, uv.y)?;
+    match projection {
+        MeshProjection::Stored => {
+            writeln!(text, "  verts {}", mesh.verts.len())?;
+            for (index, v) in mesh.verts.iter().enumerate() {
+                let p = v.position;
+                let n = v.normal.context("mesh vertex has no stored normal")?;
+                let uv = v.uv.context("mesh vertex has no stored diffuse UV")?;
+                write!(
+                    text,
+                    "    {index} {} {} {} {} {} {} {} {}",
+                    p.x, p.y, p.z, n.x, n.y, n.z, uv.x, uv.y
+                )?;
+                if lightmapped {
+                    let uv = v.uv2.context("mesh vertex has no stored lightmap UV")?;
+                    write!(text, " {} {}", uv.x, uv.y)?;
+                }
+                writeln!(text)?;
+            }
+            writeln!(text, "  faces {}", mesh.faces.len())?;
+            for face in &mesh.faces {
+                writeln!(
+                    text,
+                    "    {} {} {} 1 -1 -1 -1 {}",
+                    face.v1, face.v2, face.v3, face.material
+                )?;
+            }
         }
-        writeln!(text, "  texindices1 {}", mesh.faces.len())?;
-        for face in &mesh.faces {
-            writeln!(text, "    {} {} {}", face.v1, face.v2, face.v3)?;
+        MeshProjection::Flat { positions, indices } => {
+            writeln!(text, "  verts {}", positions.len())?;
+            for p in positions {
+                writeln!(text, "    {} {} {}", p.x, p.y, p.z)?;
+            }
+            writeln!(text, "  tverts {}", mesh.tverts.len())?;
+            for uv in &mesh.tverts {
+                writeln!(text, "    {} {}", uv.x, uv.y)?;
+            }
+            if lightmapped {
+                writeln!(text, "  tverts1 {}", mesh.tverts1.len())?;
+                for uv in &mesh.tverts1 {
+                    writeln!(text, "    {} {}", uv.x, uv.y)?;
+                }
+                writeln!(text, "  texindices1 {}", mesh.faces.len())?;
+                for face in &mesh.faces {
+                    writeln!(text, "    {} {} {}", face.v1, face.v2, face.v3)?;
+                }
+            }
+            writeln!(text, "  faces {}", mesh.faces.len())?;
+            let vertex = |i: i32| {
+                indices
+                    .get(i as usize)
+                    .context("face references a missing vertex")
+            };
+            for face in &mesh.faces {
+                writeln!(
+                    text,
+                    "    {} {} {} 1 {} {} {} {}",
+                    vertex(face.v1)?,
+                    vertex(face.v2)?,
+                    vertex(face.v3)?,
+                    face.t1,
+                    face.t2,
+                    face.t3,
+                    face.material
+                )?;
+            }
         }
-    }
-    writeln!(text, "  faces {}", mesh.faces.len())?;
-    let vertex = |i: i32| {
-        indices
-            .get(i as usize)
-            .context("face references a missing vertex")
-    };
-    for face in &mesh.faces {
-        writeln!(
-            text,
-            "    {} {} {} 1 {} {} {} {}",
-            vertex(face.v1)?,
-            vertex(face.v2)?,
-            vertex(face.v3)?,
-            face.t1,
-            face.t2,
-            face.t3,
-            face.material
-        )?;
     }
     match rows {
         MeshRows::Constraints(constraints) => {
@@ -1720,7 +1835,7 @@ fn write_flat_mesh(
         }
         MeshRows::Plain => {}
     }
-    writeln!(text, "endnode")?;
+    writeln!(text, "{}", if stored { "}" } else { "endnode" })?;
     Ok(())
 }
 
@@ -1935,19 +2050,19 @@ donemodel sample
     }
 
     #[test]
-    fn refuses_to_export_a_pair_with_non_recompilable_normals() {
+    fn falls_back_to_inline_vertices_for_stored_normals() {
         let mut mesh = parse(INPUT).unwrap();
         mesh.vertices[0].normal = [1., 0., 0.];
-        let pair = super::super::encode_model(kq_index::Game::K2, &mesh).unwrap();
-        let error = export(
-            &pair.mdl,
-            &pair.mdx,
-            std::path::Path::new("sample.mdl"),
-            false,
-            false,
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("cannot round-trip"));
+        let path = std::path::Path::new("sample.mdl");
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let pair = super::super::encode_model(game, &mesh).unwrap();
+            let source = export(&pair.mdl, &pair.mdx, path, false, false).unwrap();
+            assert!(source.contains("node trimesh mesh\n{\n"));
+            let rebuilt = super::super::encode_tile(game, &parse_tile(&source).unwrap()).unwrap();
+            assert_eq!(rebuilt.mdl, pair.mdl);
+            assert_eq!(rebuilt.mdx, pair.mdx);
+            assert!(export(&pair.mdl, &pair.mdx, path, false, true).is_err());
+        }
     }
 
     #[test]

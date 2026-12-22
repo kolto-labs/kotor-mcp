@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use anyhow::Result;
 use kq_edit::install;
 use kq_edit::template::{
-    capture_indexed_layout, capture_indexed_layout_with_table_shapes, capture_room_shapes,
+    capture_all_file_paths, capture_indexed_layout, capture_indexed_layout_with_table_shapes,
+    capture_room_shapes,
 };
 use serde_json::json;
 
@@ -12,7 +13,10 @@ use crate::{edit_target, exit, Ctx};
 
 #[derive(clap::Args)]
 pub struct Args {
-    /// Include BIF LYT/VIS names and archived ARE room order.
+    /// Include all regular file paths under the installation, including unindexed files.
+    #[arg(long)]
+    all_files: bool,
+    /// Include archived LYT/VIS names and ARE room order.
     #[arg(long)]
     room_shapes: bool,
     /// Include BIF 2DA column names and row labels.
@@ -36,6 +40,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     } else {
         capture_indexed_layout(&index)?
     };
+    if args.all_files {
+        capture_all_file_paths(&index, &mut layout)?;
+    }
     if args.room_shapes {
         capture_room_shapes(&index, &mut layout)?;
     }
@@ -48,7 +55,8 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             "capsules": layout.capsule_members.len(),
             "bifs": layout.bif_members.len(),
             "room_shapes": layout.bif_room_layouts.len() + layout.bif_visibility_rooms.len()
-                + layout.capsule_area_rooms.values().map(|areas| areas.len()).sum::<usize>(),
+                + layout.capsule_area_rooms.values().chain(layout.capsule_room_layouts.values())
+                    .chain(layout.capsule_visibility_rooms.values()).map(|areas| areas.len()).sum::<usize>(),
             "table_shapes": layout.bif_table_shapes.len(),
             "members": layout.capsule_members.values().chain(layout.bif_members.values())
                 .map(|members| members.len()).sum::<usize>(),

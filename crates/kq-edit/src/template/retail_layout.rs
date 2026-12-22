@@ -32,6 +32,10 @@ pub struct RetailLayout {
     #[serde(default)]
     pub capsule_area_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     #[serde(default)]
+    pub capsule_room_layouts: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    #[serde(default)]
+    pub capsule_visibility_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    #[serde(default)]
     pub capsule_git_instances: BTreeMap<String, BTreeMap<String, GitInstances>>,
     #[serde(default)]
     pub capsule_dialogues: BTreeMap<String, BTreeMap<String, DialogueShape>>,
@@ -222,6 +226,10 @@ pub struct RetailLayoutReport {
     pub generated_members: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub capsule_area_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub capsule_room_layouts: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub capsule_visibility_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     #[serde(skip)]
     capsule_git_instances: BTreeMap<String, BTreeMap<String, GitInstances>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -346,13 +354,19 @@ fn model_name(name: &str) -> bool {
 
 pub(super) const EMPTY_ROOM: &str = "****";
 
-fn override_model_name(path: &str) -> Option<&str> {
+fn override_model_part(path: &str) -> Option<(&str, bool)> {
     let (directory, filename) = path.split_once('/')?;
     let (name, ext) = filename.rsplit_once('.')?;
-    (directory.eq_ignore_ascii_case("override")
-        && ext.eq_ignore_ascii_case("mdl")
-        && model_name(name))
-    .then_some(name)
+    if !directory.eq_ignore_ascii_case("override") || !model_name(name) {
+        return None;
+    }
+    if ext.eq_ignore_ascii_case("mdl") {
+        Some((name, true))
+    } else if ext.eq_ignore_ascii_case("mdx") {
+        Some((name, false))
+    } else {
+        None
+    }
 }
 
 pub(super) fn portable_segment(segment: &str) -> bool {
@@ -384,6 +398,17 @@ fn extension(path: &str) -> String {
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase()
+}
+
+fn has_capsule_room_shape(
+    shapes: &BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    archive: &str,
+    member: &str,
+) -> bool {
+    shapes.iter().any(|(path, entries)| {
+        path.eq_ignore_ascii_case(archive)
+            && entries.keys().any(|name| name.eq_ignore_ascii_case(member))
+    })
 }
 
 fn capsule_plans<T: Clone>(
@@ -467,6 +492,8 @@ pub(super) fn plan(
         bmp_sizes: BTreeMap::new(),
         generated_members: BTreeMap::new(),
         capsule_area_rooms: BTreeMap::new(),
+        capsule_room_layouts: BTreeMap::new(),
+        capsule_visibility_rooms: BTreeMap::new(),
         capsule_git_instances: BTreeMap::new(),
         shaped_capsule_gits: BTreeMap::new(),
         shaped_capsule_dialogues: BTreeMap::new(),
@@ -494,8 +521,8 @@ pub(super) fn plan(
         .filter(|name| matches!(extension(name).as_str(), "mdl" | "mdx"))
         .map(|name| name.to_ascii_lowercase())
         .collect();
-    for (key, path) in requested {
-        if let Some((actual, true)) = tree.get(&key) {
+    for (key, path) in &requested {
+        if let Some((actual, true)) = tree.get(key) {
             report.starter_files.push(actual.clone());
             continue;
         }
@@ -519,10 +546,12 @@ pub(super) fn plan(
                 tree.insert(prefix.clone(), (actual.clone(), is_file));
             }
         }
-        let paired_override = override_model_name(&actual).is_some_and(|name| {
+        let paired_override = override_model_part(&actual).is_some_and(|(name, is_mdl)| {
             let name = name.to_ascii_lowercase();
-            bif_model_parts.contains(&format!("{name}.mdl"))
-                && bif_model_parts.contains(&format!("{name}.mdx"))
+            let companion = if is_mdl { "mdx" } else { "mdl" };
+            requested.contains_key(&format!("override/{name}.{companion}"))
+                || (bif_model_parts.contains(&format!("{name}.mdl"))
+                    && bif_model_parts.contains(&format!("{name}.mdx")))
         });
         if extension(&actual) == "bif" || paired_override || resource(&actual)?.is_some() {
             report.generated_files.push(actual);
@@ -663,15 +692,20 @@ pub(super) fn plan(
                 && companion.is_some_and(|ext| {
                     !is_bif || bif_model_parts.contains(&format!("{resref}.{ext}"))
                 });
-            let room_layout = is_bif
-                && match ext {
-                    "lyt" => report.bif_room_layouts.contains_key(resref),
-                    "vis" => {
-                        report.bif_visibility_rooms.contains_key(resref)
-                            || report.bif_room_layouts.contains_key(resref)
-                    }
-                    _ => false,
-                };
+            let room_layout = match (is_bif, ext) {
+                (true, "lyt") => report.bif_room_layouts.contains_key(resref),
+                (true, "vis") => {
+                    report.bif_visibility_rooms.contains_key(resref)
+                        || report.bif_room_layouts.contains_key(resref)
+                }
+                (false, "lyt") => {
+                    has_capsule_room_shape(&layout.capsule_room_layouts, archive, &name)
+                }
+                (false, "vis") => {
+                    has_capsule_room_shape(&layout.capsule_visibility_rooms, archive, &name)
+                }
+                _ => false,
+            };
             if let (Some(kind), true) = (kind, model || room_layout || resource(&name)?.is_some()) {
                 if is_bif && !seen_bif_members.insert((resref.to_string(), kind.0)) {
                     return Err(invalid(
@@ -711,6 +745,37 @@ pub(super) fn plan(
             report
                 .unsupported_members
                 .insert((*path).clone(), unsupported);
+        }
+    }
+    report.capsule_room_layouts = capsule_plans(
+        &layout.capsule_room_layouts,
+        &generated,
+        &report.generated_members,
+        "lyt",
+    )?;
+    report.capsule_visibility_rooms = capsule_plans(
+        &layout.capsule_visibility_rooms,
+        &generated,
+        &report.generated_members,
+        "vis",
+    )?;
+    for (plans, unique) in [
+        (&mut report.capsule_room_layouts, false),
+        (&mut report.capsule_visibility_rooms, true),
+    ] {
+        for shapes in plans.values_mut() {
+            for names in shapes.values_mut() {
+                let mut seen = BTreeSet::new();
+                for name in names {
+                    if name != EMPTY_ROOM && !model_name(name) {
+                        return Err(invalid(name, "expected a room model name"));
+                    }
+                    name.make_ascii_lowercase();
+                    if unique && !seen.insert(name.clone()) {
+                        return Err(invalid(name, "expected a unique visibility observer name"));
+                    }
+                }
+            }
         }
     }
     report.capsule_area_rooms = capsule_plans(
@@ -916,6 +981,7 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
     let bytes = match ext.as_str() {
         "wav" => menu::tone(0, FIXTURE_WAVE_MILLISECONDS),
         "bik" => include_bytes!("media/study.bik").to_vec(),
+        "mp3" => include_bytes!("media/study_tone.mp3").to_vec(),
         "lip" => LipFile {
             length: menu::tone_frame_count(FIXTURE_WAVE_MILLISECONDS) as f32
                 / menu::SAMPLE_RATE as f32,
@@ -1009,6 +1075,8 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                                 .and_then(|areas| areas.get(&normalized));
                             scene::fixture_git(game, member, instances)?
                         }
+                        "lyt" => fixture_lyt(&report.capsule_room_layouts[path][&normalized])?,
+                        "vis" => fixture_vis(&report.capsule_visibility_rooms[path][&normalized])?,
                         "mdl" => scene::fixture_model(game, normalized_resref)?.mdl,
                         "mdx" => scene::fixture_model(game, normalized_resref)?.mdx,
                         "ifo" if normalized_resref == "module" => {
@@ -1033,9 +1101,13 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
             archive.to_bytes()?
         } else if let Some(size) = report.bmp_sizes.get(path) {
             fixture_files::bmp(*size)
-        } else if let Some(name) = override_model_name(path) {
-            // Use the same original geometry as its indexed MDX companion.
-            scene::fixture_model(game, &name.to_ascii_lowercase())?.mdl
+        } else if let Some((name, is_mdl)) = override_model_part(path) {
+            let model = scene::fixture_model(game, &name.to_ascii_lowercase())?;
+            if is_mdl {
+                model.mdl
+            } else {
+                model.mdx
+            }
         } else {
             resource(path)?.ok_or_else(|| invalid(path, "planned resource has no writer"))?
         };
@@ -1075,32 +1147,42 @@ pub(super) fn bif_member<'a>(
         ("2da", Some(shape)) => shape.encode(name)?,
         ("mdl", _) => scene::fixture_model(game, resref)?.mdl,
         ("mdx", _) => scene::fixture_model(game, resref)?.mdx,
-        ("lyt", _) => LytFile {
-            rooms: layout.bif_room_layouts[resref]
-                .iter()
-                .enumerate()
-                .map(|(index, room)| Placement {
-                    model: room.clone(),
-                    position: [4.0 * index as f32, 0.0, 0.0],
-                })
-                .collect(),
-            ..Default::default()
-        }
-        .to_bytes()?,
-        ("vis", _) => VisFile {
-            rooms: layout
+        ("lyt", _) => fixture_lyt(&layout.bif_room_layouts[resref])?,
+        ("vis", _) => fixture_vis(
+            layout
                 .bif_visibility_rooms
                 .get(resref)
-                .unwrap_or_else(|| &layout.bif_room_layouts[resref])
-                .iter()
-                .map(|room| (room.clone(), BTreeSet::new()))
-                .collect(),
-            ..Default::default()
-        }
-        .to_bytes()?,
+                .unwrap_or_else(|| &layout.bif_room_layouts[resref]),
+        )?,
         _ => resource(name)?.ok_or_else(|| invalid(name, "planned resource has no writer"))?,
     };
     Ok((resref, kind.0, data))
+}
+
+fn fixture_lyt(rooms: &[String]) -> Result<Vec<u8>> {
+    Ok(LytFile {
+        rooms: rooms
+            .iter()
+            .enumerate()
+            .map(|(index, room)| Placement {
+                model: room.clone(),
+                position: [4.0 * index as f32, 0.0, 0.0],
+            })
+            .collect(),
+        ..Default::default()
+    }
+    .to_bytes()?)
+}
+
+fn fixture_vis(observers: &[String]) -> Result<Vec<u8>> {
+    Ok(VisFile {
+        rooms: observers
+            .iter()
+            .map(|room| (room.clone(), BTreeSet::new()))
+            .collect(),
+        ..Default::default()
+    }
+    .to_bytes()?)
 }
 
 #[cfg(test)]
@@ -1257,6 +1339,42 @@ mod tests {
     }
 
     #[test]
+    fn generates_paired_loose_override_models_in_both_editions() {
+        for game in [Game::K1, Game::K2] {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().join("fixture");
+            let layout = RetailLayout {
+                game,
+                files: [
+                    "Override/Original.MDL",
+                    "override/original.MDX",
+                    "override/orphan.MDX",
+                ]
+                .map(String::from)
+                .to_vec(),
+                ..serde_json::from_value(serde_json::json!({"game": game, "files": []})).unwrap()
+            };
+            let report =
+                init_game_with_layout(game, &root, &GameRootOptions::default(), Some(&layout))
+                    .unwrap()
+                    .retail_layout
+                    .unwrap();
+
+            let model = scene::fixture_model(game, "original").unwrap();
+            assert_eq!(
+                fs::read(root.join("override/Original.MDL")).unwrap(),
+                model.mdl
+            );
+            assert_eq!(
+                fs::read(root.join("override/original.MDX")).unwrap(),
+                model.mdx
+            );
+            assert_eq!(report.unsupported_files, ["override/orphan.MDX"]);
+            assert!(!root.join("override/orphan.MDX").exists());
+        }
+    }
+
+    #[test]
     fn generates_native_files_and_reports_missing_proprietary_inputs() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("fixture");
@@ -1273,6 +1391,7 @@ mod tests {
                 "Override/SaveLoad_P.GUI",
                 "streamvoice/sample.wav",
                 "Movies/Sample.BIK",
+                "streammusic/OriginalTone.MP3",
                 "swkotor2.exe",
                 "dialog.tlk",
             ]
@@ -1341,6 +1460,8 @@ mod tests {
             ]),
             bif_room_layouts: BTreeMap::from([("Sample".into(), vec!["Example".into()])]),
             bif_visibility_rooms: BTreeMap::new(),
+            capsule_room_layouts: BTreeMap::new(),
+            capsule_visibility_rooms: BTreeMap::new(),
             bif_missing_room_resources: Vec::new(),
             dialog_tlk: Some(TalkTableShape {
                 entry_count: 8,
@@ -1588,6 +1709,8 @@ mod tests {
                 matches!(&field.value, odyssey_formats::gff::FieldValue::ExoString(tag) if tag == "LB_GAMES")
             }) && control.field("PROTOITEM").is_some()
         }));
+        let tone = fs::read(root.join("streammusic/OriginalTone.MP3")).unwrap();
+        assert_eq!(tone, include_bytes!("media/study_tone.mp3"));
         let sound = fs::read(root.join("streamvoice/sample.wav")).unwrap();
         assert_eq!(&sound[..4], b"RIFF");
         assert!(sound[44..].iter().all(|byte| *byte == 0));
@@ -1610,6 +1733,8 @@ mod tests {
                 files: paths.into_iter().map(str::to_owned).collect(),
                 capsule_members: BTreeMap::new(),
                 capsule_area_rooms: BTreeMap::new(),
+                capsule_room_layouts: BTreeMap::new(),
+                capsule_visibility_rooms: BTreeMap::new(),
                 capsule_git_instances: BTreeMap::new(),
                 capsule_dialogues: BTreeMap::new(),
                 bif_dialogues: BTreeMap::new(),

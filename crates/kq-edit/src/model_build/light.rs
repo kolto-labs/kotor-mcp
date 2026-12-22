@@ -3,7 +3,7 @@
 use std::{collections::HashSet, fmt::Write};
 
 use anyhow::{bail, ensure, Context, Result};
-use kq_format::mdl::Node;
+use kq_format::mdl::{Node, Quat};
 use odyssey_formats::mdl::{StaticTileLight, TileFlare};
 
 use super::ascii::{numbers, rows};
@@ -16,6 +16,7 @@ pub(super) struct LightSource {
     sizes: Vec<f32>,
     positions: Vec<f32>,
     colors: Vec<[f32; 3]>,
+    controller_order: Vec<u32>,
 }
 
 impl LightSource {
@@ -38,6 +39,7 @@ impl LightSource {
         StaticTileLight {
             node_name: &self.name,
             flares,
+            controller_order: &self.controller_order,
             ..self.fields
         }
     }
@@ -60,6 +62,7 @@ pub(super) fn read<'a>(
             let directive = fields[0].to_ascii_lowercase();
             let mut key = directive.as_str();
             let mut values = &fields[1..];
+            let keyed_orientation = key == "orientationkey";
             let row;
             if key == "priority" {
                 key = "lightpriority";
@@ -67,6 +70,7 @@ pub(super) fn read<'a>(
             if matches!(
                 key,
                 "positionkey"
+                    | "orientationkey"
                     | "colorkey"
                     | "radiuskey"
                     | "shadowradiuskey"
@@ -102,14 +106,27 @@ pub(super) fn read<'a>(
             {
                 values = &["1"];
             }
+            let unique_key = if keyed_orientation {
+                "orientationquat"
+            } else {
+                key
+            };
             ensure!(
-                seen.insert(key.to_owned()),
+                seen.insert(unique_key.to_owned()),
                 "duplicate light directive {key}"
             );
             match (key, values) {
                 ("{", []) if seen.len() == 1 => braced = true,
                 ("parent", [value]) => parent = Some((*value).to_owned()),
                 ("position", values) => light.fields.position = numbers(values)?,
+                ("orientation", values) if keyed_orientation => {
+                    let [x, y, z, angle] = numbers(values)?;
+                    let q = Quat::from_axis_angle([x, y, z], angle);
+                    light.fields.orientation = Some([q.x, q.y, q.z, q.w]);
+                }
+                ("orientationquat", values) if !braced => {
+                    light.fields.orientation = Some(numbers(values)?);
+                }
                 ("orientation", values) => {
                     let orientation = numbers::<4>(values)?;
                     let identity = if braced {
@@ -118,6 +135,12 @@ pub(super) fn read<'a>(
                         orientation[3] == 0.
                     };
                     ensure!(identity, "tile light must use identity orientation");
+                }
+                ("controllerorder", [_, ..]) if !braced => {
+                    light.controller_order = values
+                        .iter()
+                        .map(|value| value.parse::<u32>())
+                        .collect::<std::result::Result<Vec<_>, _>>()?;
                 }
                 ("color", values) => light.fields.color = Some(numbers(values)?),
                 ("radius", values) => light.fields.radius = Some(scalar(values)?),
@@ -202,6 +225,21 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node, pykotor: bool) ->
     ] {
         writeln!(out, "  {key} {value}")?;
     }
+    if node
+        .controllers
+        .windows(2)
+        .any(|rows| rows[0].controller_type > rows[1].controller_type)
+    {
+        ensure!(
+            !pykotor,
+            "use mdl-ascii for the original light controller order"
+        );
+        write!(out, "  controllerorder")?;
+        for controller in &node.controllers {
+            write!(out, " {}", controller.controller_type)?;
+        }
+        writeln!(out)?;
+    }
     for controller in &node.controllers {
         let [row] = controller.rows.as_slice() else {
             bail!("light export requires static controllers");
@@ -212,6 +250,7 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node, pykotor: bool) ->
         );
         let (key, width) = match controller.controller_type {
             8 => ("position", 3),
+            20 => ("orientationquat", 4),
             76 => ("color", 3),
             88 => ("radius", 1),
             96 => ("shadowradius", 1),
@@ -226,6 +265,16 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node, pykotor: bool) ->
             row.data.len() == width,
             "invalid static light controller width"
         );
+        if pykotor && key == "orientationquat" {
+            let [x, y, z, w] = row.data.as_slice().try_into()?;
+            let [axis_x, axis_y, axis_z, angle] = super::ascii::exact_axis_angle([x, y, z, w])
+                .context("use mdl-ascii for an exact light quaternion")?;
+            writeln!(
+                out,
+                "  orientationkey\n    0 {axis_x} {axis_y} {axis_z} {angle}\n  endlist"
+            )?;
+            continue;
+        }
         // PyKotor's scalar radius setter aliases flare_radius. A controller
         // row keeps these two fields distinct in its ASCII reader.
         if pykotor && key == "radius" {

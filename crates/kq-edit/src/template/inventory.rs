@@ -32,6 +32,10 @@ pub struct IndexedLayout {
     pub bif_missing_room_resources: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub capsule_area_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub capsule_room_layouts: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub capsule_visibility_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
 }
 
 /// Capture indexed file paths and physical archive members. No payloads are read.
@@ -41,6 +45,7 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
             "install-layout requires a KotOR installation".into(),
         ));
     }
+    let install = kq_index::discover::open(&index.root)?;
     let mut files = BTreeMap::new();
     let mut capsule_members = BTreeMap::<String, BTreeSet<String>>::new();
     let mut bif_members = BTreeMap::<String, BTreeSet<String>>::new();
@@ -59,7 +64,11 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
         })
         .collect::<Result<_>>()?;
 
-    record_path(&mut files, "chitin.key")?;
+    let chitin = install
+        .chitin
+        .strip_prefix(&install.root)
+        .map_err(|_| invalid("chitin.key", "KEY path is outside the installation"))?;
+    record_path(&mut files, &portable_path(chitin)?)?;
     for path in &paths {
         record_path(&mut files, path)?;
     }
@@ -87,7 +96,6 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
 
     // Discover physical capsules directly so valid empty archives and
     // root-level capsules such as patch.erf are included in the layout.
-    let install = kq_index::discover::open(&index.root)?;
     for folder in [
         Some(install.root.as_path()),
         install.modules.as_deref(),
@@ -129,7 +137,45 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
         bif_visibility_rooms: BTreeMap::new(),
         bif_missing_room_resources: Vec::new(),
         capsule_area_rooms: BTreeMap::new(),
+        capsule_room_layouts: BTreeMap::new(),
+        capsule_visibility_rooms: BTreeMap::new(),
     })
+}
+
+/// Include regular files that the resource index does not track.
+pub fn capture_all_file_paths(index: &Index, layout: &mut IndexedLayout) -> Result<()> {
+    let mut files = BTreeMap::new();
+    for path in &layout.files {
+        record_path(&mut files, path)?;
+    }
+    let mut pending = vec![index.root.clone()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            let path = entry.path();
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let relative = path.strip_prefix(&index.root).map_err(|_| {
+                invalid(
+                    &path.display().to_string(),
+                    "path is outside the installation",
+                )
+            })?;
+            let portable = portable_path(relative)?;
+            if !kind.is_file() {
+                return Err(invalid(
+                    &portable,
+                    "the full file inventory requires regular files and directories",
+                ));
+            }
+            record_path(&mut files, &portable)?;
+        }
+    }
+    layout.files = files.into_values().collect();
+    Ok(())
 }
 
 fn capture_capsule(path: &Path) -> Result<BTreeSet<String>> {
@@ -207,6 +253,39 @@ pub fn capture_room_shapes(index: &Index, layout: &mut IndexedLayout) -> Result<
                     &mut layout.bif_visibility_rooms,
                     vis.rooms.into_keys().collect(),
                 )
+            }
+            (SourceKind::ModuleRim | SourceKind::ModuleMod, Some("lyt" | "vis")) => {
+                let relative = index
+                    .file(resource)
+                    .strip_prefix(&index.root)
+                    .map_err(|_| invalid(&locator(), "room archive is outside the installation"))?;
+                let path = portable_path(relative)?;
+                if path.eq_ignore_ascii_case(STARTER_MODULE) {
+                    continue;
+                }
+                let bytes = read_resource(index, resource)?;
+                let (shapes, names) = if extension == Some("lyt") {
+                    let (lyt, _) = LytFile::parse_compatible(&bytes).map_err(invalid_format)?;
+                    (
+                        &mut layout.capsule_room_layouts,
+                        lyt.rooms.into_iter().map(|room| room.model).collect(),
+                    )
+                } else {
+                    let (vis, _) = VisFile::parse_compatible(&bytes).map_err(invalid_format)?;
+                    (
+                        &mut layout.capsule_visibility_rooms,
+                        vis.rooms.into_keys().collect(),
+                    )
+                };
+                if shapes
+                    .entry(path)
+                    .or_default()
+                    .insert(resource.filename(), names)
+                    .is_some()
+                {
+                    return Err(invalid(&locator(), "duplicate capsule room shape"));
+                }
+                continue;
             }
             (SourceKind::ModuleRim | SourceKind::ModuleMod, Some("are")) => {
                 let relative = index
