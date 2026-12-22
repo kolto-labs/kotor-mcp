@@ -12,12 +12,13 @@ use odyssey_formats::mdl::{
 use super::ascii::{
     has_mesh_transform, mesh_static_value, numbers, read_header_appearance, read_inline_vertex,
     read_uv_animation, rows, write_header_appearance, write_inverted_counter, write_mesh_transform,
-    write_uv_animation,
+    write_uv_animation, StoredStatistics,
 };
 
 #[derive(Default)]
 pub(super) struct Collision {
     pub name: String,
+    pub statistics: StoredStatistics,
     pub vertices: Vec<Vertex>,
     pub triangles: Vec<[u16; 3]>,
     pub header_appearance: MeshHeaderAppearance,
@@ -184,11 +185,8 @@ pub(super) fn read<'a>(
                     collision.alpha = Some(alpha);
                 }
                 ("selfillumcolor", values) => collision.self_illumination = Some(numbers(values)?),
-                ("bmin" | "bmax" | "average", values) => {
-                    numbers::<3>(values)?;
-                }
-                ("radius" | "area", values) => {
-                    numbers::<1>(values)?;
+                ("bmin" | "bmax" | "radius" | "average" | "area", values) => {
+                    collision.statistics.read(&key, values)?;
                 }
                 ("ambient" | "diffuse" | "transparencyhint", values) => {
                     read_header_appearance(&mut collision.header_appearance, &key, values)?;
@@ -638,19 +636,7 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node, counted: bool) ->
             face.v1, face.v2, face.v3, face.material
         )?;
     }
-    // The binary reader visits right before left. Reconstruct the shape
-    // before emitting the left-first preorder used by flat ASCII.
-    let mut children = vec![None; node.aabb.len()];
-    let mut roots = Vec::new();
-    for (index, entry) in node.aabb.iter().enumerate().rev() {
-        if entry.face == -1 {
-            let right = roots.pop().context("missing right AABB child")?;
-            let left = roots.pop().context("missing left AABB child")?;
-            children[index] = Some((left, right));
-        }
-        roots.push(index);
-    }
-    ensure!(roots == [0], "binary AABB rows must describe a single tree");
+    let children = binary_children(&node.aabb)?;
     let mut pending = vec![0];
     let mut prefix = if counted {
         writeln!(out, "  aabb {}", node.aabb.len())?;
@@ -684,9 +670,65 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node, counted: bool) ->
     Ok(())
 }
 
+// The binary reader visits right before left. Recover each child from that
+// traversal so semantic comparisons need not depend on native offsets.
+pub(super) fn binary_children(entries: &[AabbNode]) -> Result<Vec<Option<(usize, usize)>>> {
+    let mut children = vec![None; entries.len()];
+    let mut roots = Vec::new();
+    for (index, entry) in entries.iter().enumerate().rev() {
+        if entry.face == -1 {
+            ensure!(
+                entry.left > 0 && entry.right > 0,
+                "missing binary AABB child offset"
+            );
+            let right = roots.pop().context("missing right AABB child")?;
+            let left = roots.pop().context("missing left AABB child")?;
+            children[index] = Some((left, right));
+        }
+        roots.push(index);
+    }
+    ensure!(roots == [0], "binary AABB rows must describe a single tree");
+    Ok(children)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{ascii, encode_tile};
+
+    #[test]
+    fn explicit_ascii_statistics_update_model_and_collision_headers() {
+        let text = "newmodel room\nclassification Tile\nbeginmodelgeom room\n\
+                    bmin -10 -20 -30\nbmax 10 20 30\nradius 42\n\
+                    node dummy room\nparent NULL\nendnode\n\
+                    node aabb walk\nparent room\nrender 0\nbitmap NULL\n\
+                    bmin -1 -2 -3\nbmax 1 2 3\nradius 7\naverage -0.5 0.25 0\narea 9\n\
+                    verts 3\n0 0 0\n1 0 0\n0 1 0\nfaces 1\n0 1 2 0 0 0 0 4\n\
+                    aabb 0 0 0 1 1 0 0 0\nendnode\nendmodelgeom room\ndonemodel room\n";
+        let tile = ascii::parse_tile(text).unwrap();
+        let path = std::path::Path::new("room.mdl");
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let mut pair = encode_tile(game, &tile).unwrap();
+            let default = kq_format::mdl::read_with_mdx(&pair.mdl, &pair.mdx, path).unwrap();
+            assert_ne!(default.radius, 42.);
+
+            let original = pair.mdl.clone();
+            let invalid = ascii::parse_tile(&text.replace("radius 7\n", "")).unwrap();
+            assert!(invalid.apply_stored_statistics(&mut pair.mdl).is_err());
+            assert_eq!(pair.mdl, original);
+
+            tile.apply_stored_statistics(&mut pair.mdl).unwrap();
+            let preserved = kq_format::mdl::read_with_mdx(&pair.mdl, &pair.mdx, path).unwrap();
+            assert_eq!(preserved.radius, 42.);
+            assert_eq!(preserved.bmin.z, -30.);
+            assert_eq!(preserved.bmax.y, 20.);
+            let mesh = preserved.root.unwrap().children.remove(0).mesh.unwrap();
+            assert_eq!(mesh.radius, 7.);
+            assert_eq!(mesh.bmin.unwrap().y, -2.);
+            assert_eq!(mesh.bmax.unwrap().z, 3.);
+            assert_eq!(mesh.average.unwrap().x, -0.5);
+            assert_eq!(mesh.area, 9.);
+        }
+    }
 
     #[test]
     fn pykotor_aabb_rows_preserve_stored_vertex_data() {
