@@ -152,8 +152,10 @@ fn build_ascii(
     dry_run: bool,
     authored_bounds: Option<&kq_format::mdl::Model>,
 ) -> Result<ModelReport> {
-    let tile =
-        ascii::parse_tile(source).map_err(|err| crate::EditError::Format(format!("{err:#}")))?;
+    let preserve_controller_order =
+        sources.controller_layout.is_some() || sources.controller_metadata.is_some();
+    let tile = ascii::parse_tile_with_controller_order(source, preserve_controller_order)
+        .map_err(|err| crate::EditError::Format(format!("{err:#}")))?;
     let name = &tile.name;
     let output = fresh_root::destination(output)?;
     let mut pair = encode_tile_with_supermodel(game, &tile, sources.supermodel)?;

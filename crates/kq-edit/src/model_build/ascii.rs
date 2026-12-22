@@ -340,6 +340,13 @@ pub(super) struct TileAscii {
 }
 
 pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
+    parse_tile_with_controller_order(text, false)
+}
+
+pub(super) fn parse_tile_with_controller_order(
+    text: &str,
+    preserve_controller_order: bool,
+) -> Result<TileAscii> {
     let mut lines = text
         .trim_start_matches('\u{feff}')
         .lines()
@@ -469,7 +476,8 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 (Section::Geometry, "node", [kind, node])
                     if kind.eq_ignore_ascii_case("light") && root_seen =>
                 {
-                    let (parent, light) = super::light::read(node, &mut lines)?;
+                    let (parent, light) =
+                        super::light::read(node, &mut lines, preserve_controller_order)?;
                     if !parent.eq_ignore_ascii_case(name.context("missing model name")?) {
                         attachments.push(((*node).to_owned(), parent));
                     }
