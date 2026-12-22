@@ -229,13 +229,18 @@ pub struct RetailLayoutReport {
     pub(super) dialog_tlk_text: BTreeMap<u32, String>,
 }
 
-/// Keep the indexed table shape when a starter resource shadows it in Override.
+pub(super) enum StarterRow<'a> {
+    First { fallback_label: &'a str },
+    Label(&'a str),
+}
+
+/// Keep the indexed table shape and return the generated row's physical index.
 pub(super) fn starter_table(
     report: Option<&RetailLayoutReport>,
     name: &str,
-    fallback_row_label: &str,
+    target: StarterRow<'_>,
     fields: &[(&str, &str)],
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, i32)> {
     let mut shape = report
         .and_then(|report| report.table_shapes.get(name))
         .cloned()
@@ -244,9 +249,22 @@ pub(super) fn starter_table(
             row_labels: Vec::new(),
             cells: Vec::new(),
         });
-    if shape.row_labels.is_empty() {
-        shape.row_labels.push(fallback_row_label.into());
-    }
+    let (label, existing) = match target {
+        StarterRow::First { fallback_label } => {
+            (fallback_label, (!shape.row_labels.is_empty()).then_some(0))
+        }
+        StarterRow::Label(label) => (
+            label,
+            shape
+                .row_labels
+                .iter()
+                .position(|candidate| candidate == label),
+        ),
+    };
+    let row = existing.unwrap_or_else(|| {
+        shape.row_labels.push(label.into());
+        shape.row_labels.len() - 1
+    });
     for &(column, value) in fields {
         if !shape
             .columns
@@ -258,16 +276,18 @@ pub(super) fn starter_table(
         if !shape
             .cells
             .iter()
-            .any(|cell| cell.row == 0 && cell.column.eq_ignore_ascii_case(column))
+            .any(|cell| cell.row == row && cell.column.eq_ignore_ascii_case(column))
         {
             shape.cells.push(TableCell {
-                row: 0,
+                row,
                 column: column.into(),
                 value: value.into(),
             });
         }
     }
-    shape.encode(name)
+    let row_index =
+        i32::try_from(row).map_err(|_| invalid(name, "starter row index exceeds i32"))?;
+    Ok((shape.encode(name)?, row_index))
 }
 
 fn invalid(path: &str, message: &str) -> EditError {
@@ -928,7 +948,7 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                                 .get(path)
                                 .and_then(|areas| areas.get(&normalized))
                                 .map_or(&[][..], Vec::as_slice);
-                            scene::are(game, member, "Fixture area", rooms)?
+                            scene::are(game, member, "Fixture area", rooms, 0)?
                         }
                         "git" => {
                             let instances = report

@@ -266,33 +266,39 @@ pub fn init_game_with_layout(
         }
     }
     fs::write(root.join("dialog.tlk"), tlk.to_bytes()?)?;
-    fs::write(
-        root.join("override/appearance.2da"),
-        retail_layout::starter_table(
-            report.retail_layout.as_ref(),
-            "appearance.2da",
-            "1",
-            &[
-                ("label", "reed"),
-                ("modeltype", "S"),
-                ("race", "explorer"),
-                ("walkdist", "2"),
-                ("rundist", "4"),
-                ("normalhead", "-1"),
-            ],
-        )?,
+    let (appearance, _) = retail_layout::starter_table(
+        report.retail_layout.as_ref(),
+        "appearance.2da",
+        retail_layout::StarterRow::First {
+            fallback_label: "1",
+        },
+        &[
+            ("label", "reed"),
+            ("modeltype", "S"),
+            ("race", "explorer"),
+            ("walkdist", "2"),
+            ("rundist", "4"),
+            ("normalhead", "-1"),
+        ],
     )?;
+    fs::write(root.join("override/appearance.2da"), appearance)?;
+    let (camera, camera_row) = retail_layout::starter_table(
+        report.retail_layout.as_ref(),
+        "camerastyle.2da",
+        retail_layout::StarterRow::Label("1"),
+        &[
+            ("name", "Default"),
+            ("distance", "5"),
+            ("pitch", "62"),
+            ("height", "0.8"),
+            ("viewangle", "55"),
+        ],
+    )?;
+    fs::write(root.join("override/camerastyle.2da"), camera)?;
     let tables = [
         (
             "globalcat",
             twoda::build(&["Name", "Type"], &[("0", vec!["STUDY_GATE", "Boolean"])]),
-        ),
-        (
-            "camerastyle",
-            twoda::build(
-                &["name", "distance", "pitch", "height", "viewangle"],
-                &[("1", vec!["Default", "5", "62", "0.8", "55"])],
-            ),
         ),
         (
             "surfacemat",
@@ -313,7 +319,7 @@ pub fn init_game_with_layout(
     }
     fs::write(
         root.join("modules/study.mod"),
-        scene::module(game, &scratch)?,
+        scene::module(game, &scratch, camera_row)?,
     )?;
     fs::write(root.join(hud_path), gui::panel(gui::HUD)?)?;
     fs::write(root.join(bark_path), gui::panel(&[("LBL_BARKTEXT", 4)])?)?;
