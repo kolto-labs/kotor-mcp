@@ -695,7 +695,10 @@ the root. Use `position`, `color`, `radius`, `shadowradius`,
 `orientationquat X Y Z W` for an explicit time-zero orientation. Native
 `mdl-ascii` exports include `controllerorder` when a light's records use a
 different order from the encoder default. Keep that line for an exact rebuild
-and update it if you add or remove a controller. Flare
+and update it if you add or remove a controller. Use `restposition X Y Z`
+to set the position stored in the node header separately from the time-zero
+`position` controller. `mdl-ascii-pykotor` represents the two fields with
+`position` and `positionkey`. Flare
 textures, sizes, positions, and color shifts must have matching counts.
 Light nodes can appear alongside render and AABB meshes. A light-only tile
 has an empty MDX companion. KQ can import PyKotor's brace-delimited light
