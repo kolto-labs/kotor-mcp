@@ -39,7 +39,7 @@ To start from an existing install's indexed file and resource names, export
 the layout and use it as the input for a separate generated root.
 
 ```sh
-kq -i /path/to/kotor install-layout --all-files --room-shapes --table-shapes --output k1-layout.json
+kq -i /path/to/kotor install-layout --all-files --room-shapes --table-shapes --talk-table-shape --output k1-layout.json
 kq init-game --game k1 --layout k1-layout.json --output sky-study-k1 --menu
 ```
 
@@ -131,6 +131,29 @@ An app-ID `*_install.vdf` contains an empty Steam install script.
 The retail launcher, executables and native libraries stay outside
 the generated root.
 
+Listed BIK movie paths use the same original silent Bink 1 clip. It is
+one second long, with a solid background for six frames followed by
+six frames with a colored square. The generator includes the 1,460-byte
+clip and needs no video encoder or retail footage at runtime.
+
+To reproduce the clip, use FFmpeg 8.0.1 to make the source frames and
+[mobipeg v5.0](https://github.com/quatric/mobipeg/releases/tag/v5.0) for
+the Bink 1 encode. The commands use separate executables named
+`ffmpeg` and `mobipeg`.
+
+```sh
+ffmpeg -hide_banner -loglevel error -nostdin -f lavfi \
+  -i 'color=c=0x0f2740:s=64x64:r=12:d=1,drawbox=x=16:y=16:w=32:h=32:color=0xe9b44c:t=fill:enable=gte(n\,6)' \
+  -pix_fmt yuv420p -f rawvideo study.yuv
+mobipeg -hide_banner -loglevel error -nostdin -f rawvideo \
+  -pixel_format yuv420p -video_size 64x64 -framerate 12 -i study.yuv \
+  -c:v binkvideo -threads 1 -an -f bink study.bik
+```
+
+The resulting `BIKi` clip has SHA-256
+`a0ea8fbe4f248d41ea9fe4d0361eaa25830e798c4dce971b976728256acc5cd6`.
+FFmpeg 8.0.1 decodes all 12 frames.
+
 Listed loose MDL and MDX files in `override` use the same original
 model geometry as the generated BIF model of the same name. A loose
 file is generated if the layout lists its companion in `override` or
@@ -175,7 +198,10 @@ layout records the path and clip names in `loose_camera_models`. Generation
 writes a camera MDL with original one-second motion under those clip names.
 It leaves geometry-bearing models to the paired model generator.
 
-Set `dialog_tlk` to pad the root talk table to a specific entry count.
+Use `install-layout --talk-table-shape`, or `talk_table_shape: true` in MCP,
+to record the entry count of the source installation's `dialog.tlk`.
+The export omits text, voice references, and other entry payloads.
+Set `dialog_tlk` directly to pad a fixture to an authored count.
 For example, `"dialog_tlk": {"entry_count": 100, "entries": [{"strref": 42, "text": "Original caption"}]}`
 leaves entries 0 and 1 intact for the playable study and gives index 42
 original text. Other padded entries are blank. The first appended entry
