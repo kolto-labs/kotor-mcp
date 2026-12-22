@@ -316,8 +316,20 @@ fn apply_controller_layout(
         mdl: original.mdl.clone(),
         mdx: original.mdx.clone(),
     };
-    pair.apply_controller_data_from(&rebuilt.mdl)
-        .map_err(|error| crate::EditError::Format(error.to_string()))?;
+    let aligned;
+    let rebuilt = if let Err(error) = pair.apply_controller_data_from(&rebuilt.mdl) {
+        aligned = ModelBytes {
+            mdl: rebuilt.mdl.clone(),
+            mdx: rebuilt.mdx.clone(),
+        }
+        .with_source_node_numbering(&original.mdl)
+        .map_err(|_| crate::EditError::Format(error.to_string()))?;
+        pair.apply_controller_data_from(&aligned.mdl)
+            .map_err(|error| crate::EditError::Format(error.to_string()))?;
+        &aligned
+    } else {
+        rebuilt
+    };
     if controller_layout_projection(&pair, path)? != controller_layout_projection(rebuilt, path)? {
         return Err(crate::EditError::Format(
             "controller layout would discard a non-controller model change".into(),
@@ -339,6 +351,16 @@ fn controller_layout_projection(pair: &ModelBytes, path: &Path) -> Result<kq_for
         .collect();
     while let Some(node) = nodes.pop() {
         node.node_id = 0;
+        if !node.aabb.is_empty() {
+            let children = collision::binary_children(&node.aabb)
+                .map_err(|error| crate::EditError::Format(error.to_string()))?;
+            for (entry, links) in node.aabb.iter_mut().zip(children) {
+                if let Some((left, right)) = links {
+                    entry.left = left as i32;
+                    entry.right = right as i32;
+                }
+            }
+        }
         nodes.extend(&mut node.children);
     }
     Ok(model)
