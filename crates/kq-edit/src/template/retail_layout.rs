@@ -50,6 +50,8 @@ pub struct RetailLayout {
     #[serde(default)]
     pub bif_visibility_rooms: BTreeMap<String, Vec<String>>,
     #[serde(default)]
+    pub loose_room_shapes: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
     pub bif_missing_room_resources: Vec<String>,
     #[serde(default)]
     pub dialog_tlk: Option<TalkTableShape>,
@@ -148,15 +150,15 @@ impl TableShape {
 }
 
 /// Preserve the original fixture strings and pad to the requested TLK length.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TalkTableShape {
     pub entry_count: u32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<TalkTableText>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TalkTableText {
     pub strref: u32,
@@ -164,7 +166,7 @@ pub struct TalkTableText {
 }
 
 impl TalkTableShape {
-    fn plan(&self) -> Result<BTreeMap<u32, String>> {
+    pub(super) fn plan(&self) -> Result<BTreeMap<u32, String>> {
         let mut byte_count = 20u64 + 40u64 * u64::from(self.entry_count);
         let starter_count = super::STARTER_TALK_TEXT.len() as u32;
         if self.entry_count < starter_count {
@@ -250,6 +252,8 @@ pub struct RetailLayoutReport {
     pub bif_room_layouts: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub bif_visibility_rooms: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub loose_room_shapes: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub bif_missing_room_resources: Vec<String>,
     #[serde(skip)]
@@ -459,7 +463,7 @@ fn capsule_plans<T: Clone>(
 pub(super) fn plan(
     layout: &RetailLayout,
     game: Game,
-    directories: &[&str],
+    directories: &[String],
     files: &[&str],
 ) -> Result<RetailLayoutReport> {
     if layout.game != game {
@@ -470,7 +474,7 @@ pub(super) fn plan(
     let mut tree = BTreeMap::<String, (String, bool)>::new();
     for (path, is_file) in directories
         .iter()
-        .map(|p| (*p, false))
+        .map(|p| (p.as_str(), false))
         .chain(files.iter().map(|p| (*p, true)))
     {
         tree.insert(path.to_ascii_lowercase(), (path.into(), is_file));
@@ -504,6 +508,7 @@ pub(super) fn plan(
         shaped_bif_tables: Vec::new(),
         bif_room_layouts: BTreeMap::new(),
         bif_visibility_rooms: BTreeMap::new(),
+        loose_room_shapes: BTreeMap::new(),
         bif_missing_room_resources: Vec::new(),
         table_shapes: BTreeMap::new(),
         dialog_tlk_entry_count: layout.dialog_tlk.as_ref().map(|shape| shape.entry_count),
@@ -514,6 +519,35 @@ pub(super) fn plan(
             .transpose()?
             .unwrap_or_default(),
     };
+    let mut loose_room_shapes = BTreeMap::new();
+    for (path, rooms) in &layout.loose_room_shapes {
+        let key = path.to_ascii_lowercase();
+        let kind = extension(path);
+        if !key.starts_with("override/")
+            || !matches!(kind.as_str(), "lyt" | "vis")
+            || !requested.contains_key(&key)
+            || tree.get(&key).is_some_and(|(_, is_file)| *is_file)
+        {
+            return Err(invalid(path, "expected a listed loose Override LYT or VIS"));
+        }
+        let mut observers = BTreeSet::new();
+        for room in rooms {
+            if room != EMPTY_ROOM && !model_name(room) {
+                return Err(invalid(room, "expected a room model name"));
+            }
+            if kind == "vis" && !observers.insert(room.to_ascii_lowercase()) {
+                return Err(invalid(room, "expected a unique visibility observer name"));
+            }
+        }
+        let names = if kind == "vis" {
+            observers.into_iter().collect()
+        } else {
+            rooms.clone()
+        };
+        if loose_room_shapes.insert(key, names).is_some() {
+            return Err(invalid(path, "duplicate loose room shape"));
+        }
+    }
     let bif_model_parts: BTreeSet<_> = layout
         .bif_members
         .values()
@@ -553,7 +587,10 @@ pub(super) fn plan(
                 || (bif_model_parts.contains(&format!("{name}.mdl"))
                     && bif_model_parts.contains(&format!("{name}.mdx")))
         });
-        if extension(&actual) == "bif" || paired_override || resource(&actual)?.is_some() {
+        if let Some(rooms) = loose_room_shapes.remove(key) {
+            report.loose_room_shapes.insert(actual.clone(), rooms);
+            report.generated_files.push(actual);
+        } else if extension(&actual) == "bif" || paired_override || resource(&actual)?.is_some() {
             report.generated_files.push(actual);
         } else {
             report.unsupported_files.push(actual);
@@ -980,6 +1017,7 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
     };
     let bytes = match ext.as_str() {
         "wav" => menu::tone(0, FIXTURE_WAVE_MILLISECONDS),
+        "bik" => include_bytes!("media/study.bik").to_vec(),
         "mp3" => include_bytes!("media/study_tone.mp3").to_vec(),
         "lip" => LipFile {
             length: menu::tone_frame_count(FIXTURE_WAVE_MILLISECONDS) as f32
@@ -993,6 +1031,9 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
         "bmp" => fixture_files::bmp(fixture_files::DEFAULT_BMP_SIZE),
         "pdf" => fixture_files::pdf(),
         "rtf" => fixture_files::rtf(),
+        "vdf" if filename.eq_ignore_ascii_case("steam_autocloud.vdf") => {
+            b"\"steam_autocloud.vdf\"\r\n{\r\n\t\"accountid\"\t\"0\"\r\n}\r\n".to_vec()
+        }
         "vdf"
             if filename
                 .to_ascii_lowercase()
@@ -1098,6 +1139,12 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                 })?;
             }
             archive.to_bytes()?
+        } else if let Some(rooms) = report.loose_room_shapes.get(path) {
+            if ext == "lyt" {
+                fixture_lyt(rooms)?
+            } else {
+                fixture_vis(rooms)?
+            }
         } else if let Some(size) = report.bmp_sizes.get(path) {
             fixture_files::bmp(*size)
         } else if let Some((name, is_mdl)) = override_model_part(path) {
@@ -1338,6 +1385,26 @@ mod tests {
     }
 
     #[test]
+    fn preserves_requested_spelling_for_empty_starter_directories() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("fixture");
+        let layout = serde_json::from_value(serde_json::json!({
+            "game": "k1",
+            "files": ["Saves/Notes.txt", "TexturePacks/Example.ERF", "Override/StudyExtra.TGA"],
+        }))
+        .unwrap();
+        let report =
+            init_game_with_layout(Game::K1, &root, &GameRootOptions::default(), Some(&layout))
+                .unwrap();
+        assert!(report.directories.iter().any(|dir| dir == "Saves"));
+        assert!(report.directories.iter().any(|dir| dir == "TexturePacks"));
+        assert!(report.directories.iter().any(|dir| dir == "override"));
+        assert!(root.join("Saves/Notes.txt").is_file());
+        assert!(root.join("TexturePacks/Example.ERF").is_file());
+        assert!(root.join("override/StudyExtra.TGA").is_file());
+    }
+
+    #[test]
     fn generates_paired_loose_override_models_in_both_editions() {
         for game in [Game::K1, Game::K2] {
             let temp = tempfile::tempdir().unwrap();
@@ -1388,7 +1455,9 @@ mod tests {
                 "Override/Example.MDL",
                 "Override/Orphan.MDL",
                 "Override/SaveLoad_P.GUI",
+                "saves/steam_autocloud.vdf",
                 "streamvoice/sample.wav",
+                "Movies/Sample.BIK",
                 "streammusic/OriginalTone.MP3",
                 "swkotor2.exe",
                 "dialog.tlk",
@@ -1458,6 +1527,7 @@ mod tests {
             ]),
             bif_room_layouts: BTreeMap::from([("Sample".into(), vec!["Example".into()])]),
             bif_visibility_rooms: BTreeMap::new(),
+            loose_room_shapes: BTreeMap::new(),
             capsule_room_layouts: BTreeMap::new(),
             capsule_visibility_rooms: BTreeMap::new(),
             bif_missing_room_resources: Vec::new(),
@@ -1488,6 +1558,9 @@ mod tests {
                 .unwrap();
         assert_eq!(report.starter_files, ["dialog.tlk"]);
         assert_eq!(report.dialog_tlk_entry_count, Some(8));
+        let movie = fs::read(root.join("Movies/Sample.BIK")).unwrap();
+        assert_eq!(movie, include_bytes!("media/study.bik"));
+        assert_eq!(&movie[..4], b"BIKi");
         let tlk =
             odyssey_formats::tlk::TlkFile::load(root.join("dialog.tlk").to_str().unwrap()).unwrap();
         assert_eq!(tlk.count(), 8);
@@ -1706,6 +1779,17 @@ mod tests {
         }));
         let tone = fs::read(root.join("streammusic/OriginalTone.MP3")).unwrap();
         assert_eq!(tone, include_bytes!("media/study_tone.mp3"));
+        let marker = fs::read_to_string(root.join("saves/steam_autocloud.vdf")).unwrap();
+        assert_eq!(
+            marker.split_whitespace().collect::<Vec<_>>(),
+            [
+                "\"steam_autocloud.vdf\"",
+                "{",
+                "\"accountid\"",
+                "\"0\"",
+                "}"
+            ]
+        );
         let sound = fs::read(root.join("streamvoice/sample.wav")).unwrap();
         assert_eq!(&sound[..4], b"RIFF");
         assert!(sound[44..].iter().all(|byte| *byte == 0));
@@ -1737,6 +1821,7 @@ mod tests {
                 bif_table_shapes: BTreeMap::new(),
                 bif_room_layouts: BTreeMap::new(),
                 bif_visibility_rooms: BTreeMap::new(),
+                loose_room_shapes: BTreeMap::new(),
                 bif_missing_room_resources: Vec::new(),
                 dialog_tlk: None,
             };
