@@ -128,6 +128,8 @@ ffmpeg -hide_banner -loglevel error -nostdin -f lavfi \
 
 Listed PDF and RTF paths contain original fixture documentation.
 An app-ID `*_install.vdf` contains an empty Steam install script.
+A listed [Steam Auto-Cloud marker](https://partner.steamgames.com/doc/features/cloud#steam_auto-cloud)
+(`steam_autocloud.vdf`) uses an anonymous fixture account value of zero.
 The retail launcher, executables and native libraries stay outside
 the generated root.
 
