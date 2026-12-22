@@ -49,7 +49,7 @@ pub struct GameRootReport {
     pub game: Game,
     pub output: PathBuf,
     pub entry_module: &'static str,
-    pub directories: Vec<&'static str>,
+    pub directories: Vec<String>,
     pub files: Vec<&'static str>,
     pub dry_run: bool,
     pub capability: &'static str,
@@ -169,7 +169,7 @@ pub fn init_game_with_layout(
         files.push(menu::layout_path(game));
         files.extend(menu::asset_paths());
     }
-    let directories = vec![
+    let directories = [
         "data",
         "modules",
         "override",
@@ -180,7 +180,29 @@ pub fn init_game_with_layout(
         "streamsounds",
         voice_dir,
         "saves",
-    ];
+    ]
+    .into_iter()
+    .map(|directory| {
+        let has_starter_assets = files.iter().any(|file| {
+            file.split_once('/')
+                .is_some_and(|(parent, _)| parent == directory)
+        });
+        if has_starter_assets {
+            return directory.to_owned();
+        }
+        let mut spellings = layout
+            .into_iter()
+            .flat_map(|layout| &layout.files)
+            .filter_map(|path| path.split_once('/').map(|(parent, _)| parent))
+            .filter(|parent| parent.eq_ignore_ascii_case(directory));
+        let requested = spellings.next().unwrap_or(directory);
+        if spellings.all(|parent| parent == requested) {
+            requested.to_owned()
+        } else {
+            directory.to_owned()
+        }
+    })
+    .collect::<Vec<_>>();
     let retail_layout = layout
         .map(|layout| retail_layout::plan(layout, game, &directories, &files))
         .transpose()?;

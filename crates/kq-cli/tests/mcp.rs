@@ -5646,3 +5646,64 @@ fn mcp_cubemap_strip_preserves_native_face_order() {
         );
     }
 }
+
+#[test]
+fn install_layout_preserves_physical_override_layout_and_visibility_shapes() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source");
+    let output = dir.path().join("generated");
+    let layout = dir.path().join("loose-room-layout.json");
+    let [init] = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game":"k2","output":source}),
+        )],
+    )
+    .try_into()
+    .unwrap();
+    assert_eq!(init["result"]["isError"], false, "{init:?}");
+    let lyt = b"beginlayout\nroomcount 3\nRoomA 8 9 10\n**** 0 0 0\nRoomA 0 1 2\ntrackcount 0\nobstaclecount 0\ndoorhookcount 0\ndonelayout\n";
+    let vis = b"RoomA 1\n  RoomB\nRoomB 0\n";
+    std::fs::write(source.join("override/Relay.LYT"), lyt).unwrap();
+    std::fs::write(source.join("override/Relay.VIS"), vis).unwrap();
+
+    let [export] = session(
+        &source,
+        &[call(
+            2,
+            "kq_install_layout",
+            json!({"room_shapes":true,"output":layout}),
+        )],
+    )
+    .try_into()
+    .unwrap();
+    assert_eq!(export["result"]["isError"], false, "{export:?}");
+    let shape: Value = serde_json::from_slice(&std::fs::read(&layout).unwrap()).unwrap();
+    assert_eq!(
+        shape["loose_room_shapes"],
+        json!({
+            "override/Relay.LYT": ["RoomA","****","RoomA"],
+            "override/Relay.VIS": ["rooma","roomb"]
+        }),
+    );
+    let replay = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["init-game", "--game", "k2", "--layout"])
+        .arg(&layout)
+        .arg("--output")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(replay.status.success(), "{replay:?}");
+    let generated_lyt = std::fs::read_to_string(output.join("override/Relay.LYT")).unwrap();
+    assert!(generated_lyt.contains("RoomA 0 0 0"));
+    assert!(generated_lyt.contains("**** 4 0 0"));
+    assert!(generated_lyt.contains("RoomA 8 0 0"));
+    assert!(!generated_lyt.contains("8 9 10"));
+    let generated_vis = std::fs::read_to_string(output.join("override/Relay.VIS")).unwrap();
+    assert_eq!(
+        generated_vis.split_whitespace().collect::<Vec<_>>(),
+        ["rooma", "0", "roomb", "0"],
+    );
+}

@@ -19,7 +19,7 @@ pub struct Args {
     /// Include clip names from standalone Override camera MDLs.
     #[arg(long)]
     camera_model_shapes: bool,
-    /// Include archived LYT/VIS names and ARE room order.
+    /// Include archived and loose Override LYT/VIS names and archived ARE room order.
     #[arg(long)]
     room_shapes: bool,
     /// Include BIF 2DA column names and row labels.
@@ -68,6 +68,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             "camera_model_shapes": layout.loose_camera_models.len(),
             "bifs": layout.bif_members.len(),
             "room_shapes": layout.bif_room_layouts.len() + layout.bif_visibility_rooms.len()
+                + layout.loose_room_shapes.len()
                 + layout.capsule_area_rooms.values().chain(layout.capsule_room_layouts.values())
                     .chain(layout.capsule_visibility_rooms.values()).map(|areas| areas.len()).sum::<usize>(),
             "table_shapes": layout.bif_table_shapes.len(),
