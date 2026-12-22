@@ -614,6 +614,13 @@ to keep the model's `bmin`, `bmax` and `radius` and the bounds and radius of
 each mesh that has bounds in the document. Without the flag, the writer
 calculates these values from the geometry.
 
+Pass `--controller-metadata-from original.mdl` or MCP
+`controller_metadata_from: "original.mdl"` with ASCII or decoded model JSON
+to retain the source MDL's controller metadata. The rebuild must have the same
+edition, ordered nodes and clips, and unchanged controller data. If any of
+those differ, KQ reports the mismatch before creating output. This option
+preserves the controller record fields while still using KQ's rebuilt layout.
+
 On a render mesh, use `alpha 0.625` for static opacity and
 `selfillumcolor 0.25 0.5 0.75` for its static RGB self-illumination. These
 become time-zero native controllers. The decoded JSON uses the corresponding
