@@ -758,6 +758,14 @@ mesh stores its first UV channel. Two face corners that reference the same
 stored vertex must use the same UV. Omit `tverts` for collision meshes without
 UVs.
 
+Use the ordinary `position`, `orientation`, `scale`, `alpha`, and
+`selfillumcolor` fields for authored static AABB nodes. The position and
+orientation describe the node. Vertices and AABB tree bounds stay in local
+coordinates. Decoded-model JSON projection requires the static position and
+orientation controllers to match the corresponding node header. If normal smoothing
+cancels during a decoded-model build, kq retries using the document’s stored
+render vertices where their normal and texture coordinates are complete.
+
 Use `animateuv 1` on a mesh with `uvdirectionx` and `uvdirectiony` for
 scrolling UVs. `uvjitter` and `uvjitterspeed` carry the additional native
 settings. Native ASCII export preserves them so the editable source can

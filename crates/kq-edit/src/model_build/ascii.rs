@@ -870,6 +870,10 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
             None => {}
         }
     }
+    if let Some(collision) = &collision {
+        mesh_transforms.extend(collision.transform(encoded_meshes.len()));
+        mesh_appearance.extend(collision.appearance(encoded_meshes.len()));
+    }
     header.subclass = subclass.unwrap_or_else(|| header.class.default_subclass());
     Ok(TileAscii {
         name: name.into(),
@@ -904,6 +908,10 @@ enum Deformation {
     Dangly(Dangly),
     Skin(Vec<kq_format::mdl::Weight>),
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("smoothing group normals cancel at vertex {0}")]
+struct CancelledSmoothingNormal(usize);
 
 impl Geometry {
     fn into_mesh(mut self, name: &str) -> Result<(StaticMesh, Option<Deformation>)> {
@@ -1071,11 +1079,9 @@ impl Geometry {
                             .context("too many vertices after splitting UV seams and hard edges")?;
                         let [x, y, z] = normals[&key];
                         let length = x.hypot(y).hypot(z);
-                        ensure!(
-                            length != 0.,
-                            "smoothing group normals cancel at vertex {}",
-                            key.0
-                        );
+                        if length == 0. {
+                            return Err(CancelledSmoothingNormal(key.0).into());
+                        }
                         positions.push(key.0);
                         if let Some((_, coords)) = lightmap_uv {
                             lightmap_uvs.push(coords);
@@ -1369,7 +1375,7 @@ fn decoded_header(model: &kq_format::mdl::Model) -> Result<AsciiHeader> {
     })
 }
 
-pub(super) fn project_model(model: &kq_format::mdl::Model) -> Result<String> {
+pub(super) fn parse_model(model: &kq_format::mdl::Model) -> Result<TileAscii> {
     use kq_format::mdl::NodeKind;
     let root = model.root.as_deref().context("model has no root node")?;
     ensure!(
@@ -1385,7 +1391,11 @@ pub(super) fn project_model(model: &kq_format::mdl::Model) -> Result<String> {
     for (_, node) in super::hierarchy::ordered_nodes(&model.name, &root.children) {
         let supported = |kind| match node.kind {
             NodeKind::Emitter | NodeKind::Light => true,
-            NodeKind::Trimesh | NodeKind::Danglymesh | NodeKind::Skin | NodeKind::Lightsaber => {
+            NodeKind::Trimesh
+            | NodeKind::Danglymesh
+            | NodeKind::Skin
+            | NodeKind::Lightsaber
+            | NodeKind::Aabb => {
                 matches!(kind, 8 | 20 | 36 | 100 | 132)
             }
             _ => matches!(kind, 8 | 20),
@@ -1432,14 +1442,25 @@ pub(super) fn project_model(model: &kq_format::mdl::Model) -> Result<String> {
     };
     let header = model_header(&model.name, supermodel, decoded_header(model)?);
     let clips = super::animation::project_clips(model, &root.children, &Default::default())?;
-    project_tile(
-        &model.name,
-        &root.children,
-        &clips,
-        header,
-        false,
-        VertexProjectionMode::Flat,
-    )
+    let project = |mode| {
+        project_tile(
+            &model.name,
+            &root.children,
+            &clips,
+            header.clone(),
+            false,
+            mode,
+        )
+    };
+    let flat = project(VertexProjectionMode::Flat)?;
+    match parse_tile(&flat) {
+        Err(error) if error.is::<CancelledSmoothingNormal>() => {
+            let stored = project(VertexProjectionMode::StoredIfAvailable)
+                .context("projecting stored vertices after normal smoothing failed")?;
+            parse_tile(&stored).context("compiling stored vertices after normal smoothing failed")
+        }
+        result => result,
+    }
 }
 
 fn model_header(name: &str, supermodel: &str, header: AsciiHeader) -> String {
@@ -1465,6 +1486,7 @@ enum VertexProjectionMode {
     Flat,
     WeldDeformation,
     Stored,
+    StoredIfAvailable,
 }
 
 fn project_tile(
@@ -1548,7 +1570,16 @@ fn project_tile(
             !pykotor || matches!(rows, MeshRows::Plain),
             "deformed meshes require native mdl-ascii for an exact export"
         );
-        if matches!(mode, VertexProjectionMode::Stored) {
+        let stored = match mode {
+            VertexProjectionMode::Stored => true,
+            VertexProjectionMode::StoredIfAvailable => mesh.verts.iter().all(|vertex| {
+                vertex.normal.is_some()
+                    && vertex.uv.is_some()
+                    && (mesh.tverts1.is_empty() || vertex.uv2.is_some())
+            }),
+            _ => false,
+        };
+        if stored {
             let source_rows: Vec<_> = (0..mesh.verts.len()).collect();
             write_mesh(
                 &mut text,
@@ -1681,12 +1712,12 @@ fn weld_vertices<T: Eq + std::hash::Hash>(
     (positions, indices, source_rows)
 }
 
-fn has_mesh_transform(position: [f32; 3], orientation: [f32; 4]) -> bool {
+pub(super) fn has_mesh_transform(position: [f32; 3], orientation: [f32; 4]) -> bool {
     position.map(f32::to_bits) != [0; 3]
         || orientation.map(f32::to_bits) != [0, 0, 0, 1_f32.to_bits()]
 }
 
-fn mesh_static_value<const N: usize>(
+pub(super) fn mesh_static_value<const N: usize>(
     node: &kq_format::mdl::Node,
     kind: u32,
     label: &str,
@@ -1717,7 +1748,7 @@ fn mesh_static_value<const N: usize>(
     Ok(Some(values))
 }
 
-fn write_mesh_transform(
+pub(super) fn write_mesh_transform(
     text: &mut String,
     node: &kq_format::mdl::Node,
     pykotor: bool,
@@ -2116,6 +2147,39 @@ donemodel sample
             assert_eq!(rebuilt.mdl, pair.mdl);
             assert_eq!(rebuilt.mdx, pair.mdx);
             assert!(export(&pair.mdl, &pair.mdx, path, false, true).is_err());
+        }
+    }
+
+    #[test]
+    fn decoded_model_reuses_stored_normals_when_smoothing_cancels() {
+        let source = "newmodel room
+classification Tile
+beginmodelgeom room
+                      node dummy room
+parent NULL
+endnode
+                      node trimesh panel
+{
+parent room
+bitmap stone
+verts 3
+                      0 0 0 0 0 0 1 0 0
+1 1 0 0 0 0 1 1 0
+2 0 1 0 0 0 1 0 1
+                      faces 2
+0 1 2 1 -1 -1 -1 1
+0 2 1 1 -1 -1 -1 1
+}
+                      endmodelgeom room
+donemodel room
+";
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let pair = super::super::encode_tile(game, &parse_tile(source).unwrap()).unwrap();
+            let path = std::path::Path::new("room.mdl");
+            let model = kq_format::mdl::read_with_mdx(&pair.mdl, &pair.mdx, path).unwrap();
+            let document = parse_model(&model).unwrap();
+            let rebuilt = super::super::encode_tile(game, &document).unwrap();
+            assert_eq!((rebuilt.mdl, rebuilt.mdx), (pair.mdl, pair.mdx));
         }
     }
 
