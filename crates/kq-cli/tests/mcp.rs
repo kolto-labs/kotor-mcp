@@ -3820,6 +3820,78 @@ fn mcp_save_rename_previews_and_preserves_unnamed_autosave_metadata() {
 }
 
 #[test]
+fn mcp_save_rename_accepts_a_mod_header_capsule() {
+    use odyssey_formats::erf::{extension_to_res_type, ArchiveKind, ErfFile, Resource};
+    use odyssey_formats::gff::{FieldValue, GffField, GffFile};
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("SAVEGAME.sav");
+    let output = dir.path().join("renamed.sav");
+    let mut metadata = GffFile::new_file("NFO ", "savenfo.res");
+    metadata.root.add_field(GffField::new(
+        "SAVEGAMENAME",
+        FieldValue::ExoString("Original title".into()),
+    ));
+    let globals = GffFile::new_file("GVT ", "globalvars.res")
+        .to_bytes()
+        .unwrap();
+    let mut capsule = ErfFile::create("SAVEGAME.sav", ArchiveKind::Mod);
+    for (name, data) in [
+        ("SaveNfo", metadata.to_bytes().unwrap()),
+        ("GlobalVars", globals.clone()),
+    ] {
+        capsule
+            .upsert_resource(Resource {
+                resref: name.into(),
+                res_type: extension_to_res_type("res"),
+                reserved_erf: 0,
+                reserved_rim: 0,
+                data,
+            })
+            .unwrap();
+    }
+    let original = capsule.to_bytes().unwrap();
+    std::fs::write(&input, &original).unwrap();
+
+    let replies = session(
+        dir.path(),
+        &[
+            call(1, "kq_save_metadata", json!({"target": dir.path()})),
+            call(
+                2,
+                "kq_save_rename",
+                json!({"target": input, "title": "New title", "output": output}),
+            ),
+            call(3, "kq_save_metadata", json!({"target": output})),
+        ],
+    );
+    for reply in &replies {
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+    }
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["metadata"]["title"],
+        "Original title"
+    );
+    assert_eq!(
+        replies[2]["result"]["structuredContent"]["metadata"]["title"],
+        "New title"
+    );
+    let renamed = std::fs::read(output).unwrap();
+    assert!(renamed.starts_with(b"MOD V1.0"));
+    let parsed = ErfFile::parse_preserving_names(&renamed, "renamed.sav").unwrap();
+    assert_eq!(parsed.resources().len(), 2);
+    assert!(parsed
+        .resources()
+        .iter()
+        .any(|resource| resource.resref == "SaveNfo"));
+    assert!(parsed
+        .resources()
+        .iter()
+        .any(|resource| { resource.resref == "GlobalVars" && resource.data == globals }));
+    assert_eq!(std::fs::read(input).unwrap(), original);
+}
+
+#[test]
 fn mcp_save_globals_previews_and_updates_a_named_boolean() {
     use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
 
