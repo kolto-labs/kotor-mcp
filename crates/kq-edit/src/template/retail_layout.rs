@@ -229,6 +229,47 @@ pub struct RetailLayoutReport {
     pub(super) dialog_tlk_text: BTreeMap<u32, String>,
 }
 
+/// Keep the indexed table shape when a starter resource shadows it in Override.
+pub(super) fn starter_table(
+    report: Option<&RetailLayoutReport>,
+    name: &str,
+    fallback_row_label: &str,
+    fields: &[(&str, &str)],
+) -> Result<Vec<u8>> {
+    let mut shape = report
+        .and_then(|report| report.table_shapes.get(name))
+        .cloned()
+        .unwrap_or_else(|| TableShape {
+            columns: Vec::new(),
+            row_labels: Vec::new(),
+            cells: Vec::new(),
+        });
+    if shape.row_labels.is_empty() {
+        shape.row_labels.push(fallback_row_label.into());
+    }
+    for &(column, value) in fields {
+        if !shape
+            .columns
+            .iter()
+            .any(|key| key.eq_ignore_ascii_case(column))
+        {
+            shape.columns.push(column.into());
+        }
+        if !shape
+            .cells
+            .iter()
+            .any(|cell| cell.row == 0 && cell.column.eq_ignore_ascii_case(column))
+        {
+            shape.cells.push(TableCell {
+                row: 0,
+                column: column.into(),
+                value: value.into(),
+            });
+        }
+    }
+    shape.encode(name)
+}
+
 fn invalid(path: &str, message: &str) -> EditError {
     EditError::InvalidPath {
         path: path.into(),
@@ -991,6 +1032,35 @@ pub(super) fn bif_member<'a>(
 mod tests {
     use super::*;
     use crate::template::{init_game_with_layout, GameRootOptions};
+
+    #[test]
+    fn appearance_override_keeps_projected_rows_and_starter_cells() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("fixture");
+        let layout = serde_json::from_value(serde_json::json!({
+            "game": "k1",
+            "files": ["data/2da.bif"],
+            "bif_members": {"data/2da.bif": ["appearance.2da"]},
+            "bif_table_shapes": {
+                "Appearance.2DA": {
+                    "columns": ["label", "modeltype", "race", "walkdist", "rundist", "normalhead"],
+                    "row_labels": ["0", "12"],
+                    "cells": [{"row": 1, "column": "label", "value": "another_study_actor"}]
+                }
+            }
+        }))
+        .unwrap();
+        init_game_with_layout(Game::K1, &root, &GameRootOptions::default(), Some(&layout)).unwrap();
+
+        let path = "override/appearance.2da";
+        let bytes = fs::read(root.join(path)).unwrap();
+        let table = twoda::TwoDaFile::parse(&bytes, path).unwrap();
+        assert_eq!(table.row_count(), 2);
+        assert_eq!(table.row_label(1).unwrap(), "12");
+        assert_eq!(table.cell(0, 0).unwrap(), "reed");
+        assert_eq!(table.cell(0, 2).unwrap(), "explorer");
+        assert_eq!(table.cell(1, 0).unwrap(), "another_study_actor");
+    }
 
     #[test]
     fn generates_native_files_and_reports_missing_proprietary_inputs() {
