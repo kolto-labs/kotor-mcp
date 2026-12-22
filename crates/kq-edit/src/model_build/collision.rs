@@ -4,15 +4,16 @@ use std::fmt::Write;
 
 use anyhow::{bail, ensure, Context, Result};
 use kq_format::mdl::{AabbNode, Node};
-use odyssey_formats::mdl::{AabbEntry, AabbKind, AabbTileMesh, Vertex};
+use odyssey_formats::mdl::{AabbEntry, AabbKind, AabbTileMesh, MeshHeaderAppearance, Vertex};
 
-use super::ascii::{numbers, rows};
+use super::ascii::{numbers, read_header_appearance, rows, write_header_appearance};
 
 #[derive(Default)]
 pub(super) struct Collision {
     pub name: String,
     pub vertices: Vec<Vertex>,
     pub triangles: Vec<[u16; 3]>,
+    pub header_appearance: MeshHeaderAppearance,
     surfaces: Vec<u32>,
     tree: Vec<AabbEntry>,
 }
@@ -67,10 +68,11 @@ pub(super) fn read<'a>(
                 ("radius" | "area", values) => {
                     numbers::<1>(values)?;
                 }
-                ("ambient" | "diffuse", values) if numbers::<3>(values)? == [1.; 3] => {}
+                ("ambient" | "diffuse" | "transparencyhint", values) => {
+                    read_header_appearance(&mut collision.header_appearance, &key, values)?;
+                }
                 (
-                    "transparencyhint" | "shadow" | "beaming" | "backgroundgeometry"
-                    | "rotatetexture" | "lightmapped",
+                    "shadow" | "beaming" | "backgroundgeometry" | "rotatetexture" | "lightmapped",
                     ["0"],
                 ) => {}
                 ("verts", [count]) if braced => {
@@ -232,6 +234,7 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node, counted: bool) ->
         "node aabb {}\n  parent {root}\n  render 0\n  bitmap NULL",
         node.name
     )?;
+    write_header_appearance(out, mesh)?;
     writeln!(out, "  verts {}", mesh.verts.len())?;
     for vertex in &mesh.verts {
         let p = vertex.position;

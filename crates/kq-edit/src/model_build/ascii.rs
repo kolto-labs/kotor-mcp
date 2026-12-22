@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::{bail, ensure, Context, Result};
 use odyssey_formats::mdl::{
-    MeshUvAnimation, ModelClassification, TileMeshAppearance, TileSettings,
+    MeshHeaderAppearance, MeshUvAnimation, ModelClassification, TileMeshAppearance, TileSettings,
 };
 
 use super::{MeshLightmap, MeshVertex, StaticMesh};
@@ -40,6 +40,7 @@ struct Geometry {
     scale: Option<f32>,
     alpha: Option<f32>,
     self_illumination: Option<[f32; 3]>,
+    header_appearance: MeshHeaderAppearance,
     positions: Vec<Position>,
     inline_vertices: Option<Vec<InlineVertex>>,
     index_count: Option<usize>,
@@ -107,6 +108,48 @@ pub(super) fn numbers<const N: usize>(fields: &[&str]) -> Result<[f32; N]> {
         ensure!(value.is_finite(), "expected a finite number");
     }
     Ok(result)
+}
+
+pub(super) fn read_header_appearance(
+    appearance: &mut MeshHeaderAppearance,
+    key: &str,
+    values: &[&str],
+) -> Result<()> {
+    match (key, values) {
+        ("diffuse", values) => {
+            let rgb = numbers(values)?;
+            appearance.diffuse_rgb = (rgb != [1.; 3]).then_some(rgb);
+        }
+        ("ambient", values) => {
+            let rgb = numbers(values)?;
+            appearance.ambient_rgb = (rgb != [1.; 3]).then_some(rgb);
+        }
+        ("transparencyhint", [value]) => {
+            let hint: u32 = value.parse()?;
+            appearance.transparency_hint = (hint != 0).then_some(hint);
+        }
+        _ => bail!("invalid mesh header appearance directive {key}"),
+    }
+    Ok(())
+}
+
+pub(super) fn write_header_appearance(
+    text: &mut String,
+    mesh: &kq_format::mdl::Mesh,
+) -> Result<()> {
+    use std::fmt::Write;
+    for (label, color) in [("diffuse", mesh.diffuse), ("ambient", mesh.ambient)] {
+        if let Some(color) = color {
+            if [color.x, color.y, color.z] != [1.; 3] {
+                // The inspection model exposes the native BGR words.
+                writeln!(text, "  {label} {} {} {}", color.z, color.y, color.x)?;
+            }
+        }
+    }
+    if mesh.transparencyhint != 0 {
+        writeln!(text, "  transparencyhint {}", mesh.transparencyhint as u32)?;
+    }
+    Ok(())
 }
 
 pub(super) fn rows<'a, T>(
@@ -220,6 +263,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
         meshes,
         mesh_transforms,
         mesh_appearance,
+        mesh_header_appearances,
         face_materials,
         dangly,
         skins,
@@ -255,6 +299,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
             && attachments.is_empty()
             && mesh_transforms.is_empty()
             && mesh_appearance.is_empty()
+            && mesh_header_appearances.is_empty()
             && face_materials.is_empty(),
         "mesh-only ASCII import requires a single direct render mesh"
     );
@@ -278,6 +323,7 @@ pub(super) struct TileAscii {
     pub meshes: Vec<NamedMesh>,
     pub mesh_transforms: Vec<odyssey_formats::mdl::TileMeshTransform>,
     pub mesh_appearance: Vec<TileMeshAppearance>,
+    pub mesh_header_appearances: Vec<(String, MeshHeaderAppearance)>,
     pub face_materials: Vec<(usize, Vec<u32>)>,
     pub dangly: Vec<(usize, Dangly)>,
     pub skins: Vec<(usize, Vec<kq_format::mdl::Weight>)>,
@@ -516,8 +562,10 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 (Section::Geometry | Section::Mesh, "radius" | "area", values) => {
                     numbers::<1>(values)?;
                 }
-                (Section::Mesh, "ambient" | "diffuse" | "wirecolor", values)
-                    if numbers::<3>(values)? == [1.; 3] => {}
+                (Section::Mesh, "ambient" | "diffuse" | "transparencyhint", values) => {
+                    read_header_appearance(&mut geometry.header_appearance, &key, values)?;
+                }
+                (Section::Mesh, "wirecolor", values) if numbers::<3>(values)? == [1.; 3] => {}
                 (Section::Mesh, "specular", values) if numbers::<3>(values)? == [0.; 3] => {}
                 (Section::Mesh, "render", ["1"]) => {}
                 (Section::Mesh, "inv_count", ["98"]) if geometry.lightsaber.is_none() => {}
@@ -550,7 +598,6 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     Section::Mesh,
                     "shadow"
                     | "beaming"
-                    | "transparencyhint"
                     | "rotatetexture"
                     | "backgroundgeometry"
                     | "m_bisbackgroundgeometry"
@@ -751,6 +798,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let mut encoded_meshes = Vec::with_capacity(meshes.len());
     let mut mesh_transforms = Vec::new();
     let mut mesh_appearance = Vec::new();
+    let mut mesh_header_appearances = Vec::new();
     let mut face_materials = Vec::new();
     let mut deformations = Vec::new();
     let mut skins = Vec::new();
@@ -797,6 +845,9 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 self_illumination: geometry.self_illumination,
             });
         }
+        if geometry.header_appearance != MeshHeaderAppearance::default() {
+            mesh_header_appearances.push((node.clone(), geometry.header_appearance));
+        }
         let uv = geometry.uv_animation;
         if uv.enabled
             || [uv.direction[0], uv.direction[1], uv.jitter, uv.jitter_speed]
@@ -826,6 +877,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         meshes: encoded_meshes,
         mesh_transforms,
         mesh_appearance,
+        mesh_header_appearances,
         face_materials,
         dangly: deformations,
         skins,
@@ -1495,6 +1547,7 @@ fn write_lightsaber(text: &mut String, parent: &str, node: &kq_format::mdl::Node
         .context("Lightsaber sequence counters are missing")?;
     writeln!(text, "node lightsaber {}\n{{", node.name)?;
     writeln!(text, "  parent {parent}\n  bitmap {}", mesh.bitmap)?;
+    write_header_appearance(text, mesh)?;
     write_mesh_transform(text, node, false)?;
     writeln!(text, "  inv_count {first} {second}")?;
     writeln!(text, "  verts {}", mesh.verts.len())?;
@@ -1663,6 +1716,7 @@ fn write_flat_mesh(
         "node {kind} {}\n  parent {name}\n  bitmap {}",
         node.name, mesh.bitmap
     )?;
+    write_header_appearance(text, mesh)?;
     write_mesh_transform(text, node, pykotor)?;
     if let Some(animation) = mesh.uv_animation {
         writeln!(text, "  animateuv {}", u8::from(animation.enabled))?;
