@@ -550,6 +550,13 @@ fn module_dialogue_check_follows_inline_conversations_and_scripts() {
     let mut ifo = GffFile::new_file("IFO ", "module.ifo");
     ifo.root
         .add_field(GffField::new("Mod_Entry_Area", F::ResRef("study".into())));
+    let areas = ["study", "annex"].map(|name| {
+        let mut area = GffStruct::new();
+        area.add_field(GffField::new("Area_Name", F::ResRef(name.into())));
+        area
+    });
+    ifo.root
+        .add_field(GffField::new("Mod_Area_list", F::List(areas.into())));
     let mut git = GffFile::new_file("GIT ", "study.git");
     let placements = ["fixture", ""].map(|name| {
         let mut row = GffStruct::new();
@@ -562,6 +569,23 @@ fn module_dialogue_check_follows_inline_conversations_and_scripts() {
     });
     git.root
         .add_field(GffField::new("Creature List", F::List(placements.into())));
+    let mut camera = GffStruct::new();
+    camera.type_id = 14;
+    camera.add_field(GffField::new("CameraID", F::Int(208)));
+    git.root
+        .add_field(GffField::new("CameraList", F::List(vec![camera])));
+    let mut annex = GffFile::new_file("GIT ", "annex.git");
+    let mut door = GffStruct::new();
+    door.add_field(GffField::new(
+        "TemplateResRef",
+        F::ResRef("annex_door".into()),
+    ));
+    annex
+        .root
+        .add_field(GffField::new("Door List", F::List(vec![door])));
+    let mut door = GffFile::new_file("UTD ", "annex_door.utd");
+    door.root
+        .add_field(GffField::new("Conversation", F::ResRef("fixture".into())));
     let mut blueprint = GffFile::new_file("UTC ", "blueprint.utc");
     blueprint
         .root
@@ -569,11 +593,19 @@ fn module_dialogue_check_follows_inline_conversations_and_scripts() {
     let mut dlg = GffFile::new_file("DLG ", "fixture.dlg");
     dlg.root
         .add_field(GffField::new("EndConversation", F::ResRef("finish".into())));
+    let mut entry = GffStruct::new();
+    entry.add_field(GffField::new("CameraAngle", F::Dword(6)));
+    entry.add_field(GffField::new("CameraID", F::Int(208)));
+    dlg.root
+        .add_field(GffField::new("EntryList", F::List(vec![entry])));
     let mut capsule = ErfFile::create("study.mod", ArchiveKind::Mod);
     for (name, extension, file) in [
         ("module", "ifo", ifo),
         ("study", "git", git),
         ("study", "are", GffFile::new_file("ARE ", "study.are")),
+        ("annex", "git", annex),
+        ("annex", "are", GffFile::new_file("ARE ", "annex.are")),
+        ("annex_door", "utd", door),
         ("blueprint", "utc", blueprint),
         ("fixture", "dlg", dlg),
     ] {
@@ -599,6 +631,17 @@ fn module_dialogue_check_follows_inline_conversations_and_scripts() {
                 "kq_module_check",
                 json!({"dialogues": true, "scripts": true}),
             ),
+            call(
+                3,
+                "kq_module_check",
+                json!({"dialogues": true, "dialogue_cameras": true}),
+            ),
+            call(
+                4,
+                "kq_module_check",
+                json!({"all_areas": true, "dialogues": true, "dialogue_cameras": true}),
+            ),
+            call(5, "kq_module_check", json!({"dialogue_cameras": true})),
         ],
     );
     let scope = &replies[0]["result"]["structuredContent"];
@@ -607,6 +650,7 @@ fn module_dialogue_check_follows_inline_conversations_and_scripts() {
     assert_eq!(dialogues.len(), 1);
     assert_eq!(dialogues[0]["dialogue"], "fixture.dlg");
     assert_eq!(dialogues[0]["index"], 0);
+    assert!(dialogues[0].get("static_cameras").is_none());
     assert!(dialogues[0]["owner"]
         .as_str()
         .unwrap()
@@ -615,6 +659,23 @@ fn module_dialogue_check_follows_inline_conversations_and_scripts() {
     assert_eq!(scripts["valid"], false);
     assert_eq!(scripts["scripts"][0]["script"], "finish.ncs");
     assert_eq!(scripts["scripts"][0]["problem"], "missing compiled script");
+    let entry = &replies[2]["result"]["structuredContent"];
+    assert_eq!(entry["valid"], true);
+    assert_eq!(
+        entry["dialogues"][0]["static_cameras"]["references"][0]["status"],
+        "found"
+    );
+    let module = &replies[3]["result"]["structuredContent"];
+    assert_eq!(module["valid"], false);
+    let rows = module["dialogues"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    let annex = rows.iter().find(|row| row["area"] == "annex").unwrap();
+    assert!(annex["owner"].as_str().unwrap().ends_with("annex_door.utd"));
+    assert_eq!(
+        annex["static_cameras"]["references"][0],
+        json!({"entry":0,"camera_id":208,"status":"missing"})
+    );
+    assert_eq!(replies[4]["result"]["isError"], true);
     assert_eq!(std::fs::read(&path).unwrap(), original);
 }
 
