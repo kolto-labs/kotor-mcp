@@ -1,4 +1,5 @@
 //! Create the original Sky Study starter project in a fresh game root.
+mod camera_model;
 mod encounter;
 pub use encounter::FIXTURE_RESERVED_ACTION_PREFIX;
 mod fixture_files;
@@ -6,9 +7,9 @@ mod font;
 mod gui;
 mod inventory;
 pub use inventory::{
-    capture_all_file_paths, capture_audio_shapes, capture_indexed_layout,
-    capture_indexed_layout_with_table_shapes, capture_room_shapes, capture_talk_table_shape,
-    IndexedLayout,
+    capture_all_file_paths, capture_audio_shapes, capture_camera_model_shapes,
+    capture_indexed_layout, capture_indexed_layout_with_table_shapes, capture_room_shapes,
+    capture_talk_table_shape, IndexedLayout,
 };
 mod menu;
 mod retail_layout;
@@ -33,6 +34,15 @@ use crate::Result;
 const STARTER_MODULE: &str = "modules/study.mod";
 const STARTER_CURSOR_BIF: &str = "data/cursors.bif";
 const STARTER_TALK_TEXT: [&str; 2] = ["Sky Study", "Reed"];
+
+fn requests_directory_spelling(layout: Option<&RetailLayout>, spelling: &str) -> bool {
+    let mut spellings = layout
+        .into_iter()
+        .flat_map(|layout| &layout.files)
+        .filter_map(|path| path.split_once('/').map(|(parent, _)| parent))
+        .filter(|parent| parent.eq_ignore_ascii_case(spelling));
+    spellings.next() == Some(spelling) && spellings.all(|parent| parent == spelling)
+}
 
 // The ERF V1.0 writer stamps the current day. Original fixture archives
 // use zero for both build-date fields to keep outputs reproducible.
@@ -110,11 +120,23 @@ pub fn init_game_with_layout(
             "override/dialog_p.gui",
         ),
     };
+    let (modules_dir, module_path) =
+        if game == Game::K2 && requests_directory_spelling(layout, "Modules") {
+            ("Modules", "Modules/study.mod")
+        } else {
+            ("modules", STARTER_MODULE)
+        };
+    let (sounds_dir, sound_paths) =
+        if game == Game::K2 && requests_directory_spelling(layout, "StreamSounds") {
+            ("StreamSounds", menu::WINDOWS_SOUND_PATHS)
+        } else {
+            ("streamsounds", menu::SOUND_PATHS)
+        };
     let mut files = vec![
         "chitin.key",
         STARTER_CURSOR_BIF,
         "dialog.tlk",
-        STARTER_MODULE,
+        module_path,
         "override/appearance.2da",
         "override/camerastyle.2da",
         "override/blackfill.tga",
@@ -163,20 +185,20 @@ pub fn init_game_with_layout(
         files.push("override/nwscript.nss");
     }
     files.extend_from_slice(gui::RETICLES);
-    files.extend(menu::SOUND_PATHS);
+    files.extend(sound_paths);
     if options.menu {
         files.push(menu::layout_path(game));
         files.extend(menu::asset_paths());
     }
     let directories = [
         "data",
-        "modules",
+        modules_dir,
         "override",
         "lips",
         "rims",
         "texturepacks",
         "streammusic",
-        "streamsounds",
+        sounds_dir,
         voice_dir,
         "saves",
     ]
@@ -364,7 +386,7 @@ pub fn init_game_with_layout(
         )?;
     }
     fs::write(
-        root.join(STARTER_MODULE),
+        root.join(module_path),
         scene::module(game, &scratch, camera_row)?,
     )?;
     fs::write(root.join(hud_path), gui::panel(gui::HUD)?)?;
@@ -389,7 +411,7 @@ pub fn init_game_with_layout(
     for path in gui::RETICLES {
         fs::write(root.join(path), &checker)?;
     }
-    menu::write_sounds(&root)?;
+    menu::write_sounds(&root, sound_paths)?;
     if options.menu {
         menu::write(&root, game)?;
     }
