@@ -994,6 +994,9 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
         "bmp" => fixture_files::bmp(fixture_files::DEFAULT_BMP_SIZE),
         "pdf" => fixture_files::pdf(),
         "rtf" => fixture_files::rtf(),
+        "vdf" if filename.eq_ignore_ascii_case("steam_autocloud.vdf") => {
+            b"\"steam_autocloud.vdf\"\r\n{\r\n\t\"accountid\"\t\"0\"\r\n}\r\n".to_vec()
+        }
         "vdf"
             if filename
                 .to_ascii_lowercase()
@@ -1389,6 +1392,7 @@ mod tests {
                 "Override/Example.MDL",
                 "Override/Orphan.MDL",
                 "Override/SaveLoad_P.GUI",
+                "saves/steam_autocloud.vdf",
                 "streamvoice/sample.wav",
                 "Movies/Sample.BIK",
                 "streammusic/OriginalTone.MP3",
@@ -1711,6 +1715,17 @@ mod tests {
         }));
         let tone = fs::read(root.join("streammusic/OriginalTone.MP3")).unwrap();
         assert_eq!(tone, include_bytes!("media/study_tone.mp3"));
+        let marker = fs::read_to_string(root.join("saves/steam_autocloud.vdf")).unwrap();
+        assert_eq!(
+            marker.split_whitespace().collect::<Vec<_>>(),
+            [
+                "\"steam_autocloud.vdf\"",
+                "{",
+                "\"accountid\"",
+                "\"0\"",
+                "}"
+            ]
+        );
         let sound = fs::read(root.join("streamvoice/sample.wav")).unwrap();
         assert_eq!(&sound[..4], b"RIFF");
         assert!(sound[44..].iter().all(|byte| *byte == 0));
