@@ -10,9 +10,10 @@ use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
     encode_animated_tile_hierarchy_with_mesh_appearance, encode_static_mesh,
-    encode_static_mesh_with_lightmap, set_pc_model_bounds, set_pc_model_uv_animations, DanglyMesh,
-    Edition, Lightmap, LightsaberMesh, ModelBounds, ModelBytes, SkinInfluence, SkinMesh,
-    StaticTileMesh, TileAnimationNode, TileHierarchy, TileHierarchyAnimation, TileParent, Vertex,
+    encode_static_mesh_with_lightmap, set_pc_model_bounds, set_pc_model_mesh_header_appearances,
+    set_pc_model_uv_animations, DanglyMesh, Edition, Lightmap, LightsaberMesh,
+    MeshHeaderAppearance, ModelBounds, ModelBytes, SkinInfluence, SkinMesh, StaticTileMesh,
+    TileAnimationNode, TileHierarchy, TileHierarchyAnimation, TileParent, Vertex,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -550,6 +551,16 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
                 .map(|(index, settings)| (tile.meshes[*index].0.as_str(), *settings))
                 .collect();
             set_pc_model_uv_animations(&mut pair.mdl, &targets)?;
+            let appearances: Vec<_> = tile
+                .mesh_header_appearances
+                .iter()
+                .map(|(name, settings)| (name.as_str(), *settings))
+                .chain(tile.collision.iter().filter_map(|node| {
+                    (node.header_appearance != MeshHeaderAppearance::default())
+                        .then_some((node.name.as_str(), node.header_appearance))
+                }))
+                .collect();
+            set_pc_model_mesh_header_appearances(&mut pair.mdl, &appearances)?;
             Ok(pair)
         })
         .map_err(|err| crate::EditError::Format(err.to_string()))

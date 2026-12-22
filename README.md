@@ -746,6 +746,10 @@ Use `scale` for a uniform local scale. The writer leaves the vertices in
 mesh space and computes model bounds from their positions in the full
 hierarchy.
 
+Use `diffuse R G B`, `ambient R G B` and `transparencyhint N` on render
+or AABB nodes to preserve their mesh-header appearance. Omitted values use the
+usual mesh defaults.
+
 Use `animateuv 1` on a mesh with `uvdirectionx` and `uvdirectiony` for
 scrolling UVs. `uvjitter` and `uvjitterspeed` carry the additional native
 settings. Native ASCII export preserves them so the editable source can
