@@ -1330,7 +1330,7 @@ pub(super) fn export_with_supermodel(
     };
     let header_text = model_header(&model.name, supermodel, header);
     let matches_input = |text: &str| -> Result<bool> {
-        let compiled = super::encode_tile_with_supermodel(game, &parse_tile(text)?, parent)?;
+        let compiled = super::encode_tile_with_supermodel(game, &parse_tile(text)?, parent, None)?;
         Ok(compiled.mdl == mdl && compiled.mdx == mdx)
     };
     let animations = super::animation::project_clips(&model, &root.children, &packed)?;

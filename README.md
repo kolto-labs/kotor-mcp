@@ -657,6 +657,13 @@ source face planes and neighbor indices when the positions and ordered face
 indices match. Surface IDs still come from the rebuilt model. This works
 alongside MDX layout preservation.
 
+To edit controllers in decoded model JSON for a stock room with zero-area
+render faces, point `--controller-layout-from`, `--mdx-layout-from`, and
+`--face-metadata-from` at the same original MDL with its companion MDX. KQ
+checks the ordered faces, inline positions, and stored vertex rows before
+preserving the original geometry. If you edit a vertex or use a different
+donor, the build rejects the room before creating the output directory.
+
 On a render mesh, use `alpha 0.625` for static opacity and
 `selfillumcolor 0.25 0.5 0.75` for its static RGB self-illumination. These
 become time-zero native controllers. The decoded JSON uses the corresponding

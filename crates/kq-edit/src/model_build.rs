@@ -9,7 +9,7 @@ mod light;
 use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
-    encode_animated_tile_hierarchy_with_collision_options, encode_static_mesh,
+    encode_animated_tile_hierarchy_with_source_geometry, encode_static_mesh,
     encode_static_mesh_with_lightmap, set_pc_model_bounds, set_pc_model_mesh_header_appearances,
     set_pc_model_mesh_inverted_counters, set_pc_model_mesh_statistics, set_pc_model_uv_animations,
     DanglyMesh, Edition, Lightmap, LightsaberMesh, MeshHeaderAppearance, MeshStatistics,
@@ -237,7 +237,20 @@ fn build_tile(
 ) -> Result<ModelReport> {
     let name = &tile.name;
     let output = fresh_root::destination(output)?;
-    let mut pair = encode_tile_with_supermodel(game, tile, sources.supermodel)?;
+    let geometry_source = match (
+        &authored_header,
+        sources.controller_layout,
+        meshes.mdx_layout,
+        meshes.face_metadata,
+    ) {
+        (Some(AuthoredHeader::Document { .. }), Some(layout), Some(mdx), Some(faces))
+            if layout.mdl == mdx.mdl && layout.mdx == mdx.mdx && layout.mdl == faces =>
+        {
+            Some(layout)
+        }
+        _ => None,
+    };
+    let mut pair = encode_tile_with_supermodel(game, tile, sources.supermodel, geometry_source)?;
     match authored_header {
         Some(AuthoredHeader::Ascii) => tile
             .apply_stored_statistics(&mut pair.mdl)
@@ -246,8 +259,10 @@ fn build_tile(
             model,
             bounds,
             mesh_statistics,
-        }) => apply_document_header(&mut pair.mdl, model, bounds, mesh_statistics)?,
-        None => {}
+        }) if bounds || mesh_statistics => {
+            apply_document_header(&mut pair.mdl, model, bounds, mesh_statistics)?;
+        }
+        Some(AuthoredHeader::Document { .. }) | None => {}
     }
     if let Some(source) = sources.controller_metadata {
         pair = pair
@@ -259,15 +274,17 @@ fn build_tile(
             .with_source_node_numbering(source)
             .map_err(|error| crate::EditError::Format(error.to_string()))?;
     }
-    if let Some(source) = meshes.mdx_layout {
-        pair = pair
-            .with_source_mdx_layout(source)
-            .map_err(|error| crate::EditError::Format(error.to_string()))?;
-    }
-    if let Some(source) = meshes.face_metadata {
-        pair = pair
-            .with_source_face_metadata(source)
-            .map_err(|error| crate::EditError::Format(error.to_string()))?;
+    if geometry_source.is_none() {
+        if let Some(source) = meshes.mdx_layout {
+            pair = pair
+                .with_source_mdx_layout(source)
+                .map_err(|error| crate::EditError::Format(error.to_string()))?;
+        }
+        if let Some(source) = meshes.face_metadata {
+            pair = pair
+                .with_source_face_metadata(source)
+                .map_err(|error| crate::EditError::Format(error.to_string()))?;
+        }
     }
     if let Some(original) = sources.controller_layout {
         pair = apply_controller_layout(original, &pair, &output.join(format!("{name}.mdl")))?;
@@ -483,13 +500,11 @@ pub fn model_build_document_with_options(
         sources,
         output,
         dry_run,
-        (options.preserve_bounds || options.preserve_mesh_statistics).then_some(
-            AuthoredHeader::Document {
-                model,
-                bounds: options.preserve_bounds,
-                mesh_statistics: options.preserve_mesh_statistics,
-            },
-        ),
+        Some(AuthoredHeader::Document {
+            model,
+            bounds: options.preserve_bounds,
+            mesh_statistics: options.preserve_mesh_statistics,
+        }),
         options.meshes,
     )
 }
@@ -561,9 +576,10 @@ fn encode_tile_with_supermodel(
     game: Game,
     tile: &ascii::TileAscii,
     parent: Option<&[u8]>,
+    geometry_source: Option<&ModelBytes>,
 ) -> Result<ModelBytes> {
     match (tile.supermodel.as_deref(), parent) {
-        (Some(name), Some(parent)) => encode_tile(game, tile)?
+        (Some(name), Some(parent)) => encode_tile_with_geometry(game, tile, geometry_source)?
             .with_supermodel(name, parent)
             .map_err(|err| crate::EditError::Format(err.to_string())),
         (Some(name), None) => Err(crate::EditError::Format(format!(
@@ -572,11 +588,20 @@ fn encode_tile_with_supermodel(
         (None, Some(_)) => Err(crate::EditError::Format(
             "the ASCII model does not name a supermodel".into(),
         )),
-        (None, None) => encode_tile(game, tile),
+        (None, None) => encode_tile_with_geometry(game, tile, geometry_source),
     }
 }
 
+#[cfg(test)]
 fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
+    encode_tile_with_geometry(game, tile, None)
+}
+
+fn encode_tile_with_geometry(
+    game: Game,
+    tile: &ascii::TileAscii,
+    geometry_source: Option<&ModelBytes>,
+) -> Result<ModelBytes> {
     let meshes = &tile.meshes;
     let vertices: Vec<Vec<Vertex>> = meshes
         .iter()
@@ -745,7 +770,7 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
         collision_options.uv1 = node.has_uv1;
         collision_options.render = node.render;
     }
-    let pair = encode_animated_tile_hierarchy_with_collision_options(
+    let pair = encode_animated_tile_hierarchy_with_source_geometry(
         edition(game),
         &tile.name,
         &nodes,
@@ -767,6 +792,7 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
         },
         &tile.mesh_appearance,
         collision_options,
+        geometry_source,
     );
     pair.and_then(|pair| pair.with_tile_settings(tile.header.settings))
         .and_then(|pair| pair.with_classification(tile.header.class, tile.header.subclass))
