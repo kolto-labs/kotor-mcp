@@ -46,6 +46,8 @@ pub struct RetailLayout {
     #[serde(default)]
     pub bif_visibility_rooms: BTreeMap<String, Vec<String>>,
     #[serde(default)]
+    pub loose_room_shapes: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
     pub bif_missing_room_resources: Vec<String>,
     #[serde(default)]
     pub dialog_tlk: Option<TalkTableShape>,
@@ -242,6 +244,8 @@ pub struct RetailLayoutReport {
     pub bif_room_layouts: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub bif_visibility_rooms: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub loose_room_shapes: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub bif_missing_room_resources: Vec<String>,
     #[serde(skip)]
@@ -477,6 +481,7 @@ pub(super) fn plan(
         shaped_bif_tables: Vec::new(),
         bif_room_layouts: BTreeMap::new(),
         bif_visibility_rooms: BTreeMap::new(),
+        loose_room_shapes: BTreeMap::new(),
         bif_missing_room_resources: Vec::new(),
         table_shapes: BTreeMap::new(),
         dialog_tlk_entry_count: layout.dialog_tlk.as_ref().map(|shape| shape.entry_count),
@@ -487,6 +492,35 @@ pub(super) fn plan(
             .transpose()?
             .unwrap_or_default(),
     };
+    let mut loose_room_shapes = BTreeMap::new();
+    for (path, rooms) in &layout.loose_room_shapes {
+        let key = path.to_ascii_lowercase();
+        let kind = extension(path);
+        if !key.starts_with("override/")
+            || !matches!(kind.as_str(), "lyt" | "vis")
+            || !requested.contains_key(&key)
+            || tree.get(&key).is_some_and(|(_, is_file)| *is_file)
+        {
+            return Err(invalid(path, "expected a listed loose Override LYT or VIS"));
+        }
+        let mut observers = BTreeSet::new();
+        for room in rooms {
+            if room != EMPTY_ROOM && !model_name(room) {
+                return Err(invalid(room, "expected a room model name"));
+            }
+            if kind == "vis" && !observers.insert(room.to_ascii_lowercase()) {
+                return Err(invalid(room, "expected a unique visibility observer name"));
+            }
+        }
+        let names = if kind == "vis" {
+            observers.into_iter().collect()
+        } else {
+            rooms.clone()
+        };
+        if loose_room_shapes.insert(key, names).is_some() {
+            return Err(invalid(path, "duplicate loose room shape"));
+        }
+    }
     let bif_model_parts: BTreeSet<_> = layout
         .bif_members
         .values()
@@ -524,7 +558,10 @@ pub(super) fn plan(
             bif_model_parts.contains(&format!("{name}.mdl"))
                 && bif_model_parts.contains(&format!("{name}.mdx"))
         });
-        if extension(&actual) == "bif" || paired_override || resource(&actual)?.is_some() {
+        if let Some(rooms) = loose_room_shapes.remove(&key) {
+            report.loose_room_shapes.insert(actual.clone(), rooms);
+            report.generated_files.push(actual);
+        } else if extension(&actual) == "bif" || paired_override || resource(&actual)?.is_some() {
             report.generated_files.push(actual);
         } else {
             report.unsupported_files.push(actual);
@@ -1030,6 +1067,12 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                 })?;
             }
             archive.to_bytes()?
+        } else if let Some(rooms) = report.loose_room_shapes.get(path) {
+            if ext == "lyt" {
+                fixture_lyt(rooms)?
+            } else {
+                fixture_vis(rooms)?
+            }
         } else if let Some(size) = report.bmp_sizes.get(path) {
             fixture_files::bmp(*size)
         } else if let Some(name) = override_model_name(path) {
@@ -1074,32 +1117,42 @@ pub(super) fn bif_member<'a>(
         ("2da", Some(shape)) => shape.encode(name)?,
         ("mdl", _) => scene::fixture_model(game, resref)?.mdl,
         ("mdx", _) => scene::fixture_model(game, resref)?.mdx,
-        ("lyt", _) => LytFile {
-            rooms: layout.bif_room_layouts[resref]
-                .iter()
-                .enumerate()
-                .map(|(index, room)| Placement {
-                    model: room.clone(),
-                    position: [4.0 * index as f32, 0.0, 0.0],
-                })
-                .collect(),
-            ..Default::default()
-        }
-        .to_bytes()?,
-        ("vis", _) => VisFile {
-            rooms: layout
+        ("lyt", _) => fixture_lyt(&layout.bif_room_layouts[resref])?,
+        ("vis", _) => fixture_vis(
+            layout
                 .bif_visibility_rooms
                 .get(resref)
-                .unwrap_or_else(|| &layout.bif_room_layouts[resref])
-                .iter()
-                .map(|room| (room.clone(), BTreeSet::new()))
-                .collect(),
-            ..Default::default()
-        }
-        .to_bytes()?,
+                .unwrap_or_else(|| &layout.bif_room_layouts[resref]),
+        )?,
         _ => resource(name)?.ok_or_else(|| invalid(name, "planned resource has no writer"))?,
     };
     Ok((resref, kind.0, data))
+}
+
+fn fixture_lyt(rooms: &[String]) -> Result<Vec<u8>> {
+    Ok(LytFile {
+        rooms: rooms
+            .iter()
+            .enumerate()
+            .map(|(index, room)| Placement {
+                model: room.clone(),
+                position: [4.0 * index as f32, 0.0, 0.0],
+            })
+            .collect(),
+        ..Default::default()
+    }
+    .to_bytes()?)
+}
+
+fn fixture_vis(rooms: &[String]) -> Result<Vec<u8>> {
+    Ok(VisFile {
+        rooms: rooms
+            .iter()
+            .map(|room| (room.clone(), BTreeSet::new()))
+            .collect(),
+        ..Default::default()
+    }
+    .to_bytes()?)
 }
 
 #[cfg(test)]
@@ -1339,6 +1392,7 @@ mod tests {
             ]),
             bif_room_layouts: BTreeMap::from([("Sample".into(), vec!["Example".into()])]),
             bif_visibility_rooms: BTreeMap::new(),
+            loose_room_shapes: BTreeMap::new(),
             bif_missing_room_resources: Vec::new(),
             dialog_tlk: Some(TalkTableShape {
                 entry_count: 8,
@@ -1612,6 +1666,7 @@ mod tests {
                 bif_table_shapes: BTreeMap::new(),
                 bif_room_layouts: BTreeMap::new(),
                 bif_visibility_rooms: BTreeMap::new(),
+                loose_room_shapes: BTreeMap::new(),
                 bif_missing_room_resources: Vec::new(),
                 dialog_tlk: None,
             };
