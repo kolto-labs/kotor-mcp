@@ -1220,6 +1220,14 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
             } else {
                 model.mdx
             }
+        } else if let Some(shape) = path.split_once('/').and_then(|(directory, name)| {
+            if directory.eq_ignore_ascii_case("override") && ext == "2da" {
+                report.table_shapes.get(&name.to_ascii_lowercase())
+            } else {
+                None
+            }
+        }) {
+            shape.encode(path)?
         } else {
             resource(path)?.ok_or_else(|| invalid(path, "planned resource has no writer"))?
         };
@@ -1419,6 +1427,47 @@ mod tests {
                 kq_index::read_resource(&index, &index.resources[entry as usize]).unwrap()
             );
         }
+    }
+
+    #[test]
+    fn loose_override_tables_keep_the_shape_of_the_indexed_copy() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("fixture");
+        let path = "Override/Spells.2DA";
+        let layout = serde_json::from_value(serde_json::json!({
+            "game": "k2",
+            "files": ["data/2da.bif", path],
+            "bif_members": {"data/2da.bif": ["spells.2da"]},
+            "bif_table_shapes": {
+                "spells.2da": {
+                    "columns": ["label", "name"],
+                    "row_labels": ["0", "281"],
+                    "cells": [{"row": 1, "column": "label", "value": "study_spell"}]
+                }
+            }
+        }))
+        .unwrap();
+        init_game_with_layout(Game::K2, &root, &GameRootOptions::default(), Some(&layout)).unwrap();
+
+        let index = kq_index::index::build(&kq_index::discover::open(&root).unwrap()).unwrap();
+        let copies: Vec<_> = index
+            .lookup("spells")
+            .iter()
+            .map(|entry| {
+                kq_index::read_resource(&index, &index.resources[*entry as usize]).unwrap()
+            })
+            .collect();
+        assert_eq!(copies.len(), 2);
+        let selected = index
+            .resolve("spells", ResType::from_extension("2da"))
+            .unwrap();
+        assert_eq!(index.source(selected).kind, kq_index::SourceKind::Override);
+        let loose = kq_index::read_resource(&index, selected).unwrap();
+        assert!(copies.iter().all(|copy| copy == &loose));
+        let table = twoda::TwoDaFile::parse(&loose, path).unwrap();
+        assert_eq!(table.row_count(), 2);
+        assert_eq!(table.row_label(1).unwrap(), "281");
+        assert_eq!(table.cell(1, 0).unwrap(), "study_spell");
     }
 
     #[test]
