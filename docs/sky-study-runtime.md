@@ -63,6 +63,14 @@ BIF path when building this inventory. kq rejects duplicate resource
 keys across BIFs. The report lists supported and unsupported members
 for each archive.
 
+If the layout places `globalcat.2da` in its BIF or in K1's global RIMs,
+Sky Study uses the catalog from those archives. KQ adds the original threshold variable in an empty projected row
+when one is available. This keeps the existing rows and the position at
+which a patcher appends new rows. A starter root with no indexed catalog
+uses a loose table in Override, as does a layout that requests that path.
+If an installer recipe takes its input table from the patcher's own
+data directory, that recipe still needs that input.
+
 When the BIF inventory lists both halves of an MDL/MDX pair, kq builds
 edition-specific files from one original static triangle and uses the
 requested resource name. The pair can span BIFs. These stand-ins
