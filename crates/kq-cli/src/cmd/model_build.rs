@@ -24,6 +24,9 @@ pub struct Args {
     /// Original PC MDL that supplies metadata for unchanged controllers.
     #[arg(long, value_name = "FILE")]
     controller_metadata_from: Option<PathBuf>,
+    /// Standalone original PC MDL that supplies node IDs and name order.
+    #[arg(long, value_name = "FILE")]
+    node_numbering_from: Option<PathBuf>,
     /// New directory for the MDL and MDX, under an existing parent.
     #[arg(long, value_name = "DIR")]
     output: PathBuf,
@@ -62,6 +65,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             args.controller_metadata_from.is_none(),
             "--controller-metadata-from requires ascii or model-json input"
         );
+        anyhow::ensure!(
+            args.node_numbering_from.is_none(),
+            "--node-numbering-from requires ascii or model-json input"
+        );
     }
     let read_binary = |path: Option<&PathBuf>| {
         path.map(|path| fs::read(path).with_context(|| format!("opening {}", path.display())))
@@ -69,9 +76,20 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     };
     let parent = read_binary(args.supermodel.as_ref())?;
     let metadata = read_binary(args.controller_metadata_from.as_ref())?;
+    let shared_source = args.node_numbering_from == args.controller_metadata_from;
+    let numbering = if shared_source {
+        None
+    } else {
+        read_binary(args.node_numbering_from.as_ref())?
+    };
     let sources = ModelBuildSources {
         supermodel: parent.as_deref(),
         controller_metadata: metadata.as_deref(),
+        node_numbering: if shared_source {
+            metadata.as_deref()
+        } else {
+            numbering.as_deref()
+        },
     };
     let report = match args.input_format {
         InputFormat::Json => {

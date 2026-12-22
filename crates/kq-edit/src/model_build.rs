@@ -98,6 +98,7 @@ pub fn model_build(
 pub struct ModelBuildSources<'a> {
     pub supermodel: Option<&'a [u8]>,
     pub controller_metadata: Option<&'a [u8]>,
+    pub node_numbering: Option<&'a [u8]>,
 }
 
 /// Build ASCII tile geometry and clips.
@@ -160,6 +161,11 @@ fn build_ascii(
     if let Some(source) = sources.controller_metadata {
         pair = pair
             .with_source_controller_metadata(source)
+            .map_err(|error| crate::EditError::Format(error.to_string()))?;
+    }
+    if let Some(source) = sources.node_numbering {
+        pair = pair
+            .with_source_node_numbering(source)
             .map_err(|error| crate::EditError::Format(error.to_string()))?;
     }
     let report = ModelReport {
