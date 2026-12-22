@@ -1179,6 +1179,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             json!({
                 "output": {"type": "string", "description": "Destination layout JSON file."},
                 "table_shapes": {"type": "boolean", "description": "Include BIF 2DA column names and row labels."},
+                "camera_model_shapes": {"type": "boolean", "description": "Include clip names from standalone Override camera MDLs."},
                 "room_shapes": {"type": "boolean", "description": "Include archived and loose Override LYT/VIS names and archived ARE room order."},
                 "talk_table_shape": {"type": "boolean", "description": "Include the master talk table entry count without exporting strings."},
                 "all_files": {"type": "boolean", "description": "Include unindexed regular file paths from the installation."},
@@ -2210,6 +2211,11 @@ pub fn build_argv(
             flag(&mut argv, "table-shapes", a.bool("table_shapes")?);
             flag(&mut argv, "room-shapes", a.bool("room_shapes")?);
             flag(&mut argv, "audio-shapes", a.bool("audio_shapes")?);
+            flag(
+                &mut argv,
+                "camera-model-shapes",
+                a.bool("camera_model_shapes")?,
+            );
             flag(&mut argv, "talk-table-shape", a.bool("talk_table_shape")?);
             flag(&mut argv, "all-files", a.bool("all_files")?);
             opt(&mut argv, "output", a.str("output")?);

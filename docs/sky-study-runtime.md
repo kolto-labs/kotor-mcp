@@ -217,6 +217,13 @@ filename. For example, `"capsule_room_layouts": {"modules/sample.mod":
 {"sample.lyt": ["room_a", "****"]}}` generates two ordered room slots inside
 that MOD. The separate VIS observer list can differ from the LYT rooms.
 
+Pass `--camera-model-shapes`, or `camera_model_shapes` through MCP, to capture
+clip names from standalone camera models directly in Override. A recognized
+model has one camerahook dummy, no supermodel, and no MDX companion. The
+layout records the path and clip names in `loose_camera_models`. Generation
+writes a camera MDL with original one-second motion under those clip names.
+It leaves geometry-bearing models to the paired model generator.
+
 Use `install-layout --talk-table-shape`, or `talk_table_shape: true` in MCP,
 to record the entry count of the source installation's `dialog.tlk`.
 The export omits text, voice references, and other entry payloads.
