@@ -11,6 +11,7 @@ use super::ascii::{numbers, rows};
 #[derive(Default)]
 pub(super) struct LightSource {
     pub(super) name: String,
+    pub(super) rest_orientation: Option<[f32; 4]>,
     fields: StaticTileLight<'static>,
     textures: Vec<String>,
     sizes: Vec<f32>,
@@ -145,6 +146,9 @@ pub(super) fn read<'a>(
                 ("restposition", values) if !braced => {
                     light.fields.rest_position = numbers(values)?;
                 }
+                ("restorientationquat", values) if !braced => {
+                    light.rest_orientation = Some(numbers(values)?);
+                }
                 ("orientation", values) if keyed_orientation => {
                     let [x, y, z, angle] = numbers(values)?;
                     let q = Quat::from_axis_angle([x, y, z], angle);
@@ -264,6 +268,13 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node, pykotor: bool) ->
         .any(|value| value.to_bits() != 0)
     {
         writeln!(out, "  restposition {} {} {}", p.x, p.y, p.z)?;
+    }
+    let q = node.orientation;
+    let orientation = [q.x, q.y, q.z, q.w];
+    if orientation.map(f32::to_bits) != [0., 0., 0., 1_f32].map(f32::to_bits) {
+        ensure!(!pykotor, "use mdl-ascii for a light's header orientation");
+        let [x, y, z, w] = orientation;
+        writeln!(out, "  restorientationquat {x} {y} {z} {w}")?;
     }
     writeln!(out, "  flareradius {}", light.flareradius)?;
     for (key, value) in [
