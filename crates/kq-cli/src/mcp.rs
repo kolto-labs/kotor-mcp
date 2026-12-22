@@ -1031,6 +1031,7 @@ fn all_tool_definitions() -> Vec<Value> {
                 "sound_emitters": {"type":"boolean", "description":"Check clips referenced in placed sound emitters and UTS blueprints."},
                 "scripts": {"type":"boolean", "description":"Check compiled scripts bound to module, area and placed-object events. With dialogues enabled, also check scripts bound to referenced dialogue."},
                 "dialogues": {"type":"boolean", "description":"Check conversation references and link targets for placed creatures, doors and placeables."},
+                "dialogue_cameras": {"type":"boolean", "description":"With dialogues enabled, check static camera references against each placement's area GIT."},
                 "layout": {"type":"boolean", "description":"Check room placement, visibility references and area walkmesh transitions."},
                 "layout_models": {"type":"boolean", "description":"With layout enabled, audit model pairs and direct material dependencies."},
                 "layout_compatible": {"type":"boolean", "description":"With layout enabled, recover supported retail layout variants and report source diagnostics."}
@@ -2077,6 +2078,7 @@ pub fn build_argv(
             flag(&mut argv, "audio", a.bool("audio")?);
             flag(&mut argv, "sound-emitters", a.bool("sound_emitters")?);
             flag(&mut argv, "dialogues", a.bool("dialogues")?);
+            flag(&mut argv, "dialogue-cameras", a.bool("dialogue_cameras")?);
             flag(&mut argv, "layout", a.bool("layout")?);
             flag(&mut argv, "layout-compatible", a.bool("layout_compatible")?);
             flag(&mut argv, "layout-models", a.bool("layout_models")?);

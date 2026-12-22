@@ -109,6 +109,17 @@ pub enum CameraReferenceStatus {
     InvalidId,
 }
 
+impl std::fmt::Display for CameraReferenceStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Found => "found",
+            Self::Missing => "missing",
+            Self::Ambiguous => "ambiguous",
+            Self::InvalidId => "invalid ID",
+        })
+    }
+}
+
 pub fn check_dialogue_cameras(dialogue: &GffFile, area: &GffFile) -> Result<DialogueCameraCheck> {
     if area.type_name().trim() != "GIT" {
         return Err(list_error("camera lookup requires an area GIT"));
