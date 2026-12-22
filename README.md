@@ -614,6 +614,17 @@ to keep the model's `bmin`, `bmax` and `radius` and the bounds and radius of
 each mesh that has bounds in the document. Without the flag, the writer
 calculates these values from the geometry.
 
+With decoded model JSON, pass `--preserve-mesh-statistics` or MCP
+`preserve_mesh_statistics: true` to keep the stored centroid and surface area
+of each mesh that supplies an `average`. Otherwise the writer computes both
+from the rebuilt geometry.
+
+For ASCII input, pass `--preserve-ascii-statistics` or MCP
+`preserve_ascii_statistics: true` to keep explicit model and mesh bounds and
+radii as well as mesh `average` (centroid) and `area` values. If you supply bounds
+for the model or a mesh, include `bmin`, `bmax` and `radius` together. Fields
+omitted from the source keep the generated values.
+
 Pass `--controller-metadata-from original.mdl` or MCP
 `controller_metadata_from: "original.mdl"` with ASCII or decoded model JSON
 to retain the source MDL's controller metadata. The rebuild must have the same
@@ -633,6 +644,25 @@ original offsets. Keep `original.mdx` next to the MDL. With decoded model
 JSON, pass `--preserve-bounds` if the source bounds differ from the values
 computed by a rebuild. KQ previews and validates the edited pair before
 writing. Changes to model data outside the controller arrays are rejected.
+
+Use `--mdx-layout-from original.mdl` or MCP `mdx_layout_from` to place
+rebuilt vertex rows at their original MDX offsets and retain bytes between
+the rows. Keep the companion `original.mdx` next to the MDL. Decoded
+`model-json` input uses its stored vertex rows in this mode. The source
+and rebuilt meshes must match in node paths, vertex counts, strides, and
+channel layouts. The MDL is still rebuilt.
+
+Pass `--face-metadata-from original.mdl` or MCP `face_metadata_from` to keep
+source face planes and neighbor indices when the positions and ordered face
+indices match. Surface IDs still come from the rebuilt model. This works
+alongside MDX layout preservation.
+
+To edit controllers in decoded model JSON for a stock room with zero-area
+render faces or an empty render mesh, point `--controller-layout-from`, `--mdx-layout-from`, and
+`--face-metadata-from` at the same original MDL with its companion MDX. KQ
+checks the ordered faces, inline positions, and stored vertex rows before
+preserving the original geometry. If you edit a vertex or use a different
+donor, the build rejects the room before creating the output directory.
 
 On a render mesh, use `alpha 0.625` for static opacity and
 `selfillumcolor 0.25 0.5 0.75` for its static RGB self-illumination. These
@@ -749,6 +779,15 @@ Use `scale` for a uniform local scale. The writer leaves the vertices in
 mesh space and computes model bounds from their positions in the full
 hierarchy.
 
+If a mesh stores different orientations in its node header and time-zero
+controller, use `cat --format mdl-ascii` or decoded JSON to keep both. Native
+ASCII writes the controller as `controllerorientationquat X Y Z W`. The
+ordinary mesh transform describes the node header.
+
+For lights, native ASCII writes the node-header orientation as
+`restorientationquat X Y Z W`. The optional `orientationquat` row still
+describes the time-zero controller. Decoded model JSON retains both.
+
 Use `diffuse R G B`, `ambient R G B` and `transparencyhint N` on render
 or AABB nodes to preserve their mesh-header appearance. Omitted values use the
 usual mesh defaults.
@@ -756,7 +795,8 @@ usual mesh defaults.
 An AABB node can also include `tverts` and face UV indices when the collision
 mesh stores its first UV channel. Two face corners that reference the same
 stored vertex must use the same UV. Omit `tverts` for collision meshes without
-UVs.
+UVs. Collision meshes can also carry a native `render 1` flag and the same
+`animateuv` fields as render meshes. Native export retains those fields.
 
 Native ASCII can include a `normals` table with one MDX normal per collision
 vertex. Omit it to derive normals from the faces. Native export writes the
