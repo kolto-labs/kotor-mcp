@@ -9,6 +9,7 @@ use odyssey_formats::mdl::{
 use std::fs;
 use std::path::Path;
 
+use crate::creature::{build_blueprint, Blueprint};
 use crate::walkmesh::{
     ObjectWalkmeshSource, ObjectWalkmeshTriangle, WalkmeshSource, WalkmeshTriangle,
 };
@@ -24,6 +25,35 @@ fn localized(text: &str) -> Result<F> {
     let mut value = ExoLocString::new(u32::MAX);
     value.add_string(0, text)?;
     Ok(F::ExoLocString(value))
+}
+
+pub(super) fn fixture_character() -> Result<Vec<u8>> {
+    let creature = build_blueprint(&Blueprint {
+        resref: "study_visitor".into(),
+        tag: "study_visitor".into(),
+        name: "Study Visitor".into(),
+        appearance: 0,
+        faction: 0,
+        race: 6,
+        gender: 0,
+        class: 0,
+        level: 1,
+        hit_points: 12,
+        conversation: None,
+    })?;
+    let mut file = GffFile::new_file("BIC ", "study_visitor.bic");
+    file.root = creature.root;
+    file.root
+        .field_mut("IsPC")
+        .expect("the creature builder supplies IsPC")
+        .value = F::Byte(1);
+    fields(&mut file.root, &["Experience"], F::Dword(0));
+    fields(
+        &mut file.root,
+        &["Equip_ItemList", "FeatList", "ItemList"],
+        F::List(Vec::new()),
+    );
+    Ok(file.to_bytes()?)
 }
 
 fn module_header(path: &str, name: &str, areas: &[&str]) -> Result<GffFile> {

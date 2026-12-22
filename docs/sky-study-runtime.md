@@ -153,6 +153,11 @@ A listed [Steam Auto-Cloud marker](https://partner.steamgames.com/doc/features/c
 The retail launcher, executables and native libraries stay outside
 the generated root.
 
+Listed BIC paths contain an original level-one player character. It uses
+typed creature stats and class and skill records, with empty equipment
+and inventory lists. The filenames come from the layout. The character
+data comes from the generator.
+
 Listed BIK movie paths use the same original silent Bink 1 clip. It is
 one second long, with a solid background for six frames followed by
 six frames with a colored square. The generator includes the 1,460-byte
