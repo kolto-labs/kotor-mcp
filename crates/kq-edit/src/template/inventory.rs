@@ -4,13 +4,16 @@ use std::fs;
 use std::path::Path;
 
 use kq_index::{index::native_capsule_entries, read_resource, Game, Index, RootKind, SourceKind};
+use odyssey_formats::gff::{FieldValue, GffFile, GffParseOptions};
+use odyssey_formats::lyt::LytFile;
 use odyssey_formats::twoda::TwoDaFile;
+use odyssey_formats::vis::VisFile;
 use serde::Serialize;
 
 use crate::{EditError, Result};
 
-use super::retail_layout::{portable_member, portable_segment, TableShape};
-use super::STARTER_CURSOR_BIF;
+use super::retail_layout::{portable_member, portable_segment, TableShape, EMPTY_ROOM};
+use super::{STARTER_CURSOR_BIF, STARTER_MODULE};
 
 /// The names-only subset accepted by `init-game --layout`.
 #[derive(Debug, Serialize)]
@@ -21,6 +24,14 @@ pub struct IndexedLayout {
     pub bif_members: BTreeMap<String, BTreeSet<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub bif_table_shapes: BTreeMap<String, TableShape>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub bif_room_layouts: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub bif_visibility_rooms: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bif_missing_room_resources: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub capsule_area_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
 }
 
 /// Capture indexed file paths and physical archive members. No payloads are read.
@@ -114,6 +125,10 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
         capsule_members,
         bif_members,
         bif_table_shapes: BTreeMap::new(),
+        bif_room_layouts: BTreeMap::new(),
+        bif_visibility_rooms: BTreeMap::new(),
+        bif_missing_room_resources: Vec::new(),
+        capsule_area_rooms: BTreeMap::new(),
     })
 }
 
@@ -166,6 +181,101 @@ pub fn capture_indexed_layout_with_table_shapes(index: &Index) -> Result<Indexed
         }
     }
     Ok(layout)
+}
+
+/// Capture room names and ordering without coordinates, hooks, visibility edges, or area settings.
+pub fn capture_room_shapes(index: &Index, layout: &mut IndexedLayout) -> Result<()> {
+    for resource in &index.resources {
+        let extension = resource.restype.extension();
+        let source = index.source(resource).kind;
+        let locator = || index.virt_path(resource);
+        let invalid_format =
+            |error: odyssey_formats::error::PatchError| invalid(&locator(), &error.to_string());
+        let (directory, names) = match (source, extension) {
+            (SourceKind::Chitin, Some("lyt")) => {
+                let (lyt, _) = LytFile::parse_compatible(&read_resource(index, resource)?)
+                    .map_err(invalid_format)?;
+                (
+                    &mut layout.bif_room_layouts,
+                    lyt.rooms.into_iter().map(|room| room.model).collect(),
+                )
+            }
+            (SourceKind::Chitin, Some("vis")) => {
+                let (vis, _) = VisFile::parse_compatible(&read_resource(index, resource)?)
+                    .map_err(invalid_format)?;
+                (
+                    &mut layout.bif_visibility_rooms,
+                    vis.rooms.into_keys().collect(),
+                )
+            }
+            (SourceKind::ModuleRim | SourceKind::ModuleMod, Some("are")) => {
+                let relative = index
+                    .file(resource)
+                    .strip_prefix(&index.root)
+                    .map_err(|_| invalid(&locator(), "area archive is outside the installation"))?;
+                let path = portable_path(relative)?;
+                if path.eq_ignore_ascii_case(STARTER_MODULE) {
+                    continue;
+                }
+                let label = locator();
+                let bytes = read_resource(index, resource)?;
+                let area = GffFile::parse_with(&bytes, &label, GffParseOptions::lenient())?;
+                if area.type_name().trim() != "ARE" {
+                    return Err(invalid(&label, "expected a native ARE"));
+                }
+                let rooms = match area.root.field("Rooms").map(|field| &field.value) {
+                    Some(FieldValue::List(rooms)) => rooms.as_slice(),
+                    None => &[],
+                    _ => return Err(invalid(&label, "expected an ARE Rooms list")),
+                };
+                let names = rooms
+                    .iter()
+                    .map(
+                        |room| match room.field("RoomName").map(|field| &field.value) {
+                            Some(FieldValue::ExoString(name)) => Ok(name.clone()),
+                            _ => Err(invalid(
+                                &label,
+                                "expected a room name in the ARE Rooms list",
+                            )),
+                        },
+                    )
+                    .collect::<Result<_>>()?;
+                if layout
+                    .capsule_area_rooms
+                    .entry(path)
+                    .or_default()
+                    .insert(resource.filename(), names)
+                    .is_some()
+                {
+                    return Err(invalid(&label, "duplicate ARE room shape"));
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        if directory.insert(resource.resref.clone(), names).is_some() {
+            return Err(invalid(&locator(), "duplicate KEY/BIF room shape"));
+        }
+    }
+    let listed: BTreeSet<_> = layout
+        .bif_members
+        .values()
+        .flatten()
+        .map(|name| name.to_ascii_lowercase())
+        .collect();
+    let missing: BTreeSet<_> = layout
+        .bif_room_layouts
+        .values()
+        .flatten()
+        .filter(|room| room.as_str() != EMPTY_ROOM)
+        .flat_map(|room| {
+            let name = room.to_ascii_lowercase();
+            ["mdl", "mdx", "wok"].map(|ext| format!("{name}.{ext}"))
+        })
+        .filter(|name| !listed.contains(name))
+        .collect();
+    layout.bif_missing_room_resources = missing.into_iter().collect();
+    Ok(())
 }
 
 fn portable_path(path: &Path) -> Result<String> {

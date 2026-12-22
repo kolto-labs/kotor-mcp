@@ -6,7 +6,8 @@ mod font;
 mod gui;
 mod inventory;
 pub use inventory::{
-    capture_indexed_layout, capture_indexed_layout_with_table_shapes, IndexedLayout,
+    capture_indexed_layout, capture_indexed_layout_with_table_shapes, capture_room_shapes,
+    IndexedLayout,
 };
 mod menu;
 mod retail_layout;
@@ -28,6 +29,7 @@ use serde::Serialize;
 
 use crate::Result;
 
+const STARTER_MODULE: &str = "modules/study.mod";
 const STARTER_CURSOR_BIF: &str = "data/cursors.bif";
 const STARTER_TALK_TEXT: [&str; 2] = ["Sky Study", "Reed"];
 
@@ -111,7 +113,7 @@ pub fn init_game_with_layout(
         "chitin.key",
         STARTER_CURSOR_BIF,
         "dialog.tlk",
-        "modules/study.mod",
+        STARTER_MODULE,
         "override/appearance.2da",
         "override/camerastyle.2da",
         "override/blackfill.tga",
@@ -339,7 +341,7 @@ pub fn init_game_with_layout(
         )?;
     }
     fs::write(
-        root.join("modules/study.mod"),
+        root.join(STARTER_MODULE),
         scene::module(game, &scratch, camera_row)?,
     )?;
     fs::write(root.join(hud_path), gui::panel(gui::HUD)?)?;

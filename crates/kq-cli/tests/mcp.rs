@@ -691,6 +691,95 @@ fn mcp_init_game_reports_retail_layout_gaps() {
 }
 
 #[test]
+fn install_layout_exports_room_names_for_fresh_generation() {
+    let dir = tempfile::tempdir().unwrap();
+    let layout = dir.path().join("layout.json");
+    let root = dir.path().join("source");
+    let exported = dir.path().join("room-shapes.json");
+    let regenerated = dir.path().join("regenerated");
+    let source = json!({
+        "game":"k2",
+        "files":["data/layouts.bif","modules/inventory.rim"],
+        "bif_members":{"data/layouts.bif":["relay.lyt","relay.vis","room_a.mdl","room_a.mdx"]},
+        "bif_room_layouts":{"relay":["room_a","****","room_a"]},
+        "bif_visibility_rooms":{"relay":["room_b"]},
+        "bif_missing_room_resources":["room_a.wok"],
+        "capsule_members":{"modules/inventory.rim":["relay.are"]},
+        "capsule_area_rooms":{"modules/inventory.rim":{"relay.are":["room_b","room_a"]}}
+    });
+    std::fs::write(&layout, serde_json::to_vec(&source).unwrap()).unwrap();
+    let creation = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game":"k2","output":root,"layout":layout}),
+        )],
+    );
+    assert_eq!(creation[0]["result"]["isError"], false, "{creation:?}");
+    let preview = session(
+        &root,
+        &[call(
+            2,
+            "kq_install_layout",
+            json!({"output":exported,"room_shapes":true,"dry_run":true}),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["isError"], false, "{preview:?}");
+    assert_eq!(preview[0]["result"]["structuredContent"]["room_shapes"], 3);
+    assert!(!exported.exists());
+
+    let export = session(
+        &root,
+        &[call(
+            3,
+            "kq_install_layout",
+            json!({"output":exported,"room_shapes":true}),
+        )],
+    );
+    assert_eq!(export[0]["result"]["isError"], false, "{export:?}");
+    let bytes = std::fs::read(&exported).unwrap();
+    let projected: Value = serde_json::from_slice(&bytes).unwrap();
+    for field in [
+        "bif_room_layouts",
+        "bif_visibility_rooms",
+        "bif_missing_room_resources",
+        "capsule_area_rooms",
+    ] {
+        assert_eq!(projected[field], source[field], "{field}");
+    }
+    let cli = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["--no-cache", "-i"])
+        .arg(&root)
+        .args(["install-layout", "--room-shapes"])
+        .output()
+        .unwrap();
+    assert!(
+        cli.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cli.stderr)
+    );
+    assert_eq!(cli.stdout, bytes);
+
+    let replay = session(
+        dir.path(),
+        &[call(
+            4,
+            "kq_init_game",
+            json!({"game":"k2","output":regenerated,"layout":exported}),
+        )],
+    );
+    assert_eq!(replay[0]["result"]["isError"], false, "{replay:?}");
+    for path in ["data/layouts.bif", "modules/inventory.rim"] {
+        assert_eq!(
+            std::fs::read(regenerated.join(path)).unwrap(),
+            std::fs::read(root.join(path)).unwrap(),
+            "{path}"
+        );
+    }
+}
+
+#[test]
 fn install_layout_round_trips_indexed_names_and_physical_copies() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("source");

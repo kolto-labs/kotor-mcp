@@ -3,13 +3,18 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use kq_edit::install;
-use kq_edit::template::{capture_indexed_layout, capture_indexed_layout_with_table_shapes};
+use kq_edit::template::{
+    capture_indexed_layout, capture_indexed_layout_with_table_shapes, capture_room_shapes,
+};
 use serde_json::json;
 
 use crate::{edit_target, exit, Ctx};
 
 #[derive(clap::Args)]
 pub struct Args {
+    /// Include BIF LYT/VIS names and archived ARE room order.
+    #[arg(long)]
+    room_shapes: bool,
     /// Include BIF 2DA column names and row labels.
     #[arg(long)]
     table_shapes: bool,
@@ -26,11 +31,14 @@ pub struct Args {
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let index = ctx.index()?;
-    let layout = if args.table_shapes {
+    let mut layout = if args.table_shapes {
         capture_indexed_layout_with_table_shapes(&index)?
     } else {
         capture_indexed_layout(&index)?
     };
+    if args.room_shapes {
+        capture_room_shapes(&index, &mut layout)?;
+    }
     if args.dry_run {
         ctx.out.json_value(&json!({
             "dry_run": true,
@@ -39,6 +47,8 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             "files": layout.files.len(),
             "capsules": layout.capsule_members.len(),
             "bifs": layout.bif_members.len(),
+            "room_shapes": layout.bif_room_layouts.len() + layout.bif_visibility_rooms.len()
+                + layout.capsule_area_rooms.values().map(|areas| areas.len()).sum::<usize>(),
             "table_shapes": layout.bif_table_shapes.len(),
             "members": layout.capsule_members.values().chain(layout.bif_members.values())
                 .map(|members| members.len()).sum::<usize>(),
