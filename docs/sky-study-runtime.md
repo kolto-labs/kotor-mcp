@@ -88,6 +88,10 @@ value-based selector or a cross-table reference, add a `cells` array
 to the table shape. Each entry has a zero-based `row`, a `column` name,
 and a string `value`. For example, `{"row": 1, "column": "label", "value": "fixture_item"}`
 sets the label cell on the second row. Other cells remain empty.
+K1 also uses these shapes for matching table names in `rims/global.rim`
+and `rims/miniglobal.rim`, where the stock tables share the indexed
+coordinate layout. This preserves the rows when the RIM supplies the
+effective copy.
 
 The fixture also writes WOK area walkmeshes and DWK/PWK object
 walkmeshes using the same original triangle. WOK stands in for a
