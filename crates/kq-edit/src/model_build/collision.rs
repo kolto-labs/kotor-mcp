@@ -3,7 +3,7 @@
 use std::fmt::Write;
 
 use anyhow::{bail, ensure, Context, Result};
-use kq_format::mdl::{AabbNode, Node};
+use kq_format::mdl::{AabbNode, Mesh, Node};
 use odyssey_formats::mdl::{
     AabbEntry, AabbKind, AabbTileMesh, MeshHeaderAppearance, TileMeshAppearance, TileMeshTransform,
     Vertex,
@@ -74,6 +74,7 @@ pub(super) fn read<'a>(
         ..Default::default()
     };
     let mut positions = Vec::new();
+    let mut normals = None;
     let mut tverts = None;
     let mut face_uvs = Vec::new();
     let mut parent_seen = false;
@@ -151,6 +152,7 @@ pub(super) fn read<'a>(
                     })?;
                 }
                 ("verts", [count]) => positions = rows(lines, count, numbers::<3>)?,
+                ("normals", [count]) => normals = Some(rows(lines, count, numbers::<3>)?),
                 ("tverts", [count]) => {
                     tverts = Some(rows(lines, count, |row| match row {
                         [u, v] => numbers::<2>(&[u, v]),
@@ -207,7 +209,23 @@ pub(super) fn read<'a>(
                 parent_seen && !collision.tree.is_empty(),
                 "AABB node needs its root parent and explicit tree"
             );
-            collision.vertices = vertices_with_normals(&positions, &collision.triangles)?;
+            collision.vertices = if let Some(normals) = normals {
+                ensure!(
+                    normals.len() == positions.len(),
+                    "expected one stored normal per collision vertex"
+                );
+                positions
+                    .into_iter()
+                    .zip(normals)
+                    .map(|(position, normal)| Vertex {
+                        position,
+                        normal,
+                        uv: [0.; 2],
+                    })
+                    .collect()
+            } else {
+                vertices_with_normals(&positions, &collision.triangles)?
+            };
             if let Some(tverts) = tverts {
                 assign_uvs(
                     &mut collision.vertices,
@@ -345,6 +363,55 @@ fn vertices_with_normals(positions: &[[f32; 3]], triangles: &[[u16; 3]]) -> Resu
         .collect()
 }
 
+fn write_stored_normals(out: &mut String, mesh: &Mesh) -> Result<()> {
+    if mesh.verts.iter().all(|vertex| vertex.normal.is_none()) {
+        return Ok(());
+    }
+    let normals: Vec<_> = mesh
+        .verts
+        .iter()
+        .map(|vertex| {
+            let normal = vertex
+                .normal
+                .context("incomplete collision normal channel")?;
+            Ok([normal.x, normal.y, normal.z])
+        })
+        .collect::<Result<_>>()?;
+    let positions: Vec<_> = mesh
+        .verts
+        .iter()
+        .map(|vertex| {
+            let p = vertex.position;
+            [p.x, p.y, p.z]
+        })
+        .collect();
+    let triangles: Vec<_> = mesh
+        .faces
+        .iter()
+        .map(|face| {
+            Ok([
+                u16::try_from(face.v1)?,
+                u16::try_from(face.v2)?,
+                u16::try_from(face.v3)?,
+            ])
+        })
+        .collect::<Result<_>>()?;
+    let derived = vertices_with_normals(&positions, &triangles);
+    if derived.is_ok_and(|vertices| {
+        vertices
+            .iter()
+            .zip(&normals)
+            .all(|(vertex, normal)| vertex.normal.map(f32::to_bits) == normal.map(f32::to_bits))
+    }) {
+        return Ok(());
+    }
+    writeln!(out, "  normals {}", normals.len())?;
+    for [x, y, z] in normals {
+        writeln!(out, "    {x} {y} {z}")?;
+    }
+    Ok(())
+}
+
 pub(super) fn write(out: &mut String, root: &str, node: &Node, counted: bool) -> Result<()> {
     let mesh = node
         .mesh
@@ -381,6 +448,9 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node, counted: bool) ->
     for vertex in &mesh.verts {
         let p = vertex.position;
         writeln!(out, "    {} {} {}", p.x, p.y, p.z)?;
+    }
+    if !counted {
+        write_stored_normals(out, mesh)?;
     }
     let has_uv1 = !mesh.tverts.is_empty();
     if has_uv1 {
@@ -450,4 +520,35 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node, counted: bool) ->
     }
     writeln!(out, "endnode")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{ascii, encode_tile};
+
+    #[test]
+    fn native_ascii_round_trips_stored_collision_normals() {
+        let input = "newmodel room\nclassification Tile\nbeginmodelgeom room\n\
+                     node dummy room\nparent NULL\nendnode\n\
+                     node aabb walk\nparent room\nrender 0\nbitmap NULL\nverts 3\n\
+                     0 0 0\n1 0 0\n0 1 0\nfaces 1\n0 1 2 1 0 0 0 4\n\
+                     aabb 0 0 0 1 1 0 0 0\nendnode\nendmodelgeom room\ndonemodel room\n";
+        let with_normals = input.replace("faces 1", "normals 3\n1 0 0\n0 -1 0\n-0 0 1\nfaces 1");
+        let path = std::path::Path::new("room.mdl");
+
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let plain = encode_tile(game, &ascii::parse_tile(input).unwrap()).unwrap();
+            let stored = encode_tile(game, &ascii::parse_tile(&with_normals).unwrap()).unwrap();
+            assert_eq!(plain.mdl, stored.mdl);
+            assert_ne!(plain.mdx, stored.mdx);
+            let plain_source = ascii::export(&plain.mdl, &plain.mdx, path, false, false).unwrap();
+            assert!(!plain_source.contains("normals "));
+            let source = ascii::export(&stored.mdl, &stored.mdx, path, false, false).unwrap();
+            assert!(source.contains("normals 3"));
+            let rebuilt = encode_tile(game, &ascii::parse_tile(&source).unwrap()).unwrap();
+            assert_eq!((rebuilt.mdl, rebuilt.mdx), (stored.mdl, stored.mdx));
+        }
+        let missing = with_normals.replace("normals 3\n1 0 0\n", "normals 2\n");
+        assert!(ascii::parse_tile(&missing).is_err());
+    }
 }

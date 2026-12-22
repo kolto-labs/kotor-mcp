@@ -761,6 +761,10 @@ mesh stores its first UV channel. Two face corners that reference the same
 stored vertex must use the same UV. Omit `tverts` for collision meshes without
 UVs.
 
+Native ASCII can include a `normals` table with one MDX normal per collision
+vertex. Omit it to derive normals from the faces. Native export writes the
+table when the stored values differ from the face-derived values.
+
 Use the ordinary `position`, `orientation`, `scale`, `alpha`, and
 `selfillumcolor` fields for authored static AABB nodes. The position and
 orientation describe the node. Vertices and AABB tree bounds stay in local
