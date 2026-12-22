@@ -11,6 +11,7 @@ use odyssey_formats::tlk::TlkFile;
 use odyssey_formats::twoda::TwoDaFile;
 use odyssey_formats::vis::VisFile;
 use serde::Serialize;
+use serde_json::Value as JsonValue;
 
 use crate::{EditError, Result};
 
@@ -30,6 +31,11 @@ pub struct IndexedLayout {
     pub loose_camera_models: BTreeMap<String, Vec<String>>,
     pub capsule_members: BTreeMap<String, BTreeSet<String>>,
     pub bif_members: BTreeMap<String, BTreeSet<String>>,
+    /// Exact structural counts and integer fields for every indexed GFF
+    /// resource. These are compared by the clean-room template verifier so a
+    /// names-only projection cannot silently change the shape of a resource.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub resource_cardinalities: BTreeMap<String, ResourceCardinality>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub bif_table_shapes: BTreeMap<String, TableShape>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -48,6 +54,19 @@ pub struct IndexedLayout {
     pub capsule_visibility_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dialog_tlk: Option<TalkTableShape>,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct ResourceCardinality {
+    pub gff_lists: BTreeMap<String, usize>,
+    pub gff_fields: BTreeMap<String, GffFieldCardinality>,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct GffFieldCardinality {
+    #[serde(rename = "type")]
+    pub field_type: &'static str,
+    pub value: JsonValue,
 }
 
 /// Capture indexed file paths and physical archive members. No payloads are read.
@@ -146,6 +165,7 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
         loose_camera_models: BTreeMap::new(),
         capsule_members,
         bif_members,
+        resource_cardinalities: capture_resource_cardinalities(index)?,
         bif_table_shapes: BTreeMap::new(),
         bif_room_layouts: BTreeMap::new(),
         bif_visibility_rooms: BTreeMap::new(),
@@ -156,6 +176,130 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
         capsule_visibility_rooms: BTreeMap::new(),
         dialog_tlk: None,
     })
+}
+
+/// Capture the structural portions of indexed GFF resources without retaining
+/// their payloads. Paths use a stable JSON-style notation such as
+/// `/Root/FileList[0]/ResRef`, and resource keys use the install-relative
+/// virtual path that also names archive members in the layout projection.
+fn capture_resource_cardinalities(index: &Index) -> Result<BTreeMap<String, ResourceCardinality>> {
+    let mut result = BTreeMap::new();
+    for resource in &index.resources {
+        let bytes = read_resource(index, resource)?;
+        if !looks_like_gff(&bytes) {
+            continue;
+        }
+        let locator = index.virt_path(resource);
+        let file = GffFile::parse_with(&bytes, &locator, GffParseOptions::lenient())?;
+        let mut cardinality = ResourceCardinality {
+            gff_lists: BTreeMap::new(),
+            gff_fields: BTreeMap::new(),
+        };
+        capture_gff_struct(&file.root, "/Root", &mut cardinality);
+        if result.insert(locator.clone(), cardinality).is_some() {
+            return Err(invalid(&locator, "duplicate GFF resource identity"));
+        }
+    }
+    Ok(result)
+}
+
+fn looks_like_gff(bytes: &[u8]) -> bool {
+    bytes.len() >= 8 && matches!(&bytes[4..8], b"V3.2" | b"V3.3")
+}
+
+fn capture_gff_struct(
+    structure: &odyssey_formats::gff::GffStruct,
+    path: &str,
+    cardinality: &mut ResourceCardinality,
+) {
+    for field in structure.fields() {
+        let field_path = format!("{path}/{}", field.label());
+        match &field.value {
+            FieldValue::List(rows) => {
+                cardinality.gff_lists.insert(field_path.clone(), rows.len());
+                for (index, row) in rows.iter().enumerate() {
+                    capture_gff_struct(row, &format!("{field_path}[{index}]"), cardinality);
+                }
+            }
+            FieldValue::Struct(child) => capture_gff_struct(child, &field_path, cardinality),
+            value => {
+                if let Some(field_type) = integer_field_type(value) {
+                    cardinality.gff_fields.insert(
+                        field_path,
+                        GffFieldCardinality {
+                            field_type,
+                            value: integer_field_value(value),
+                        },
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn integer_field_type(value: &FieldValue) -> Option<&'static str> {
+    Some(match value {
+        FieldValue::Byte(_) => "Byte",
+        FieldValue::Char(_) => "Char",
+        FieldValue::Word(_) => "Word",
+        FieldValue::Short(_) => "Short",
+        FieldValue::Dword(_) => "Dword",
+        FieldValue::Int(_) => "Int",
+        FieldValue::Dword64(_) => "Dword64",
+        FieldValue::Int64(_) => "Int64",
+        FieldValue::StrRef { .. } => "StrRef",
+        _ => return None,
+    })
+}
+
+fn integer_field_value(value: &FieldValue) -> JsonValue {
+    match value {
+        FieldValue::Byte(value) => serde_json::json!(*value),
+        FieldValue::Char(value) => serde_json::json!(*value),
+        FieldValue::Word(value) => serde_json::json!(*value),
+        FieldValue::Short(value) => serde_json::json!(*value),
+        FieldValue::Dword(value) => serde_json::json!(*value),
+        FieldValue::Int(value) => serde_json::json!(*value),
+        FieldValue::Dword64(value) => serde_json::json!(u64::from_le_bytes(*value)),
+        FieldValue::Int64(value) => serde_json::json!(*value),
+        FieldValue::StrRef { value, .. } => serde_json::json!(*value),
+        _ => unreachable!("integer_field_value called for non-integer GFF field"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resource_cardinality_json_uses_stable_contract() {
+        let mut gff_fields = BTreeMap::new();
+        gff_fields.insert(
+            "/Root/FileN".to_string(),
+            GffFieldCardinality {
+                field_type: "Int",
+                value: serde_json::json!(3),
+            },
+        );
+        let mut resource_cardinalities = BTreeMap::new();
+        resource_cardinalities.insert(
+            "modules/study.mod/module.ifo".to_string(),
+            ResourceCardinality {
+                gff_lists: BTreeMap::from([(String::from("/Root/FileList"), 3)]),
+                gff_fields,
+            },
+        );
+
+        let encoded = serde_json::to_value(&resource_cardinalities).unwrap();
+        assert_eq!(
+            encoded["modules/study.mod/module.ifo"]["gff_lists"]["/Root/FileList"],
+            serde_json::json!(3)
+        );
+        assert_eq!(
+            encoded["modules/study.mod/module.ifo"]["gff_fields"]["/Root/FileN"],
+            serde_json::json!({"type": "Int", "value": 3})
+        );
+    }
 }
 
 /// Include regular files that the resource index does not track.
