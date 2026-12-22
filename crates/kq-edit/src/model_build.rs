@@ -9,7 +9,7 @@ mod light;
 use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
-    encode_animated_tile_hierarchy_with_mesh_appearance, encode_static_mesh,
+    encode_animated_tile_hierarchy_with_collision_options, encode_static_mesh,
     encode_static_mesh_with_lightmap, set_pc_model_bounds, set_pc_model_mesh_header_appearances,
     set_pc_model_uv_animations, DanglyMesh, Edition, Lightmap, LightsaberMesh,
     MeshHeaderAppearance, ModelBounds, ModelBytes, SkinInfluence, SkinMesh, StaticTileMesh,
@@ -520,7 +520,12 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
             },
         )
         .collect();
-    let pair = encode_animated_tile_hierarchy_with_mesh_appearance(
+    let collision_options = if tile.collision.as_ref().is_some_and(|mesh| mesh.has_uv1) {
+        odyssey_formats::mdl::TileCollisionOptions::with_uv1()
+    } else {
+        odyssey_formats::mdl::TileCollisionOptions::default()
+    };
+    let pair = encode_animated_tile_hierarchy_with_collision_options(
         edition(game),
         &tile.name,
         &nodes,
@@ -541,6 +546,7 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
             face_materials: &face_materials,
         },
         &tile.mesh_appearance,
+        collision_options,
     );
     pair.and_then(|pair| pair.with_tile_settings(tile.header.settings))
         .and_then(|pair| pair.with_classification(tile.header.class, tile.header.subclass))
