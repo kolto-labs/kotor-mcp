@@ -1,7 +1,7 @@
 use crate::{exit, Ctx};
 use anyhow::{Context, Result};
 use kq_edit::model_build::{
-    model_build, model_build_ascii_with_supermodel, model_build_document, StaticMesh,
+    model_build, model_build_ascii_with_supermodel, model_build_document_with_bounds, StaticMesh,
 };
 use kq_index::Game;
 use std::{fs, path::PathBuf};
@@ -23,6 +23,9 @@ pub struct Args {
     /// New directory for the MDL and MDX, under an existing parent.
     #[arg(long, value_name = "DIR")]
     output: PathBuf,
+    /// Keep the bounds and radii from a decoded model JSON document.
+    #[arg(long)]
+    preserve_bounds: bool,
     /// Encode and report both resources without publishing them.
     #[arg(long)]
     dry_run: bool,
@@ -42,6 +45,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let game = Game::parse(&args.game).context("unknown game edition")?;
     let bytes =
         fs::read(&args.input).with_context(|| format!("opening {}", args.input.display()))?;
+    anyhow::ensure!(
+        !args.preserve_bounds || matches!(args.input_format, InputFormat::ModelJson),
+        "--preserve-bounds requires model-json input"
+    );
     let report = match args.input_format {
         InputFormat::Json => {
             anyhow::ensure!(
@@ -76,6 +83,14 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 }
                 bare => bare,
             };
+            if args.preserve_bounds {
+                anyhow::ensure!(
+                    ["bmin", "bmax", "radius"]
+                        .iter()
+                        .all(|key| model_value.get(key).is_some()),
+                    "--preserve-bounds requires bmin, bmax and radius in the model JSON"
+                );
+            }
             let model: kq_format::mdl::Model =
                 serde_json::from_value(model_value).with_context(|| {
                     format!("reading decoded MDL document from {}", args.input.display())
@@ -85,8 +100,15 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 .as_ref()
                 .map(|path| fs::read(path).with_context(|| format!("opening {}", path.display())))
                 .transpose()?;
-            model_build_document(game, &model, parent.as_deref(), &args.output, args.dry_run)
-                .with_context(|| format!("compiling model JSON from {}", args.input.display()))?
+            model_build_document_with_bounds(
+                game,
+                &model,
+                parent.as_deref(),
+                &args.output,
+                args.dry_run,
+                args.preserve_bounds,
+            )
+            .with_context(|| format!("compiling model JSON from {}", args.input.display()))?
         }
     };
     if ctx.out.text {

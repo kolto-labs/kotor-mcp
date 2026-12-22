@@ -609,6 +609,11 @@ command when you need to
 preserve the original layout. The default `json` format still takes the
 single-mesh input shown above.
 
+Pass `--preserve-bounds` or MCP `preserve_bounds: true` with decoded model JSON
+to keep the model's `bmin`, `bmax` and `radius` and the bounds and radius of
+each mesh that has bounds in the document. Without the flag, the writer
+calculates these values from the geometry.
+
 On a render mesh, use `alpha 0.625` for static opacity and
 `selfillumcolor 0.25 0.5 0.75` for its static RGB self-illumination. These
 become time-zero native controllers. The decoded JSON uses the corresponding

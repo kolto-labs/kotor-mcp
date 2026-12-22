@@ -1700,6 +1700,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
                 "game": { "type": "string", "enum": ["k1", "k2"] },
                 "input": { "type": "string", "description": "Path to a mesh JSON, decoded MDL JSON or ASCII MDL." },
                 "input_format": { "type": "string", "enum": ["json", "ascii", "model-json"], "default": "json" },
+                "preserve_bounds": { "type": "boolean", "description": "Keep explicit bounds and radii from model-json input." },
                 "supermodel": { "type": "string", "description": "PC binary MDL named by the ASCII or model-json input." },
                 "output": { "type": "string", "description": "Fresh directory under an existing parent." },
                 "dry_run": { "type": "boolean", "description": "Validate and report encoded sizes without writing." },
@@ -2707,6 +2708,7 @@ pub fn build_argv(
             opt(&mut argv, "input-format", a.str("input_format")?);
             opt(&mut argv, "supermodel", a.str("supermodel")?);
             opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "preserve-bounds", a.bool("preserve_bounds")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }
