@@ -16,7 +16,7 @@ pub struct Args {
     /// Include all regular file paths under the installation, including unindexed files.
     #[arg(long)]
     all_files: bool,
-    /// Include BIF and loose Override LYT/VIS names and archived ARE room order.
+    /// Include archived and loose Override LYT/VIS names and archived ARE room order.
     #[arg(long)]
     room_shapes: bool,
     /// Include BIF 2DA column names and row labels.
@@ -56,7 +56,8 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             "bifs": layout.bif_members.len(),
             "room_shapes": layout.bif_room_layouts.len() + layout.bif_visibility_rooms.len()
                 + layout.loose_room_shapes.len()
-                + layout.capsule_area_rooms.values().map(|areas| areas.len()).sum::<usize>(),
+                + layout.capsule_area_rooms.values().chain(layout.capsule_room_layouts.values())
+                    .chain(layout.capsule_visibility_rooms.values()).map(|areas| areas.len()).sum::<usize>(),
             "table_shapes": layout.bif_table_shapes.len(),
             "members": layout.capsule_members.values().chain(layout.bif_members.values())
                 .map(|members| members.len()).sum::<usize>(),

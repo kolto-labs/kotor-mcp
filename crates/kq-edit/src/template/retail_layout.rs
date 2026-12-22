@@ -32,6 +32,10 @@ pub struct RetailLayout {
     #[serde(default)]
     pub capsule_area_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     #[serde(default)]
+    pub capsule_room_layouts: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    #[serde(default)]
+    pub capsule_visibility_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    #[serde(default)]
     pub capsule_git_instances: BTreeMap<String, BTreeMap<String, GitInstances>>,
     #[serde(default)]
     pub capsule_dialogues: BTreeMap<String, BTreeMap<String, DialogueShape>>,
@@ -224,6 +228,10 @@ pub struct RetailLayoutReport {
     pub generated_members: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub capsule_area_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub capsule_room_layouts: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub capsule_visibility_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     #[serde(skip)]
     capsule_git_instances: BTreeMap<String, BTreeMap<String, GitInstances>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -390,6 +398,17 @@ fn extension(path: &str) -> String {
         .to_ascii_lowercase()
 }
 
+fn has_capsule_room_shape(
+    shapes: &BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    archive: &str,
+    member: &str,
+) -> bool {
+    shapes.iter().any(|(path, entries)| {
+        path.eq_ignore_ascii_case(archive)
+            && entries.keys().any(|name| name.eq_ignore_ascii_case(member))
+    })
+}
+
 fn capsule_plans<T: Clone>(
     requested: &BTreeMap<String, BTreeMap<String, T>>,
     generated: &BTreeMap<String, &String>,
@@ -471,6 +490,8 @@ pub(super) fn plan(
         bmp_sizes: BTreeMap::new(),
         generated_members: BTreeMap::new(),
         capsule_area_rooms: BTreeMap::new(),
+        capsule_room_layouts: BTreeMap::new(),
+        capsule_visibility_rooms: BTreeMap::new(),
         capsule_git_instances: BTreeMap::new(),
         shaped_capsule_gits: BTreeMap::new(),
         shaped_capsule_dialogues: BTreeMap::new(),
@@ -700,15 +721,20 @@ pub(super) fn plan(
                 && companion.is_some_and(|ext| {
                     !is_bif || bif_model_parts.contains(&format!("{resref}.{ext}"))
                 });
-            let room_layout = is_bif
-                && match ext {
-                    "lyt" => report.bif_room_layouts.contains_key(resref),
-                    "vis" => {
-                        report.bif_visibility_rooms.contains_key(resref)
-                            || report.bif_room_layouts.contains_key(resref)
-                    }
-                    _ => false,
-                };
+            let room_layout = match (is_bif, ext) {
+                (true, "lyt") => report.bif_room_layouts.contains_key(resref),
+                (true, "vis") => {
+                    report.bif_visibility_rooms.contains_key(resref)
+                        || report.bif_room_layouts.contains_key(resref)
+                }
+                (false, "lyt") => {
+                    has_capsule_room_shape(&layout.capsule_room_layouts, archive, &name)
+                }
+                (false, "vis") => {
+                    has_capsule_room_shape(&layout.capsule_visibility_rooms, archive, &name)
+                }
+                _ => false,
+            };
             if let (Some(kind), true) = (kind, model || room_layout || resource(&name)?.is_some()) {
                 if is_bif && !seen_bif_members.insert((resref.to_string(), kind.0)) {
                     return Err(invalid(
@@ -748,6 +774,37 @@ pub(super) fn plan(
             report
                 .unsupported_members
                 .insert((*path).clone(), unsupported);
+        }
+    }
+    report.capsule_room_layouts = capsule_plans(
+        &layout.capsule_room_layouts,
+        &generated,
+        &report.generated_members,
+        "lyt",
+    )?;
+    report.capsule_visibility_rooms = capsule_plans(
+        &layout.capsule_visibility_rooms,
+        &generated,
+        &report.generated_members,
+        "vis",
+    )?;
+    for (plans, unique) in [
+        (&mut report.capsule_room_layouts, false),
+        (&mut report.capsule_visibility_rooms, true),
+    ] {
+        for shapes in plans.values_mut() {
+            for names in shapes.values_mut() {
+                let mut seen = BTreeSet::new();
+                for name in names {
+                    if name != EMPTY_ROOM && !model_name(name) {
+                        return Err(invalid(name, "expected a room model name"));
+                    }
+                    name.make_ascii_lowercase();
+                    if unique && !seen.insert(name.clone()) {
+                        return Err(invalid(name, "expected a unique visibility observer name"));
+                    }
+                }
+            }
         }
     }
     report.capsule_area_rooms = capsule_plans(
@@ -1045,6 +1102,8 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                                 .and_then(|areas| areas.get(&normalized));
                             scene::fixture_git(game, member, instances)?
                         }
+                        "lyt" => fixture_lyt(&report.capsule_room_layouts[path][&normalized])?,
+                        "vis" => fixture_vis(&report.capsule_visibility_rooms[path][&normalized])?,
                         "mdl" => scene::fixture_model(game, normalized_resref)?.mdl,
                         "mdx" => scene::fixture_model(game, normalized_resref)?.mdx,
                         "ifo" if normalized_resref == "module" => {
@@ -1144,9 +1203,9 @@ fn fixture_lyt(rooms: &[String]) -> Result<Vec<u8>> {
     .to_bytes()?)
 }
 
-fn fixture_vis(rooms: &[String]) -> Result<Vec<u8>> {
+fn fixture_vis(observers: &[String]) -> Result<Vec<u8>> {
     Ok(VisFile {
-        rooms: rooms
+        rooms: observers
             .iter()
             .map(|room| (room.clone(), BTreeSet::new()))
             .collect(),
@@ -1393,6 +1452,8 @@ mod tests {
             bif_room_layouts: BTreeMap::from([("Sample".into(), vec!["Example".into()])]),
             bif_visibility_rooms: BTreeMap::new(),
             loose_room_shapes: BTreeMap::new(),
+            capsule_room_layouts: BTreeMap::new(),
+            capsule_visibility_rooms: BTreeMap::new(),
             bif_missing_room_resources: Vec::new(),
             dialog_tlk: Some(TalkTableShape {
                 entry_count: 8,
@@ -1659,6 +1720,8 @@ mod tests {
                 files: paths.into_iter().map(str::to_owned).collect(),
                 capsule_members: BTreeMap::new(),
                 capsule_area_rooms: BTreeMap::new(),
+                capsule_room_layouts: BTreeMap::new(),
+                capsule_visibility_rooms: BTreeMap::new(),
                 capsule_git_instances: BTreeMap::new(),
                 capsule_dialogues: BTreeMap::new(),
                 bif_dialogues: BTreeMap::new(),

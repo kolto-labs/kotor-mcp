@@ -34,6 +34,10 @@ pub struct IndexedLayout {
     pub bif_missing_room_resources: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub capsule_area_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub capsule_room_layouts: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub capsule_visibility_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
 }
 
 /// Capture indexed file paths and physical archive members. No payloads are read.
@@ -136,6 +140,8 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
         loose_room_shapes: BTreeMap::new(),
         bif_missing_room_resources: Vec::new(),
         capsule_area_rooms: BTreeMap::new(),
+        capsule_room_layouts: BTreeMap::new(),
+        capsule_visibility_rooms: BTreeMap::new(),
     })
 }
 
@@ -264,6 +270,39 @@ pub fn capture_room_shapes(index: &Index, layout: &mut IndexedLayout) -> Result<
                     &mut layout.bif_visibility_rooms
                 };
                 (directory, names)
+            }
+            (SourceKind::ModuleRim | SourceKind::ModuleMod, Some("lyt" | "vis")) => {
+                let relative = index
+                    .file(resource)
+                    .strip_prefix(&index.root)
+                    .map_err(|_| invalid(&locator(), "room archive is outside the installation"))?;
+                let path = portable_path(relative)?;
+                if path.eq_ignore_ascii_case(STARTER_MODULE) {
+                    continue;
+                }
+                let bytes = read_resource(index, resource)?;
+                let (shapes, names) = if extension == Some("lyt") {
+                    let (lyt, _) = LytFile::parse_compatible(&bytes).map_err(invalid_format)?;
+                    (
+                        &mut layout.capsule_room_layouts,
+                        lyt.rooms.into_iter().map(|room| room.model).collect(),
+                    )
+                } else {
+                    let (vis, _) = VisFile::parse_compatible(&bytes).map_err(invalid_format)?;
+                    (
+                        &mut layout.capsule_visibility_rooms,
+                        vis.rooms.into_keys().collect(),
+                    )
+                };
+                if shapes
+                    .entry(path)
+                    .or_default()
+                    .insert(resource.filename(), names)
+                    .is_some()
+                {
+                    return Err(invalid(&locator(), "duplicate capsule room shape"));
+                }
+                continue;
             }
             (SourceKind::ModuleRim | SourceKind::ModuleMod, Some("are")) => {
                 let relative = index

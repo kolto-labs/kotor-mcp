@@ -54,7 +54,8 @@ or `table_shapes: true` through MCP, to add the ordered column names and row
 labels from physical KEY/BIF tables. Override copies do not affect the captured
 shapes. The exported layout contains no table cells. Pass `--room-shapes`, or
 `room_shapes: true` through MCP, to add ordered LYT room names, VIS observers,
-and the room names in each physical module ARE. The export records missing
+and the room names in each physical module ARE. The export keeps capsule LYT
+and VIS shapes under their physical archive paths. It records missing
 indexed MDL, MDX, and WOK dependencies. The generated layouts supply original
 room positions and visibility. Use `--all-files`, or `all_files: true` through
 MCP, to include regular files outside the resource index. The export records
@@ -154,6 +155,13 @@ that observer, with no edges. A VIS can have observers without a
 companion LYT. When no explicit list is supplied, a listed VIS uses the
 distinct room names from `bif_room_layouts`. Door hooks, room transitions,
 and retail area behavior require separate authoring.
+
+For a module-local layout or visibility resource, list it in the archive's
+`capsule_members` and supply its shape under `capsule_room_layouts` or
+`capsule_visibility_rooms`. Each map keys by archive path and then member
+filename. For example, `"capsule_room_layouts": {"modules/sample.mod":
+{"sample.lyt": ["room_a", "****"]}}` generates two ordered room slots inside
+that MOD. The separate VIS observer list can differ from the LYT rooms.
 
 Set `dialog_tlk` to pad the root talk table to a specific entry count.
 For example, `"dialog_tlk": {"entry_count": 100, "entries": [{"strref": 42, "text": "Original caption"}]}`
