@@ -344,7 +344,7 @@ fn model_name(name: &str) -> bool {
     (1..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-const EMPTY_ROOM: &str = "****";
+pub(super) const EMPTY_ROOM: &str = "****";
 
 fn override_model_name(path: &str) -> Option<&str> {
     let (directory, filename) = path.split_once('/')?;
