@@ -695,7 +695,10 @@ the root. Use `position`, `color`, `radius`, `shadowradius`,
 `orientationquat X Y Z W` for an explicit time-zero orientation. Native
 `mdl-ascii` exports include `controllerorder` when a light's records use a
 different order from the encoder default. Keep that line for an exact rebuild
-and update it if you add or remove a controller. Flare
+and update it if you add or remove a controller. Use `restposition X Y Z`
+to set the position stored in the node header separately from the time-zero
+`position` controller. `mdl-ascii-pykotor` represents the two fields with
+`position` and `positionkey`. Flare
 textures, sizes, positions, and color shifts must have matching counts.
 Light nodes can appear alongside render and AABB meshes. A light-only tile
 has an empty MDX companion. KQ can import PyKotor's brace-delimited light
@@ -745,6 +748,15 @@ byte for byte. Keep those inline vertex rows when editing the native export.
 Use `scale` for a uniform local scale. The writer leaves the vertices in
 mesh space and computes model bounds from their positions in the full
 hierarchy.
+
+Use `diffuse R G B`, `ambient R G B` and `transparencyhint N` on render
+or AABB nodes to preserve their mesh-header appearance. Omitted values use the
+usual mesh defaults.
+
+An AABB node can also include `tverts` and face UV indices when the collision
+mesh stores its first UV channel. Two face corners that reference the same
+stored vertex must use the same UV. Omit `tverts` for collision meshes without
+UVs.
 
 Use `animateuv 1` on a mesh with `uvdirectionx` and `uvdirectiony` for
 scrolling UVs. `uvjitter` and `uvjitterspeed` carry the additional native
