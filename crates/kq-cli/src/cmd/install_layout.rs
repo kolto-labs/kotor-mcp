@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use anyhow::Result;
 use kq_edit::install;
 use kq_edit::template::{
-    capture_all_file_paths, capture_indexed_layout, capture_indexed_layout_with_table_shapes,
-    capture_room_shapes, capture_talk_table_shape,
+    capture_all_file_paths, capture_audio_shapes, capture_indexed_layout,
+    capture_indexed_layout_with_table_shapes, capture_room_shapes, capture_talk_table_shape,
 };
 use serde_json::json;
 
@@ -16,6 +16,9 @@ pub struct Args {
     /// Include all regular file paths under the installation, including unindexed files.
     #[arg(long)]
     all_files: bool,
+    /// Identify loose MP3 paths that use a RIFF/WAVE container.
+    #[arg(long)]
+    audio_shapes: bool,
     /// Include archived and loose Override LYT/VIS names and archived ARE room order.
     #[arg(long)]
     room_shapes: bool,
@@ -46,6 +49,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     if args.all_files {
         capture_all_file_paths(&index, &mut layout)?;
     }
+    if args.audio_shapes {
+        capture_audio_shapes(&index, &mut layout)?;
+    }
     if args.room_shapes {
         capture_room_shapes(&index, &mut layout)?;
     }
@@ -65,6 +71,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 + layout.capsule_area_rooms.values().chain(layout.capsule_room_layouts.values())
                     .chain(layout.capsule_visibility_rooms.values()).map(|areas| areas.len()).sum::<usize>(),
             "table_shapes": layout.bif_table_shapes.len(),
+            "riff_mp3_files": layout.riff_mp3_files.len(),
             "talk_table_entries": layout.dialog_tlk.as_ref().map(|table| table.entry_count),
             "members": layout.capsule_members.values().chain(layout.bif_members.values())
                 .map(|members| members.len()).sum::<usize>(),

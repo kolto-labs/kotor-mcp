@@ -1182,6 +1182,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
                 "room_shapes": {"type": "boolean", "description": "Include archived and loose Override LYT/VIS names and archived ARE room order."},
                 "talk_table_shape": {"type": "boolean", "description": "Include the master talk table entry count without exporting strings."},
                 "all_files": {"type": "boolean", "description": "Include unindexed regular file paths from the installation."},
+                "audio_shapes": {"type": "boolean", "description": "Identify loose MP3 paths that use a RIFF/WAVE container."},
                 "dry_run": {"type": "boolean"},
                 "no_backup": {"type": "boolean"}
             }),
@@ -1705,10 +1706,13 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
                 "input": { "type": "string", "description": "Path to a mesh JSON, decoded MDL JSON or ASCII MDL." },
                 "input_format": { "type": "string", "enum": ["json", "ascii", "model-json"], "default": "json" },
                 "preserve_bounds": { "type": "boolean", "description": "Keep explicit bounds and radii from model-json input." },
+                "preserve_mesh_statistics": { "type": "boolean", "description": "Keep stored centroids and surface areas from model-json input." },
+                "preserve_ascii_statistics": { "type": "boolean", "description": "Keep explicit ASCII bounds, radii, mesh centroids, and surface areas." },
                 "controller_metadata_from": { "type": "string", "description": "Original PC MDL whose unchanged controller records supply native metadata." },
                 "node_numbering_from": { "type": "string", "description": "Standalone original PC MDL that supplies node IDs and name order." },
                 "controller_layout_from": { "type": "string", "description": "Original PC MDL with companion MDX whose physical layout receives controller edits." },
                 "mdx_layout_from": { "type": "string", "description": "Original PC MDL with companion MDX that supplies vertex offsets and padding. Model JSON uses its stored vertex rows." },
+                "face_metadata_from": { "type": "string", "description": "Original PC MDL that supplies face planes and neighbors for unchanged mesh geometry." },
                 "supermodel": { "type": "string", "description": "PC binary MDL named by the ASCII or model-json input." },
                 "output": { "type": "string", "description": "Fresh directory under an existing parent." },
                 "dry_run": { "type": "boolean", "description": "Validate and report encoded sizes without writing." },
@@ -2209,6 +2213,7 @@ pub fn build_argv(
             argv.push("install-layout".into());
             flag(&mut argv, "table-shapes", a.bool("table_shapes")?);
             flag(&mut argv, "room-shapes", a.bool("room_shapes")?);
+            flag(&mut argv, "audio-shapes", a.bool("audio_shapes")?);
             flag(&mut argv, "talk-table-shape", a.bool("talk_table_shape")?);
             flag(&mut argv, "all-files", a.bool("all_files")?);
             opt(&mut argv, "output", a.str("output")?);
@@ -2721,6 +2726,16 @@ pub fn build_argv(
             opt(&mut argv, "supermodel", a.str("supermodel")?);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "preserve-bounds", a.bool("preserve_bounds")?);
+            flag(
+                &mut argv,
+                "preserve-mesh-statistics",
+                a.bool("preserve_mesh_statistics")?,
+            );
+            flag(
+                &mut argv,
+                "preserve-ascii-statistics",
+                a.bool("preserve_ascii_statistics")?,
+            );
             opt(
                 &mut argv,
                 "controller-metadata-from",
@@ -2737,6 +2752,11 @@ pub fn build_argv(
                 a.str("controller_layout_from")?,
             );
             opt(&mut argv, "mdx-layout-from", a.str("mdx_layout_from")?);
+            opt(
+                &mut argv,
+                "face-metadata-from",
+                a.str("face_metadata_from")?,
+            );
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }

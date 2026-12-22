@@ -5613,3 +5613,74 @@ fn install_layout_preserves_physical_override_layout_and_visibility_shapes() {
         ["rooma", "0", "roomb", "0"],
     );
 }
+
+#[test]
+fn install_layout_round_trips_the_riff_container_of_named_mp3_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let authored = dir.path().join("audio.json");
+    let source = dir.path().join("source");
+    let exported = dir.path().join("export.json");
+    let regenerated = dir.path().join("regenerated");
+    let wrapped = "streammusic/OriginalTone.MP3";
+    let raw = "streammusic/rawtone.mp3";
+    let layout = json!({
+        "game": "k2",
+        "files": [wrapped, raw],
+        "riff_mp3_files": [wrapped],
+    });
+    std::fs::write(&authored, serde_json::to_vec(&layout).unwrap()).unwrap();
+    let created = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game": "k2", "layout": authored, "output": source}),
+        )],
+    );
+    assert_eq!(created[0]["result"]["isError"], false, "{created:?}");
+
+    let preview = session(
+        &source,
+        &[call(
+            2,
+            "kq_install_layout",
+            json!({"audio_shapes": true, "output": exported, "dry_run": true}),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["isError"], false, "{preview:?}");
+    assert_eq!(
+        preview[0]["result"]["structuredContent"]["riff_mp3_files"],
+        1
+    );
+    assert!(!exported.exists());
+
+    let captured = session(
+        &source,
+        &[call(
+            3,
+            "kq_install_layout",
+            json!({"audio_shapes": true, "output": exported}),
+        )],
+    );
+    assert_eq!(captured[0]["result"]["isError"], false, "{captured:?}");
+    let projected: Value = serde_json::from_slice(&std::fs::read(&exported).unwrap()).unwrap();
+    assert_eq!(projected["riff_mp3_files"], json!([wrapped]));
+
+    let result = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["init-game", "--game", "k2", "--layout"])
+        .arg(&exported)
+        .arg("--output")
+        .arg(&regenerated)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let bytes = std::fs::read(regenerated.join(wrapped)).unwrap();
+    let riff = kq_format::wav::read(&bytes, std::path::Path::new(wrapped)).unwrap();
+    assert_eq!(riff.encoding, Some(0x55));
+    assert_eq!(riff.channels, Some(2));
+    assert_eq!(riff.sample_rate, Some(48_000));
+    assert_eq!(bytes, std::fs::read(source.join(wrapped)).unwrap());
+    let raw_bytes = std::fs::read(regenerated.join(raw)).unwrap();
+    assert!(!raw_bytes.starts_with(b"RIFF"));
+    assert_eq!(raw_bytes, std::fs::read(source.join(raw)).unwrap());
+}

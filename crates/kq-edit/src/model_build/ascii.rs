@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::{bail, ensure, Context, Result};
 use odyssey_formats::mdl::{
-    MeshHeaderAppearance, MeshUvAnimation, ModelClassification, TileMeshAppearance, TileSettings,
+    set_pc_model_bounds, set_pc_model_mesh_statistics, MeshHeaderAppearance, MeshStatistics,
+    MeshUvAnimation, ModelBounds, ModelClassification, TileMeshAppearance, TileSettings,
 };
 
 use super::{MeshLightmap, MeshVertex, StaticMesh};
@@ -34,9 +35,41 @@ struct Face {
 }
 
 #[derive(Default)]
+pub(super) struct StoredStatistics {
+    min: Option<Position>,
+    max: Option<Position>,
+    radius: Option<f32>,
+    mesh: MeshStatistics,
+}
+
+impl StoredStatistics {
+    pub(super) fn read(&mut self, directive: &str, fields: &[&str]) -> Result<()> {
+        match directive {
+            "bmin" => self.min = Some(numbers(fields)?),
+            "bmax" => self.max = Some(numbers(fields)?),
+            "radius" => self.radius = Some(numbers::<1>(fields)?[0]),
+            "average" => self.mesh.centroid = Some(numbers(fields)?),
+            "area" => self.mesh.surface_area = Some(numbers::<1>(fields)?[0]),
+            _ => unreachable!("unexpected stored statistics directive"),
+        }
+        Ok(())
+    }
+
+    fn bounds(&self, name: &str) -> Result<Option<ModelBounds>> {
+        match (self.min, self.max, self.radius) {
+            (None, None, None) => Ok(None),
+            (Some(min), Some(max), Some(radius)) => Ok(Some(ModelBounds { min, max, radius })),
+            _ => bail!("{name} needs bmin, bmax and radius to preserve stored bounds"),
+        }
+    }
+}
+
+#[derive(Default)]
 struct Geometry {
+    statistics: StoredStatistics,
     position: [f32; 3],
     orientation: Option<[f32; 4]>,
+    controller_orientation: Option<[f32; 4]>,
     scale: Option<f32>,
     alpha: Option<f32>,
     self_illumination: Option<[f32; 3]>,
@@ -52,6 +85,7 @@ struct Geometry {
     lightmap_texcoords: Option<Vec<[f32; 2]>>,
     lightmap_indices: Option<Vec<[usize; 3]>>,
     uv_animation: MeshUvAnimation,
+    inverted_counter: Option<u32>,
     dangly: Option<DanglyInput>,
     skin: bool,
     lightsaber: Option<LightsaberInput>,
@@ -108,6 +142,52 @@ pub(super) fn numbers<const N: usize>(fields: &[&str]) -> Result<[f32; N]> {
         ensure!(value.is_finite(), "expected a finite number");
     }
     Ok(result)
+}
+
+pub(super) fn read_uv_animation(
+    animation: &mut MeshUvAnimation,
+    key: &str,
+    fields: &[&str],
+) -> Result<()> {
+    let [value] = numbers(fields)?;
+    match key {
+        "animateuv" => {
+            ensure!(value == 0. || value == 1., "animateuv must be 0 or 1");
+            animation.enabled = value == 1.;
+        }
+        "uvdirectionx" => animation.direction[0] = value,
+        "uvdirectiony" => animation.direction[1] = value,
+        "uvjitter" => animation.jitter = value,
+        "uvjitterspeed" => animation.jitter_speed = value,
+        _ => bail!("unknown UV animation field {key}"),
+    }
+    Ok(())
+}
+
+pub(super) fn write_inverted_counter(text: &mut String, node: &kq_format::mdl::Node) -> Result<()> {
+    use std::fmt::Write;
+
+    if let Some(kq_format::mdl::Property::Number(value)) = node.extras.get("inv_count") {
+        ensure!(
+            value.is_finite() && (0. ..=f64::from(u32::MAX)).contains(value) && value.fract() == 0.,
+            "invalid inverted mesh counter"
+        );
+        writeln!(text, "  inv_count {}", *value as u32)?;
+    }
+    Ok(())
+}
+
+pub(super) fn write_uv_animation(text: &mut String, mesh: &kq_format::mdl::Mesh) -> Result<()> {
+    use std::fmt::Write;
+
+    if let Some(animation) = mesh.uv_animation {
+        writeln!(text, "  animateuv {}", u8::from(animation.enabled))?;
+        writeln!(text, "  uvdirectionx {}", animation.direction[0])?;
+        writeln!(text, "  uvdirectiony {}", animation.direction[1])?;
+        writeln!(text, "  uvjitter {}", animation.jitter)?;
+        writeln!(text, "  uvjitterspeed {}", animation.jitter_speed)?;
+    }
+    Ok(())
 }
 
 pub(super) fn read_header_appearance(
@@ -206,14 +286,14 @@ fn read_face(fields: &[&str], inline_uvs: bool) -> Result<Face> {
     })
 }
 
-struct InlineVertex {
-    position: Position,
-    normal: Option<Position>,
-    uv: [f32; 2],
-    lightmap_uv: Option<[f32; 2]>,
+pub(super) struct InlineVertex {
+    pub position: Position,
+    pub normal: Option<Position>,
+    pub uv: [f32; 2],
+    pub lightmap_uv: Option<[f32; 2]>,
 }
 
-fn read_inline_vertex(fields: &[&str], index: usize) -> Result<InlineVertex> {
+pub(super) fn read_inline_vertex(fields: &[&str], index: usize) -> Result<InlineVertex> {
     let [id, properties @ ..] = fields else {
         bail!("expected an indexed vertex with a position and UV");
     };
@@ -262,12 +342,14 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
     let TileAscii {
         meshes,
         mesh_transforms,
+        mesh_controller_orientations,
         mesh_appearance,
         mesh_header_appearances,
         face_materials,
         dangly,
         skins,
         uv_animations,
+        inverted_counters,
         animations,
         header,
         supermodel,
@@ -292,12 +374,14 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
             && dangly.is_empty()
             && skins.is_empty()
             && uv_animations.is_empty()
+            && inverted_counters.iter().all(|(_, value)| *value == 98)
             && lights.is_empty()
             && emitters.is_empty()
             && references.is_empty()
             && groups.is_empty()
             && attachments.is_empty()
             && mesh_transforms.is_empty()
+            && mesh_controller_orientations.is_empty()
             && mesh_appearance.is_empty()
             && mesh_header_appearances.is_empty()
             && face_materials.is_empty(),
@@ -319,9 +403,12 @@ pub(super) struct AsciiHeader {
 
 pub(super) struct TileAscii {
     pub name: String,
+    model_statistics: StoredStatistics,
+    mesh_statistics: Vec<(String, StoredStatistics)>,
     pub supermodel: Option<String>,
     pub meshes: Vec<NamedMesh>,
     pub mesh_transforms: Vec<odyssey_formats::mdl::TileMeshTransform>,
+    pub mesh_controller_orientations: Vec<(String, [f32; 4])>,
     pub mesh_appearance: Vec<TileMeshAppearance>,
     pub mesh_header_appearances: Vec<(String, MeshHeaderAppearance)>,
     pub face_materials: Vec<(usize, Vec<u32>)>,
@@ -329,6 +416,7 @@ pub(super) struct TileAscii {
     pub skins: Vec<(usize, Vec<kq_format::mdl::Weight>)>,
     pub lightsabers: Vec<(usize, Lightsaber)>,
     pub uv_animations: Vec<(usize, MeshUvAnimation)>,
+    pub inverted_counters: Vec<(String, u32)>,
     pub collision: Option<super::collision::Collision>,
     pub lights: Vec<super::light::LightSource>,
     pub emitters: Vec<super::emitter::EmitterSource>,
@@ -339,7 +427,41 @@ pub(super) struct TileAscii {
     pub attachments: Vec<(String, String)>,
 }
 
+impl TileAscii {
+    pub(super) fn apply_stored_statistics(&self, mdl: &mut [u8]) -> Result<()> {
+        let meshes = self
+            .mesh_statistics
+            .iter()
+            .map(|(name, stats)| (name.as_str(), stats))
+            .chain(
+                self.collision
+                    .iter()
+                    .map(|node| (node.name.as_str(), &node.statistics)),
+            );
+        let mut bounds = Vec::new();
+        let mut statistics = Vec::new();
+        for (name, values) in meshes {
+            if let Some(value) = values.bounds(name)? {
+                bounds.push((name, value));
+            }
+            if values.mesh != MeshStatistics::default() {
+                statistics.push((name, values.mesh));
+            }
+        }
+        let model_bounds = self.model_statistics.bounds(&self.name)?;
+        if model_bounds.is_some() || !bounds.is_empty() {
+            set_pc_model_bounds(mdl, model_bounds, &bounds)?;
+        }
+        set_pc_model_mesh_statistics(mdl, &statistics)?;
+        Ok(())
+    }
+}
+
 pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
+    parse_tile_geometry(text, false)
+}
+
+fn parse_tile_geometry(text: &str, allow_empty_render_mesh: bool) -> Result<TileAscii> {
     let mut lines = text
         .trim_start_matches('\u{feff}')
         .lines()
@@ -366,6 +488,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let mut inline_vertices = false;
     let mut animations = Vec::new();
     let mut header = AsciiHeader::default();
+    let mut model_statistics = StoredStatistics::default();
     let mut subclass = None;
     let mut compress_quaternions = None;
     let mut section = Section::Header;
@@ -514,6 +637,9 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     let [scale] = numbers(values)?;
                     geometry.scale = Some(scale);
                 }
+                (Section::Mesh, "controllerorientationquat", values) => {
+                    geometry.controller_orientation = Some(numbers(values)?);
+                }
                 (Section::Mesh, "orientationquat", values) => {
                     geometry.orientation = Some(numbers(values)?);
                 }
@@ -556,11 +682,11 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     braced_node = false;
                     section = Section::Geometry;
                 }
-                (Section::Geometry | Section::Mesh, "bmin" | "bmax" | "average", values) => {
-                    numbers::<3>(values)?;
+                (Section::Geometry, "bmin" | "bmax" | "radius" | "average" | "area", values) => {
+                    model_statistics.read(&key, values)?;
                 }
-                (Section::Geometry | Section::Mesh, "radius" | "area", values) => {
-                    numbers::<1>(values)?;
+                (Section::Mesh, "bmin" | "bmax" | "radius" | "average" | "area", values) => {
+                    geometry.statistics.read(&key, values)?;
                 }
                 (Section::Mesh, "ambient" | "diffuse" | "transparencyhint", values) => {
                     read_header_appearance(&mut geometry.header_appearance, &key, values)?;
@@ -568,7 +694,12 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 (Section::Mesh, "wirecolor", values) if numbers::<3>(values)? == [1.; 3] => {}
                 (Section::Mesh, "specular", values) if numbers::<3>(values)? == [0.; 3] => {}
                 (Section::Mesh, "render", ["1"]) => {}
-                (Section::Mesh, "inv_count", ["98"]) if geometry.lightsaber.is_none() => {}
+                (Section::Mesh, "inv_count", [value]) if geometry.lightsaber.is_none() => {
+                    ensure!(
+                        geometry.inverted_counter.replace(value.parse()?).is_none(),
+                        "duplicate mesh inverted counter"
+                    );
+                }
                 (Section::Mesh, "inv_count", [first, second]) => {
                     let blade = geometry
                         .lightsaber
@@ -609,24 +740,11 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     | "shininess",
                     values,
                 ) if numbers::<1>(values)? == [0.] => {}
-                (Section::Mesh, "animateuv", values) => {
-                    let [flag] = numbers(values)?;
-                    ensure!(flag == 0. || flag == 1., "animateuv must be 0 or 1");
-                    geometry.uv_animation.enabled = flag == 1.;
-                }
                 (
                     Section::Mesh,
-                    "uvdirectionx" | "uvdirectiony" | "uvjitter" | "uvjitterspeed",
+                    "animateuv" | "uvdirectionx" | "uvdirectiony" | "uvjitter" | "uvjitterspeed",
                     values,
-                ) => {
-                    let [value] = numbers(values)?;
-                    match key.as_str() {
-                        "uvdirectionx" => geometry.uv_animation.direction[0] = value,
-                        "uvdirectiony" => geometry.uv_animation.direction[1] = value,
-                        "uvjitter" => geometry.uv_animation.jitter = value,
-                        _ => geometry.uv_animation.jitter_speed = value,
-                    }
-                }
+                ) => read_uv_animation(&mut geometry.uv_animation, &key, values)?,
                 (Section::Mesh, "bitmap", [value]) if !value.eq_ignore_ascii_case("null") => {
                     geometry.texture = Some((*value).into());
                 }
@@ -797,6 +915,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let name = name.context("missing model name")?;
     let mut encoded_meshes = Vec::with_capacity(meshes.len());
     let mut mesh_transforms = Vec::new();
+    let mut mesh_controller_orientations = Vec::new();
     let mut mesh_appearance = Vec::new();
     let mut mesh_header_appearances = Vec::new();
     let mut face_materials = Vec::new();
@@ -804,6 +923,8 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let mut skins = Vec::new();
     let mut lightsabers = Vec::new();
     let mut uv_animations = Vec::new();
+    let mut inverted_counters = Vec::new();
+    let mut mesh_statistics = Vec::with_capacity(meshes.len());
     for (index, (node, mut geometry)) in meshes.into_iter().enumerate() {
         if let Some(blade) = geometry.lightsaber.take() {
             ensure!(
@@ -830,7 +951,13 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
             ));
         }
         let orientation = geometry.orientation.unwrap_or([0., 0., 0., 1.]);
-        if geometry.scale.is_some() || has_mesh_transform(geometry.position, orientation) {
+        if let Some(controller) = geometry.controller_orientation {
+            mesh_controller_orientations.push((node.clone(), controller));
+        }
+        if geometry.scale.is_some()
+            || geometry.controller_orientation.is_some()
+            || has_mesh_transform(geometry.position, orientation)
+        {
             mesh_transforms.push(odyssey_formats::mdl::TileMeshTransform {
                 mesh_index: index,
                 position: geometry.position,
@@ -848,6 +975,9 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         if geometry.header_appearance != MeshHeaderAppearance::default() {
             mesh_header_appearances.push((node.clone(), geometry.header_appearance));
         }
+        if let Some(counter) = geometry.inverted_counter {
+            inverted_counters.push((node.clone(), counter));
+        }
         let uv = geometry.uv_animation;
         if uv.enabled
             || [uv.direction[0], uv.direction[1], uv.jitter, uv.jitter_speed]
@@ -862,7 +992,8 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 geometry.faces.iter().map(|face| face.material).collect(),
             ));
         }
-        let (mesh, deformation) = geometry.into_mesh(name)?;
+        mesh_statistics.push((node.clone(), std::mem::take(&mut geometry.statistics)));
+        let (mesh, deformation) = geometry.into_mesh(name, allow_empty_render_mesh)?;
         encoded_meshes.push((node, mesh));
         match deformation {
             Some(Deformation::Dangly(dangly)) => deformations.push((index, dangly)),
@@ -871,15 +1002,21 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         }
     }
     if let Some(collision) = &collision {
+        if let Some(counter) = collision.inverted_counter {
+            inverted_counters.push((collision.name.clone(), counter));
+        }
         mesh_transforms.extend(collision.transform(encoded_meshes.len()));
         mesh_appearance.extend(collision.appearance(encoded_meshes.len()));
     }
     header.subclass = subclass.unwrap_or_else(|| header.class.default_subclass());
     Ok(TileAscii {
         name: name.into(),
+        model_statistics,
+        mesh_statistics,
         supermodel,
         meshes: encoded_meshes,
         mesh_transforms,
+        mesh_controller_orientations,
         mesh_appearance,
         mesh_header_appearances,
         face_materials,
@@ -887,6 +1024,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         skins,
         lightsabers,
         uv_animations,
+        inverted_counters,
         collision,
         lights,
         emitters,
@@ -914,7 +1052,11 @@ enum Deformation {
 struct CancelledSmoothingNormal(usize);
 
 impl Geometry {
-    fn into_mesh(mut self, name: &str) -> Result<(StaticMesh, Option<Deformation>)> {
+    fn into_mesh(
+        mut self,
+        name: &str,
+        allow_empty_render_mesh: bool,
+    ) -> Result<(StaticMesh, Option<Deformation>)> {
         let source_vertices = self
             .inline_vertices
             .as_ref()
@@ -933,7 +1075,15 @@ impl Geometry {
                 .transpose()?
         };
         let texture = self.texture.context("missing diffuse texture")?;
-        ensure!(!self.faces.is_empty(), "missing triangle faces");
+        let empty_render_mesh = allow_empty_render_mesh
+            && deformation.is_none()
+            && self.lightsaber.is_none()
+            && self.lightmap.is_none()
+            && source_vertices == 0;
+        ensure!(
+            !self.faces.is_empty() || empty_render_mesh,
+            "missing triangle faces"
+        );
         if let Some(lightmapped) = self.lightmapped {
             ensure!(
                 lightmapped == self.lightmap.is_some(),
@@ -1196,7 +1346,7 @@ pub(super) fn export_with_supermodel(
     };
     let header_text = model_header(&model.name, supermodel, header);
     let matches_input = |text: &str| -> Result<bool> {
-        let compiled = super::encode_tile_with_supermodel(game, &parse_tile(text)?, parent)?;
+        let compiled = super::encode_tile_with_supermodel(game, &parse_tile(text)?, parent, None)?;
         Ok(compiled.mdl == mdl && compiled.mdx == mdx)
     };
     let animations = super::animation::project_clips(&model, &root.children, &packed)?;
@@ -1378,6 +1528,7 @@ fn decoded_header(model: &kq_format::mdl::Model) -> Result<AsciiHeader> {
 pub(super) fn parse_model(
     model: &kq_format::mdl::Model,
     use_stored_vertices: bool,
+    allow_empty_render_mesh: bool,
 ) -> Result<TileAscii> {
     use kq_format::mdl::NodeKind;
     let root = model.root.as_deref().context("model has no root node")?;
@@ -1456,7 +1607,10 @@ pub(super) fn parse_model(
         )
     };
     if use_stored_vertices {
-        return parse_tile(&project(VertexProjectionMode::Stored)?);
+        return parse_tile_geometry(
+            &project(VertexProjectionMode::Stored)?,
+            allow_empty_render_mesh,
+        );
     }
     let flat = project(VertexProjectionMode::Flat)?;
     match parse_tile(&flat) {
@@ -1648,6 +1802,7 @@ fn write_lightsaber(text: &mut String, parent: &str, node: &kq_format::mdl::Node
     writeln!(text, "node lightsaber {}\n{{", node.name)?;
     writeln!(text, "  parent {parent}\n  bitmap {}", mesh.bitmap)?;
     write_header_appearance(text, mesh)?;
+    write_distinct_mesh_orientation(text, node, false)?;
     write_mesh_transform(text, node, false)?;
     writeln!(text, "  inv_count {first} {second}")?;
     writeln!(text, "  verts {}", mesh.verts.len())?;
@@ -1754,6 +1909,27 @@ pub(super) fn mesh_static_value<const N: usize>(
     Ok(Some(values))
 }
 
+fn write_distinct_mesh_orientation(
+    text: &mut String,
+    node: &kq_format::mdl::Node,
+    pykotor: bool,
+) -> Result<()> {
+    use std::fmt::Write;
+
+    let q = node.orientation;
+    if let Some(rotation) = mesh_static_value::<4>(node, 20, "orientation")? {
+        if rotation.map(f32::to_bits) != [q.x, q.y, q.z, q.w].map(f32::to_bits) {
+            ensure!(
+                !pykotor,
+                "use native mdl-ascii for distinct mesh orientations"
+            );
+            let [x, y, z, w] = rotation;
+            writeln!(text, "  controllerorientationquat {x} {y} {z} {w}")?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn write_mesh_transform(
     text: &mut String,
     node: &kq_format::mdl::Node,
@@ -1825,14 +2001,10 @@ fn write_mesh(
     }
     writeln!(text, "  parent {name}\n  bitmap {}", mesh.bitmap)?;
     write_header_appearance(text, mesh)?;
+    write_distinct_mesh_orientation(text, node, pykotor)?;
     write_mesh_transform(text, node, pykotor)?;
-    if let Some(animation) = mesh.uv_animation {
-        writeln!(text, "  animateuv {}", u8::from(animation.enabled))?;
-        writeln!(text, "  uvdirectionx {}", animation.direction[0])?;
-        writeln!(text, "  uvdirectiony {}", animation.direction[1])?;
-        writeln!(text, "  uvjitter {}", animation.jitter)?;
-        writeln!(text, "  uvjitterspeed {}", animation.jitter_speed)?;
-    }
+    write_uv_animation(text, mesh)?;
+    write_inverted_counter(text, node)?;
     if lightmapped {
         writeln!(text, "  lightmap {}", mesh.lightmap)?;
         writeln!(text, "  lightmapped 1")?;
@@ -2183,7 +2355,7 @@ donemodel room
             let pair = super::super::encode_tile(game, &parse_tile(source).unwrap()).unwrap();
             let path = std::path::Path::new("room.mdl");
             let model = kq_format::mdl::read_with_mdx(&pair.mdl, &pair.mdx, path).unwrap();
-            let document = parse_model(&model, false).unwrap();
+            let document = parse_model(&model, false, false).unwrap();
             let rebuilt = super::super::encode_tile(game, &document).unwrap();
             assert_eq!((rebuilt.mdl, rebuilt.mdx), (pair.mdl, pair.mdx));
         }
