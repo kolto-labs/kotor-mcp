@@ -99,6 +99,7 @@ pub struct ModelBuildSources<'a> {
     pub supermodel: Option<&'a [u8]>,
     pub controller_metadata: Option<&'a [u8]>,
     pub node_numbering: Option<&'a [u8]>,
+    pub controller_layout: Option<&'a ModelBytes>,
 }
 
 /// Build ASCII tile geometry and clips.
@@ -168,6 +169,9 @@ fn build_ascii(
             .with_source_node_numbering(source)
             .map_err(|error| crate::EditError::Format(error.to_string()))?;
     }
+    if let Some(original) = sources.controller_layout {
+        pair = apply_controller_layout(original, &pair, &output.join(format!("{name}.mdl")))?;
+    }
     let report = ModelReport {
         game,
         output,
@@ -196,6 +200,48 @@ fn build_ascii(
         dry_run,
     };
     publish_pair(report, pair)
+}
+
+fn apply_controller_layout(
+    original: &ModelBytes,
+    rebuilt: &ModelBytes,
+    path: &Path,
+) -> Result<ModelBytes> {
+    if original.mdx != rebuilt.mdx {
+        return Err(crate::EditError::Format(
+            "controller layout requires an unchanged MDX".into(),
+        ));
+    }
+    let mut pair = ModelBytes {
+        mdl: original.mdl.clone(),
+        mdx: original.mdx.clone(),
+    };
+    pair.apply_controller_data_from(&rebuilt.mdl)
+        .map_err(|error| crate::EditError::Format(error.to_string()))?;
+    if controller_layout_projection(&pair, path)? != controller_layout_projection(rebuilt, path)? {
+        return Err(crate::EditError::Format(
+            "controller layout would discard a non-controller model change".into(),
+        ));
+    }
+    Ok(pair)
+}
+
+fn controller_layout_projection(pair: &ModelBytes, path: &Path) -> Result<kq_format::mdl::Model> {
+    let mut model = kq_format::mdl::read_with_mdx(&pair.mdl, &pair.mdx, path)
+        .map_err(|error| crate::EditError::Format(error.to_string()))?;
+    // Both trees were already matched by name and shape. Numbering identifies
+    // each model's own slots, so it is not part of the semantic comparison.
+    let mut nodes: Vec<_> = model
+        .root
+        .iter_mut()
+        .map(Box::as_mut)
+        .chain(model.animations.iter_mut().flat_map(|clip| &mut clip.nodes))
+        .collect();
+    while let Some(node) = nodes.pop() {
+        node.node_id = 0;
+        nodes.extend(&mut node.children);
+    }
+    Ok(model)
 }
 
 /// Build an editable MDL document with the supported PC Odyssey writer.
