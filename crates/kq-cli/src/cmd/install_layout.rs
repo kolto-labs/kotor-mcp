@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use anyhow::Result;
 use kq_edit::install;
 use kq_edit::template::{
-    capture_indexed_layout, capture_indexed_layout_with_table_shapes, capture_room_shapes,
+    capture_all_file_paths, capture_indexed_layout, capture_indexed_layout_with_table_shapes,
+    capture_room_shapes,
 };
 use serde_json::json;
 
@@ -12,6 +13,9 @@ use crate::{edit_target, exit, Ctx};
 
 #[derive(clap::Args)]
 pub struct Args {
+    /// Include all regular file paths under the installation, including unindexed files.
+    #[arg(long)]
+    all_files: bool,
     /// Include BIF LYT/VIS names and archived ARE room order.
     #[arg(long)]
     room_shapes: bool,
@@ -36,6 +40,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     } else {
         capture_indexed_layout(&index)?
     };
+    if args.all_files {
+        capture_all_file_paths(&index, &mut layout)?;
+    }
     if args.room_shapes {
         capture_room_shapes(&index, &mut layout)?;
     }

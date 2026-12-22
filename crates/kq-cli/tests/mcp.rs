@@ -841,6 +841,69 @@ fn install_layout_exports_room_names_for_fresh_generation() {
 }
 
 #[test]
+fn install_layout_includes_unindexed_paths_only_when_requested() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("fixture");
+    let output = dir.path().join("layout.json");
+    let result = session(
+        dir.path(),
+        &[call(1, "kq_init_game", json!({"game":"k1","output":root}))],
+    );
+    assert_eq!(result[0]["result"]["isError"], false, "{result:?}");
+    std::fs::create_dir(root.join("runtime")).unwrap();
+    std::fs::write(root.join("runtime/Example.dll"), b"original marker").unwrap();
+
+    let result = session(
+        &root,
+        &[call(
+            2,
+            "kq_install_layout",
+            json!({"output":output,"all_files":true}),
+        )],
+    );
+    assert_eq!(result[0]["result"]["isError"], false, "{result:?}");
+    let bytes = std::fs::read(&output).unwrap();
+    let layout: Value = serde_json::from_slice(&bytes).unwrap();
+    let filename = json!("runtime/Example.dll");
+    assert!(layout["files"].as_array().unwrap().contains(&filename));
+
+    let cli = |flags: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_kq"))
+            .args(["--no-cache", "-i"])
+            .arg(&root)
+            .arg("install-layout")
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    let complete = cli(&["--all-files"]);
+    assert!(complete.status.success(), "{:?}", complete.stderr);
+    assert_eq!(complete.stdout, bytes);
+    let indexed = cli(&[]);
+    assert!(indexed.status.success(), "{:?}", indexed.stderr);
+    let layout: Value = serde_json::from_slice(&indexed.stdout).unwrap();
+    assert!(!layout["files"].as_array().unwrap().contains(&filename));
+
+    let output_root = dir.path().join("generated");
+    let result = session(
+        dir.path(),
+        &[call(
+            3,
+            "kq_init_game",
+            json!({"game":"k1","output":output_root,"layout":output}),
+        )],
+    );
+    assert_eq!(result[0]["result"]["isError"], false, "{result:?}");
+    assert!(
+        result[0]["result"]["structuredContent"]["retail_layout"]["unsupported_files"]
+            .as_array()
+            .unwrap()
+            .contains(&filename)
+    );
+    assert!(!output_root.join("runtime/Example.dll").exists());
+}
+
+#[test]
 fn install_layout_round_trips_indexed_names_and_physical_copies() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("source");
