@@ -5,13 +5,13 @@ use std::fmt::Write;
 use anyhow::{bail, ensure, Context, Result};
 use kq_format::mdl::{AabbNode, Mesh, Node};
 use odyssey_formats::mdl::{
-    AabbEntry, AabbKind, AabbTileMesh, MeshHeaderAppearance, TileMeshAppearance, TileMeshTransform,
-    Vertex,
+    AabbEntry, AabbKind, AabbTileMesh, MeshHeaderAppearance, MeshUvAnimation, TileMeshAppearance,
+    TileMeshTransform, Vertex,
 };
 
 use super::ascii::{
-    has_mesh_transform, mesh_static_value, numbers, read_header_appearance, rows,
-    write_header_appearance, write_mesh_transform,
+    has_mesh_transform, mesh_static_value, numbers, read_header_appearance, read_uv_animation,
+    rows, write_header_appearance, write_mesh_transform, write_uv_animation,
 };
 
 #[derive(Default)]
@@ -21,6 +21,8 @@ pub(super) struct Collision {
     pub triangles: Vec<[u16; 3]>,
     pub header_appearance: MeshHeaderAppearance,
     pub has_uv1: bool,
+    pub render: bool,
+    pub uv_animation: Option<MeshUvAnimation>,
     position: [f32; 3],
     orientation: Option<[f32; 4]>,
     explicit_quaternion: bool,
@@ -87,7 +89,21 @@ pub(super) fn read<'a>(
             match (key.as_str(), &fields[1..]) {
                 ("{", []) if seen.len() == 1 => braced = true,
                 ("parent", [value]) if value.eq_ignore_ascii_case(root) => parent_seen = true,
-                ("render", ["0"]) => {}
+                ("render", [flag]) => match *flag {
+                    "0" => {}
+                    "1" => collision.render = true,
+                    _ => bail!("AABB render must be 0 or 1"),
+                },
+                (
+                    "animateuv" | "uvdirectionx" | "uvdirectiony" | "uvjitter" | "uvjitterspeed",
+                    values,
+                ) => read_uv_animation(
+                    collision
+                        .uv_animation
+                        .get_or_insert_with(MeshUvAnimation::default),
+                    &key,
+                    values,
+                )?,
                 ("bitmap", [value]) if value.eq_ignore_ascii_case("null") => {}
                 ("position", values) => collision.position = numbers(values)?,
                 ("orientationquat", values) => {
@@ -418,12 +434,14 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node, counted: bool) ->
         .as_ref()
         .context("AABB node has no collision geometry")?;
     ensure!(!node.aabb.is_empty(), "AABB node has no tree");
+    ensure!(matches!(mesh.render, 0 | 1), "AABB render must be 0 or 1");
     writeln!(
         out,
-        "node aabb {}\n  parent {root}\n  render 0\n  bitmap NULL",
-        node.name
+        "node aabb {}\n  parent {root}\n  render {}\n  bitmap NULL",
+        node.name, mesh.render
     )?;
     write_header_appearance(out, mesh)?;
+    write_uv_animation(out, mesh)?;
     let position = [node.position.x, node.position.y, node.position.z];
     let q = node.orientation;
     let orientation = [q.x, q.y, q.z, q.w];
@@ -541,6 +559,17 @@ mod tests {
             let stored = encode_tile(game, &ascii::parse_tile(&with_normals).unwrap()).unwrap();
             assert_eq!(plain.mdl, stored.mdl);
             assert_ne!(plain.mdx, stored.mdx);
+            let with_header = with_normals.replace(
+                "render 0",
+                "render 1\nanimateuv 0\nuvdirectionx -0.25\nuvdirectiony 0.125\nuvjitter 2\nuvjitterspeed -0.5",
+            );
+            let header = encode_tile(game, &ascii::parse_tile(&with_header).unwrap()).unwrap();
+            assert_eq!(header.mdx, stored.mdx);
+            let source = ascii::export(&header.mdl, &header.mdx, path, false, false).unwrap();
+            assert!(source.contains("render 1"));
+            assert!(source.contains("  animateuv 0\n  uvdirectionx -0.25"));
+            let rebuilt = encode_tile(game, &ascii::parse_tile(&source).unwrap()).unwrap();
+            assert_eq!((rebuilt.mdl, rebuilt.mdx), (header.mdl, header.mdx));
             let plain_source = ascii::export(&plain.mdl, &plain.mdx, path, false, false).unwrap();
             assert!(!plain_source.contains("normals "));
             let source = ascii::export(&stored.mdl, &stored.mdx, path, false, false).unwrap();

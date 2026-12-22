@@ -110,6 +110,39 @@ pub(super) fn numbers<const N: usize>(fields: &[&str]) -> Result<[f32; N]> {
     Ok(result)
 }
 
+pub(super) fn read_uv_animation(
+    animation: &mut MeshUvAnimation,
+    key: &str,
+    fields: &[&str],
+) -> Result<()> {
+    let [value] = numbers(fields)?;
+    match key {
+        "animateuv" => {
+            ensure!(value == 0. || value == 1., "animateuv must be 0 or 1");
+            animation.enabled = value == 1.;
+        }
+        "uvdirectionx" => animation.direction[0] = value,
+        "uvdirectiony" => animation.direction[1] = value,
+        "uvjitter" => animation.jitter = value,
+        "uvjitterspeed" => animation.jitter_speed = value,
+        _ => bail!("unknown UV animation field {key}"),
+    }
+    Ok(())
+}
+
+pub(super) fn write_uv_animation(text: &mut String, mesh: &kq_format::mdl::Mesh) -> Result<()> {
+    use std::fmt::Write;
+
+    if let Some(animation) = mesh.uv_animation {
+        writeln!(text, "  animateuv {}", u8::from(animation.enabled))?;
+        writeln!(text, "  uvdirectionx {}", animation.direction[0])?;
+        writeln!(text, "  uvdirectiony {}", animation.direction[1])?;
+        writeln!(text, "  uvjitter {}", animation.jitter)?;
+        writeln!(text, "  uvjitterspeed {}", animation.jitter_speed)?;
+    }
+    Ok(())
+}
+
 pub(super) fn read_header_appearance(
     appearance: &mut MeshHeaderAppearance,
     key: &str,
@@ -609,24 +642,11 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     | "shininess",
                     values,
                 ) if numbers::<1>(values)? == [0.] => {}
-                (Section::Mesh, "animateuv", values) => {
-                    let [flag] = numbers(values)?;
-                    ensure!(flag == 0. || flag == 1., "animateuv must be 0 or 1");
-                    geometry.uv_animation.enabled = flag == 1.;
-                }
                 (
                     Section::Mesh,
-                    "uvdirectionx" | "uvdirectiony" | "uvjitter" | "uvjitterspeed",
+                    "animateuv" | "uvdirectionx" | "uvdirectiony" | "uvjitter" | "uvjitterspeed",
                     values,
-                ) => {
-                    let [value] = numbers(values)?;
-                    match key.as_str() {
-                        "uvdirectionx" => geometry.uv_animation.direction[0] = value,
-                        "uvdirectiony" => geometry.uv_animation.direction[1] = value,
-                        "uvjitter" => geometry.uv_animation.jitter = value,
-                        _ => geometry.uv_animation.jitter_speed = value,
-                    }
-                }
+                ) => read_uv_animation(&mut geometry.uv_animation, &key, values)?,
                 (Section::Mesh, "bitmap", [value]) if !value.eq_ignore_ascii_case("null") => {
                     geometry.texture = Some((*value).into());
                 }
@@ -1826,13 +1846,7 @@ fn write_mesh(
     writeln!(text, "  parent {name}\n  bitmap {}", mesh.bitmap)?;
     write_header_appearance(text, mesh)?;
     write_mesh_transform(text, node, pykotor)?;
-    if let Some(animation) = mesh.uv_animation {
-        writeln!(text, "  animateuv {}", u8::from(animation.enabled))?;
-        writeln!(text, "  uvdirectionx {}", animation.direction[0])?;
-        writeln!(text, "  uvdirectiony {}", animation.direction[1])?;
-        writeln!(text, "  uvjitter {}", animation.jitter)?;
-        writeln!(text, "  uvjitterspeed {}", animation.jitter_speed)?;
-    }
+    write_uv_animation(text, mesh)?;
     if lightmapped {
         writeln!(text, "  lightmap {}", mesh.lightmap)?;
         writeln!(text, "  lightmapped 1")?;

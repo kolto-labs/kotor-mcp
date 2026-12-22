@@ -560,11 +560,11 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
             },
         )
         .collect();
-    let collision_options = if tile.collision.as_ref().is_some_and(|mesh| mesh.has_uv1) {
-        odyssey_formats::mdl::TileCollisionOptions::with_uv1()
-    } else {
-        odyssey_formats::mdl::TileCollisionOptions::default()
-    };
+    let mut collision_options = odyssey_formats::mdl::TileCollisionOptions::default();
+    if let Some(node) = &tile.collision {
+        collision_options.uv1 = node.has_uv1;
+        collision_options.render = node.render;
+    }
     let pair = encode_animated_tile_hierarchy_with_collision_options(
         edition(game),
         &tile.name,
@@ -595,6 +595,10 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
                 .uv_animations
                 .iter()
                 .map(|(index, settings)| (tile.meshes[*index].0.as_str(), *settings))
+                .chain(tile.collision.iter().filter_map(|node| {
+                    node.uv_animation
+                        .map(|settings| (node.name.as_str(), settings))
+                }))
                 .collect();
             set_pc_model_uv_animations(&mut pair.mdl, &targets)?;
             let appearances: Vec<_> = tile

@@ -763,7 +763,8 @@ usual mesh defaults.
 An AABB node can also include `tverts` and face UV indices when the collision
 mesh stores its first UV channel. Two face corners that reference the same
 stored vertex must use the same UV. Omit `tverts` for collision meshes without
-UVs.
+UVs. Collision meshes can also carry a native `render 1` flag and the same
+`animateuv` fields as render meshes. Native export retains those fields.
 
 Native ASCII can include a `normals` table with one MDX normal per collision
 vertex. Omit it to derive normals from the faces. Native export writes the
