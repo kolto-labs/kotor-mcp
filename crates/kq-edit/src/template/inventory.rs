@@ -41,6 +41,7 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
             "install-layout requires a KotOR installation".into(),
         ));
     }
+    let install = kq_index::discover::open(&index.root)?;
     let mut files = BTreeMap::new();
     let mut capsule_members = BTreeMap::<String, BTreeSet<String>>::new();
     let mut bif_members = BTreeMap::<String, BTreeSet<String>>::new();
@@ -59,7 +60,11 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
         })
         .collect::<Result<_>>()?;
 
-    record_path(&mut files, "chitin.key")?;
+    let chitin = install
+        .chitin
+        .strip_prefix(&install.root)
+        .map_err(|_| invalid("chitin.key", "KEY path is outside the installation"))?;
+    record_path(&mut files, &portable_path(chitin)?)?;
     for path in &paths {
         record_path(&mut files, path)?;
     }
@@ -87,7 +92,6 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
 
     // Discover physical capsules directly so valid empty archives and
     // root-level capsules such as patch.erf are included in the layout.
-    let install = kq_index::discover::open(&index.root)?;
     for folder in [
         Some(install.root.as_path()),
         install.modules.as_deref(),
@@ -130,6 +134,42 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
         bif_missing_room_resources: Vec::new(),
         capsule_area_rooms: BTreeMap::new(),
     })
+}
+
+/// Include regular files that the resource index does not track.
+pub fn capture_all_file_paths(index: &Index, layout: &mut IndexedLayout) -> Result<()> {
+    let mut files = BTreeMap::new();
+    for path in &layout.files {
+        record_path(&mut files, path)?;
+    }
+    let mut pending = vec![index.root.clone()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            let path = entry.path();
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let relative = path.strip_prefix(&index.root).map_err(|_| {
+                invalid(
+                    &path.display().to_string(),
+                    "path is outside the installation",
+                )
+            })?;
+            let portable = portable_path(relative)?;
+            if !kind.is_file() {
+                return Err(invalid(
+                    &portable,
+                    "the full file inventory requires regular files and directories",
+                ));
+            }
+            record_path(&mut files, &portable)?;
+        }
+    }
+    layout.files = files.into_values().collect();
+    Ok(())
 }
 
 fn capture_capsule(path: &Path) -> Result<BTreeSet<String>> {
