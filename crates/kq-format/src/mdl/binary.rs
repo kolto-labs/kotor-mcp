@@ -1259,10 +1259,11 @@ impl<'a> Ctx<'a, '_> {
                 self.compress_quaternions = 1;
                 if ptr_ok(data_at, self.geom.len(), keys.len() * 4) {
                     let mut dr = self.at(data_at)?;
-                    let mut capture = self
-                        .animation_index
-                        .zip(self.packed.as_deref_mut())
-                        .map(|(clip, packed)| packed.entry((clip, node_id)).or_default());
+                    let mut capture = self.packed.as_deref_mut().map(|packed| {
+                        packed
+                            .entry((self.animation_index.unwrap_or(usize::MAX), node_id))
+                            .or_default()
+                    });
                     for time in keys {
                         let word = dr.u32()?;
                         if self.animation_index.is_some() {
