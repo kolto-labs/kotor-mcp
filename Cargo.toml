@@ -17,6 +17,10 @@ memmap2 = "0.9"
 rayon = "1"
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 
+# The cache uses deterministic seeded XXH3 only. Avoid twox-hash's optional
+# random hasher support and its rand/getrandom dependency tree.
+twox-hash = { version = "2", default-features = false, features = ["std", "xxhash3_64"] }
+
 kotor-ncs-isa = { git = "https://github.com/kolto-labs/bioware-formats", rev = "6c7c7efbb0703724f5653a5b5f1fc043ae2b7d94" }
 kotor-ncs = { git = "https://github.com/kolto-labs/bioware-formats", rev = "6c7c7efbb0703724f5653a5b5f1fc043ae2b7d94" }
 aurora-formats = { git = "https://github.com/kolto-labs/bioware-formats", rev = "6c7c7efbb0703724f5653a5b5f1fc043ae2b7d94" }

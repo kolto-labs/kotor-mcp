@@ -18,7 +18,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = "3"
 thiserror = { workspace = true }
-twox-hash = "2"
+twox-hash = { workspace = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple", target_os = "redox"))'.dependencies]
 rustix = { version = "1", features = ["fs"] }
