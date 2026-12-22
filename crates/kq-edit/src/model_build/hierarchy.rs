@@ -84,7 +84,15 @@ fn read_node<'a>(
             if key == "model" && reference.is_some() {
                 key = "refmodel".into();
             }
-            ensure!(seen.insert(key.clone()), "duplicate node directive {key}");
+            let directive = if key == "orientationquat" {
+                "orientation"
+            } else {
+                &key
+            };
+            ensure!(
+                seen.insert(directive.to_owned()),
+                "duplicate node directive {key}"
+            );
             match (key.as_str(), &fields[1..]) {
                 ("{", []) if seen.len() == 1 => braced = true,
                 ("parent", [value]) => parent = Some((*value).to_owned()),
@@ -112,6 +120,7 @@ fn read_node<'a>(
                     };
                 }
                 ("position", values) => position = numbers(values)?,
+                ("orientationquat", values) if !braced => orientation = numbers(values)?,
                 ("orientation", values) => {
                     let [x, y, z, w] = numbers(values)?;
                     orientation = if braced {
@@ -217,17 +226,19 @@ fn write_transform(
         writeln!(text, "  orientation {} {} {} {}", q.x, q.y, q.z, q.w)?;
     } else {
         let length = q.x.hypot(q.y).hypot(q.z);
-        if length == 0. {
-            writeln!(text, "  orientation 0 0 1 {}", 2. * length.atan2(q.w))?;
+        let [x, y, z] = if length == 0. {
+            [0., 0., 1.]
         } else {
-            writeln!(
-                text,
-                "  orientation {} {} {} {}",
-                q.x / length,
-                q.y / length,
-                q.z / length,
-                2. * length.atan2(q.w)
-            )?;
+            [q.x / length, q.y / length, q.z / length]
+        };
+        let angle = 2. * length.atan2(q.w);
+        let rebuilt = Quat::from_axis_angle([x, y, z], angle);
+        if [rebuilt.x, rebuilt.y, rebuilt.z, rebuilt.w].map(f32::to_bits)
+            == [q.x, q.y, q.z, q.w].map(f32::to_bits)
+        {
+            writeln!(text, "  orientation {x} {y} {z} {angle}")?;
+        } else {
+            writeln!(text, "  orientationquat {} {} {} {}", q.x, q.y, q.z, q.w)?;
         }
     }
     Ok(())
@@ -253,4 +264,44 @@ pub(super) fn ordered_nodes<'a>(root_name: &'a str, nodes: &'a [Node]) -> Vec<(&
     }
     ordered.sort_by_key(|(_, node)| node.node_id);
     ordered
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kq_format::mdl::NodeKind;
+
+    #[test]
+    fn native_dummy_export_keeps_quaternion_when_axis_angle_would_round() {
+        let node = Node {
+            kind: NodeKind::Dummy,
+            name: "group".into(),
+            orientation: Quat {
+                x: 0.1,
+                y: -0.2,
+                z: 0.3,
+                w: 0.927362,
+            },
+            ..Default::default()
+        };
+        let mut text = String::new();
+        write(&mut text, &node, "room", false).unwrap();
+        assert!(text.contains("orientationquat"), "{text}");
+        let read_body = |body: &str| {
+            let mut lines = body
+                .lines()
+                .enumerate()
+                .skip(1)
+                .map(|(line, row)| (line + 1, row.split_whitespace().collect()))
+                .peekable();
+            read("group", &mut lines)
+        };
+        let rebuilt = read_body(&text).unwrap();
+        let q = node.orientation;
+        assert_eq!(
+            rebuilt.orientation.map(f32::to_bits),
+            [q.x, q.y, q.z, q.w].map(f32::to_bits)
+        );
+        assert!(read_body(&text.replace("endnode", "orientation 0 0 1 0\nendnode")).is_err());
+    }
 }

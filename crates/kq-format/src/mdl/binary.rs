@@ -552,6 +552,12 @@ impl<'a> Ctx<'a, '_> {
                     Property::Number(tm.hologram_donotdraw as f64),
                 );
             }
+            if flags & FLAG_SABER == 0 {
+                if let Some(value) = tm.inverted_counter.filter(|&value| value != 98) {
+                    node.extras
+                        .insert("inv_count".into(), Property::Number(f64::from(value)));
+                }
+            }
             node.mesh = Some(mesh);
         }
 
@@ -615,8 +621,8 @@ impl<'a> Ctx<'a, '_> {
         let _idx_offs_off = r.u32()?;
         let _idx_offs = r.u32()?;
         let _idx_offs2 = r.u32()?;
-        let _counters_off = r.u32()?;
-        let _counters = r.u32()?;
+        let counters_offset = r.u32()? as usize;
+        let counters = r.u32()?;
         let _counters2 = r.u32()?;
         r.take(12)?; // unknown {-1,-1,0}
         r.take(8)?; // saber unknowns
@@ -673,7 +679,13 @@ impl<'a> Ctx<'a, '_> {
         };
         r.seek(start + expect)?;
 
+        let inverted_counter = if counters == 1 && ptr_ok(counters_offset, self.geom.len(), 4) {
+            Some(self.at(counters_offset)?.u32()?)
+        } else {
+            None
+        };
         Ok(TriMesh {
+            inverted_counter,
             faces_off,
             faces_count,
             bmin,
@@ -1242,6 +1254,7 @@ impl<'a> Ctx<'a, '_> {
             }
             let data_at = data.saturating_add(data_off.saturating_mul(4));
             let mut rows = Vec::new();
+            let mut packed_orientation_words = Vec::new();
             if type_id == 20 && column_count == 2 {
                 self.compress_quaternions = 1;
                 if ptr_ok(data_at, self.geom.len(), keys.len() * 4) {
@@ -1252,6 +1265,9 @@ impl<'a> Ctx<'a, '_> {
                         .map(|(clip, packed)| packed.entry((clip, node_id)).or_default());
                     for time in keys {
                         let word = dr.u32()?;
+                        if self.animation_index.is_some() {
+                            packed_orientation_words.push(word);
+                        }
                         if let Some(packed) = capture.as_deref_mut() {
                             packed.push(PackedOrientationKey { time, word });
                         }
@@ -1284,6 +1300,7 @@ impl<'a> Ctx<'a, '_> {
                 controller_type: type_id,
                 bezier,
                 rows,
+                packed_orientation_words,
             });
         }
         Ok(out)
@@ -1291,6 +1308,7 @@ impl<'a> Ctx<'a, '_> {
 }
 
 struct TriMesh {
+    inverted_counter: Option<u32>,
     faces_off: usize,
     faces_count: usize,
     bmin: Vec3,

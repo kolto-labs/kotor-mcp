@@ -180,7 +180,10 @@ impl SaveResource {
         };
         let label = path.to_string_lossy();
         let bytes = fs::read(&path).with_context(|| format!("cannot read {label}"))?;
-        let (table, capsule) = if bytes.starts_with(b"ERF V1.0") || bytes.starts_with(b"SAV V1.0") {
+        let (table, capsule) = if matches!(
+            bytes.get(..8),
+            Some(b"ERF V1.0" | b"MOD V1.0" | b"SAV V1.0")
+        ) {
             let archive = ErfFile::parse_preserving_names(&bytes, &label)?;
             let res = ResType::from_extension("res").context("missing resource type RES")?;
             let mut matches = archive

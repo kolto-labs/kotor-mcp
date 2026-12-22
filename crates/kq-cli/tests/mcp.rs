@@ -550,6 +550,13 @@ fn module_dialogue_check_follows_inline_conversations_and_scripts() {
     let mut ifo = GffFile::new_file("IFO ", "module.ifo");
     ifo.root
         .add_field(GffField::new("Mod_Entry_Area", F::ResRef("study".into())));
+    let areas = ["study", "annex"].map(|name| {
+        let mut area = GffStruct::new();
+        area.add_field(GffField::new("Area_Name", F::ResRef(name.into())));
+        area
+    });
+    ifo.root
+        .add_field(GffField::new("Mod_Area_list", F::List(areas.into())));
     let mut git = GffFile::new_file("GIT ", "study.git");
     let placements = ["fixture", ""].map(|name| {
         let mut row = GffStruct::new();
@@ -562,6 +569,23 @@ fn module_dialogue_check_follows_inline_conversations_and_scripts() {
     });
     git.root
         .add_field(GffField::new("Creature List", F::List(placements.into())));
+    let mut camera = GffStruct::new();
+    camera.type_id = 14;
+    camera.add_field(GffField::new("CameraID", F::Int(208)));
+    git.root
+        .add_field(GffField::new("CameraList", F::List(vec![camera])));
+    let mut annex = GffFile::new_file("GIT ", "annex.git");
+    let mut door = GffStruct::new();
+    door.add_field(GffField::new(
+        "TemplateResRef",
+        F::ResRef("annex_door".into()),
+    ));
+    annex
+        .root
+        .add_field(GffField::new("Door List", F::List(vec![door])));
+    let mut door = GffFile::new_file("UTD ", "annex_door.utd");
+    door.root
+        .add_field(GffField::new("Conversation", F::ResRef("fixture".into())));
     let mut blueprint = GffFile::new_file("UTC ", "blueprint.utc");
     blueprint
         .root
@@ -569,11 +593,19 @@ fn module_dialogue_check_follows_inline_conversations_and_scripts() {
     let mut dlg = GffFile::new_file("DLG ", "fixture.dlg");
     dlg.root
         .add_field(GffField::new("EndConversation", F::ResRef("finish".into())));
+    let mut entry = GffStruct::new();
+    entry.add_field(GffField::new("CameraAngle", F::Dword(6)));
+    entry.add_field(GffField::new("CameraID", F::Int(208)));
+    dlg.root
+        .add_field(GffField::new("EntryList", F::List(vec![entry])));
     let mut capsule = ErfFile::create("study.mod", ArchiveKind::Mod);
     for (name, extension, file) in [
         ("module", "ifo", ifo),
         ("study", "git", git),
         ("study", "are", GffFile::new_file("ARE ", "study.are")),
+        ("annex", "git", annex),
+        ("annex", "are", GffFile::new_file("ARE ", "annex.are")),
+        ("annex_door", "utd", door),
         ("blueprint", "utc", blueprint),
         ("fixture", "dlg", dlg),
     ] {
@@ -599,6 +631,17 @@ fn module_dialogue_check_follows_inline_conversations_and_scripts() {
                 "kq_module_check",
                 json!({"dialogues": true, "scripts": true}),
             ),
+            call(
+                3,
+                "kq_module_check",
+                json!({"dialogues": true, "dialogue_cameras": true}),
+            ),
+            call(
+                4,
+                "kq_module_check",
+                json!({"all_areas": true, "dialogues": true, "dialogue_cameras": true}),
+            ),
+            call(5, "kq_module_check", json!({"dialogue_cameras": true})),
         ],
     );
     let scope = &replies[0]["result"]["structuredContent"];
@@ -607,6 +650,7 @@ fn module_dialogue_check_follows_inline_conversations_and_scripts() {
     assert_eq!(dialogues.len(), 1);
     assert_eq!(dialogues[0]["dialogue"], "fixture.dlg");
     assert_eq!(dialogues[0]["index"], 0);
+    assert!(dialogues[0].get("static_cameras").is_none());
     assert!(dialogues[0]["owner"]
         .as_str()
         .unwrap()
@@ -615,6 +659,23 @@ fn module_dialogue_check_follows_inline_conversations_and_scripts() {
     assert_eq!(scripts["valid"], false);
     assert_eq!(scripts["scripts"][0]["script"], "finish.ncs");
     assert_eq!(scripts["scripts"][0]["problem"], "missing compiled script");
+    let entry = &replies[2]["result"]["structuredContent"];
+    assert_eq!(entry["valid"], true);
+    assert_eq!(
+        entry["dialogues"][0]["static_cameras"]["references"][0]["status"],
+        "found"
+    );
+    let module = &replies[3]["result"]["structuredContent"];
+    assert_eq!(module["valid"], false);
+    let rows = module["dialogues"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    let annex = rows.iter().find(|row| row["area"] == "annex").unwrap();
+    assert!(annex["owner"].as_str().unwrap().ends_with("annex_door.utd"));
+    assert_eq!(
+        annex["static_cameras"]["references"][0],
+        json!({"entry":0,"camera_id":208,"status":"missing"})
+    );
+    assert_eq!(replies[4]["result"]["isError"], true);
     assert_eq!(std::fs::read(&path).unwrap(), original);
 }
 
@@ -688,6 +749,333 @@ fn mcp_init_game_reports_retail_layout_gaps() {
     assert_eq!(report["unsupported_files"], json!(["swkotor2.exe"]));
     assert!(root.join("streamvoice/example.wav").is_file());
     assert!(!root.join("swkotor2.exe").exists());
+}
+
+#[test]
+fn install_layout_round_trips_standalone_camera_models() {
+    for game in ["k1", "k2"] {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = dir.path().join("camera-layout.json");
+        let root = dir.path().join("source");
+        let output = dir.path().join("camera-export.json");
+        let regenerated = dir.path().join("regenerated");
+        let path = "override/SampleCamera.mdl";
+        let clips = json!(["Arrival", "Departure"]);
+        std::fs::write(
+            &layout,
+            serde_json::to_vec(&json!({
+                "game": game,
+                "files": [path],
+                "loose_camera_models": {(path): clips}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let built = session(
+            dir.path(),
+            &[call(
+                1,
+                "kq_init_game",
+                json!({"game":game,"output":root,"layout":layout}),
+            )],
+        );
+        assert_eq!(built[0]["result"]["isError"], false, "{built:?}");
+        let bytes = std::fs::read(root.join(path)).unwrap();
+        assert_eq!(&bytes[8..12], &[0, 0, 0, 0], "MDX byte count");
+        assert!(!root.join("override/SampleCamera.mdx").exists());
+
+        let exported = session(
+            &root,
+            &[call(
+                2,
+                "kq_install_layout",
+                json!({"output":output,"camera_model_shapes":true}),
+            )],
+        );
+        assert_eq!(exported[0]["result"]["isError"], false, "{exported:?}");
+        let exported = std::fs::read(&output).unwrap();
+        let projected: Value = serde_json::from_slice(&exported).unwrap();
+        assert_eq!(projected["loose_camera_models"][path], clips);
+        let cli = Command::new(env!("CARGO_BIN_EXE_kq"))
+            .args(["--no-cache", "-i"])
+            .arg(&root)
+            .args(["install-layout", "--camera-model-shapes"])
+            .output()
+            .unwrap();
+        assert!(
+            cli.status.success(),
+            "{}",
+            String::from_utf8_lossy(&cli.stderr)
+        );
+        assert_eq!(cli.stdout, exported);
+        let rebuilt = session(
+            dir.path(),
+            &[call(
+                3,
+                "kq_init_game",
+                json!({"game":game,"output":regenerated,"layout":output}),
+            )],
+        );
+        assert_eq!(rebuilt[0]["result"]["isError"], false, "{rebuilt:?}");
+        assert_eq!(std::fs::read(regenerated.join(path)).unwrap(), bytes);
+        assert!(!regenerated.join("override/SampleCamera.mdx").exists());
+
+        let bad = dir.path().join("conflict.json");
+        let rejected = dir.path().join("rejected");
+        std::fs::write(
+            &bad,
+            serde_json::to_vec(&json!({
+                "game": game,
+                "files": [path, "override/SampleCamera.mdx"],
+                "loose_camera_models": {(path): clips}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let result = session(
+            dir.path(),
+            &[call(
+                4,
+                "kq_init_game",
+                json!({"game":game,"output":rejected,"layout":bad}),
+            )],
+        );
+        assert_eq!(result[0]["result"]["isError"], true, "{result:?}");
+        assert!(!rejected.exists());
+    }
+}
+
+#[test]
+fn install_layout_exports_room_names_for_fresh_generation() {
+    let dir = tempfile::tempdir().unwrap();
+    let layout = dir.path().join("layout.json");
+    let root = dir.path().join("source");
+    let exported = dir.path().join("room-shapes.json");
+    let regenerated = dir.path().join("regenerated");
+    let source = json!({
+        "game":"k2",
+        "files":["data/layouts.bif","modules/inventory.rim"],
+        "bif_members":{"data/layouts.bif":["relay.lyt","relay.vis","room_a.mdl","room_a.mdx"]},
+        "bif_room_layouts":{"relay":["room_a","****","room_a"]},
+        "bif_visibility_rooms":{"relay":["room_b"]},
+        "bif_missing_room_resources":["room_a.wok"],
+        "capsule_members":{"modules/inventory.rim":["relay.are","relay.lyt","relay.vis"]},
+        "capsule_room_layouts":{"modules/inventory.rim":{"relay.lyt":["room_b","****","room_b"]}},
+        "capsule_visibility_rooms":{"modules/inventory.rim":{"relay.vis":["room_c"]}},
+        "capsule_area_rooms":{"modules/inventory.rim":{"relay.are":["room_b","room_a"]}}
+    });
+    std::fs::write(&layout, serde_json::to_vec(&source).unwrap()).unwrap();
+    let creation = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game":"k2","output":root,"layout":layout}),
+        )],
+    );
+    assert_eq!(creation[0]["result"]["isError"], false, "{creation:?}");
+    let preview = session(
+        &root,
+        &[call(
+            2,
+            "kq_install_layout",
+            json!({"output":exported,"room_shapes":true,"dry_run":true}),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["isError"], false, "{preview:?}");
+    assert_eq!(preview[0]["result"]["structuredContent"]["room_shapes"], 5);
+    assert!(!exported.exists());
+
+    let export = session(
+        &root,
+        &[call(
+            3,
+            "kq_install_layout",
+            json!({"output":exported,"room_shapes":true}),
+        )],
+    );
+    assert_eq!(export[0]["result"]["isError"], false, "{export:?}");
+    let bytes = std::fs::read(&exported).unwrap();
+    let projected: Value = serde_json::from_slice(&bytes).unwrap();
+    for field in [
+        "bif_room_layouts",
+        "bif_visibility_rooms",
+        "bif_missing_room_resources",
+        "capsule_area_rooms",
+        "capsule_room_layouts",
+        "capsule_visibility_rooms",
+    ] {
+        assert_eq!(projected[field], source[field], "{field}");
+    }
+    let cli = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["--no-cache", "-i"])
+        .arg(&root)
+        .args(["install-layout", "--room-shapes"])
+        .output()
+        .unwrap();
+    assert!(
+        cli.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cli.stderr)
+    );
+    assert_eq!(cli.stdout, bytes);
+
+    let replay = session(
+        dir.path(),
+        &[call(
+            4,
+            "kq_init_game",
+            json!({"game":"k2","output":regenerated,"layout":exported}),
+        )],
+    );
+    assert_eq!(replay[0]["result"]["isError"], false, "{replay:?}");
+    for path in ["data/layouts.bif", "modules/inventory.rim"] {
+        assert_eq!(
+            std::fs::read(regenerated.join(path)).unwrap(),
+            std::fs::read(root.join(path)).unwrap(),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn install_layout_includes_unindexed_paths_only_when_requested() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("fixture");
+    let output = dir.path().join("layout.json");
+    let result = session(
+        dir.path(),
+        &[call(1, "kq_init_game", json!({"game":"k1","output":root}))],
+    );
+    assert_eq!(result[0]["result"]["isError"], false, "{result:?}");
+    std::fs::create_dir(root.join("runtime")).unwrap();
+    std::fs::write(root.join("runtime/Example.dll"), b"original marker").unwrap();
+
+    let result = session(
+        &root,
+        &[call(
+            2,
+            "kq_install_layout",
+            json!({"output":output,"all_files":true}),
+        )],
+    );
+    assert_eq!(result[0]["result"]["isError"], false, "{result:?}");
+    let bytes = std::fs::read(&output).unwrap();
+    let layout: Value = serde_json::from_slice(&bytes).unwrap();
+    let filename = json!("runtime/Example.dll");
+    assert!(layout["files"].as_array().unwrap().contains(&filename));
+
+    let cli = |flags: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_kq"))
+            .args(["--no-cache", "-i"])
+            .arg(&root)
+            .arg("install-layout")
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    let complete = cli(&["--all-files"]);
+    assert!(complete.status.success(), "{:?}", complete.stderr);
+    assert_eq!(complete.stdout, bytes);
+    let indexed = cli(&[]);
+    assert!(indexed.status.success(), "{:?}", indexed.stderr);
+    let layout: Value = serde_json::from_slice(&indexed.stdout).unwrap();
+    assert!(!layout["files"].as_array().unwrap().contains(&filename));
+
+    let output_root = dir.path().join("generated");
+    let result = session(
+        dir.path(),
+        &[call(
+            3,
+            "kq_init_game",
+            json!({"game":"k1","output":output_root,"layout":output}),
+        )],
+    );
+    assert_eq!(result[0]["result"]["isError"], false, "{result:?}");
+    assert!(
+        result[0]["result"]["structuredContent"]["retail_layout"]["unsupported_files"]
+            .as_array()
+            .unwrap()
+            .contains(&filename)
+    );
+    assert!(!output_root.join("runtime/Example.dll").exists());
+}
+
+#[test]
+fn install_layout_preserves_talk_table_count_without_source_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let layout = dir.path().join("source-layout.json");
+    let root = dir.path().join("source");
+    let exported = dir.path().join("talk-table.json");
+    let regenerated = dir.path().join("regenerated");
+    std::fs::write(
+        &layout,
+        r#"{"game":"k1","files":["dialog.tlk"],"dialog_tlk":
+            {"entry_count":12,"entries":[{"strref":11,"text":"Original source-only caption"}]}}"#,
+    )
+    .unwrap();
+    let creation = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game":"k1","output":root,"layout":layout}),
+        )],
+    );
+    assert_eq!(creation[0]["result"]["isError"], false, "{creation:?}");
+    let preview = session(
+        &root,
+        &[call(
+            2,
+            "kq_install_layout",
+            json!({"output":exported,"talk_table_shape":true,"dry_run":true}),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["isError"], false, "{preview:?}");
+    assert_eq!(
+        preview[0]["result"]["structuredContent"]["talk_table_entries"],
+        12
+    );
+    assert!(!exported.exists());
+
+    let export = session(
+        &root,
+        &[call(
+            3,
+            "kq_install_layout",
+            json!({"output":exported,"talk_table_shape":true}),
+        )],
+    );
+    assert_eq!(export[0]["result"]["isError"], false, "{export:?}");
+    let bytes = std::fs::read(&exported).unwrap();
+    let projected: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(projected["dialog_tlk"], json!({"entry_count":12}));
+    assert!(!String::from_utf8_lossy(&bytes).contains("Original source-only caption"));
+    let cli = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["--no-cache", "-i"])
+        .arg(&root)
+        .args(["install-layout", "--talk-table-shape"])
+        .output()
+        .unwrap();
+    assert!(cli.status.success(), "{:?}", cli.stderr);
+    assert_eq!(cli.stdout, bytes);
+
+    let replay = session(
+        dir.path(),
+        &[call(
+            4,
+            "kq_init_game",
+            json!({"game":"k1","output":regenerated,"layout":exported}),
+        )],
+    );
+    assert_eq!(replay[0]["result"]["isError"], false, "{replay:?}");
+    let pure =
+        odyssey_formats::tlk::TlkFile::load(regenerated.join("dialog.tlk").to_str().unwrap())
+            .unwrap();
+    assert_eq!(pure.count(), 12);
+    assert_eq!(pure.entry(0).unwrap().text, "Sky Study");
+    assert_eq!(pure.entry(11).unwrap().flags, 0);
+    assert!(pure.entry(11).unwrap().text.is_empty());
 }
 
 #[test]
@@ -3605,6 +3993,78 @@ fn mcp_save_rename_previews_and_preserves_unnamed_autosave_metadata() {
 }
 
 #[test]
+fn mcp_save_rename_accepts_a_mod_header_capsule() {
+    use odyssey_formats::erf::{extension_to_res_type, ArchiveKind, ErfFile, Resource};
+    use odyssey_formats::gff::{FieldValue, GffField, GffFile};
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("SAVEGAME.sav");
+    let output = dir.path().join("renamed.sav");
+    let mut metadata = GffFile::new_file("NFO ", "savenfo.res");
+    metadata.root.add_field(GffField::new(
+        "SAVEGAMENAME",
+        FieldValue::ExoString("Original title".into()),
+    ));
+    let globals = GffFile::new_file("GVT ", "globalvars.res")
+        .to_bytes()
+        .unwrap();
+    let mut capsule = ErfFile::create("SAVEGAME.sav", ArchiveKind::Mod);
+    for (name, data) in [
+        ("SaveNfo", metadata.to_bytes().unwrap()),
+        ("GlobalVars", globals.clone()),
+    ] {
+        capsule
+            .upsert_resource(Resource {
+                resref: name.into(),
+                res_type: extension_to_res_type("res"),
+                reserved_erf: 0,
+                reserved_rim: 0,
+                data,
+            })
+            .unwrap();
+    }
+    let original = capsule.to_bytes().unwrap();
+    std::fs::write(&input, &original).unwrap();
+
+    let replies = session(
+        dir.path(),
+        &[
+            call(1, "kq_save_metadata", json!({"target": dir.path()})),
+            call(
+                2,
+                "kq_save_rename",
+                json!({"target": input, "title": "New title", "output": output}),
+            ),
+            call(3, "kq_save_metadata", json!({"target": output})),
+        ],
+    );
+    for reply in &replies {
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+    }
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["metadata"]["title"],
+        "Original title"
+    );
+    assert_eq!(
+        replies[2]["result"]["structuredContent"]["metadata"]["title"],
+        "New title"
+    );
+    let renamed = std::fs::read(output).unwrap();
+    assert!(renamed.starts_with(b"MOD V1.0"));
+    let parsed = ErfFile::parse_preserving_names(&renamed, "renamed.sav").unwrap();
+    assert_eq!(parsed.resources().len(), 2);
+    assert!(parsed
+        .resources()
+        .iter()
+        .any(|resource| resource.resref == "SaveNfo"));
+    assert!(parsed
+        .resources()
+        .iter()
+        .any(|resource| { resource.resref == "GlobalVars" && resource.data == globals }));
+    assert_eq!(std::fs::read(input).unwrap(), original);
+}
+
+#[test]
 fn mcp_save_globals_previews_and_updates_a_named_boolean() {
     use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
 
@@ -4454,8 +4914,8 @@ fn model_build_accepts_decoded_effect_json_over_cli_and_mcp() {
          node dummy spark\nparent NULL\nendnode\n\
          node emitter plume\nparent spark\ntexture glow\nemitterreserved 63\nbirthrate 4\nendnode\n\
          endmodelgeom spark\nnewanim pulse spark\nlength 1\nanimroot spark\n\
-         node dummy spark\nparent NULL\nendnode\n\
-         node dummy plume\nparent spark\norientationkey 2\n0 0 0 1 0\n1 0 0 1 1.25\nendnode\n\
+         node dummy spark\nparent NULL\norientationkey 2\n0 0 0 1 0\n1 0 0 1 1.25\nendnode\n\
+         node dummy plume\nparent spark\norientationpackedkey 2\n0 0x7fdffbff\n1 0xd01ffbff\nendnode\n\
          doneanim pulse spark\ndonemodel spark\n",
     )
     .unwrap();
@@ -4488,6 +4948,15 @@ fn model_build_accepts_decoded_effect_json_over_cli_and_mcp() {
         .output()
         .unwrap();
     assert!(decoded.status.success(), "{decoded:?}");
+    let document: Value = serde_json::from_slice(&decoded.stdout).unwrap();
+    let animation_root = &document["content"]["animations"][0]["nodes"][0];
+    assert!(animation_root["controllers"][0]
+        .get("packed_orientation_words")
+        .is_none());
+    assert_eq!(
+        animation_root["children"][0]["controllers"][0]["packed_orientation_words"],
+        json!([0x7fdffbff_u32, 0xd01ffbff_u32])
+    );
     std::fs::write(&input, decoded.stdout).unwrap();
     build(&input, "model-json", &cli);
     for dry_run in [true, false] {
@@ -5250,4 +5719,136 @@ fn mcp_cubemap_strip_preserves_native_face_order() {
             cube.decode_face_mip(face, 0).unwrap().pixels
         );
     }
+}
+
+#[test]
+fn install_layout_preserves_physical_override_layout_and_visibility_shapes() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source");
+    let output = dir.path().join("generated");
+    let layout = dir.path().join("loose-room-layout.json");
+    let [init] = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game":"k2","output":source}),
+        )],
+    )
+    .try_into()
+    .unwrap();
+    assert_eq!(init["result"]["isError"], false, "{init:?}");
+    let lyt = b"beginlayout\nroomcount 3\nRoomA 8 9 10\n**** 0 0 0\nRoomA 0 1 2\ntrackcount 0\nobstaclecount 0\ndoorhookcount 0\ndonelayout\n";
+    let vis = b"RoomA 1\n  RoomB\nRoomB 0\n";
+    std::fs::write(source.join("override/Relay.LYT"), lyt).unwrap();
+    std::fs::write(source.join("override/Relay.VIS"), vis).unwrap();
+
+    let [export] = session(
+        &source,
+        &[call(
+            2,
+            "kq_install_layout",
+            json!({"room_shapes":true,"output":layout}),
+        )],
+    )
+    .try_into()
+    .unwrap();
+    assert_eq!(export["result"]["isError"], false, "{export:?}");
+    let shape: Value = serde_json::from_slice(&std::fs::read(&layout).unwrap()).unwrap();
+    assert_eq!(
+        shape["loose_room_shapes"],
+        json!({
+            "override/Relay.LYT": ["RoomA","****","RoomA"],
+            "override/Relay.VIS": ["rooma","roomb"]
+        }),
+    );
+    let replay = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["init-game", "--game", "k2", "--layout"])
+        .arg(&layout)
+        .arg("--output")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(replay.status.success(), "{replay:?}");
+    let generated_lyt = std::fs::read_to_string(output.join("override/Relay.LYT")).unwrap();
+    assert!(generated_lyt.contains("RoomA 0 0 0"));
+    assert!(generated_lyt.contains("**** 4 0 0"));
+    assert!(generated_lyt.contains("RoomA 8 0 0"));
+    assert!(!generated_lyt.contains("8 9 10"));
+    let generated_vis = std::fs::read_to_string(output.join("override/Relay.VIS")).unwrap();
+    assert_eq!(
+        generated_vis.split_whitespace().collect::<Vec<_>>(),
+        ["rooma", "0", "roomb", "0"],
+    );
+}
+
+#[test]
+fn install_layout_round_trips_the_riff_container_of_named_mp3_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let authored = dir.path().join("audio.json");
+    let source = dir.path().join("source");
+    let exported = dir.path().join("export.json");
+    let regenerated = dir.path().join("regenerated");
+    let wrapped = "streammusic/OriginalTone.MP3";
+    let raw = "streammusic/rawtone.mp3";
+    let layout = json!({
+        "game": "k2",
+        "files": [wrapped, raw],
+        "riff_mp3_files": [wrapped],
+    });
+    std::fs::write(&authored, serde_json::to_vec(&layout).unwrap()).unwrap();
+    let created = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game": "k2", "layout": authored, "output": source}),
+        )],
+    );
+    assert_eq!(created[0]["result"]["isError"], false, "{created:?}");
+
+    let preview = session(
+        &source,
+        &[call(
+            2,
+            "kq_install_layout",
+            json!({"audio_shapes": true, "output": exported, "dry_run": true}),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["isError"], false, "{preview:?}");
+    assert_eq!(
+        preview[0]["result"]["structuredContent"]["riff_mp3_files"],
+        1
+    );
+    assert!(!exported.exists());
+
+    let captured = session(
+        &source,
+        &[call(
+            3,
+            "kq_install_layout",
+            json!({"audio_shapes": true, "output": exported}),
+        )],
+    );
+    assert_eq!(captured[0]["result"]["isError"], false, "{captured:?}");
+    let projected: Value = serde_json::from_slice(&std::fs::read(&exported).unwrap()).unwrap();
+    assert_eq!(projected["riff_mp3_files"], json!([wrapped]));
+
+    let result = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["init-game", "--game", "k2", "--layout"])
+        .arg(&exported)
+        .arg("--output")
+        .arg(&regenerated)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let bytes = std::fs::read(regenerated.join(wrapped)).unwrap();
+    let riff = kq_format::wav::read(&bytes, std::path::Path::new(wrapped)).unwrap();
+    assert_eq!(riff.encoding, Some(0x55));
+    assert_eq!(riff.channels, Some(2));
+    assert_eq!(riff.sample_rate, Some(48_000));
+    assert_eq!(bytes, std::fs::read(source.join(wrapped)).unwrap());
+    let raw_bytes = std::fs::read(regenerated.join(raw)).unwrap();
+    assert!(!raw_bytes.starts_with(b"RIFF"));
+    assert_eq!(raw_bytes, std::fs::read(source.join(raw)).unwrap());
 }

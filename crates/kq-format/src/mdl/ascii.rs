@@ -1174,6 +1174,7 @@ impl Parser {
                 controller_type: controller_id(n.node.kind, name).unwrap_or_default(),
                 bezier,
                 rows: vec![row],
+                packed_orientation_words: Vec::new(),
             });
         }
     }

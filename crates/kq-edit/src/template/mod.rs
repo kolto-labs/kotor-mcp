@@ -1,4 +1,5 @@
 //! Create the original Sky Study starter project in a fresh game root.
+mod camera_model;
 mod encounter;
 pub use encounter::FIXTURE_RESERVED_ACTION_PREFIX;
 mod fixture_files;
@@ -6,7 +7,9 @@ mod font;
 mod gui;
 mod inventory;
 pub use inventory::{
-    capture_indexed_layout, capture_indexed_layout_with_table_shapes, IndexedLayout,
+    capture_all_file_paths, capture_audio_shapes, capture_camera_model_shapes,
+    capture_indexed_layout, capture_indexed_layout_with_table_shapes, capture_room_shapes,
+    capture_talk_table_shape, IndexedLayout,
 };
 mod menu;
 mod retail_layout;
@@ -28,8 +31,18 @@ use serde::Serialize;
 
 use crate::Result;
 
+const STARTER_MODULE: &str = "modules/study.mod";
 const STARTER_CURSOR_BIF: &str = "data/cursors.bif";
 const STARTER_TALK_TEXT: [&str; 2] = ["Sky Study", "Reed"];
+
+fn requests_directory_spelling(layout: Option<&RetailLayout>, spelling: &str) -> bool {
+    let mut spellings = layout
+        .into_iter()
+        .flat_map(|layout| &layout.files)
+        .filter_map(|path| path.split_once('/').map(|(parent, _)| parent))
+        .filter(|parent| parent.eq_ignore_ascii_case(spelling));
+    spellings.next() == Some(spelling) && spellings.all(|parent| parent == spelling)
+}
 
 // The ERF V1.0 writer stamps the current day. Original fixture archives
 // use zero for both build-date fields to keep outputs reproducible.
@@ -45,7 +58,7 @@ pub struct GameRootReport {
     pub game: Game,
     pub output: PathBuf,
     pub entry_module: &'static str,
-    pub directories: Vec<&'static str>,
+    pub directories: Vec<String>,
     pub files: Vec<&'static str>,
     pub dry_run: bool,
     pub capability: &'static str,
@@ -107,11 +120,23 @@ pub fn init_game_with_layout(
             "override/dialog_p.gui",
         ),
     };
+    let (modules_dir, module_path) =
+        if game == Game::K2 && requests_directory_spelling(layout, "Modules") {
+            ("Modules", "Modules/study.mod")
+        } else {
+            ("modules", STARTER_MODULE)
+        };
+    let (sounds_dir, sound_paths) =
+        if game == Game::K2 && requests_directory_spelling(layout, "StreamSounds") {
+            ("StreamSounds", menu::WINDOWS_SOUND_PATHS)
+        } else {
+            ("streamsounds", menu::SOUND_PATHS)
+        };
     let mut files = vec![
         "chitin.key",
         STARTER_CURSOR_BIF,
         "dialog.tlk",
-        "modules/study.mod",
+        module_path,
         "override/appearance.2da",
         "override/camerastyle.2da",
         "override/blackfill.tga",
@@ -126,6 +151,27 @@ pub fn init_game_with_layout(
         bark_path,
         dialogue_path,
     ];
+    let loose_global_catalog = layout.is_none_or(|layout| {
+        let indexed = layout
+            .bif_members
+            .values()
+            .flatten()
+            .any(|name| name.eq_ignore_ascii_case("globalcat.2da"));
+        let global_rim = layout.capsule_members.iter().any(|(path, members)| {
+            retail_layout::is_k1_global_rim(path)
+                && members
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case("globalcat.2da"))
+        });
+        !(indexed || global_rim)
+            || layout
+                .files
+                .iter()
+                .any(|path| path.eq_ignore_ascii_case("override/globalcat.2da"))
+    });
+    if !loose_global_catalog {
+        files.retain(|path| *path != "override/globalcat.2da");
+    }
     // A layout can put the interface in its original BIF. Otherwise give
     // the starter project a loose header for the compiler to resolve.
     let loose_script_interface = layout.is_none_or(|layout| {
@@ -139,23 +185,45 @@ pub fn init_game_with_layout(
         files.push("override/nwscript.nss");
     }
     files.extend_from_slice(gui::RETICLES);
-    files.extend(menu::SOUND_PATHS);
+    files.extend(sound_paths);
     if options.menu {
         files.push(menu::layout_path(game));
         files.extend(menu::asset_paths());
     }
-    let directories = vec![
+    let directories = [
         "data",
-        "modules",
+        modules_dir,
         "override",
         "lips",
         "rims",
         "texturepacks",
         "streammusic",
-        "streamsounds",
+        sounds_dir,
         voice_dir,
         "saves",
-    ];
+    ]
+    .into_iter()
+    .map(|directory| {
+        let has_starter_assets = files.iter().any(|file| {
+            file.split_once('/')
+                .is_some_and(|(parent, _)| parent == directory)
+        });
+        if has_starter_assets {
+            return directory.to_owned();
+        }
+        let mut spellings = layout
+            .into_iter()
+            .flat_map(|layout| &layout.files)
+            .filter_map(|path| path.split_once('/').map(|(parent, _)| parent))
+            .filter(|parent| parent.eq_ignore_ascii_case(directory));
+        let requested = spellings.next().unwrap_or(directory);
+        if spellings.all(|parent| parent == requested) {
+            requested.to_owned()
+        } else {
+            directory.to_owned()
+        }
+    })
+    .collect::<Vec<_>>();
     let retail_layout = layout
         .map(|layout| retail_layout::plan(layout, game, &directories, &files))
         .transpose()?;
@@ -266,43 +334,51 @@ pub fn init_game_with_layout(
         }
     }
     fs::write(root.join("dialog.tlk"), tlk.to_bytes()?)?;
-    let tables = [
-        (
-            "globalcat",
-            twoda::build(&["Name", "Type"], &[("0", vec!["STUDY_GATE", "Boolean"])]),
+    if loose_global_catalog {
+        fs::write(
+            root.join("override/globalcat.2da"),
+            retail_layout::global_catalog(report.retail_layout.as_ref())?,
+        )?;
+    }
+    let (appearance, _) = retail_layout::starter_table(
+        report.retail_layout.as_ref(),
+        "appearance.2da",
+        retail_layout::StarterRow::First {
+            fallback_label: "1",
+        },
+        &[
+            ("label", "reed"),
+            ("modeltype", "S"),
+            ("race", "explorer"),
+            ("walkdist", "2"),
+            ("rundist", "4"),
+            ("normalhead", "-1"),
+        ],
+    )?;
+    fs::write(root.join("override/appearance.2da"), appearance)?;
+    let (camera, camera_row) = retail_layout::starter_table(
+        report.retail_layout.as_ref(),
+        "camerastyle.2da",
+        retail_layout::StarterRow::Label("1"),
+        &[
+            ("name", "Default"),
+            ("distance", "5"),
+            ("pitch", "62"),
+            ("height", "0.8"),
+            ("viewangle", "55"),
+        ],
+    )?;
+    fs::write(root.join("override/camerastyle.2da"), camera)?;
+    let tables = [(
+        "surfacemat",
+        twoda::build(
+            &["label", "walk", "walkcheck", "lineofsight"],
+            &[
+                ("1", vec!["none", "0", "0", "0"]),
+                ("2", vec!["stone", "1", "1", "0"]),
+            ],
         ),
-        (
-            "appearance",
-            twoda::build(
-                &[
-                    "label",
-                    "modeltype",
-                    "race",
-                    "walkdist",
-                    "rundist",
-                    "normalhead",
-                ],
-                &[("1", vec!["reed", "S", "explorer", "2", "4", "-1"])],
-            ),
-        ),
-        (
-            "camerastyle",
-            twoda::build(
-                &["name", "distance", "pitch", "height", "viewangle"],
-                &[("1", vec!["Default", "5", "62", "0.8", "55"])],
-            ),
-        ),
-        (
-            "surfacemat",
-            twoda::build(
-                &["label", "walk", "walkcheck", "lineofsight"],
-                &[
-                    ("1", vec!["none", "0", "0", "0"]),
-                    ("2", vec!["stone", "1", "1", "0"]),
-                ],
-            ),
-        ),
-    ];
+    )];
     for (name, table) in tables {
         fs::write(
             root.join("override").join(format!("{name}.2da")),
@@ -310,8 +386,8 @@ pub fn init_game_with_layout(
         )?;
     }
     fs::write(
-        root.join("modules/study.mod"),
-        scene::module(game, &scratch)?,
+        root.join(module_path),
+        scene::module(game, &scratch, camera_row)?,
     )?;
     fs::write(root.join(hud_path), gui::panel(gui::HUD)?)?;
     fs::write(root.join(bark_path), gui::panel(&[("LBL_BARKTEXT", 4)])?)?;
@@ -335,7 +411,7 @@ pub fn init_game_with_layout(
     for path in gui::RETICLES {
         fs::write(root.join(path), &checker)?;
     }
-    menu::write_sounds(&root)?;
+    menu::write_sounds(&root, sound_paths)?;
     if options.menu {
         menu::write(&root, game)?;
     }

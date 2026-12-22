@@ -1031,6 +1031,7 @@ fn all_tool_definitions() -> Vec<Value> {
                 "sound_emitters": {"type":"boolean", "description":"Check clips referenced in placed sound emitters and UTS blueprints."},
                 "scripts": {"type":"boolean", "description":"Check compiled scripts bound to module, area and placed-object events. With dialogues enabled, also check scripts bound to referenced dialogue."},
                 "dialogues": {"type":"boolean", "description":"Check conversation references and link targets for placed creatures, doors and placeables."},
+                "dialogue_cameras": {"type":"boolean", "description":"With dialogues enabled, check static camera references against each placement's area GIT."},
                 "layout": {"type":"boolean", "description":"Check room placement, visibility references and area walkmesh transitions."},
                 "layout_models": {"type":"boolean", "description":"With layout enabled, audit model pairs and direct material dependencies."},
                 "layout_compatible": {"type":"boolean", "description":"With layout enabled, recover supported retail layout variants and report source diagnostics."}
@@ -1174,10 +1175,15 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             "kq_install_layout",
             "Export indexed installation layout",
             ToolKind::Write,
-            "Write a JSON layout usable by init-game. Captures physical archive member names and optional BIF 2DA labels. Resource payloads and table cells are excluded; pass dry_run first to preview.",
+            "Write a JSON layout usable by init-game. Captures physical archive member names, optional unindexed file paths, optional BIF 2DA labels, room inventories, and the master talk table entry count. Resource payloads and table cells are excluded; pass dry_run first to preview.",
             json!({
                 "output": {"type": "string", "description": "Destination layout JSON file."},
                 "table_shapes": {"type": "boolean", "description": "Include BIF 2DA column names and row labels."},
+                "camera_model_shapes": {"type": "boolean", "description": "Include clip names from standalone Override camera MDLs."},
+                "room_shapes": {"type": "boolean", "description": "Include archived and loose Override LYT/VIS names and archived ARE room order."},
+                "talk_table_shape": {"type": "boolean", "description": "Include the master talk table entry count without exporting strings."},
+                "all_files": {"type": "boolean", "description": "Include unindexed regular file paths from the installation."},
+                "audio_shapes": {"type": "boolean", "description": "Identify loose MP3 paths that use a RIFF/WAVE container."},
                 "dry_run": {"type": "boolean"},
                 "no_backup": {"type": "boolean"}
             }),
@@ -1727,6 +1733,14 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
                 "game": { "type": "string", "enum": ["k1", "k2"] },
                 "input": { "type": "string", "description": "Path to a mesh JSON, decoded MDL JSON or ASCII MDL." },
                 "input_format": { "type": "string", "enum": ["json", "ascii", "model-json"], "default": "json" },
+                "preserve_bounds": { "type": "boolean", "description": "Keep explicit bounds and radii from model-json input." },
+                "preserve_mesh_statistics": { "type": "boolean", "description": "Keep stored centroids and surface areas from model-json input." },
+                "preserve_ascii_statistics": { "type": "boolean", "description": "Keep explicit ASCII bounds, radii, mesh centroids, and surface areas." },
+                "controller_metadata_from": { "type": "string", "description": "Original PC MDL whose unchanged controller records supply native metadata." },
+                "node_numbering_from": { "type": "string", "description": "Standalone original PC MDL that supplies node IDs and name order." },
+                "controller_layout_from": { "type": "string", "description": "Original PC MDL with companion MDX whose physical layout receives controller edits." },
+                "mdx_layout_from": { "type": "string", "description": "Original PC MDL with companion MDX that supplies vertex offsets and padding. Model JSON uses its stored vertex rows." },
+                "face_metadata_from": { "type": "string", "description": "Original PC MDL that supplies face planes and neighbors for unchanged mesh geometry." },
                 "supermodel": { "type": "string", "description": "PC binary MDL named by the ASCII or model-json input." },
                 "output": { "type": "string", "description": "Fresh directory under an existing parent." },
                 "dry_run": { "type": "boolean", "description": "Validate and report encoded sizes without writing." },
@@ -2099,6 +2113,7 @@ pub fn build_argv(
             flag(&mut argv, "audio", a.bool("audio")?);
             flag(&mut argv, "sound-emitters", a.bool("sound_emitters")?);
             flag(&mut argv, "dialogues", a.bool("dialogues")?);
+            flag(&mut argv, "dialogue-cameras", a.bool("dialogue_cameras")?);
             flag(&mut argv, "layout", a.bool("layout")?);
             flag(&mut argv, "layout-compatible", a.bool("layout_compatible")?);
             flag(&mut argv, "layout-models", a.bool("layout_models")?);
@@ -2225,6 +2240,15 @@ pub fn build_argv(
         "kq_install_layout" => {
             argv.push("install-layout".into());
             flag(&mut argv, "table-shapes", a.bool("table_shapes")?);
+            flag(&mut argv, "room-shapes", a.bool("room_shapes")?);
+            flag(&mut argv, "audio-shapes", a.bool("audio_shapes")?);
+            flag(
+                &mut argv,
+                "camera-model-shapes",
+                a.bool("camera_model_shapes")?,
+            );
+            flag(&mut argv, "talk-table-shape", a.bool("talk_table_shape")?);
+            flag(&mut argv, "all-files", a.bool("all_files")?);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
@@ -2767,6 +2791,38 @@ pub fn build_argv(
             opt(&mut argv, "input-format", a.str("input_format")?);
             opt(&mut argv, "supermodel", a.str("supermodel")?);
             opt(&mut argv, "output", a.str("output")?);
+            flag(&mut argv, "preserve-bounds", a.bool("preserve_bounds")?);
+            flag(
+                &mut argv,
+                "preserve-mesh-statistics",
+                a.bool("preserve_mesh_statistics")?,
+            );
+            flag(
+                &mut argv,
+                "preserve-ascii-statistics",
+                a.bool("preserve_ascii_statistics")?,
+            );
+            opt(
+                &mut argv,
+                "controller-metadata-from",
+                a.str("controller_metadata_from")?,
+            );
+            opt(
+                &mut argv,
+                "node-numbering-from",
+                a.str("node_numbering_from")?,
+            );
+            opt(
+                &mut argv,
+                "controller-layout-from",
+                a.str("controller_layout_from")?,
+            );
+            opt(&mut argv, "mdx-layout-from", a.str("mdx_layout_from")?);
+            opt(
+                &mut argv,
+                "face-metadata-from",
+                a.str("face_metadata_from")?,
+            );
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
         }

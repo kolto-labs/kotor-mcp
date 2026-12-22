@@ -599,11 +599,75 @@ kq model-build --game k1 --input-format model-json --input spark.json --output s
 The input accepts the JSON from `cat` or just its `content` object. Pass
 `"input_format": "model-json"` to `kq_model_build`. This compiles the supported
 model geometry and animation through the same PC writer as ASCII input.
-The writer regenerates details such as node IDs, bounding volumes and packed
-animation storage. An unsupported static controller fails the build before any
-files are created. Use a native binary editing command when you need to
+The writer regenerates details such as node IDs and bounding volumes.
+A decoded packed animation track includes `packed_orientation_words` in row
+order. An unchanged quaternion reuses its original word. If you edit a
+quaternion, the writer quantizes that row again. Remove the words to author
+the track as floating-point rotation keys. An unsupported static controller
+fails the build before any files are created. Use a native binary editing
+command when you need to
 preserve the original layout. The default `json` format still takes the
 single-mesh input shown above.
+
+Pass `--preserve-bounds` or MCP `preserve_bounds: true` with decoded model JSON
+to keep the model's `bmin`, `bmax` and `radius` and the bounds and radius of
+each mesh that has bounds in the document. Without the flag, the writer
+calculates these values from the geometry.
+
+With decoded model JSON, pass `--preserve-mesh-statistics` or MCP
+`preserve_mesh_statistics: true` to keep the stored centroid and surface area
+of each mesh that supplies an `average`. Otherwise the writer computes both
+from the rebuilt geometry.
+
+For ASCII input, pass `--preserve-ascii-statistics` or MCP
+`preserve_ascii_statistics: true` to keep explicit model and mesh bounds and
+radii as well as mesh `average` (centroid) and `area` values. If you supply bounds
+for the model or a mesh, include `bmin`, `bmax` and `radius` together. Fields
+omitted from the source keep the generated values.
+
+Pass `--controller-metadata-from original.mdl` or MCP
+`controller_metadata_from: "original.mdl"` with ASCII or decoded model JSON
+to retain the source MDL's controller metadata. The rebuild must have the same
+edition, ordered nodes and clips, and unchanged controller data. If any of
+those differ, KQ reports the mismatch before creating output. This option
+preserves the controller record fields while still using KQ's rebuilt layout.
+
+Pass `--node-numbering-from original.mdl` or MCP
+`node_numbering_from: "original.mdl"` to retain the standalone original's node
+IDs and name order. The source and rebuild need matching node and animation
+trees. Use both options together when you need to preserve the controller
+metadata and numbering. These options still write a rebuilt MDL layout.
+
+Use `--controller-layout-from original.mdl` or MCP
+`controller_layout_from: "original.mdl"` to apply controller edits at the
+original offsets. Keep `original.mdx` next to the MDL. With decoded model
+JSON, pass `--preserve-bounds` if the source bounds differ from the values
+computed by a rebuild. KQ previews and validates the edited pair before
+writing. Changes to model data outside the controller arrays are rejected.
+
+Use `--mdx-layout-from original.mdl` or MCP `mdx_layout_from` to place
+rebuilt vertex rows at their original MDX offsets and retain bytes between
+the rows. Keep the companion `original.mdx` next to the MDL. Decoded
+`model-json` input uses its stored vertex rows in this mode. The source
+and rebuilt meshes must match in node paths, vertex counts, strides, and
+channel layouts. The MDL is still rebuilt.
+
+Pass `--face-metadata-from original.mdl` or MCP `face_metadata_from` to keep
+source face planes and neighbor indices when the positions and ordered face
+indices match. Surface IDs still come from the rebuilt model. This works
+alongside MDX layout preservation.
+
+To edit controllers in decoded model JSON for a stock room with zero-area
+render faces or an empty render mesh, point `--controller-layout-from`, `--mdx-layout-from`, and
+`--face-metadata-from` at the same original MDL with its companion MDX. KQ
+checks the ordered faces, inline positions, and stored vertex rows before
+preserving the original geometry. If you edit a vertex or use a different
+donor, the build rejects the room before creating the output directory.
+
+On a render mesh, use `alpha 0.625` for static opacity and
+`selfillumcolor 0.25 0.5 0.75` for its static RGB self-illumination. These
+become time-zero native controllers. The decoded JSON uses the corresponding
+controller rows. Omit a row to leave that controller absent.
 
 If the ASCII contains `setsupermodel child base`, supply the compiled
 `base.mdl` from the same KotOR edition. kq uses it to bind the geometry and
@@ -657,7 +721,14 @@ walkmesh commands.
 
 A tile can also include static `node light` children directly under
 the root. Use `position`, `color`, `radius`, `shadowradius`,
-`verticaldisplacement`, or `multiplier` for static controllers. Flare
+`verticaldisplacement`, or `multiplier` for static controllers. Use
+`orientationquat X Y Z W` for an explicit time-zero orientation. Native
+`mdl-ascii` exports include `controllerorder` when a light's records use a
+different order from the encoder default. Keep that line for an exact rebuild
+and update it if you add or remove a controller. Use `restposition X Y Z`
+to set the position stored in the node header separately from the time-zero
+`position` controller. `mdl-ascii-pykotor` represents the two fields with
+`position` and `positionkey`. Flare
 textures, sizes, positions, and color shifts must have matching counts.
 Light nodes can appear alongside render and AABB meshes. A light-only tile
 has an empty MDX companion. KQ can import PyKotor's brace-delimited light
@@ -700,9 +771,44 @@ A render mesh can parent another render mesh, a dummy group, or an effect
 node. Its `position` and `orientation` are local to the named parent. Flat
 ASCII uses an axis and angle in radians for `orientation`. Native kq
 export uses `orientationquat x y z w` to keep the stored quaternion exactly.
+If the standard mesh projection cannot reproduce the stored normals,
+`cat --format mdl-ascii` can use a braced mesh block with indexed positions,
+normals and UVs. It returns the source only when both rebuilt files match
+byte for byte. Keep those inline vertex rows when editing the native export.
 Use `scale` for a uniform local scale. The writer leaves the vertices in
 mesh space and computes model bounds from their positions in the full
 hierarchy.
+
+If a mesh stores different orientations in its node header and time-zero
+controller, use `cat --format mdl-ascii` or decoded JSON to keep both. Native
+ASCII writes the controller as `controllerorientationquat X Y Z W`. The
+ordinary mesh transform describes the node header.
+
+For lights, native ASCII writes the node-header orientation as
+`restorientationquat X Y Z W`. The optional `orientationquat` row still
+describes the time-zero controller. Decoded model JSON retains both.
+
+Use `diffuse R G B`, `ambient R G B` and `transparencyhint N` on render
+or AABB nodes to preserve their mesh-header appearance. Omitted values use the
+usual mesh defaults.
+
+An AABB node can also include `tverts` and face UV indices when the collision
+mesh stores its first UV channel. Two face corners that reference the same
+stored vertex must use the same UV. Omit `tverts` for collision meshes without
+UVs. Collision meshes can also carry a native `render 1` flag and the same
+`animateuv` fields as render meshes. Native export retains those fields.
+
+Native ASCII can include a `normals` table with one MDX normal per collision
+vertex. Omit it to derive normals from the faces. Native export writes the
+table when the stored values differ from the face-derived values.
+
+Use the ordinary `position`, `orientation`, `scale`, `alpha`, and
+`selfillumcolor` fields for authored static AABB nodes. The position and
+orientation describe the node. Vertices and AABB tree bounds stay in local
+coordinates. Decoded-model JSON projection requires the static position and
+orientation controllers to match the corresponding node header. If normal smoothing
+cancels during a decoded-model build, kq retries using the document’s stored
+render vertices where their normal and texture coordinates are complete.
 
 Use `animateuv 1` on a mesh with `uvdirectionx` and `uvdirectiony` for
 scrolling UVs. `uvjitter` and `uvjitterspeed` carry the additional native
@@ -1824,6 +1930,8 @@ After importing placed objects, run `kq -i ROOT module-check MODULE --all-areas 
 When a module also has event scripts, run `kq -i ROOT module-check MODULE --all-areas --blueprints --scripts` or add `scripts: true` to `kq_module_check`. This checks declared event bindings in the module IFO, area AREs, GIT placements and their resolved blueprints. The report identifies the owner, field and resolved compiled NCS. A loose NSS source alone won't satisfy an event binding. Blank event slots are skipped. Use `--blueprints` alongside `--scripts` to report missing blueprint files. Combine `--scripts` with `--dialogues` to check scripts in conversations reached through placements. Use `dialogue graph --scripts` to check a particular DLG. Calls made from inside bytecode are outside these checks.
 
 Run `kq -i ROOT module-check MODULE --all-areas --blueprints --dialogues` to check conversations named by placed creatures, doors and placeables. The read-only MCP argument is `dialogues: true`. Each finding gives the placement, the resource that supplied the conversation field, the resolved DLG source, and any missing dialogue or dangling links. An inline GIT conversation takes precedence over the blueprint. The check searches the named module and the installation’s shared resources, or only the supplied capsule when checking a standalone module.
+
+Add `--dialogue-cameras` or MCP `dialogue_cameras: true` to check the static camera IDs in those conversations. Each placement uses the camera list in its own area GIT. A dialogue used in two areas may resolve in one area and report a missing camera in the other. The report includes the DLG entry and camera ID for each reference, plus duplicate IDs and malformed camera rows.
 
 Run `kq -i ROOT module-check MODULE --all-areas --audio` after assigning area
 music or ambience. The read-only MCP option is `audio: true`. The report gives
