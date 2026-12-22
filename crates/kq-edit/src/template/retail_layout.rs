@@ -1045,6 +1045,7 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
             b"\"InstallScript\"\r\n{\r\n}\r\n".to_vec()
         }
         "ltr" => fixture_letter_table(),
+        "bic" => scene::fixture_character()?,
         "ncs" => encounter::return_only_bytecode(),
         "nss" => b"// Original fixture source placeholder\r\n".to_vec(),
         "gui" => gui::placeholder_panel()?,
@@ -1242,6 +1243,53 @@ fn fixture_vis(observers: &[String]) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
     use crate::template::{init_game_with_layout, GameRootOptions};
+
+    #[test]
+    fn generates_original_player_characters_at_listed_localvault_paths() {
+        use odyssey_formats::gff::{FieldValue, GffFile};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("fixture");
+        let names = ["LocalVault/Visitor.bic", "LocalVault/VisitorBackup.bic"];
+        let layout = serde_json::from_value(serde_json::json!({
+            "game": "k2",
+            "files": names,
+        }))
+        .unwrap();
+        let report =
+            init_game_with_layout(Game::K2, &root, &GameRootOptions::default(), Some(&layout))
+                .unwrap()
+                .retail_layout
+                .unwrap();
+        assert!(report.unsupported_files.is_empty());
+
+        let bytes = fs::read(root.join(names[0])).unwrap();
+        assert_eq!(bytes, fs::read(root.join(names[1])).unwrap());
+        let character = GffFile::parse(&bytes, names[0]).unwrap();
+        assert_eq!(character.type_name(), "BIC ");
+        assert_eq!(
+            character.root.field("IsPC").unwrap().value,
+            FieldValue::Byte(1)
+        );
+        assert_eq!(
+            character.root.field("Experience").unwrap().value,
+            FieldValue::Dword(0)
+        );
+        assert!(matches!(
+            &character.root.field("ClassList").unwrap().value,
+            FieldValue::List(classes) if classes.len() == 1
+        ));
+        assert!(matches!(
+            &character.root.field("SkillList").unwrap().value,
+            FieldValue::List(skills) if skills.len() == 8
+        ));
+        for label in ["Equip_ItemList", "FeatList", "ItemList"] {
+            assert!(matches!(
+                &character.root.field(label).unwrap().value,
+                FieldValue::List(items) if items.is_empty()
+            ));
+        }
+    }
 
     #[test]
     fn indexed_global_catalog_keeps_the_append_position_and_authored_cells() {
