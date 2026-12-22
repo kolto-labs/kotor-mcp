@@ -627,6 +627,13 @@ IDs and name order. The source and rebuild need matching node and animation
 trees. Use both options together when you need to preserve the controller
 metadata and numbering. These options still write a rebuilt MDL layout.
 
+Use `--controller-layout-from original.mdl` or MCP
+`controller_layout_from: "original.mdl"` to apply controller edits at the
+original offsets. Keep `original.mdx` next to the MDL. With decoded model
+JSON, pass `--preserve-bounds` if the source bounds differ from the values
+computed by a rebuild. KQ previews and validates the edited pair before
+writing. Changes to model data outside the controller arrays are rejected.
+
 On a render mesh, use `alpha 0.625` for static opacity and
 `selfillumcolor 0.25 0.5 0.75` for its static RGB self-illumination. These
 become time-zero native controllers. The decoded JSON uses the corresponding

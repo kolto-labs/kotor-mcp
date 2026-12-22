@@ -5,6 +5,7 @@ use kq_edit::model_build::{
     ModelBuildSources, StaticMesh,
 };
 use kq_index::Game;
+use odyssey_formats::mdl::ModelBytes;
 use std::{fs, path::PathBuf};
 
 #[derive(clap::Args)]
@@ -27,6 +28,9 @@ pub struct Args {
     /// Standalone original PC MDL that supplies node IDs and name order.
     #[arg(long, value_name = "FILE")]
     node_numbering_from: Option<PathBuf>,
+    /// Original PC MDL with companion MDX whose physical layout receives controller edits.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["controller_metadata_from", "node_numbering_from"])]
+    controller_layout_from: Option<PathBuf>,
     /// New directory for the MDL and MDX, under an existing parent.
     #[arg(long, value_name = "DIR")]
     output: PathBuf,
@@ -69,6 +73,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             args.node_numbering_from.is_none(),
             "--node-numbering-from requires ascii or model-json input"
         );
+        anyhow::ensure!(
+            args.controller_layout_from.is_none(),
+            "--controller-layout-from requires ascii or model-json input"
+        );
     }
     let read_binary = |path: Option<&PathBuf>| {
         path.map(|path| fs::read(path).with_context(|| format!("opening {}", path.display())))
@@ -82,7 +90,21 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     } else {
         read_binary(args.node_numbering_from.as_ref())?
     };
+    let layout = args
+        .controller_layout_from
+        .as_ref()
+        .map(|path| -> Result<_> {
+            let mdx = path.with_extension("mdx");
+            Ok(ModelBytes {
+                mdl: fs::read(path)
+                    .with_context(|| format!("opening original MDL {}", path.display()))?,
+                mdx: fs::read(&mdx)
+                    .with_context(|| format!("opening original MDX {}", mdx.display()))?,
+            })
+        })
+        .transpose()?;
     let sources = ModelBuildSources {
+        controller_layout: layout.as_ref(),
         supermodel: parent.as_deref(),
         controller_metadata: metadata.as_deref(),
         node_numbering: if shared_source {
