@@ -1,7 +1,8 @@
 use crate::{exit, Ctx};
 use anyhow::{Context, Result};
 use kq_edit::model_build::{
-    model_build, model_build_ascii_with_supermodel, model_build_document_with_bounds, StaticMesh,
+    model_build, model_build_ascii_with_sources, model_build_document_with_sources,
+    ModelBuildSources, StaticMesh,
 };
 use kq_index::Game;
 use std::{fs, path::PathBuf};
@@ -20,6 +21,9 @@ pub struct Args {
     /// PC binary parent named by the ASCII or model-json input.
     #[arg(long, value_name = "FILE")]
     supermodel: Option<PathBuf>,
+    /// Original PC MDL that supplies metadata for unchanged controllers.
+    #[arg(long, value_name = "FILE")]
+    controller_metadata_from: Option<PathBuf>,
     /// New directory for the MDL and MDX, under an existing parent.
     #[arg(long, value_name = "DIR")]
     output: PathBuf,
@@ -49,31 +53,40 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         !args.preserve_bounds || matches!(args.input_format, InputFormat::ModelJson),
         "--preserve-bounds requires model-json input"
     );
+    if matches!(args.input_format, InputFormat::Json) {
+        anyhow::ensure!(
+            args.supermodel.is_none(),
+            "--supermodel requires ascii or model-json input"
+        );
+        anyhow::ensure!(
+            args.controller_metadata_from.is_none(),
+            "--controller-metadata-from requires ascii or model-json input"
+        );
+    }
+    let read_binary = |path: Option<&PathBuf>| {
+        path.map(|path| fs::read(path).with_context(|| format!("opening {}", path.display())))
+            .transpose()
+    };
+    let parent = read_binary(args.supermodel.as_ref())?;
+    let metadata = read_binary(args.controller_metadata_from.as_ref())?;
+    let sources = ModelBuildSources {
+        supermodel: parent.as_deref(),
+        controller_metadata: metadata.as_deref(),
+    };
     let report = match args.input_format {
         InputFormat::Json => {
-            anyhow::ensure!(
-                args.supermodel.is_none(),
-                "--supermodel requires ascii or model-json input"
-            );
             let mesh: StaticMesh = serde_json::from_slice(&bytes)
                 .with_context(|| format!("reading mesh JSON from {}", args.input.display()))?;
             model_build(game, &mesh, &args.output, args.dry_run)?
         }
-        InputFormat::Ascii => {
-            let parent = args
-                .supermodel
-                .as_ref()
-                .map(|path| fs::read(path).with_context(|| format!("opening {}", path.display())))
-                .transpose()?;
-            model_build_ascii_with_supermodel(
-                game,
-                std::str::from_utf8(&bytes)?,
-                parent.as_deref(),
-                &args.output,
-                args.dry_run,
-            )
-            .with_context(|| format!("compiling ASCII MDL from {}", args.input.display()))?
-        }
+        InputFormat::Ascii => model_build_ascii_with_sources(
+            game,
+            std::str::from_utf8(&bytes)?,
+            sources,
+            &args.output,
+            args.dry_run,
+        )
+        .with_context(|| format!("compiling ASCII MDL from {}", args.input.display()))?,
         InputFormat::ModelJson => {
             let value: serde_json::Value = serde_json::from_slice(&bytes)
                 .with_context(|| format!("reading model JSON from {}", args.input.display()))?;
@@ -95,15 +108,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 serde_json::from_value(model_value).with_context(|| {
                     format!("reading decoded MDL document from {}", args.input.display())
                 })?;
-            let parent = args
-                .supermodel
-                .as_ref()
-                .map(|path| fs::read(path).with_context(|| format!("opening {}", path.display())))
-                .transpose()?;
-            model_build_document_with_bounds(
+            model_build_document_with_sources(
                 game,
                 &model,
-                parent.as_deref(),
+                sources,
                 &args.output,
                 args.dry_run,
                 args.preserve_bounds,
