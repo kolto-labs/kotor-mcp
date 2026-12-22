@@ -156,9 +156,20 @@ fn build_ascii(
         sources.controller_layout.is_some() || sources.controller_metadata.is_some();
     let tile = ascii::parse_tile_with_controller_order(source, preserve_controller_order)
         .map_err(|err| crate::EditError::Format(format!("{err:#}")))?;
+    build_tile(game, &tile, sources, output, dry_run, authored_bounds)
+}
+
+fn build_tile(
+    game: Game,
+    tile: &ascii::TileAscii,
+    sources: ModelBuildSources<'_>,
+    output: &Path,
+    dry_run: bool,
+    authored_bounds: Option<&kq_format::mdl::Model>,
+) -> Result<ModelReport> {
     let name = &tile.name;
     let output = fresh_root::destination(output)?;
-    let mut pair = encode_tile_with_supermodel(game, &tile, sources.supermodel)?;
+    let mut pair = encode_tile_with_supermodel(game, tile, sources.supermodel)?;
     if let Some(model) = authored_bounds {
         apply_document_bounds(&mut pair.mdl, model)?;
     }
@@ -289,11 +300,11 @@ pub fn model_build_document_with_sources(
     dry_run: bool,
     preserve_bounds: bool,
 ) -> Result<ModelReport> {
-    let source = ascii::project_model(model)
+    let tile = ascii::parse_model(model)
         .map_err(|error| crate::EditError::Format(format!("{error:#}")))?;
-    build_ascii(
+    build_tile(
         game,
-        &source,
+        &tile,
         sources,
         output,
         dry_run,
