@@ -1054,6 +1054,13 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
         "tpc" => crate::texture_convert::from_tga(&image())
             .and_then(|texture| texture.to_bytes())
             .map_err(|error| EditError::Format(error.to_string()))?,
+        "dds" => crate::texture_convert::compress_tga(
+            &image(),
+            crate::texture_convert::BlockCompression::Bc3,
+            true,
+        )
+        .and_then(|texture| crate::texture_convert::to_bioware_dds(&texture, &[]))
+        .map_err(|error| EditError::Format(error.to_string()))?,
         "ini" => b"; Original fixture configuration\r\n".to_vec(),
         "txt" => b"Original Odyssey installation fixture\r\n".to_vec(),
         "txi" => b"# Original fixture texture metadata\r\n".to_vec(),
@@ -1452,6 +1459,7 @@ mod tests {
                 "data/models.bif",
                 "Launcher/Sample.BMP",
                 "modules/sample.mod",
+                "Override/Checker.DDS",
                 "Override/Example.MDL",
                 "Override/Orphan.MDL",
                 "Override/SaveLoad_P.GUI",
@@ -1561,6 +1569,22 @@ mod tests {
         let movie = fs::read(root.join("Movies/Sample.BIK")).unwrap();
         assert_eq!(movie, include_bytes!("media/study.bik"));
         assert_eq!(&movie[..4], b"BIKi");
+        let dds = fs::read(root.join("override/Checker.DDS")).unwrap();
+        let texture = odyssey_formats::bioware_dds::Texture::parse(&dds).unwrap();
+        assert_eq!((texture.width, texture.height), (8, 8));
+        assert_eq!(
+            texture.compression,
+            crate::texture_convert::BlockCompression::Bc3
+        );
+        assert_eq!(
+            texture
+                .levels
+                .iter()
+                .map(|level| level.len())
+                .collect::<Vec<_>>(),
+            [64, 16, 16, 16]
+        );
+        assert!(texture.trailing.is_empty());
         let tlk =
             odyssey_formats::tlk::TlkFile::load(root.join("dialog.tlk").to_str().unwrap()).unwrap();
         assert_eq!(tlk.count(), 8);
