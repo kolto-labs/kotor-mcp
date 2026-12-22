@@ -1179,6 +1179,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             json!({
                 "output": {"type": "string", "description": "Destination layout JSON file."},
                 "table_shapes": {"type": "boolean", "description": "Include BIF 2DA column names and row labels."},
+                "camera_model_shapes": {"type": "boolean", "description": "Include clip names from standalone Override camera MDLs."},
                 "room_shapes": {"type": "boolean", "description": "Include archived LYT/VIS names and ARE room order."},
                 "all_files": {"type": "boolean", "description": "Include unindexed regular file paths from the installation."},
                 "dry_run": {"type": "boolean"},
@@ -2207,6 +2208,11 @@ pub fn build_argv(
             argv.push("install-layout".into());
             flag(&mut argv, "table-shapes", a.bool("table_shapes")?);
             flag(&mut argv, "room-shapes", a.bool("room_shapes")?);
+            flag(
+                &mut argv,
+                "camera-model-shapes",
+                a.bool("camera_model_shapes")?,
+            );
             flag(&mut argv, "all-files", a.bool("all_files")?);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);

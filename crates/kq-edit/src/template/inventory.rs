@@ -13,13 +13,15 @@ use serde::Serialize;
 use crate::{EditError, Result};
 
 use super::retail_layout::{portable_member, portable_segment, TableShape, EMPTY_ROOM};
-use super::{STARTER_CURSOR_BIF, STARTER_MODULE};
+use super::{camera_model, STARTER_CURSOR_BIF, STARTER_MODULE};
 
 /// The names-only subset accepted by `init-game --layout`.
 #[derive(Debug, Serialize)]
 pub struct IndexedLayout {
     pub game: Game,
     pub files: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub loose_camera_models: BTreeMap<String, Vec<String>>,
     pub capsule_members: BTreeMap<String, BTreeSet<String>>,
     pub bif_members: BTreeMap<String, BTreeSet<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -130,6 +132,7 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
     Ok(IndexedLayout {
         game: index.game,
         files: files.into_values().collect(),
+        loose_camera_models: BTreeMap::new(),
         capsule_members,
         bif_members,
         bif_table_shapes: BTreeMap::new(),
@@ -354,6 +357,40 @@ pub fn capture_room_shapes(index: &Index, layout: &mut IndexedLayout) -> Result<
         .filter(|name| !listed.contains(name))
         .collect();
     layout.bif_missing_room_resources = missing.into_iter().collect();
+    Ok(())
+}
+
+/// Capture clip names from camera models with no indexed MDX companion.
+pub fn capture_camera_model_shapes(index: &Index, layout: &mut IndexedLayout) -> Result<()> {
+    let companions: BTreeSet<_> = index
+        .resources
+        .iter()
+        .filter(|resource| resource.restype.extension() == Some("mdx"))
+        .map(|resource| resource.resref.to_ascii_lowercase())
+        .collect();
+    for resource in &index.resources {
+        if index.source(resource).kind != SourceKind::Override
+            || resource.restype.extension() != Some("mdl")
+            || companions.contains(&resource.resref.to_ascii_lowercase())
+        {
+            continue;
+        }
+        let file = index.file(resource);
+        let relative = file.strip_prefix(&index.root).map_err(|_| {
+            invalid(
+                &index.virt_path(resource),
+                "model is outside the installation",
+            )
+        })?;
+        let path = portable_path(relative)?;
+        let Some(name) = super::retail_layout::override_model_name(&path) else {
+            continue;
+        };
+        let bytes = read_resource(index, resource)?;
+        if let Some(clips) = camera_model::capture(&bytes, file, name) {
+            layout.loose_camera_models.insert(path, clips);
+        }
+    }
     Ok(())
 }
 

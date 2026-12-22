@@ -752,6 +752,100 @@ fn mcp_init_game_reports_retail_layout_gaps() {
 }
 
 #[test]
+fn install_layout_round_trips_standalone_camera_models() {
+    for game in ["k1", "k2"] {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = dir.path().join("camera-layout.json");
+        let root = dir.path().join("source");
+        let output = dir.path().join("camera-export.json");
+        let regenerated = dir.path().join("regenerated");
+        let path = "override/SampleCamera.mdl";
+        let clips = json!(["Arrival", "Departure"]);
+        std::fs::write(
+            &layout,
+            serde_json::to_vec(&json!({
+                "game": game,
+                "files": [path],
+                "loose_camera_models": {(path): clips}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let built = session(
+            dir.path(),
+            &[call(
+                1,
+                "kq_init_game",
+                json!({"game":game,"output":root,"layout":layout}),
+            )],
+        );
+        assert_eq!(built[0]["result"]["isError"], false, "{built:?}");
+        let bytes = std::fs::read(root.join(path)).unwrap();
+        assert_eq!(&bytes[8..12], &[0, 0, 0, 0], "MDX byte count");
+        assert!(!root.join("override/SampleCamera.mdx").exists());
+
+        let exported = session(
+            &root,
+            &[call(
+                2,
+                "kq_install_layout",
+                json!({"output":output,"camera_model_shapes":true}),
+            )],
+        );
+        assert_eq!(exported[0]["result"]["isError"], false, "{exported:?}");
+        let exported = std::fs::read(&output).unwrap();
+        let projected: Value = serde_json::from_slice(&exported).unwrap();
+        assert_eq!(projected["loose_camera_models"][path], clips);
+        let cli = Command::new(env!("CARGO_BIN_EXE_kq"))
+            .args(["--no-cache", "-i"])
+            .arg(&root)
+            .args(["install-layout", "--camera-model-shapes"])
+            .output()
+            .unwrap();
+        assert!(
+            cli.status.success(),
+            "{}",
+            String::from_utf8_lossy(&cli.stderr)
+        );
+        assert_eq!(cli.stdout, exported);
+        let rebuilt = session(
+            dir.path(),
+            &[call(
+                3,
+                "kq_init_game",
+                json!({"game":game,"output":regenerated,"layout":output}),
+            )],
+        );
+        assert_eq!(rebuilt[0]["result"]["isError"], false, "{rebuilt:?}");
+        assert_eq!(std::fs::read(regenerated.join(path)).unwrap(), bytes);
+        assert!(!regenerated.join("override/SampleCamera.mdx").exists());
+
+        let bad = dir.path().join("conflict.json");
+        let rejected = dir.path().join("rejected");
+        std::fs::write(
+            &bad,
+            serde_json::to_vec(&json!({
+                "game": game,
+                "files": [path, "override/SampleCamera.mdx"],
+                "loose_camera_models": {(path): clips}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let result = session(
+            dir.path(),
+            &[call(
+                4,
+                "kq_init_game",
+                json!({"game":game,"output":rejected,"layout":bad}),
+            )],
+        );
+        assert_eq!(result[0]["result"]["isError"], true, "{result:?}");
+        assert!(!rejected.exists());
+    }
+}
+
+#[test]
 fn install_layout_exports_room_names_for_fresh_generation() {
     let dir = tempfile::tempdir().unwrap();
     let layout = dir.path().join("layout.json");
