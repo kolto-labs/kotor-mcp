@@ -1179,7 +1179,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             json!({
                 "output": {"type": "string", "description": "Destination layout JSON file."},
                 "table_shapes": {"type": "boolean", "description": "Include BIF 2DA column names and row labels."},
-                "room_shapes": {"type": "boolean", "description": "Include archived LYT/VIS names and ARE room order."},
+                "room_shapes": {"type": "boolean", "description": "Include LYT/VIS names from archives and Override, and archived ARE room order."},
                 "all_files": {"type": "boolean", "description": "Include unindexed regular file paths from the installation."},
                 "dry_run": {"type": "boolean"},
                 "no_backup": {"type": "boolean"}

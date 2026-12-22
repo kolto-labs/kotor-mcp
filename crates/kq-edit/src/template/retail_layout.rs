@@ -36,6 +36,8 @@ pub struct RetailLayout {
     #[serde(default)]
     pub capsule_visibility_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     #[serde(default)]
+    pub loose_room_shapes: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
     pub capsule_git_instances: BTreeMap<String, BTreeMap<String, GitInstances>>,
     #[serde(default)]
     pub capsule_dialogues: BTreeMap<String, BTreeMap<String, DialogueShape>>,
@@ -230,6 +232,8 @@ pub struct RetailLayoutReport {
     pub capsule_room_layouts: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub capsule_visibility_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub loose_room_shapes: BTreeMap<String, Vec<String>>,
     #[serde(skip)]
     capsule_git_instances: BTreeMap<String, BTreeMap<String, GitInstances>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -394,6 +398,20 @@ fn extension(path: &str) -> String {
         .to_ascii_lowercase()
 }
 
+fn normalize_room_names(names: &mut [String], unique: bool) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for name in names {
+        if name != EMPTY_ROOM && !model_name(name) {
+            return Err(invalid(name, "expected a room model name"));
+        }
+        name.make_ascii_lowercase();
+        if unique && !seen.insert(name.clone()) {
+            return Err(invalid(name, "expected a unique visibility observer name"));
+        }
+    }
+    Ok(())
+}
+
 fn has_capsule_room_shape(
     shapes: &BTreeMap<String, BTreeMap<String, Vec<String>>>,
     archive: &str,
@@ -479,6 +497,27 @@ pub(super) fn plan(
         }
     }
 
+    let mut loose_room_shapes = BTreeMap::new();
+    for (path, names) in &layout.loose_room_shapes {
+        let key = path.to_ascii_lowercase();
+        let ext = extension(&key);
+        if !key.starts_with("override/")
+            || !matches!(ext.as_str(), "lyt" | "vis")
+            || !requested.contains_key(&key)
+            || tree.get(&key).is_some_and(|(_, is_file)| *is_file)
+        {
+            return Err(invalid(
+                path,
+                "expected a listed loose LYT or VIS in Override",
+            ));
+        }
+        let mut names = names.clone();
+        normalize_room_names(&mut names, ext == "vis")?;
+        if loose_room_shapes.insert(key, names).is_some() {
+            return Err(invalid(path, "duplicate loose room shape"));
+        }
+    }
+
     let mut report = RetailLayoutReport {
         starter_files: Vec::new(),
         generated_files: Vec::new(),
@@ -488,6 +527,7 @@ pub(super) fn plan(
         capsule_area_rooms: BTreeMap::new(),
         capsule_room_layouts: BTreeMap::new(),
         capsule_visibility_rooms: BTreeMap::new(),
+        loose_room_shapes: BTreeMap::new(),
         capsule_git_instances: BTreeMap::new(),
         shaped_capsule_gits: BTreeMap::new(),
         shaped_capsule_dialogues: BTreeMap::new(),
@@ -545,6 +585,11 @@ pub(super) fn plan(
             bif_model_parts.contains(&format!("{name}.mdl"))
                 && bif_model_parts.contains(&format!("{name}.mdx"))
         });
+        if let Some(names) = loose_room_shapes.remove(&key) {
+            report.loose_room_shapes.insert(actual.clone(), names);
+            report.generated_files.push(actual);
+            continue;
+        }
         if extension(&actual) == "bif" || paired_override || resource(&actual)?.is_some() {
             report.generated_files.push(actual);
         } else {
@@ -757,16 +802,7 @@ pub(super) fn plan(
     ] {
         for shapes in plans.values_mut() {
             for names in shapes.values_mut() {
-                let mut seen = BTreeSet::new();
-                for name in names {
-                    if name != EMPTY_ROOM && !model_name(name) {
-                        return Err(invalid(name, "expected a room model name"));
-                    }
-                    name.make_ascii_lowercase();
-                    if unique && !seen.insert(name.clone()) {
-                        return Err(invalid(name, "expected a unique visibility observer name"));
-                    }
-                }
+                normalize_room_names(names, unique)?;
             }
         }
     }
@@ -1089,6 +1125,12 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                 })?;
             }
             archive.to_bytes()?
+        } else if let Some(names) = report.loose_room_shapes.get(path) {
+            if ext == "lyt" {
+                fixture_lyt(names)?
+            } else {
+                fixture_vis(names)?
+            }
         } else if let Some(size) = report.bmp_sizes.get(path) {
             fixture_files::bmp(*size)
         } else if let Some(name) = override_model_name(path) {
@@ -1410,6 +1452,7 @@ mod tests {
             bif_visibility_rooms: BTreeMap::new(),
             capsule_room_layouts: BTreeMap::new(),
             capsule_visibility_rooms: BTreeMap::new(),
+            loose_room_shapes: BTreeMap::new(),
             bif_missing_room_resources: Vec::new(),
             dialog_tlk: Some(TalkTableShape {
                 entry_count: 8,
@@ -1678,6 +1721,7 @@ mod tests {
                 capsule_area_rooms: BTreeMap::new(),
                 capsule_room_layouts: BTreeMap::new(),
                 capsule_visibility_rooms: BTreeMap::new(),
+                loose_room_shapes: BTreeMap::new(),
                 capsule_git_instances: BTreeMap::new(),
                 capsule_dialogues: BTreeMap::new(),
                 bif_dialogues: BTreeMap::new(),

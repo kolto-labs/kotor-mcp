@@ -760,7 +760,15 @@ fn install_layout_exports_room_names_for_fresh_generation() {
     let regenerated = dir.path().join("regenerated");
     let source = json!({
         "game":"k2",
-        "files":["data/layouts.bif","modules/inventory.rim"],
+        "files":[
+            "data/layouts.bif","modules/inventory.rim",
+            "override/Relay.lyt","override/relay.vis","override/nested/Relay.lyt"
+        ],
+        "loose_room_shapes":{
+            "override/Relay.lyt":["room_c","****","room_d"],
+            "override/relay.vis":["room_e"],
+            "override/nested/Relay.lyt":["room_f"]
+        },
         "bif_members":{"data/layouts.bif":["relay.lyt","relay.vis","room_a.mdl","room_a.mdx"]},
         "bif_room_layouts":{"relay":["room_a","****","room_a"]},
         "bif_visibility_rooms":{"relay":["room_b"]},
@@ -789,7 +797,7 @@ fn install_layout_exports_room_names_for_fresh_generation() {
         )],
     );
     assert_eq!(preview[0]["result"]["isError"], false, "{preview:?}");
-    assert_eq!(preview[0]["result"]["structuredContent"]["room_shapes"], 5);
+    assert_eq!(preview[0]["result"]["structuredContent"]["room_shapes"], 8);
     assert!(!exported.exists());
 
     let export = session(
@@ -810,6 +818,7 @@ fn install_layout_exports_room_names_for_fresh_generation() {
         "capsule_area_rooms",
         "capsule_room_layouts",
         "capsule_visibility_rooms",
+        "loose_room_shapes",
     ] {
         assert_eq!(projected[field], source[field], "{field}");
     }
@@ -835,7 +844,13 @@ fn install_layout_exports_room_names_for_fresh_generation() {
         )],
     );
     assert_eq!(replay[0]["result"]["isError"], false, "{replay:?}");
-    for path in ["data/layouts.bif", "modules/inventory.rim"] {
+    for path in [
+        "data/layouts.bif",
+        "modules/inventory.rim",
+        "override/Relay.lyt",
+        "override/relay.vis",
+        "override/nested/Relay.lyt",
+    ] {
         assert_eq!(
             std::fs::read(regenerated.join(path)).unwrap(),
             std::fs::read(root.join(path)).unwrap(),

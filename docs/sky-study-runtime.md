@@ -155,6 +155,10 @@ For a module-local layout or visibility resource, list it in the archive's
 filename. For example, `"capsule_room_layouts": {"modules/sample.mod":
 {"sample.lyt": ["room_a", "****"]}}` generates two ordered room slots inside
 that MOD. The separate VIS observer list can differ from the LYT rooms.
+For loose files in Override, list the full path in files and add that
+same path to loose_room_shapes. Each entry supplies the ordered LYT
+room names or the VIS observers. The generator writes new positions and
+empty visibility links, keeping the loose copy separate from archived copies.
 
 Set `dialog_tlk` to pad the root talk table to a specific entry count.
 For example, `"dialog_tlk": {"entry_count": 100, "entries": [{"strref": 42, "text": "Original caption"}]}`
