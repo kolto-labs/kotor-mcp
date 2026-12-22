@@ -14,6 +14,7 @@ pub(super) struct Collision {
     pub vertices: Vec<Vertex>,
     pub triangles: Vec<[u16; 3]>,
     pub header_appearance: MeshHeaderAppearance,
+    pub has_uv1: bool,
     surfaces: Vec<u32>,
     tree: Vec<AabbEntry>,
 }
@@ -40,6 +41,8 @@ pub(super) fn read<'a>(
         ..Default::default()
     };
     let mut positions = Vec::new();
+    let mut tverts = None;
+    let mut face_uvs = Vec::new();
     let mut parent_seen = false;
     let mut braced = false;
     let mut seen = std::collections::HashSet::new();
@@ -90,18 +93,30 @@ pub(super) fn read<'a>(
                     })?;
                 }
                 ("verts", [count]) => positions = rows(lines, count, numbers::<3>)?,
+                ("tverts", [count]) => {
+                    tverts = Some(rows(lines, count, |row| match row {
+                        [u, v] => numbers::<2>(&[u, v]),
+                        [u, v, w] => {
+                            numbers::<1>(&[w])?;
+                            numbers::<2>(&[u, v])
+                        }
+                        _ => bail!("expected two or three collision texture coordinates"),
+                    })?);
+                }
                 ("faces", [count]) => {
-                    for (indices, surface) in rows(lines, count, |row| {
+                    for (indices, uv_indices, surface) in rows(lines, count, |row| {
                         let [a, b, c, group, u, v, w, surface] = row else {
                             bail!("expected eight face columns");
                         };
                         let _: u32 = group.parse()?;
-                        for index in [u, v, w] {
-                            let _: i32 = index.parse()?;
-                        }
-                        Ok(([a.parse()?, b.parse()?, c.parse()?], surface.parse()?))
+                        Ok((
+                            [a.parse()?, b.parse()?, c.parse()?],
+                            [u.parse::<i32>()?, v.parse()?, w.parse()?],
+                            surface.parse()?,
+                        ))
                     })? {
                         collision.triangles.push(indices);
+                        face_uvs.push(uv_indices);
                         collision.surfaces.push(surface);
                     }
                 }
@@ -135,10 +150,59 @@ pub(super) fn read<'a>(
                 "AABB node needs its root parent and explicit tree"
             );
             collision.vertices = vertices_with_normals(&positions, &collision.triangles)?;
+            if let Some(tverts) = tverts {
+                assign_uvs(
+                    &mut collision.vertices,
+                    &collision.triangles,
+                    &face_uvs,
+                    &tverts,
+                )?;
+                collision.has_uv1 = true;
+            }
             return Ok(collision);
         }
     }
     bail!("unterminated AABB node")
+}
+
+fn assign_uvs(
+    vertices: &mut [Vertex],
+    triangles: &[[u16; 3]],
+    face_uvs: &[[i32; 3]],
+    tverts: &[[f32; 2]],
+) -> Result<()> {
+    // An explicitly aligned table also supplies UVs for unreferenced vertices.
+    if tverts.len() == vertices.len()
+        && triangles
+            .iter()
+            .zip(face_uvs)
+            .all(|(face, uvs)| face.map(i32::from) == *uvs)
+    {
+        for (vertex, uv) in vertices.iter_mut().zip(tverts) {
+            vertex.uv = *uv;
+        }
+        return Ok(());
+    }
+    let mut assigned = vec![None; vertices.len()];
+    for (face, uvs) in triangles.iter().zip(face_uvs) {
+        for (&vertex, &index) in face.iter().zip(uvs) {
+            let uv = *tverts
+                .get(usize::try_from(index).context("negative collision UV index")?)
+                .context("collision UV index outside texture coordinate table")?;
+            let slot = &mut assigned[usize::from(vertex)];
+            ensure!(
+                slot.is_none_or(
+                    |previous: [f32; 2]| previous.map(f32::to_bits) == uv.map(f32::to_bits)
+                ),
+                "collision vertex {vertex} has conflicting per-face UVs"
+            );
+            *slot = Some(uv);
+        }
+    }
+    for (vertex, uv) in vertices.iter_mut().zip(assigned) {
+        vertex.uv = uv.context("collision UVs must cover every stored vertex")?;
+    }
+    Ok(())
 }
 
 fn read_entry(row: &[&str]) -> Result<AabbEntry> {
@@ -240,11 +304,27 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node, counted: bool) ->
         let p = vertex.position;
         writeln!(out, "    {} {} {}", p.x, p.y, p.z)?;
     }
+    let has_uv1 = !mesh.tverts.is_empty();
+    if has_uv1 {
+        ensure!(
+            mesh.tverts.len() == mesh.verts.len(),
+            "incomplete collision UV channel"
+        );
+        writeln!(out, "  tverts {}", mesh.tverts.len())?;
+        for uv in &mesh.tverts {
+            writeln!(out, "    {} {} 0", uv.x, uv.y)?;
+        }
+    }
     writeln!(out, "  faces {}", mesh.faces.len())?;
     for face in &mesh.faces {
+        let [u, v, w] = if has_uv1 {
+            [face.v1, face.v2, face.v3]
+        } else {
+            [0; 3]
+        };
         writeln!(
             out,
-            "    {} {} {} 1 0 0 0 {}",
+            "    {} {} {} 1 {u} {v} {w} {}",
             face.v1, face.v2, face.v3, face.material
         )?;
     }
