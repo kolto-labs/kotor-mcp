@@ -46,14 +46,28 @@ play() {
     sleep 1
     xdotool mousemove --window "$window" 400 358 click 1
     await_event "Loading module 'study'"
-    # Refresh the input after loading and inspect both crossings after shutdown.
-    for key in w s; do
-        for ((pulse = 0; pulse < 12; pulse++)); do
-            xdotool keydown "$key"
-            sleep 0.9
-            xdotool keyup "$key"
-            sleep 0.1
-        done
+    sleep 3
+    for pulse in {1..22}; do
+        xdotool keydown w
+        sleep 0.9
+        xdotool keyup w
+        sleep 0.1
+        if grep -Fq "[global] Study threshold crossed for the first time." engine.log; then
+            xdotool keydown w
+            sleep 2
+            xdotool keyup w
+            break
+        fi
+    done
+    xdotool windowfocus --sync "$window"
+    for pulse in {1..22}; do
+        xdotool keydown s
+        sleep 0.9
+        xdotool keyup s
+        sleep 0.1
+        if grep -Fq "[global] Study threshold crossed again." engine.log; then
+            break
+        fi
     done
 
     # Deliver the same window-close request a window manager would send.
@@ -170,7 +184,7 @@ for game in k1 k2; do
     manifest "$dir/repeat" >"$dir/repeat.sha256"
     diff -u "$dir/before.sha256" "$dir/repeat.sha256"
     XDG_CONFIG_HOME="$dir/config" XDG_DATA_HOME="$dir/data" \
-        timeout --kill-after=5s 70s xvfb-run -a -e "$dir/xvfb.log" -s '-screen 0 800x600x24' \
+        timeout --kill-after=5s 100s xvfb-run -a -e "$dir/xvfb.log" -s '-screen 0 800x600x24' \
         bash "$script" --play "$dir/root" "$dir/runtime"
     manifest "$dir/root" >"$dir/after.sha256"
     diff -u "$dir/before.sha256" "$dir/after.sha256"
