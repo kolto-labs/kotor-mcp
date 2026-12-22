@@ -2293,6 +2293,8 @@ fn full_session_against_a_loose_folder() {
         "kq_set",
         "kq_compile",
         "kq_reconstruct",
+        "kq_recover_nss",
+        "kq_nss_families",
         "kq_mod_install",
         "kq_unset",
         "kq_add",

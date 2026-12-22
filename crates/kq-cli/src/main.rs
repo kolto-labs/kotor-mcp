@@ -67,12 +67,14 @@ mod cmd {
     pub mod module_entry;
     mod native_edit;
     pub mod new;
+    pub mod nss_families;
     pub mod pack;
     pub mod patch;
     pub mod path_build;
     pub mod placeable_add;
     pub mod placeable_build;
     pub mod reconstruct;
+    pub mod recover_nss;
     pub mod rm;
     pub mod save;
     mod script_audit;
@@ -203,6 +205,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Rank possible shared helpers in decompiled module scripts.
+    NssFamilies(cmd::nss_families::Args),
+    /// Print an NSS reconstruction only if it compiles to the supplied NCS.
+    RecoverNss(cmd::recover_nss::Args),
     /// Create an original Sky Study game root in a new directory.
     InitGame(cmd::init_game::Args),
     /// Export indexed installation paths and archive member names for init-game.
@@ -446,6 +452,8 @@ fn main() -> ExitCode {
         Command::Compile(a) => cmd::compile::run(&ctx, a),
         Command::Reconstruct(a) => cmd::reconstruct::run(&ctx, a),
         Command::Delta(a) => cmd::delta::run(&ctx, *a),
+        Command::RecoverNss(a) => cmd::recover_nss::run(&ctx, a),
+        Command::NssFamilies(a) => cmd::nss_families::run(&ctx, a),
         Command::ModuleDiff(a) => cmd::module_diff::run(&ctx, a),
         Command::InstallDiff(a) => cmd::install_diff::run(&ctx, a),
         Command::Patch(a) => cmd::patch::run(&ctx, a),
