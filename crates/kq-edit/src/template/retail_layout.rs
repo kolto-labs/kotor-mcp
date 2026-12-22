@@ -980,6 +980,7 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
     };
     let bytes = match ext.as_str() {
         "wav" => menu::tone(0, FIXTURE_WAVE_MILLISECONDS),
+        "bik" => include_bytes!("media/study.bik").to_vec(),
         "mp3" => include_bytes!("media/study_tone.mp3").to_vec(),
         "lip" => LipFile {
             length: menu::tone_frame_count(FIXTURE_WAVE_MILLISECONDS) as f32
@@ -1389,6 +1390,7 @@ mod tests {
                 "Override/Orphan.MDL",
                 "Override/SaveLoad_P.GUI",
                 "streamvoice/sample.wav",
+                "Movies/Sample.BIK",
                 "streammusic/OriginalTone.MP3",
                 "swkotor2.exe",
                 "dialog.tlk",
@@ -1488,6 +1490,9 @@ mod tests {
                 .unwrap();
         assert_eq!(report.starter_files, ["dialog.tlk"]);
         assert_eq!(report.dialog_tlk_entry_count, Some(8));
+        let movie = fs::read(root.join("Movies/Sample.BIK")).unwrap();
+        assert_eq!(movie, include_bytes!("media/study.bik"));
+        assert_eq!(&movie[..4], b"BIKi");
         let tlk =
             odyssey_formats::tlk::TlkFile::load(root.join("dialog.tlk").to_str().unwrap()).unwrap();
         assert_eq!(tlk.count(), 8);
