@@ -636,19 +636,7 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node, counted: bool) ->
             face.v1, face.v2, face.v3, face.material
         )?;
     }
-    // The binary reader visits right before left. Reconstruct the shape
-    // before emitting the left-first preorder used by flat ASCII.
-    let mut children = vec![None; node.aabb.len()];
-    let mut roots = Vec::new();
-    for (index, entry) in node.aabb.iter().enumerate().rev() {
-        if entry.face == -1 {
-            let right = roots.pop().context("missing right AABB child")?;
-            let left = roots.pop().context("missing left AABB child")?;
-            children[index] = Some((left, right));
-        }
-        roots.push(index);
-    }
-    ensure!(roots == [0], "binary AABB rows must describe a single tree");
+    let children = binary_children(&node.aabb)?;
     let mut pending = vec![0];
     let mut prefix = if counted {
         writeln!(out, "  aabb {}", node.aabb.len())?;
@@ -680,6 +668,27 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node, counted: bool) ->
     }
     writeln!(out, "endnode")?;
     Ok(())
+}
+
+// The binary reader visits right before left. Recover each child from that
+// traversal so semantic comparisons need not depend on native offsets.
+pub(super) fn binary_children(entries: &[AabbNode]) -> Result<Vec<Option<(usize, usize)>>> {
+    let mut children = vec![None; entries.len()];
+    let mut roots = Vec::new();
+    for (index, entry) in entries.iter().enumerate().rev() {
+        if entry.face == -1 {
+            ensure!(
+                entry.left > 0 && entry.right > 0,
+                "missing binary AABB child offset"
+            );
+            let right = roots.pop().context("missing right AABB child")?;
+            let left = roots.pop().context("missing left AABB child")?;
+            children[index] = Some((left, right));
+        }
+        roots.push(index);
+    }
+    ensure!(roots == [0], "binary AABB rows must describe a single tree");
+    Ok(children)
 }
 
 #[cfg(test)]

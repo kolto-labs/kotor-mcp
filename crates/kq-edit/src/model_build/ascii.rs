@@ -69,6 +69,7 @@ struct Geometry {
     statistics: StoredStatistics,
     position: [f32; 3],
     orientation: Option<[f32; 4]>,
+    controller_orientation: Option<[f32; 4]>,
     scale: Option<f32>,
     alpha: Option<f32>,
     self_illumination: Option<[f32; 3]>,
@@ -341,6 +342,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
     let TileAscii {
         meshes,
         mesh_transforms,
+        mesh_controller_orientations,
         mesh_appearance,
         mesh_header_appearances,
         face_materials,
@@ -379,6 +381,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
             && groups.is_empty()
             && attachments.is_empty()
             && mesh_transforms.is_empty()
+            && mesh_controller_orientations.is_empty()
             && mesh_appearance.is_empty()
             && mesh_header_appearances.is_empty()
             && face_materials.is_empty(),
@@ -405,6 +408,7 @@ pub(super) struct TileAscii {
     pub supermodel: Option<String>,
     pub meshes: Vec<NamedMesh>,
     pub mesh_transforms: Vec<odyssey_formats::mdl::TileMeshTransform>,
+    pub mesh_controller_orientations: Vec<(String, [f32; 4])>,
     pub mesh_appearance: Vec<TileMeshAppearance>,
     pub mesh_header_appearances: Vec<(String, MeshHeaderAppearance)>,
     pub face_materials: Vec<(usize, Vec<u32>)>,
@@ -454,6 +458,10 @@ impl TileAscii {
 }
 
 pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
+    parse_tile_geometry(text, false)
+}
+
+fn parse_tile_geometry(text: &str, allow_empty_render_mesh: bool) -> Result<TileAscii> {
     let mut lines = text
         .trim_start_matches('\u{feff}')
         .lines()
@@ -628,6 +636,9 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 (Section::Mesh, "scale", values) => {
                     let [scale] = numbers(values)?;
                     geometry.scale = Some(scale);
+                }
+                (Section::Mesh, "controllerorientationquat", values) => {
+                    geometry.controller_orientation = Some(numbers(values)?);
                 }
                 (Section::Mesh, "orientationquat", values) => {
                     geometry.orientation = Some(numbers(values)?);
@@ -904,6 +915,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let name = name.context("missing model name")?;
     let mut encoded_meshes = Vec::with_capacity(meshes.len());
     let mut mesh_transforms = Vec::new();
+    let mut mesh_controller_orientations = Vec::new();
     let mut mesh_appearance = Vec::new();
     let mut mesh_header_appearances = Vec::new();
     let mut face_materials = Vec::new();
@@ -939,7 +951,13 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
             ));
         }
         let orientation = geometry.orientation.unwrap_or([0., 0., 0., 1.]);
-        if geometry.scale.is_some() || has_mesh_transform(geometry.position, orientation) {
+        if let Some(controller) = geometry.controller_orientation {
+            mesh_controller_orientations.push((node.clone(), controller));
+        }
+        if geometry.scale.is_some()
+            || geometry.controller_orientation.is_some()
+            || has_mesh_transform(geometry.position, orientation)
+        {
             mesh_transforms.push(odyssey_formats::mdl::TileMeshTransform {
                 mesh_index: index,
                 position: geometry.position,
@@ -975,7 +993,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
             ));
         }
         mesh_statistics.push((node.clone(), std::mem::take(&mut geometry.statistics)));
-        let (mesh, deformation) = geometry.into_mesh(name)?;
+        let (mesh, deformation) = geometry.into_mesh(name, allow_empty_render_mesh)?;
         encoded_meshes.push((node, mesh));
         match deformation {
             Some(Deformation::Dangly(dangly)) => deformations.push((index, dangly)),
@@ -998,6 +1016,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         supermodel,
         meshes: encoded_meshes,
         mesh_transforms,
+        mesh_controller_orientations,
         mesh_appearance,
         mesh_header_appearances,
         face_materials,
@@ -1033,7 +1052,11 @@ enum Deformation {
 struct CancelledSmoothingNormal(usize);
 
 impl Geometry {
-    fn into_mesh(mut self, name: &str) -> Result<(StaticMesh, Option<Deformation>)> {
+    fn into_mesh(
+        mut self,
+        name: &str,
+        allow_empty_render_mesh: bool,
+    ) -> Result<(StaticMesh, Option<Deformation>)> {
         let source_vertices = self
             .inline_vertices
             .as_ref()
@@ -1052,7 +1075,15 @@ impl Geometry {
                 .transpose()?
         };
         let texture = self.texture.context("missing diffuse texture")?;
-        ensure!(!self.faces.is_empty(), "missing triangle faces");
+        let empty_render_mesh = allow_empty_render_mesh
+            && deformation.is_none()
+            && self.lightsaber.is_none()
+            && self.lightmap.is_none()
+            && source_vertices == 0;
+        ensure!(
+            !self.faces.is_empty() || empty_render_mesh,
+            "missing triangle faces"
+        );
         if let Some(lightmapped) = self.lightmapped {
             ensure!(
                 lightmapped == self.lightmap.is_some(),
@@ -1315,7 +1346,7 @@ pub(super) fn export_with_supermodel(
     };
     let header_text = model_header(&model.name, supermodel, header);
     let matches_input = |text: &str| -> Result<bool> {
-        let compiled = super::encode_tile_with_supermodel(game, &parse_tile(text)?, parent)?;
+        let compiled = super::encode_tile_with_supermodel(game, &parse_tile(text)?, parent, None)?;
         Ok(compiled.mdl == mdl && compiled.mdx == mdx)
     };
     let animations = super::animation::project_clips(&model, &root.children, &packed)?;
@@ -1497,6 +1528,7 @@ fn decoded_header(model: &kq_format::mdl::Model) -> Result<AsciiHeader> {
 pub(super) fn parse_model(
     model: &kq_format::mdl::Model,
     use_stored_vertices: bool,
+    allow_empty_render_mesh: bool,
 ) -> Result<TileAscii> {
     use kq_format::mdl::NodeKind;
     let root = model.root.as_deref().context("model has no root node")?;
@@ -1575,7 +1607,10 @@ pub(super) fn parse_model(
         )
     };
     if use_stored_vertices {
-        return parse_tile(&project(VertexProjectionMode::Stored)?);
+        return parse_tile_geometry(
+            &project(VertexProjectionMode::Stored)?,
+            allow_empty_render_mesh,
+        );
     }
     let flat = project(VertexProjectionMode::Flat)?;
     match parse_tile(&flat) {
@@ -1767,6 +1802,7 @@ fn write_lightsaber(text: &mut String, parent: &str, node: &kq_format::mdl::Node
     writeln!(text, "node lightsaber {}\n{{", node.name)?;
     writeln!(text, "  parent {parent}\n  bitmap {}", mesh.bitmap)?;
     write_header_appearance(text, mesh)?;
+    write_distinct_mesh_orientation(text, node, false)?;
     write_mesh_transform(text, node, false)?;
     writeln!(text, "  inv_count {first} {second}")?;
     writeln!(text, "  verts {}", mesh.verts.len())?;
@@ -1873,6 +1909,27 @@ pub(super) fn mesh_static_value<const N: usize>(
     Ok(Some(values))
 }
 
+fn write_distinct_mesh_orientation(
+    text: &mut String,
+    node: &kq_format::mdl::Node,
+    pykotor: bool,
+) -> Result<()> {
+    use std::fmt::Write;
+
+    let q = node.orientation;
+    if let Some(rotation) = mesh_static_value::<4>(node, 20, "orientation")? {
+        if rotation.map(f32::to_bits) != [q.x, q.y, q.z, q.w].map(f32::to_bits) {
+            ensure!(
+                !pykotor,
+                "use native mdl-ascii for distinct mesh orientations"
+            );
+            let [x, y, z, w] = rotation;
+            writeln!(text, "  controllerorientationquat {x} {y} {z} {w}")?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn write_mesh_transform(
     text: &mut String,
     node: &kq_format::mdl::Node,
@@ -1944,6 +2001,7 @@ fn write_mesh(
     }
     writeln!(text, "  parent {name}\n  bitmap {}", mesh.bitmap)?;
     write_header_appearance(text, mesh)?;
+    write_distinct_mesh_orientation(text, node, pykotor)?;
     write_mesh_transform(text, node, pykotor)?;
     write_uv_animation(text, mesh)?;
     write_inverted_counter(text, node)?;
@@ -2297,7 +2355,7 @@ donemodel room
             let pair = super::super::encode_tile(game, &parse_tile(source).unwrap()).unwrap();
             let path = std::path::Path::new("room.mdl");
             let model = kq_format::mdl::read_with_mdx(&pair.mdl, &pair.mdx, path).unwrap();
-            let document = parse_model(&model, false).unwrap();
+            let document = parse_model(&model, false, false).unwrap();
             let rebuilt = super::super::encode_tile(game, &document).unwrap();
             assert_eq!((rebuilt.mdl, rebuilt.mdx), (pair.mdl, pair.mdx));
         }
