@@ -1182,6 +1182,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
                 "room_shapes": {"type": "boolean", "description": "Include archived and loose Override LYT/VIS names and archived ARE room order."},
                 "talk_table_shape": {"type": "boolean", "description": "Include the master talk table entry count without exporting strings."},
                 "all_files": {"type": "boolean", "description": "Include unindexed regular file paths from the installation."},
+                "audio_shapes": {"type": "boolean", "description": "Identify loose MP3 paths that use a RIFF/WAVE container."},
                 "dry_run": {"type": "boolean"},
                 "no_backup": {"type": "boolean"}
             }),
@@ -2212,6 +2213,7 @@ pub fn build_argv(
             argv.push("install-layout".into());
             flag(&mut argv, "table-shapes", a.bool("table_shapes")?);
             flag(&mut argv, "room-shapes", a.bool("room_shapes")?);
+            flag(&mut argv, "audio-shapes", a.bool("audio_shapes")?);
             flag(&mut argv, "talk-table-shape", a.bool("talk_table_shape")?);
             flag(&mut argv, "all-files", a.bool("all_files")?);
             opt(&mut argv, "output", a.str("output")?);
