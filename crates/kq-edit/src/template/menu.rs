@@ -26,6 +26,11 @@ const HOVER_SOUND: &str = "streamsounds/study_hover.wav";
 const CLICK_SOUND: &str = "streamsounds/study_click.wav";
 
 pub(super) const SOUND_PATHS: [&str; 3] = [SOUND_TABLE, HOVER_SOUND, CLICK_SOUND];
+pub(super) const WINDOWS_SOUND_PATHS: [&str; 3] = [
+    SOUND_TABLE,
+    "StreamSounds/study_hover.wav",
+    "StreamSounds/study_click.wav",
+];
 
 pub(super) fn asset_paths() -> impl Iterator<Item = &'static str> {
     TEXTURES.into_iter().map(|(path, _)| path)
@@ -46,7 +51,7 @@ pub(super) fn write(root: &Path, game: Game) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn write_sounds(root: &Path) -> Result<()> {
+pub(super) fn write_sounds(root: &Path, [table, hover, click]: [&str; 3]) -> Result<()> {
     let sounds = twoda::build(
         &["label", "soundresref"],
         &[
@@ -55,9 +60,9 @@ pub(super) fn write_sounds(root: &Path) -> Result<()> {
             ("2", vec!["Level_Up_Notify", "study_click"]),
         ],
     );
-    fs::write(root.join(SOUND_TABLE), sounds.to_bytes()?)?;
-    fs::write(root.join(HOVER_SOUND), tone(440, 65))?;
-    fs::write(root.join(CLICK_SOUND), tone(660, 105))?;
+    fs::write(root.join(table), sounds.to_bytes()?)?;
+    fs::write(root.join(hover), tone(440, 65))?;
+    fs::write(root.join(click), tone(660, 105))?;
     Ok(())
 }
 

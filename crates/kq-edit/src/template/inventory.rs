@@ -1,25 +1,33 @@
 //! Project an installation index into names-only template inputs.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 use kq_index::{index::native_capsule_entries, read_resource, Game, Index, RootKind, SourceKind};
 use odyssey_formats::gff::{FieldValue, GffFile, GffParseOptions};
 use odyssey_formats::lyt::LytFile;
+use odyssey_formats::tlk::TlkFile;
 use odyssey_formats::twoda::TwoDaFile;
 use odyssey_formats::vis::VisFile;
 use serde::Serialize;
 
 use crate::{EditError, Result};
 
-use super::retail_layout::{portable_member, portable_segment, TableShape, EMPTY_ROOM};
-use super::{STARTER_CURSOR_BIF, STARTER_MODULE};
+use super::retail_layout::{
+    portable_member, portable_segment, TableShape, TalkTableShape, EMPTY_ROOM,
+};
+use super::{camera_model, STARTER_CURSOR_BIF, STARTER_MODULE};
 
 /// The names-only subset accepted by `init-game --layout`.
 #[derive(Debug, Serialize)]
 pub struct IndexedLayout {
     pub game: Game,
     pub files: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub riff_mp3_files: BTreeSet<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub loose_camera_models: BTreeMap<String, Vec<String>>,
     pub capsule_members: BTreeMap<String, BTreeSet<String>>,
     pub bif_members: BTreeMap<String, BTreeSet<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -28,6 +36,8 @@ pub struct IndexedLayout {
     pub bif_room_layouts: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub bif_visibility_rooms: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub loose_room_shapes: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub bif_missing_room_resources: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -36,6 +46,8 @@ pub struct IndexedLayout {
     pub capsule_room_layouts: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub capsule_visibility_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dialog_tlk: Option<TalkTableShape>,
 }
 
 /// Capture indexed file paths and physical archive members. No payloads are read.
@@ -130,15 +142,19 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
     Ok(IndexedLayout {
         game: index.game,
         files: files.into_values().collect(),
+        riff_mp3_files: BTreeSet::new(),
+        loose_camera_models: BTreeMap::new(),
         capsule_members,
         bif_members,
         bif_table_shapes: BTreeMap::new(),
         bif_room_layouts: BTreeMap::new(),
         bif_visibility_rooms: BTreeMap::new(),
+        loose_room_shapes: BTreeMap::new(),
         bif_missing_room_resources: Vec::new(),
         capsule_area_rooms: BTreeMap::new(),
         capsule_room_layouts: BTreeMap::new(),
         capsule_visibility_rooms: BTreeMap::new(),
+        dialog_tlk: None,
     })
 }
 
@@ -175,6 +191,55 @@ pub fn capture_all_file_paths(index: &Index, layout: &mut IndexedLayout) -> Resu
         }
     }
     layout.files = files.into_values().collect();
+    Ok(())
+}
+
+/// Find listed MP3 files whose MPEG frames are wrapped in RIFF/WAVE.
+pub fn capture_audio_shapes(index: &Index, layout: &mut IndexedLayout) -> Result<()> {
+    const WAVE_FORMAT_MPEGLAYER3: u16 = 0x0055;
+
+    for path in &layout.files {
+        let relative = Path::new(path);
+        if !relative
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("mp3"))
+        {
+            continue;
+        }
+        let absolute = index.root.join(relative);
+        let mut file = fs::File::open(&absolute)?;
+        let mut bytes = Vec::with_capacity(12);
+        (&mut file).take(12).read_to_end(&mut bytes)?;
+        if !bytes.starts_with(b"RIFF") || bytes.get(8..12) != Some(b"WAVE") {
+            continue;
+        }
+        file.read_to_end(&mut bytes)?;
+        let info = kq_format::wav::read(&bytes, &absolute)
+            .map_err(|error| invalid(path, &error.to_string()))?;
+        if info.encoding == Some(WAVE_FORMAT_MPEGLAYER3) {
+            layout.riff_mp3_files.insert(path.clone());
+        }
+    }
+    Ok(())
+}
+
+/// Capture only the entry count of the installation's master talk table.
+pub fn capture_talk_table_shape(index: &Index, layout: &mut IndexedLayout) -> Result<()> {
+    let path = kq_index::discover::child(&index.root, "dialog.tlk").ok_or_else(|| {
+        invalid(
+            "dialog.tlk",
+            "master talk table is missing from the installation root",
+        )
+    })?;
+    let table = TlkFile::parse(&fs::read(&path)?, &path.to_string_lossy())?;
+    let shape = TalkTableShape {
+        entry_count: u32::try_from(table.entries().len())
+            .map_err(|_| invalid("dialog.tlk", "entry count exceeds the native limit"))?,
+        entries: Vec::new(),
+    };
+    shape.plan()?;
+    layout.dialog_tlk = Some(shape);
     Ok(())
 }
 
@@ -238,21 +303,35 @@ pub fn capture_room_shapes(index: &Index, layout: &mut IndexedLayout) -> Result<
         let invalid_format =
             |error: odyssey_formats::error::PatchError| invalid(&locator(), &error.to_string());
         let (directory, names) = match (source, extension) {
-            (SourceKind::Chitin, Some("lyt")) => {
-                let (lyt, _) = LytFile::parse_compatible(&read_resource(index, resource)?)
-                    .map_err(invalid_format)?;
-                (
-                    &mut layout.bif_room_layouts,
-                    lyt.rooms.into_iter().map(|room| room.model).collect(),
-                )
-            }
-            (SourceKind::Chitin, Some("vis")) => {
-                let (vis, _) = VisFile::parse_compatible(&read_resource(index, resource)?)
-                    .map_err(invalid_format)?;
-                (
-                    &mut layout.bif_visibility_rooms,
-                    vis.rooms.into_keys().collect(),
-                )
+            (SourceKind::Chitin | SourceKind::Override, Some(ext @ ("lyt" | "vis"))) => {
+                let bytes = read_resource(index, resource)?;
+                let names = if ext == "lyt" {
+                    let (lyt, _) = LytFile::parse_compatible(&bytes).map_err(invalid_format)?;
+                    lyt.rooms.into_iter().map(|room| room.model).collect()
+                } else {
+                    let (vis, _) = VisFile::parse_compatible(&bytes).map_err(invalid_format)?;
+                    vis.rooms.into_keys().collect()
+                };
+                if source == SourceKind::Override {
+                    let relative =
+                        index
+                            .file(resource)
+                            .strip_prefix(&index.root)
+                            .map_err(|_| {
+                                invalid(&locator(), "room file is outside the installation")
+                            })?;
+                    let path = portable_path(relative)?;
+                    if layout.loose_room_shapes.insert(path, names).is_some() {
+                        return Err(invalid(&locator(), "duplicate loose room shape"));
+                    }
+                    continue;
+                }
+                let directory = if ext == "lyt" {
+                    &mut layout.bif_room_layouts
+                } else {
+                    &mut layout.bif_visibility_rooms
+                };
+                (directory, names)
             }
             (SourceKind::ModuleRim | SourceKind::ModuleMod, Some("lyt" | "vis")) => {
                 let relative = index
@@ -354,6 +433,40 @@ pub fn capture_room_shapes(index: &Index, layout: &mut IndexedLayout) -> Result<
         .filter(|name| !listed.contains(name))
         .collect();
     layout.bif_missing_room_resources = missing.into_iter().collect();
+    Ok(())
+}
+
+/// Capture clip names from camera models with no indexed MDX companion.
+pub fn capture_camera_model_shapes(index: &Index, layout: &mut IndexedLayout) -> Result<()> {
+    let companions: BTreeSet<_> = index
+        .resources
+        .iter()
+        .filter(|resource| resource.restype.extension() == Some("mdx"))
+        .map(|resource| resource.resref.to_ascii_lowercase())
+        .collect();
+    for resource in &index.resources {
+        if index.source(resource).kind != SourceKind::Override
+            || resource.restype.extension() != Some("mdl")
+            || companions.contains(&resource.resref.to_ascii_lowercase())
+        {
+            continue;
+        }
+        let file = index.file(resource);
+        let relative = file.strip_prefix(&index.root).map_err(|_| {
+            invalid(
+                &index.virt_path(resource),
+                "model is outside the installation",
+            )
+        })?;
+        let path = portable_path(relative)?;
+        let Some(name) = super::retail_layout::override_model_name(&path) else {
+            continue;
+        };
+        let bytes = read_resource(index, resource)?;
+        if let Some(clips) = camera_model::capture(&bytes, file, name) {
+            layout.loose_camera_models.insert(path, clips);
+        }
+    }
     Ok(())
 }
 

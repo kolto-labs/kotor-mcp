@@ -33,13 +33,16 @@ An empty module archive can exercise archive handling. Patches that
 expect stock module members or table rows need fixtures with those
 structures. The JSON report separates `starter_files`, `generated_files`,
 and `unsupported_files`. It leaves unsupported executable and codec
-paths absent. Paths shared with Sky Study use the starter's casing.
+paths absent. Empty starter directories use the spelling from the layout
+when its file paths agree. In K2, the starter module and menu sounds
+follow the stock Windows `Modules` and `StreamSounds` spelling if
+the layout uses one spelling consistently for that directory.
 
 To start from an existing install's indexed file and resource names, export
 the layout and use it as the input for a separate generated root.
 
 ```sh
-kq -i /path/to/kotor install-layout --all-files --room-shapes --table-shapes --output k1-layout.json
+kq -i /path/to/kotor install-layout --all-files --room-shapes --table-shapes --talk-table-shape --output k1-layout.json
 kq init-game --game k1 --layout k1-layout.json --output sky-study-k1 --menu
 ```
 
@@ -115,6 +118,9 @@ pattern across resource names and game editions.
 Listed BMPs use an original uncompressed 24-bit pattern. Set
 `"bmp_sizes": {"launcher/example.bmp": [182, 52]}` to preserve the
 width and height for a listed path. BMPs without dimensions are 8×8.
+Listed DDS files use the compact BioWare header and original 8×8 BC3
+artwork with a complete mip chain.
+
 Listed MP3 paths use an original fade-in and fade-out tone, encoded as mono
 MPEG Layer III audio at 22,050 Hz. kq embeds the 731-byte clip so generating
 the root needs no audio encoder. Reproduce it with FFmpeg 8.0.1 and libmp3lame:
@@ -126,10 +132,55 @@ ffmpeg -hide_banner -loglevel error -nostdin -f lavfi \
   -f mp3 study_tone.mp3
 ```
 
+Use `install-layout --audio-shapes` or MCP `audio_shapes: true` to record
+listed MP3 files that contain MPEG Layer III audio inside RIFF/WAVE.
+Use `--all-files` as well when the MP3 paths are outside the index.
+The exported `riff_mp3_files` list contains paths only. These paths receive
+an original 48,000 Hz stereo MPEG Layer III clip inside the RIFF/WAVE
+container. Other MP3 paths continue to receive the raw mono fixture.
+Reproduce the wrapped clip with FFmpeg 8.0.1 and libmp3lame:
+
+```sh
+ffmpeg -hide_banner -loglevel error -nostdin -f lavfi \
+  -i 'sine=frequency=440:sample_rate=48000:duration=0.125,afade=t=in:d=0.02,afade=t=out:st=0.095:d=0.03' \
+  -map_metadata -1 -fflags +bitexact -ac 2 -c:a libmp3lame -b:a 64k \
+  -f wav study_riff_mp3.wav
+```
+
 Listed PDF and RTF paths contain original fixture documentation.
 An app-ID `*_install.vdf` contains an empty Steam install script.
+A listed [Steam Auto-Cloud marker](https://partner.steamgames.com/doc/features/cloud#steam_auto-cloud)
+(`steam_autocloud.vdf`) uses an anonymous fixture account value of zero.
 The retail launcher, executables and native libraries stay outside
 the generated root.
+
+Listed BIC paths contain an original level-one player character. It uses
+typed creature stats and class and skill records, with empty equipment
+and inventory lists. The filenames come from the layout. The character
+data comes from the generator.
+
+Listed BIK movie paths use the same original silent Bink 1 clip. It is
+one second long, with a solid background for six frames followed by
+six frames with a colored square. The generator includes the 1,460-byte
+clip and needs no video encoder or retail footage at runtime.
+
+To reproduce the clip, use FFmpeg 8.0.1 to make the source frames and
+[mobipeg v5.0](https://github.com/quatric/mobipeg/releases/tag/v5.0) for
+the Bink 1 encode. The commands use separate executables named
+`ffmpeg` and `mobipeg`.
+
+```sh
+ffmpeg -hide_banner -loglevel error -nostdin -f lavfi \
+  -i 'color=c=0x0f2740:s=64x64:r=12:d=1,drawbox=x=16:y=16:w=32:h=32:color=0xe9b44c:t=fill:enable=gte(n\,6)' \
+  -pix_fmt yuv420p -f rawvideo study.yuv
+mobipeg -hide_banner -loglevel error -nostdin -f rawvideo \
+  -pixel_format yuv420p -video_size 64x64 -framerate 12 -i study.yuv \
+  -c:v binkvideo -threads 1 -an -f bink study.bik
+```
+
+The resulting `BIKi` clip has SHA-256
+`a0ea8fbe4f248d41ea9fe4d0361eaa25830e798c4dce971b976728256acc5cd6`.
+FFmpeg 8.0.1 decodes all 12 frames.
 
 Listed loose MDL and MDX files in `override` use the same original
 model geometry as the generated BIF model of the same name. A loose
@@ -153,6 +204,13 @@ its exact resource name in `bif_missing_room_resources`, for example
 reference, leaves the dependency absent, and reports the gap.
 The literal `****` placeholder is kept as a slot without a model dependency.
 
+Loose LYT and VIS files in Override are exported under `loose_room_shapes`
+using their file paths as keys. The export keeps the room names and ordering
+from each LYT and the observer names from each VIS. kq regenerates those
+files at the listed paths with original room spacing and empty visibility
+edges. List any loose room models and walkmeshes separately when the test
+needs to resolve them.
+
 To generate a named visibility file, list its `.vis` in `bif_members`.
 `bif_visibility_rooms` can name the observers independently of the LYT.
 For example, `"bif_visibility_rooms": {"sample": ["room_a"]}` writes only
@@ -168,7 +226,17 @@ filename. For example, `"capsule_room_layouts": {"modules/sample.mod":
 {"sample.lyt": ["room_a", "****"]}}` generates two ordered room slots inside
 that MOD. The separate VIS observer list can differ from the LYT rooms.
 
-Set `dialog_tlk` to pad the root talk table to a specific entry count.
+Pass `--camera-model-shapes`, or `camera_model_shapes` through MCP, to capture
+clip names from standalone camera models directly in Override. A recognized
+model has one camerahook dummy, no supermodel, and no MDX companion. The
+layout records the path and clip names in `loose_camera_models`. Generation
+writes a camera MDL with original one-second motion under those clip names.
+It leaves geometry-bearing models to the paired model generator.
+
+Use `install-layout --talk-table-shape`, or `talk_table_shape: true` in MCP,
+to record the entry count of the source installation's `dialog.tlk`.
+The export omits text, voice references, and other entry payloads.
+Set `dialog_tlk` directly to pad a fixture to an authored count.
 For example, `"dialog_tlk": {"entry_count": 100, "entries": [{"strref": 42, "text": "Original caption"}]}`
 leaves entries 0 and 1 intact for the playable study and gives index 42
 original text. Other padded entries are blank. The first appended entry

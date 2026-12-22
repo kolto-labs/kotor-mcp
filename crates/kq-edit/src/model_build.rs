@@ -9,11 +9,12 @@ mod light;
 use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
-    encode_animated_tile_hierarchy_with_mesh_appearance, encode_static_mesh,
+    encode_animated_tile_hierarchy_with_source_geometry, encode_static_mesh,
     encode_static_mesh_with_lightmap, set_pc_model_bounds, set_pc_model_mesh_header_appearances,
-    set_pc_model_uv_animations, DanglyMesh, Edition, Lightmap, LightsaberMesh,
-    MeshHeaderAppearance, ModelBounds, ModelBytes, SkinInfluence, SkinMesh, StaticTileMesh,
-    TileAnimationNode, TileHierarchy, TileHierarchyAnimation, TileParent, Vertex,
+    set_pc_model_mesh_inverted_counters, set_pc_model_mesh_statistics, set_pc_model_uv_animations,
+    DanglyMesh, Edition, Lightmap, LightsaberMesh, MeshHeaderAppearance, MeshStatistics,
+    ModelBounds, ModelBytes, SkinInfluence, SkinMesh, StaticTileMesh, TileAnimationNode,
+    TileHierarchy, TileHierarchyAnimation, TileParent, Vertex,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -103,6 +104,21 @@ pub struct ModelBuildSources<'a> {
     pub controller_layout: Option<&'a ModelBytes>,
 }
 
+/// Optional source data for preserving portions of a rebuilt mesh.
+#[derive(Clone, Copy, Default)]
+pub struct ModelMeshSources<'a> {
+    pub mdx_layout: Option<&'a ModelBytes>,
+    pub face_metadata: Option<&'a [u8]>,
+}
+
+/// Opt-in preservation for decoded Odyssey model JSON.
+#[derive(Clone, Copy, Default)]
+pub struct ModelDocumentOptions<'a> {
+    pub preserve_bounds: bool,
+    pub preserve_mesh_statistics: bool,
+    pub meshes: ModelMeshSources<'a>,
+}
+
 /// Build ASCII tile geometry and clips.
 pub fn model_build_ascii(
     game: Game,
@@ -141,24 +157,107 @@ pub fn model_build_ascii_with_sources(
     output: &Path,
     dry_run: bool,
 ) -> Result<ModelReport> {
-    build_ascii(game, source, sources, output, dry_run, None)
+    model_build_ascii_with_mdx_layout(game, source, sources, output, dry_run, None)
 }
 
-fn build_ascii(
+/// Build ASCII with optional source MDX offsets and padding.
+pub fn model_build_ascii_with_mdx_layout(
     game: Game,
     source: &str,
     sources: ModelBuildSources<'_>,
     output: &Path,
     dry_run: bool,
-    authored_bounds: Option<&kq_format::mdl::Model>,
+    mdx_layout: Option<&ModelBytes>,
+) -> Result<ModelReport> {
+    model_build_ascii_with_mesh_sources(
+        game,
+        source,
+        sources,
+        output,
+        dry_run,
+        ModelMeshSources {
+            mdx_layout,
+            ..Default::default()
+        },
+    )
+}
+
+/// Build ASCII with optional source vertex layout and face metadata.
+pub fn model_build_ascii_with_mesh_sources(
+    game: Game,
+    source: &str,
+    sources: ModelBuildSources<'_>,
+    output: &Path,
+    dry_run: bool,
+    meshes: ModelMeshSources<'_>,
+) -> Result<ModelReport> {
+    model_build_ascii_with_statistics(game, source, sources, output, dry_run, meshes, false)
+}
+
+/// Build ASCII and optionally keep stored model bounds and mesh statistics.
+pub fn model_build_ascii_with_statistics(
+    game: Game,
+    source: &str,
+    sources: ModelBuildSources<'_>,
+    output: &Path,
+    dry_run: bool,
+    meshes: ModelMeshSources<'_>,
+    preserve_statistics: bool,
 ) -> Result<ModelReport> {
     let tile =
         ascii::parse_tile(source).map_err(|err| crate::EditError::Format(format!("{err:#}")))?;
+    build_tile(
+        game,
+        &tile,
+        sources,
+        output,
+        dry_run,
+        preserve_statistics.then_some(AuthoredHeader::Ascii),
+        meshes,
+    )
+}
+
+enum AuthoredHeader<'a> {
+    Ascii,
+    Document {
+        model: &'a kq_format::mdl::Model,
+        bounds: bool,
+        mesh_statistics: bool,
+        geometry_source: Option<&'a ModelBytes>,
+    },
+}
+
+fn build_tile(
+    game: Game,
+    tile: &ascii::TileAscii,
+    sources: ModelBuildSources<'_>,
+    output: &Path,
+    dry_run: bool,
+    authored_header: Option<AuthoredHeader<'_>>,
+    meshes: ModelMeshSources<'_>,
+) -> Result<ModelReport> {
     let name = &tile.name;
     let output = fresh_root::destination(output)?;
-    let mut pair = encode_tile_with_supermodel(game, &tile, sources.supermodel)?;
-    if let Some(model) = authored_bounds {
-        apply_document_bounds(&mut pair.mdl, model)?;
+    let geometry_source = match authored_header {
+        Some(AuthoredHeader::Document {
+            geometry_source, ..
+        }) => geometry_source,
+        _ => None,
+    };
+    let mut pair = encode_tile_with_supermodel(game, tile, sources.supermodel, geometry_source)?;
+    match authored_header {
+        Some(AuthoredHeader::Ascii) => tile
+            .apply_stored_statistics(&mut pair.mdl)
+            .map_err(|error| crate::EditError::Format(format!("{error:#}")))?,
+        Some(AuthoredHeader::Document {
+            model,
+            bounds,
+            mesh_statistics,
+            ..
+        }) if bounds || mesh_statistics => {
+            apply_document_header(&mut pair.mdl, model, bounds, mesh_statistics)?;
+        }
+        Some(AuthoredHeader::Document { .. }) | None => {}
     }
     if let Some(source) = sources.controller_metadata {
         pair = pair
@@ -169,6 +268,18 @@ fn build_ascii(
         pair = pair
             .with_source_node_numbering(source)
             .map_err(|error| crate::EditError::Format(error.to_string()))?;
+    }
+    if geometry_source.is_none() {
+        if let Some(source) = meshes.mdx_layout {
+            pair = pair
+                .with_source_mdx_layout(source)
+                .map_err(|error| crate::EditError::Format(error.to_string()))?;
+        }
+        if let Some(source) = meshes.face_metadata {
+            pair = pair
+                .with_source_face_metadata(source)
+                .map_err(|error| crate::EditError::Format(error.to_string()))?;
+        }
     }
     if let Some(original) = sources.controller_layout {
         pair = apply_controller_layout(original, &pair, &output.join(format!("{name}.mdl")))?;
@@ -217,8 +328,20 @@ fn apply_controller_layout(
         mdl: original.mdl.clone(),
         mdx: original.mdx.clone(),
     };
-    pair.apply_controller_data_from(&rebuilt.mdl)
-        .map_err(|error| crate::EditError::Format(error.to_string()))?;
+    let aligned;
+    let rebuilt = if let Err(error) = pair.apply_controller_data_from(&rebuilt.mdl) {
+        aligned = ModelBytes {
+            mdl: rebuilt.mdl.clone(),
+            mdx: rebuilt.mdx.clone(),
+        }
+        .with_source_node_numbering(&original.mdl)
+        .map_err(|_| crate::EditError::Format(error.to_string()))?;
+        pair.apply_controller_data_from(&aligned.mdl)
+            .map_err(|error| crate::EditError::Format(error.to_string()))?;
+        &aligned
+    } else {
+        rebuilt
+    };
     if controller_layout_projection(&pair, path)? != controller_layout_projection(rebuilt, path)? {
         return Err(crate::EditError::Format(
             "controller layout would discard a non-controller model change".into(),
@@ -240,6 +363,16 @@ fn controller_layout_projection(pair: &ModelBytes, path: &Path) -> Result<kq_for
         .collect();
     while let Some(node) = nodes.pop() {
         node.node_id = 0;
+        if !node.aabb.is_empty() {
+            let children = collision::binary_children(&node.aabb)
+                .map_err(|error| crate::EditError::Format(error.to_string()))?;
+            for (entry, links) in node.aabb.iter_mut().zip(children) {
+                if let Some((left, right)) = links {
+                    entry.left = left as i32;
+                    entry.right = right as i32;
+                }
+            }
+        }
         nodes.extend(&mut node.children);
     }
     Ok(model)
@@ -287,36 +420,127 @@ pub fn model_build_document_with_sources(
     dry_run: bool,
     preserve_bounds: bool,
 ) -> Result<ModelReport> {
-    let source = ascii::project_model(model)
-        .map_err(|error| crate::EditError::Format(format!("{error:#}")))?;
-    build_ascii(
+    model_build_document_with_mdx_layout(
         game,
-        &source,
+        model,
         sources,
         output,
         dry_run,
-        preserve_bounds.then_some(model),
+        preserve_bounds,
+        None,
     )
 }
 
-fn apply_document_bounds(mdl: &mut [u8], model: &kq_format::mdl::Model) -> Result<()> {
+/// Build decoded JSON with optional source MDX offsets and stored vertex rows.
+pub fn model_build_document_with_mdx_layout(
+    game: Game,
+    model: &kq_format::mdl::Model,
+    sources: ModelBuildSources<'_>,
+    output: &Path,
+    dry_run: bool,
+    preserve_bounds: bool,
+    mdx_layout: Option<&ModelBytes>,
+) -> Result<ModelReport> {
+    model_build_document_with_mesh_sources(
+        game,
+        model,
+        sources,
+        output,
+        dry_run,
+        preserve_bounds,
+        ModelMeshSources {
+            mdx_layout,
+            ..Default::default()
+        },
+    )
+}
+
+/// Build decoded JSON with optional source vertex layout and face metadata.
+pub fn model_build_document_with_mesh_sources(
+    game: Game,
+    model: &kq_format::mdl::Model,
+    sources: ModelBuildSources<'_>,
+    output: &Path,
+    dry_run: bool,
+    preserve_bounds: bool,
+    meshes: ModelMeshSources<'_>,
+) -> Result<ModelReport> {
+    model_build_document_with_options(
+        game,
+        model,
+        sources,
+        output,
+        dry_run,
+        ModelDocumentOptions {
+            preserve_bounds,
+            meshes,
+            ..Default::default()
+        },
+    )
+}
+
+pub fn model_build_document_with_options(
+    game: Game,
+    model: &kq_format::mdl::Model,
+    sources: ModelBuildSources<'_>,
+    output: &Path,
+    dry_run: bool,
+    options: ModelDocumentOptions<'_>,
+) -> Result<ModelReport> {
+    let geometry_source = match (
+        sources.controller_layout,
+        options.meshes.mdx_layout,
+        options.meshes.face_metadata,
+    ) {
+        (Some(layout), Some(mdx), Some(faces))
+            if layout.mdl == mdx.mdl && layout.mdx == mdx.mdx && layout.mdl == faces =>
+        {
+            Some(layout)
+        }
+        _ => None,
+    };
+    let tile = ascii::parse_model(
+        model,
+        options.meshes.mdx_layout.is_some(),
+        geometry_source.is_some(),
+    )
+    .map_err(|error| crate::EditError::Format(format!("{error:#}")))?;
+    build_tile(
+        game,
+        &tile,
+        sources,
+        output,
+        dry_run,
+        Some(AuthoredHeader::Document {
+            model,
+            bounds: options.preserve_bounds,
+            mesh_statistics: options.preserve_mesh_statistics,
+            geometry_source,
+        }),
+        options.meshes,
+    )
+}
+
+fn apply_document_header(
+    mdl: &mut [u8],
+    model: &kq_format::mdl::Model,
+    preserve_bounds: bool,
+    preserve_mesh_statistics: bool,
+) -> Result<()> {
     fn components(point: kq_format::mdl::Vec3) -> [f32; 3] {
         [point.x, point.y, point.z]
     }
 
-    let model_bounds = ModelBounds {
-        min: components(model.bmin),
-        max: components(model.bmax),
-        radius: model.radius,
-    };
     let mut pending: Vec<_> = model.root.iter().map(Box::as_ref).collect();
-    let mut meshes = Vec::new();
+    let mut bounds = Vec::new();
+    let mut statistics = Vec::new();
     while let Some(node) = pending.pop() {
         pending.extend(&node.children);
-        if let Some(mesh) = &node.mesh {
+        let Some(mesh) = &node.mesh else { continue };
+        if preserve_bounds {
             match (mesh.bmin, mesh.bmax) {
                 (None, None) => {}
-                (Some(min), Some(max)) => meshes.push((
+                (Some(min), Some(max)) => bounds.push((
                     node.name.as_str(),
                     ModelBounds {
                         min: components(min),
@@ -332,18 +556,42 @@ fn apply_document_bounds(mdl: &mut [u8], model: &kq_format::mdl::Model) -> Resul
                 }
             }
         }
+        if preserve_mesh_statistics {
+            if let Some(average) = mesh.average {
+                statistics.push((
+                    node.name.as_str(),
+                    MeshStatistics {
+                        centroid: Some(components(average)),
+                        surface_area: Some(mesh.area),
+                    },
+                ));
+            }
+        }
     }
-    set_pc_model_bounds(mdl, Some(model_bounds), &meshes)
-        .map_err(|error| crate::EditError::Format(error.to_string()))
+    if preserve_bounds {
+        let model_bounds = ModelBounds {
+            min: components(model.bmin),
+            max: components(model.bmax),
+            radius: model.radius,
+        };
+        set_pc_model_bounds(mdl, Some(model_bounds), &bounds)
+            .map_err(|error| crate::EditError::Format(error.to_string()))?;
+    }
+    if preserve_mesh_statistics {
+        set_pc_model_mesh_statistics(mdl, &statistics)
+            .map_err(|error| crate::EditError::Format(error.to_string()))?;
+    }
+    Ok(())
 }
 
 fn encode_tile_with_supermodel(
     game: Game,
     tile: &ascii::TileAscii,
     parent: Option<&[u8]>,
+    geometry_source: Option<&ModelBytes>,
 ) -> Result<ModelBytes> {
     match (tile.supermodel.as_deref(), parent) {
-        (Some(name), Some(parent)) => encode_tile(game, tile)?
+        (Some(name), Some(parent)) => encode_tile_with_geometry(game, tile, geometry_source)?
             .with_supermodel(name, parent)
             .map_err(|err| crate::EditError::Format(err.to_string())),
         (Some(name), None) => Err(crate::EditError::Format(format!(
@@ -352,11 +600,20 @@ fn encode_tile_with_supermodel(
         (None, Some(_)) => Err(crate::EditError::Format(
             "the ASCII model does not name a supermodel".into(),
         )),
-        (None, None) => encode_tile(game, tile),
+        (None, None) => encode_tile_with_geometry(game, tile, geometry_source),
     }
 }
 
+#[cfg(test)]
 fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
+    encode_tile_with_geometry(game, tile, None)
+}
+
+fn encode_tile_with_geometry(
+    game: Game,
+    tile: &ascii::TileAscii,
+    geometry_source: Option<&ModelBytes>,
+) -> Result<ModelBytes> {
     let meshes = &tile.meshes;
     let vertices: Vec<Vec<Vertex>> = meshes
         .iter()
@@ -520,7 +777,12 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
             },
         )
         .collect();
-    let pair = encode_animated_tile_hierarchy_with_mesh_appearance(
+    let mut collision_options = odyssey_formats::mdl::TileCollisionOptions::default();
+    if let Some(node) = &tile.collision {
+        collision_options.uv1 = node.has_uv1;
+        collision_options.render = node.render;
+    }
+    let pair = encode_animated_tile_hierarchy_with_source_geometry(
         edition(game),
         &tile.name,
         &nodes,
@@ -541,6 +803,8 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
             face_materials: &face_materials,
         },
         &tile.mesh_appearance,
+        collision_options,
+        geometry_source,
     );
     pair.and_then(|pair| pair.with_tile_settings(tile.header.settings))
         .and_then(|pair| pair.with_classification(tile.header.class, tile.header.subclass))
@@ -549,8 +813,18 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
                 .uv_animations
                 .iter()
                 .map(|(index, settings)| (tile.meshes[*index].0.as_str(), *settings))
+                .chain(tile.collision.iter().filter_map(|node| {
+                    node.uv_animation
+                        .map(|settings| (node.name.as_str(), settings))
+                }))
                 .collect();
             set_pc_model_uv_animations(&mut pair.mdl, &targets)?;
+            let counters: Vec<_> = tile
+                .inverted_counters
+                .iter()
+                .map(|(name, counter)| (name.as_str(), *counter))
+                .collect();
+            set_pc_model_mesh_inverted_counters(&mut pair.mdl, &counters)?;
             let appearances: Vec<_> = tile
                 .mesh_header_appearances
                 .iter()
@@ -561,6 +835,18 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
                 }))
                 .collect();
             set_pc_model_mesh_header_appearances(&mut pair.mdl, &appearances)?;
+            let orientations: Vec<_> = tile
+                .mesh_controller_orientations
+                .iter()
+                .map(|(name, orientation)| (name.as_str(), *orientation))
+                .collect();
+            pair.set_mesh_orientation_controllers(&orientations)?;
+            let light_orientations: Vec<_> = tile
+                .lights
+                .iter()
+                .filter_map(|light| Some((light.name.as_str(), light.rest_orientation?)))
+                .collect();
+            pair.set_light_rest_orientations(&light_orientations)?;
             Ok(pair)
         })
         .map_err(|err| crate::EditError::Format(err.to_string()))
