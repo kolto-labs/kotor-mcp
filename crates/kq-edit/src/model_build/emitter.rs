@@ -128,13 +128,13 @@ pub(super) fn read<'a>(
     let mut named_flags = false;
     while let Some((line, fields)) = lines.next() {
         let result = (|| -> Result<bool> {
-            let key = match fields[0].to_ascii_lowercase().as_str() {
-                // Binary inspection uses the native field name. Keep accepting
-                // the ASCII spelling emitted by the reader.
-                "depth_texture" => "m_sdepthtexturename".to_owned(),
-                other => other.to_owned(),
-            };
             let values = &fields[1..];
+            let mut key = fields[0].to_ascii_lowercase();
+            // The ASCII flag uses 0 or 1. Older source also uses this
+            // spelling as an alias for the depth texture resource name.
+            if key == "depth_texture" && !matches!(values, ["0" | "1"]) {
+                key = "m_sdepthtexturename".to_owned();
+            }
             ensure!(
                 seen.insert(key.clone()),
                 "duplicate emitter directive {key}"
@@ -362,6 +362,31 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node, pykotor: bool) ->
 mod tests {
     use super::super::{ascii, encode_tile};
     use kq_index::Game;
+
+    #[test]
+    fn emitter_depth_flag_and_texture_name_are_independent() {
+        let source = "newmodel fx\nbeginmodelgeom fx\nnode dummy fx\nparent NULL\nendnode\n\
+                      node emitter particles\n{\nparent fx\nm_sDepthTextureName depth\n\
+                      depth_texture 1\n}\nendmodelgeom fx\ndonemodel fx\n";
+        for (flag, bits) in [("0", 0), ("1", 1 << 11)] {
+            let input = source.replace("depth_texture 1", &format!("depth_texture {flag}"));
+            let parsed = ascii::parse_tile(&input).unwrap();
+            let emitter = parsed.emitters[0].as_emitter(&[]);
+            assert_eq!(emitter.depth_texture_name, "depth");
+            assert_eq!(emitter.flags, bits);
+        }
+        let legacy = source.replace(
+            "m_sDepthTextureName depth\ndepth_texture 1",
+            "depth_texture depth",
+        );
+        let parsed = ascii::parse_tile(&legacy).unwrap();
+        assert_eq!(
+            parsed.emitters[0].as_emitter(&[]).depth_texture_name,
+            "depth"
+        );
+        let duplicate = source.replace("depth_texture 1", "depth_texture 1\ndepth_texture 0");
+        assert!(ascii::parse_tile(&duplicate).is_err());
+    }
 
     #[test]
     fn emitter_ascii_round_trip_retains_reserved_data_and_static_orientation() {
