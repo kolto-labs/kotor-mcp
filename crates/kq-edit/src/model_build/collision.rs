@@ -10,8 +10,9 @@ use odyssey_formats::mdl::{
 };
 
 use super::ascii::{
-    has_mesh_transform, mesh_static_value, numbers, read_header_appearance, read_uv_animation,
-    rows, write_header_appearance, write_mesh_transform, write_uv_animation,
+    has_mesh_transform, mesh_static_value, numbers, read_header_appearance, read_inline_vertex,
+    read_uv_animation, rows, write_header_appearance, write_inverted_counter, write_mesh_transform,
+    write_uv_animation,
 };
 
 #[derive(Default)]
@@ -22,6 +23,7 @@ pub(super) struct Collision {
     pub header_appearance: MeshHeaderAppearance,
     pub has_uv1: bool,
     pub render: bool,
+    pub inverted_counter: Option<u32>,
     pub uv_animation: Option<MeshUvAnimation>,
     position: [f32; 3],
     orientation: Option<[f32; 4]>,
@@ -77,8 +79,12 @@ pub(super) fn read<'a>(
     };
     let mut positions = Vec::new();
     let mut normals = None;
+    let mut inline_vertices = None;
     let mut tverts = None;
     let mut face_uvs = Vec::new();
+    let mut index_count = None;
+    let mut position_key = None;
+    let mut orientation_key = None;
     let mut parent_seen = false;
     let mut braced = false;
     let mut seen = std::collections::HashSet::new();
@@ -106,6 +112,44 @@ pub(super) fn read<'a>(
                 )?,
                 ("bitmap", [value]) if value.eq_ignore_ascii_case("null") => {}
                 ("position", values) => collision.position = numbers(values)?,
+                (
+                    "positionkey" | "orientationkey" | "scalekey" | "alphakey"
+                    | "selfillumcolorkey",
+                    [],
+                ) if braced => {
+                    let (_, row) = lines.next().context("missing static AABB controller row")?;
+                    let [time, data @ ..] = row.as_slice() else {
+                        bail!("missing static AABB controller time");
+                    };
+                    ensure!(
+                        time.parse::<f32>()? == 0.,
+                        "static AABB controller must use time zero"
+                    );
+                    let (_, end) = lines
+                        .next()
+                        .context("unterminated static AABB controller")?;
+                    ensure!(
+                        matches!(end.as_slice(), [value] if value.eq_ignore_ascii_case("endlist")),
+                        "expected exactly one static AABB controller row"
+                    );
+                    match key.as_str() {
+                        "positionkey" => position_key = Some(numbers::<3>(data)?),
+                        "orientationkey" => {
+                            let [x, y, z, angle] = numbers(data)?;
+                            let length = x.hypot(y).hypot(z);
+                            ensure!(
+                                angle == 0. || (length.is_finite() && length > 0.),
+                                "invalid AABB rotation axis"
+                            );
+                            let q = kq_format::mdl::Quat::from_axis_angle([x, y, z], angle);
+                            orientation_key = Some([q.x, q.y, q.z, q.w]);
+                        }
+                        "scalekey" => collision.scale = Some(numbers::<1>(data)?[0]),
+                        "alphakey" => collision.alpha = Some(numbers::<1>(data)?[0]),
+                        "selfillumcolorkey" => collision.self_illumination = Some(numbers(data)?),
+                        _ => unreachable!(),
+                    }
+                }
                 ("orientationquat", values) => {
                     ensure!(!seen.contains("orientation"), "duplicate AABB orientation");
                     collision.orientation = Some(numbers(values)?);
@@ -153,19 +197,42 @@ pub(super) fn read<'a>(
                     "shadow" | "beaming" | "backgroundgeometry" | "rotatetexture" | "lightmapped",
                     ["0"],
                 ) => {}
+                ("inv_count", [value]) => collision.inverted_counter = Some(value.parse()?),
+                ("indices_counts", [count]) if braced => {
+                    index_count = Some(count.parse::<usize>()?)
+                }
+                ("indices_offsets", [offset]) if braced => {
+                    // The encoder assigns the index buffer's address in the new MDL.
+                    offset.parse::<u32>()?;
+                }
+                ("indices_offsets_count", ["1"]) if braced => {}
                 ("verts", [count]) if braced => {
                     let mut index = 0;
-                    positions = rows(lines, count, |row| {
+                    let mut inline = None;
+                    let vertices = rows(lines, count, |row| {
+                        let this_inline = row.len() != 4;
+                        ensure!(
+                            *inline.get_or_insert(this_inline) == this_inline,
+                            "AABB vertices must use the same row layout"
+                        );
+                        let current = index;
+                        index += 1;
+                        if this_inline {
+                            return read_inline_vertex(row, current).map(Some);
+                        }
                         let [id, xyz @ ..] = row else {
                             bail!("expected indexed collision vertex");
                         };
                         ensure!(
-                            id.parse::<usize>()? == index,
+                            id.parse::<usize>()? == current,
                             "collision vertex indices must be sequential"
                         );
-                        index += 1;
-                        numbers::<3>(xyz)
+                        positions.push(numbers::<3>(xyz)?);
+                        Ok(None)
                     })?;
+                    if inline == Some(true) {
+                        inline_vertices = Some(vertices.into_iter().flatten().collect::<Vec<_>>());
+                    }
                 }
                 ("verts", [count]) => positions = rows(lines, count, numbers::<3>)?,
                 ("normals", [count]) => normals = Some(rows(lines, count, numbers::<3>)?),
@@ -225,6 +292,82 @@ pub(super) fn read<'a>(
                 parent_seen && !collision.tree.is_empty(),
                 "AABB node needs its root parent and explicit tree"
             );
+            if let Some(position) = position_key {
+                ensure!(
+                    !seen.contains("position") || collision.position == position,
+                    "AABB header and controller positions differ"
+                );
+                collision.position = position;
+                collision.explicit_quaternion = true;
+            }
+            if let Some(orientation) = orientation_key {
+                ensure!(
+                    collision.orientation.is_none_or(|header| {
+                        header == orientation || header == orientation.map(|value| -value)
+                    }),
+                    "AABB header and controller orientations differ"
+                );
+                collision.orientation = Some(orientation);
+                collision.explicit_quaternion = true;
+            }
+            for property in ["scale", "alpha", "selfillumcolor"] {
+                ensure!(
+                    !seen.contains(property) || !seen.contains(&format!("{property}key")),
+                    "duplicate static AABB {property} controller"
+                );
+            }
+            if let Some(count) = index_count {
+                ensure!(
+                    count == collision.triangles.len() * 3,
+                    "AABB index count does not match collision faces"
+                );
+            }
+            if let Some(vertices) = inline_vertices {
+                ensure!(
+                    normals.is_none() && tverts.is_none(),
+                    "inline AABB vertices cannot use separate normal or texture coordinate tables"
+                );
+                ensure!(
+                    vertices.iter().all(|vertex| vertex.lightmap_uv.is_none()),
+                    "AABB vertices cannot have lightmap UVs"
+                );
+                let has_normals = vertices
+                    .first()
+                    .is_some_and(|vertex| vertex.normal.is_some());
+                ensure!(
+                    vertices
+                        .iter()
+                        .all(|vertex| vertex.normal.is_some() == has_normals),
+                    "inline collision vertices must all supply normals or all omit them"
+                );
+                ensure!(
+                    collision
+                        .triangles
+                        .iter()
+                        .zip(&face_uvs)
+                        .all(|(face, uv)| { *uv == [-1; 3] || *uv == face.map(i32::from) }),
+                    "inline collision UVs must follow the position indices"
+                );
+                positions = vertices.iter().map(|vertex| vertex.position).collect();
+                let mut encoded = if has_normals {
+                    vertices
+                        .iter()
+                        .map(|vertex| Vertex {
+                            position: vertex.position,
+                            normal: vertex.normal.unwrap(),
+                            uv: vertex.uv,
+                        })
+                        .collect()
+                } else {
+                    vertices_with_normals(&positions, &collision.triangles)?
+                };
+                for (encoded, source) in encoded.iter_mut().zip(vertices) {
+                    encoded.uv = source.uv;
+                }
+                collision.vertices = encoded;
+                collision.has_uv1 = true;
+                return Ok(collision);
+            }
             collision.vertices = if let Some(normals) = normals {
                 ensure!(
                     normals.len() == positions.len(),
@@ -442,6 +585,7 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node, counted: bool) ->
     )?;
     write_header_appearance(out, mesh)?;
     write_uv_animation(out, mesh)?;
+    write_inverted_counter(out, node)?;
     let position = [node.position.x, node.position.y, node.position.z];
     let q = node.orientation;
     let orientation = [q.x, q.y, q.z, q.w];
@@ -543,6 +687,43 @@ pub(super) fn write(out: &mut String, root: &str, node: &Node, counted: bool) ->
 #[cfg(test)]
 mod tests {
     use super::super::{ascii, encode_tile};
+
+    #[test]
+    fn pykotor_aabb_rows_preserve_stored_vertex_data() {
+        let source = "newmodel room\nclassification Tile\nbeginmodelgeom room\n\
+                      node dummy room\nparent NULL\nendnode\n\
+                      node aabb walk\n{\nparent room\nrender 0\nbitmap NULL\n\
+                      position 0 0 1\norientation 0 0 0 1\ninv_count 62\nverts 3\n\
+                      0 0 0 0 1 0 0 0.25 0.5\n1 1 0 0 0 -1 0 -0.25 0.5\n\
+                      2 0 1 0 -0 0 1 0.75 -0.5\nfaces 1\n0 1 2 0 -1 -1 -1 4\n\
+                      indices_counts 3\nindices_offsets 4096\nindices_offsets_count 1\n\
+                      aabb 1\n0 0 0 1 1 0 0\npositionkey\n0 0 0 1\nendlist\n\
+                      orientationkey\n0 1 0 0 0\nendlist\n}\nendmodelgeom room\ndonemodel room\n";
+        let parsed = ascii::parse_tile(source).unwrap();
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let pair = encode_tile(game, &parsed).unwrap();
+            let native = ascii::export(
+                &pair.mdl,
+                &pair.mdx,
+                std::path::Path::new("room.mdl"),
+                false,
+                false,
+            )
+            .unwrap();
+            assert!(native.contains("inv_count 62"));
+            assert!(native.contains("normals 3"));
+            assert!(native.contains("tverts 3"));
+            let rebuilt = encode_tile(game, &ascii::parse_tile(&native).unwrap()).unwrap();
+            assert_eq!((rebuilt.mdl, rebuilt.mdx), (pair.mdl, pair.mdx));
+        }
+        for (old, new) in [
+            ("indices_counts 3", "indices_counts 4"),
+            ("1 1 0 0 0 -1 0 -0.25 0.5", "1 1 0 0"),
+            ("positionkey\n0 0 0 1", "positionkey\n0 0 0 2"),
+        ] {
+            assert!(ascii::parse_tile(&source.replace(old, new)).is_err());
+        }
+    }
 
     #[test]
     fn native_ascii_round_trips_stored_collision_normals() {

@@ -11,9 +11,9 @@ use kq_index::Game;
 use odyssey_formats::mdl::{
     encode_animated_tile_hierarchy_with_collision_options, encode_static_mesh,
     encode_static_mesh_with_lightmap, set_pc_model_bounds, set_pc_model_mesh_header_appearances,
-    set_pc_model_uv_animations, DanglyMesh, Edition, Lightmap, LightsaberMesh,
-    MeshHeaderAppearance, ModelBounds, ModelBytes, SkinInfluence, SkinMesh, StaticTileMesh,
-    TileAnimationNode, TileHierarchy, TileHierarchyAnimation, TileParent, Vertex,
+    set_pc_model_mesh_inverted_counters, set_pc_model_uv_animations, DanglyMesh, Edition, Lightmap,
+    LightsaberMesh, MeshHeaderAppearance, ModelBounds, ModelBytes, SkinInfluence, SkinMesh,
+    StaticTileMesh, TileAnimationNode, TileHierarchy, TileHierarchyAnimation, TileParent, Vertex,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -659,6 +659,12 @@ fn encode_tile(game: Game, tile: &ascii::TileAscii) -> Result<ModelBytes> {
                 }))
                 .collect();
             set_pc_model_uv_animations(&mut pair.mdl, &targets)?;
+            let counters: Vec<_> = tile
+                .inverted_counters
+                .iter()
+                .map(|(name, counter)| (name.as_str(), *counter))
+                .collect();
+            set_pc_model_mesh_inverted_counters(&mut pair.mdl, &counters)?;
             let appearances: Vec<_> = tile
                 .mesh_header_appearances
                 .iter()

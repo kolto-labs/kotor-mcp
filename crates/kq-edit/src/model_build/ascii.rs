@@ -52,6 +52,7 @@ struct Geometry {
     lightmap_texcoords: Option<Vec<[f32; 2]>>,
     lightmap_indices: Option<Vec<[usize; 3]>>,
     uv_animation: MeshUvAnimation,
+    inverted_counter: Option<u32>,
     dangly: Option<DanglyInput>,
     skin: bool,
     lightsaber: Option<LightsaberInput>,
@@ -126,6 +127,19 @@ pub(super) fn read_uv_animation(
         "uvjitter" => animation.jitter = value,
         "uvjitterspeed" => animation.jitter_speed = value,
         _ => bail!("unknown UV animation field {key}"),
+    }
+    Ok(())
+}
+
+pub(super) fn write_inverted_counter(text: &mut String, node: &kq_format::mdl::Node) -> Result<()> {
+    use std::fmt::Write;
+
+    if let Some(kq_format::mdl::Property::Number(value)) = node.extras.get("inv_count") {
+        ensure!(
+            value.is_finite() && (0. ..=f64::from(u32::MAX)).contains(value) && value.fract() == 0.,
+            "invalid inverted mesh counter"
+        );
+        writeln!(text, "  inv_count {}", *value as u32)?;
     }
     Ok(())
 }
@@ -239,14 +253,14 @@ fn read_face(fields: &[&str], inline_uvs: bool) -> Result<Face> {
     })
 }
 
-struct InlineVertex {
-    position: Position,
-    normal: Option<Position>,
-    uv: [f32; 2],
-    lightmap_uv: Option<[f32; 2]>,
+pub(super) struct InlineVertex {
+    pub position: Position,
+    pub normal: Option<Position>,
+    pub uv: [f32; 2],
+    pub lightmap_uv: Option<[f32; 2]>,
 }
 
-fn read_inline_vertex(fields: &[&str], index: usize) -> Result<InlineVertex> {
+pub(super) fn read_inline_vertex(fields: &[&str], index: usize) -> Result<InlineVertex> {
     let [id, properties @ ..] = fields else {
         bail!("expected an indexed vertex with a position and UV");
     };
@@ -301,6 +315,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
         dangly,
         skins,
         uv_animations,
+        inverted_counters,
         animations,
         header,
         supermodel,
@@ -325,6 +340,7 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
             && dangly.is_empty()
             && skins.is_empty()
             && uv_animations.is_empty()
+            && inverted_counters.iter().all(|(_, value)| *value == 98)
             && lights.is_empty()
             && emitters.is_empty()
             && references.is_empty()
@@ -362,6 +378,7 @@ pub(super) struct TileAscii {
     pub skins: Vec<(usize, Vec<kq_format::mdl::Weight>)>,
     pub lightsabers: Vec<(usize, Lightsaber)>,
     pub uv_animations: Vec<(usize, MeshUvAnimation)>,
+    pub inverted_counters: Vec<(String, u32)>,
     pub collision: Option<super::collision::Collision>,
     pub lights: Vec<super::light::LightSource>,
     pub emitters: Vec<super::emitter::EmitterSource>,
@@ -601,7 +618,12 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 (Section::Mesh, "wirecolor", values) if numbers::<3>(values)? == [1.; 3] => {}
                 (Section::Mesh, "specular", values) if numbers::<3>(values)? == [0.; 3] => {}
                 (Section::Mesh, "render", ["1"]) => {}
-                (Section::Mesh, "inv_count", ["98"]) if geometry.lightsaber.is_none() => {}
+                (Section::Mesh, "inv_count", [value]) if geometry.lightsaber.is_none() => {
+                    ensure!(
+                        geometry.inverted_counter.replace(value.parse()?).is_none(),
+                        "duplicate mesh inverted counter"
+                    );
+                }
                 (Section::Mesh, "inv_count", [first, second]) => {
                     let blade = geometry
                         .lightsaber
@@ -824,6 +846,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let mut skins = Vec::new();
     let mut lightsabers = Vec::new();
     let mut uv_animations = Vec::new();
+    let mut inverted_counters = Vec::new();
     for (index, (node, mut geometry)) in meshes.into_iter().enumerate() {
         if let Some(blade) = geometry.lightsaber.take() {
             ensure!(
@@ -868,6 +891,9 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         if geometry.header_appearance != MeshHeaderAppearance::default() {
             mesh_header_appearances.push((node.clone(), geometry.header_appearance));
         }
+        if let Some(counter) = geometry.inverted_counter {
+            inverted_counters.push((node.clone(), counter));
+        }
         let uv = geometry.uv_animation;
         if uv.enabled
             || [uv.direction[0], uv.direction[1], uv.jitter, uv.jitter_speed]
@@ -891,6 +917,9 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         }
     }
     if let Some(collision) = &collision {
+        if let Some(counter) = collision.inverted_counter {
+            inverted_counters.push((collision.name.clone(), counter));
+        }
         mesh_transforms.extend(collision.transform(encoded_meshes.len()));
         mesh_appearance.extend(collision.appearance(encoded_meshes.len()));
     }
@@ -907,6 +936,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
         skins,
         lightsabers,
         uv_animations,
+        inverted_counters,
         collision,
         lights,
         emitters,
@@ -1847,6 +1877,7 @@ fn write_mesh(
     write_header_appearance(text, mesh)?;
     write_mesh_transform(text, node, pykotor)?;
     write_uv_animation(text, mesh)?;
+    write_inverted_counter(text, node)?;
     if lightmapped {
         writeln!(text, "  lightmap {}", mesh.lightmap)?;
         writeln!(text, "  lightmapped 1")?;
