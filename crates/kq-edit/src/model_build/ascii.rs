@@ -4,11 +4,28 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{bail, ensure, Context, Result};
-use odyssey_formats::mdl::{MeshUvAnimation, ModelClassification, TileSettings};
+use odyssey_formats::mdl::{
+    set_pc_model_bounds, set_pc_model_mesh_statistics, MeshHeaderAppearance, MeshStatistics,
+    MeshUvAnimation, ModelBounds, ModelClassification, TileMeshAppearance, TileSettings,
+};
 
 use super::{MeshLightmap, MeshVertex, StaticMesh};
 
 type Position = [f32; 3];
+
+pub(super) fn exact_axis_angle(quaternion: [f32; 4]) -> Option<[f32; 4]> {
+    let [x, y, z, w] = quaternion;
+    let length = x.hypot(y).hypot(z);
+    let axis = if length == 0. {
+        [0.; 3]
+    } else {
+        [x / length, y / length, z / length]
+    };
+    let angle = 2. * length.atan2(w);
+    let q = kq_format::mdl::Quat::from_axis_angle(axis, angle);
+    ([q.x, q.y, q.z, q.w].map(f32::to_bits) == quaternion.map(f32::to_bits))
+        .then_some([axis[0], axis[1], axis[2], angle])
+}
 
 struct Face {
     points: [usize; 3],
@@ -18,10 +35,45 @@ struct Face {
 }
 
 #[derive(Default)]
+pub(super) struct StoredStatistics {
+    min: Option<Position>,
+    max: Option<Position>,
+    radius: Option<f32>,
+    mesh: MeshStatistics,
+}
+
+impl StoredStatistics {
+    pub(super) fn read(&mut self, directive: &str, fields: &[&str]) -> Result<()> {
+        match directive {
+            "bmin" => self.min = Some(numbers(fields)?),
+            "bmax" => self.max = Some(numbers(fields)?),
+            "radius" => self.radius = Some(numbers::<1>(fields)?[0]),
+            "average" => self.mesh.centroid = Some(numbers(fields)?),
+            "area" => self.mesh.surface_area = Some(numbers::<1>(fields)?[0]),
+            _ => unreachable!("unexpected stored statistics directive"),
+        }
+        Ok(())
+    }
+
+    fn bounds(&self, name: &str) -> Result<Option<ModelBounds>> {
+        match (self.min, self.max, self.radius) {
+            (None, None, None) => Ok(None),
+            (Some(min), Some(max), Some(radius)) => Ok(Some(ModelBounds { min, max, radius })),
+            _ => bail!("{name} needs bmin, bmax and radius to preserve stored bounds"),
+        }
+    }
+}
+
+#[derive(Default)]
 struct Geometry {
+    statistics: StoredStatistics,
     position: [f32; 3],
     orientation: Option<[f32; 4]>,
+    controller_orientation: Option<[f32; 4]>,
     scale: Option<f32>,
+    alpha: Option<f32>,
+    self_illumination: Option<[f32; 3]>,
+    header_appearance: MeshHeaderAppearance,
     positions: Vec<Position>,
     inline_vertices: Option<Vec<InlineVertex>>,
     index_count: Option<usize>,
@@ -33,6 +85,7 @@ struct Geometry {
     lightmap_texcoords: Option<Vec<[f32; 2]>>,
     lightmap_indices: Option<Vec<[usize; 3]>>,
     uv_animation: MeshUvAnimation,
+    inverted_counter: Option<u32>,
     dangly: Option<DanglyInput>,
     skin: bool,
     lightsaber: Option<LightsaberInput>,
@@ -91,6 +144,94 @@ pub(super) fn numbers<const N: usize>(fields: &[&str]) -> Result<[f32; N]> {
     Ok(result)
 }
 
+pub(super) fn read_uv_animation(
+    animation: &mut MeshUvAnimation,
+    key: &str,
+    fields: &[&str],
+) -> Result<()> {
+    let [value] = numbers(fields)?;
+    match key {
+        "animateuv" => {
+            ensure!(value == 0. || value == 1., "animateuv must be 0 or 1");
+            animation.enabled = value == 1.;
+        }
+        "uvdirectionx" => animation.direction[0] = value,
+        "uvdirectiony" => animation.direction[1] = value,
+        "uvjitter" => animation.jitter = value,
+        "uvjitterspeed" => animation.jitter_speed = value,
+        _ => bail!("unknown UV animation field {key}"),
+    }
+    Ok(())
+}
+
+pub(super) fn write_inverted_counter(text: &mut String, node: &kq_format::mdl::Node) -> Result<()> {
+    use std::fmt::Write;
+
+    if let Some(kq_format::mdl::Property::Number(value)) = node.extras.get("inv_count") {
+        ensure!(
+            value.is_finite() && (0. ..=f64::from(u32::MAX)).contains(value) && value.fract() == 0.,
+            "invalid inverted mesh counter"
+        );
+        writeln!(text, "  inv_count {}", *value as u32)?;
+    }
+    Ok(())
+}
+
+pub(super) fn write_uv_animation(text: &mut String, mesh: &kq_format::mdl::Mesh) -> Result<()> {
+    use std::fmt::Write;
+
+    if let Some(animation) = mesh.uv_animation {
+        writeln!(text, "  animateuv {}", u8::from(animation.enabled))?;
+        writeln!(text, "  uvdirectionx {}", animation.direction[0])?;
+        writeln!(text, "  uvdirectiony {}", animation.direction[1])?;
+        writeln!(text, "  uvjitter {}", animation.jitter)?;
+        writeln!(text, "  uvjitterspeed {}", animation.jitter_speed)?;
+    }
+    Ok(())
+}
+
+pub(super) fn read_header_appearance(
+    appearance: &mut MeshHeaderAppearance,
+    key: &str,
+    values: &[&str],
+) -> Result<()> {
+    match (key, values) {
+        ("diffuse", values) => {
+            let rgb = numbers(values)?;
+            appearance.diffuse_rgb = (rgb != [1.; 3]).then_some(rgb);
+        }
+        ("ambient", values) => {
+            let rgb = numbers(values)?;
+            appearance.ambient_rgb = (rgb != [1.; 3]).then_some(rgb);
+        }
+        ("transparencyhint", [value]) => {
+            let hint: u32 = value.parse()?;
+            appearance.transparency_hint = (hint != 0).then_some(hint);
+        }
+        _ => bail!("invalid mesh header appearance directive {key}"),
+    }
+    Ok(())
+}
+
+pub(super) fn write_header_appearance(
+    text: &mut String,
+    mesh: &kq_format::mdl::Mesh,
+) -> Result<()> {
+    use std::fmt::Write;
+    for (label, color) in [("diffuse", mesh.diffuse), ("ambient", mesh.ambient)] {
+        if let Some(color) = color {
+            if [color.x, color.y, color.z] != [1.; 3] {
+                // The inspection model exposes the native BGR words.
+                writeln!(text, "  {label} {} {} {}", color.z, color.y, color.x)?;
+            }
+        }
+    }
+    if mesh.transparencyhint != 0 {
+        writeln!(text, "  transparencyhint {}", mesh.transparencyhint as u32)?;
+    }
+    Ok(())
+}
+
 pub(super) fn rows<'a, T>(
     lines: &mut impl Iterator<Item = (usize, Vec<&'a str>)>,
     count: &str,
@@ -145,14 +286,14 @@ fn read_face(fields: &[&str], inline_uvs: bool) -> Result<Face> {
     })
 }
 
-struct InlineVertex {
-    position: Position,
-    normal: Option<Position>,
-    uv: [f32; 2],
-    lightmap_uv: Option<[f32; 2]>,
+pub(super) struct InlineVertex {
+    pub position: Position,
+    pub normal: Option<Position>,
+    pub uv: [f32; 2],
+    pub lightmap_uv: Option<[f32; 2]>,
 }
 
-fn read_inline_vertex(fields: &[&str], index: usize) -> Result<InlineVertex> {
+pub(super) fn read_inline_vertex(fields: &[&str], index: usize) -> Result<InlineVertex> {
     let [id, properties @ ..] = fields else {
         bail!("expected an indexed vertex with a position and UV");
     };
@@ -201,10 +342,14 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
     let TileAscii {
         meshes,
         mesh_transforms,
+        mesh_controller_orientations,
+        mesh_appearance,
+        mesh_header_appearances,
         face_materials,
         dangly,
         skins,
         uv_animations,
+        inverted_counters,
         animations,
         header,
         supermodel,
@@ -229,12 +374,16 @@ pub(super) fn parse(text: &str) -> Result<StaticMesh> {
             && dangly.is_empty()
             && skins.is_empty()
             && uv_animations.is_empty()
+            && inverted_counters.iter().all(|(_, value)| *value == 98)
             && lights.is_empty()
             && emitters.is_empty()
             && references.is_empty()
             && groups.is_empty()
             && attachments.is_empty()
             && mesh_transforms.is_empty()
+            && mesh_controller_orientations.is_empty()
+            && mesh_appearance.is_empty()
+            && mesh_header_appearances.is_empty()
             && face_materials.is_empty(),
         "mesh-only ASCII import requires a single direct render mesh"
     );
@@ -254,14 +403,20 @@ pub(super) struct AsciiHeader {
 
 pub(super) struct TileAscii {
     pub name: String,
+    model_statistics: StoredStatistics,
+    mesh_statistics: Vec<(String, StoredStatistics)>,
     pub supermodel: Option<String>,
     pub meshes: Vec<NamedMesh>,
     pub mesh_transforms: Vec<odyssey_formats::mdl::TileMeshTransform>,
+    pub mesh_controller_orientations: Vec<(String, [f32; 4])>,
+    pub mesh_appearance: Vec<TileMeshAppearance>,
+    pub mesh_header_appearances: Vec<(String, MeshHeaderAppearance)>,
     pub face_materials: Vec<(usize, Vec<u32>)>,
     pub dangly: Vec<(usize, Dangly)>,
     pub skins: Vec<(usize, Vec<kq_format::mdl::Weight>)>,
     pub lightsabers: Vec<(usize, Lightsaber)>,
     pub uv_animations: Vec<(usize, MeshUvAnimation)>,
+    pub inverted_counters: Vec<(String, u32)>,
     pub collision: Option<super::collision::Collision>,
     pub lights: Vec<super::light::LightSource>,
     pub emitters: Vec<super::emitter::EmitterSource>,
@@ -272,7 +427,41 @@ pub(super) struct TileAscii {
     pub attachments: Vec<(String, String)>,
 }
 
+impl TileAscii {
+    pub(super) fn apply_stored_statistics(&self, mdl: &mut [u8]) -> Result<()> {
+        let meshes = self
+            .mesh_statistics
+            .iter()
+            .map(|(name, stats)| (name.as_str(), stats))
+            .chain(
+                self.collision
+                    .iter()
+                    .map(|node| (node.name.as_str(), &node.statistics)),
+            );
+        let mut bounds = Vec::new();
+        let mut statistics = Vec::new();
+        for (name, values) in meshes {
+            if let Some(value) = values.bounds(name)? {
+                bounds.push((name, value));
+            }
+            if values.mesh != MeshStatistics::default() {
+                statistics.push((name, values.mesh));
+            }
+        }
+        let model_bounds = self.model_statistics.bounds(&self.name)?;
+        if model_bounds.is_some() || !bounds.is_empty() {
+            set_pc_model_bounds(mdl, model_bounds, &bounds)?;
+        }
+        set_pc_model_mesh_statistics(mdl, &statistics)?;
+        Ok(())
+    }
+}
+
 pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
+    parse_tile_geometry(text, false)
+}
+
+fn parse_tile_geometry(text: &str, allow_empty_render_mesh: bool) -> Result<TileAscii> {
     let mut lines = text
         .trim_start_matches('\u{feff}')
         .lines()
@@ -299,6 +488,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let mut inline_vertices = false;
     let mut animations = Vec::new();
     let mut header = AsciiHeader::default();
+    let mut model_statistics = StoredStatistics::default();
     let mut subclass = None;
     let mut compress_quaternions = None;
     let mut section = Section::Header;
@@ -402,7 +592,7 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 (Section::Geometry, "node", [kind, node])
                     if kind.eq_ignore_ascii_case("light") && root_seen =>
                 {
-                    let (parent, light) = super::light::read(node, &mut lines)?;
+                    let (parent, light) = super::light::read(node, &mut lines, false)?;
                     if !parent.eq_ignore_ascii_case(name.context("missing model name")?) {
                         attachments.push(((*node).to_owned(), parent));
                     }
@@ -436,9 +626,19 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 (Section::Mesh, "parent", [parent]) => mesh_parent = Some(*parent),
                 (Section::Root, "position", values) if numbers::<3>(values)? == [0.; 3] => {}
                 (Section::Mesh, "position", values) => geometry.position = numbers(values)?,
+                (Section::Mesh, "alpha", values) => {
+                    let [alpha] = numbers(values)?;
+                    geometry.alpha = Some(alpha);
+                }
+                (Section::Mesh, "selfillumcolor", values) => {
+                    geometry.self_illumination = Some(numbers(values)?);
+                }
                 (Section::Mesh, "scale", values) => {
                     let [scale] = numbers(values)?;
                     geometry.scale = Some(scale);
+                }
+                (Section::Mesh, "controllerorientationquat", values) => {
+                    geometry.controller_orientation = Some(numbers(values)?);
                 }
                 (Section::Mesh, "orientationquat", values) => {
                     geometry.orientation = Some(numbers(values)?);
@@ -482,17 +682,24 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     braced_node = false;
                     section = Section::Geometry;
                 }
-                (Section::Geometry | Section::Mesh, "bmin" | "bmax" | "average", values) => {
-                    numbers::<3>(values)?;
+                (Section::Geometry, "bmin" | "bmax" | "radius" | "average" | "area", values) => {
+                    model_statistics.read(&key, values)?;
                 }
-                (Section::Geometry | Section::Mesh, "radius" | "area", values) => {
-                    numbers::<1>(values)?;
+                (Section::Mesh, "bmin" | "bmax" | "radius" | "average" | "area", values) => {
+                    geometry.statistics.read(&key, values)?;
                 }
-                (Section::Mesh, "ambient" | "diffuse" | "wirecolor", values)
-                    if numbers::<3>(values)? == [1.; 3] => {}
+                (Section::Mesh, "ambient" | "diffuse" | "transparencyhint", values) => {
+                    read_header_appearance(&mut geometry.header_appearance, &key, values)?;
+                }
+                (Section::Mesh, "wirecolor", values) if numbers::<3>(values)? == [1.; 3] => {}
                 (Section::Mesh, "specular", values) if numbers::<3>(values)? == [0.; 3] => {}
                 (Section::Mesh, "render", ["1"]) => {}
-                (Section::Mesh, "inv_count", ["98"]) if geometry.lightsaber.is_none() => {}
+                (Section::Mesh, "inv_count", [value]) if geometry.lightsaber.is_none() => {
+                    ensure!(
+                        geometry.inverted_counter.replace(value.parse()?).is_none(),
+                        "duplicate mesh inverted counter"
+                    );
+                }
                 (Section::Mesh, "inv_count", [first, second]) => {
                     let blade = geometry
                         .lightsaber
@@ -522,7 +729,6 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     Section::Mesh,
                     "shadow"
                     | "beaming"
-                    | "transparencyhint"
                     | "rotatetexture"
                     | "backgroundgeometry"
                     | "m_bisbackgroundgeometry"
@@ -534,24 +740,11 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                     | "shininess",
                     values,
                 ) if numbers::<1>(values)? == [0.] => {}
-                (Section::Mesh, "animateuv", values) => {
-                    let [flag] = numbers(values)?;
-                    ensure!(flag == 0. || flag == 1., "animateuv must be 0 or 1");
-                    geometry.uv_animation.enabled = flag == 1.;
-                }
                 (
                     Section::Mesh,
-                    "uvdirectionx" | "uvdirectiony" | "uvjitter" | "uvjitterspeed",
+                    "animateuv" | "uvdirectionx" | "uvdirectiony" | "uvjitter" | "uvjitterspeed",
                     values,
-                ) => {
-                    let [value] = numbers(values)?;
-                    match key.as_str() {
-                        "uvdirectionx" => geometry.uv_animation.direction[0] = value,
-                        "uvdirectiony" => geometry.uv_animation.direction[1] = value,
-                        "uvjitter" => geometry.uv_animation.jitter = value,
-                        _ => geometry.uv_animation.jitter_speed = value,
-                    }
-                }
+                ) => read_uv_animation(&mut geometry.uv_animation, &key, values)?,
                 (Section::Mesh, "bitmap", [value]) if !value.eq_ignore_ascii_case("null") => {
                     geometry.texture = Some((*value).into());
                 }
@@ -722,11 +915,16 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
     let name = name.context("missing model name")?;
     let mut encoded_meshes = Vec::with_capacity(meshes.len());
     let mut mesh_transforms = Vec::new();
+    let mut mesh_controller_orientations = Vec::new();
+    let mut mesh_appearance = Vec::new();
+    let mut mesh_header_appearances = Vec::new();
     let mut face_materials = Vec::new();
     let mut deformations = Vec::new();
     let mut skins = Vec::new();
     let mut lightsabers = Vec::new();
     let mut uv_animations = Vec::new();
+    let mut inverted_counters = Vec::new();
+    let mut mesh_statistics = Vec::with_capacity(meshes.len());
     for (index, (node, mut geometry)) in meshes.into_iter().enumerate() {
         if let Some(blade) = geometry.lightsaber.take() {
             ensure!(
@@ -753,13 +951,32 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
             ));
         }
         let orientation = geometry.orientation.unwrap_or([0., 0., 0., 1.]);
-        if geometry.scale.is_some() || has_mesh_transform(geometry.position, orientation) {
+        if let Some(controller) = geometry.controller_orientation {
+            mesh_controller_orientations.push((node.clone(), controller));
+        }
+        if geometry.scale.is_some()
+            || geometry.controller_orientation.is_some()
+            || has_mesh_transform(geometry.position, orientation)
+        {
             mesh_transforms.push(odyssey_formats::mdl::TileMeshTransform {
                 mesh_index: index,
                 position: geometry.position,
                 orientation,
                 scale: geometry.scale,
             });
+        }
+        if geometry.alpha.is_some() || geometry.self_illumination.is_some() {
+            mesh_appearance.push(TileMeshAppearance {
+                mesh_index: index,
+                alpha: geometry.alpha,
+                self_illumination: geometry.self_illumination,
+            });
+        }
+        if geometry.header_appearance != MeshHeaderAppearance::default() {
+            mesh_header_appearances.push((node.clone(), geometry.header_appearance));
+        }
+        if let Some(counter) = geometry.inverted_counter {
+            inverted_counters.push((node.clone(), counter));
         }
         let uv = geometry.uv_animation;
         if uv.enabled
@@ -775,7 +992,8 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
                 geometry.faces.iter().map(|face| face.material).collect(),
             ));
         }
-        let (mesh, deformation) = geometry.into_mesh(name)?;
+        mesh_statistics.push((node.clone(), std::mem::take(&mut geometry.statistics)));
+        let (mesh, deformation) = geometry.into_mesh(name, allow_empty_render_mesh)?;
         encoded_meshes.push((node, mesh));
         match deformation {
             Some(Deformation::Dangly(dangly)) => deformations.push((index, dangly)),
@@ -783,17 +1001,30 @@ pub(super) fn parse_tile(text: &str) -> Result<TileAscii> {
             None => {}
         }
     }
+    if let Some(collision) = &collision {
+        if let Some(counter) = collision.inverted_counter {
+            inverted_counters.push((collision.name.clone(), counter));
+        }
+        mesh_transforms.extend(collision.transform(encoded_meshes.len()));
+        mesh_appearance.extend(collision.appearance(encoded_meshes.len()));
+    }
     header.subclass = subclass.unwrap_or_else(|| header.class.default_subclass());
     Ok(TileAscii {
         name: name.into(),
+        model_statistics,
+        mesh_statistics,
         supermodel,
         meshes: encoded_meshes,
         mesh_transforms,
+        mesh_controller_orientations,
+        mesh_appearance,
+        mesh_header_appearances,
         face_materials,
         dangly: deformations,
         skins,
         lightsabers,
         uv_animations,
+        inverted_counters,
         collision,
         lights,
         emitters,
@@ -816,8 +1047,16 @@ enum Deformation {
     Skin(Vec<kq_format::mdl::Weight>),
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("smoothing group normals cancel at vertex {0}")]
+struct CancelledSmoothingNormal(usize);
+
 impl Geometry {
-    fn into_mesh(mut self, name: &str) -> Result<(StaticMesh, Option<Deformation>)> {
+    fn into_mesh(
+        mut self,
+        name: &str,
+        allow_empty_render_mesh: bool,
+    ) -> Result<(StaticMesh, Option<Deformation>)> {
         let source_vertices = self
             .inline_vertices
             .as_ref()
@@ -836,7 +1075,15 @@ impl Geometry {
                 .transpose()?
         };
         let texture = self.texture.context("missing diffuse texture")?;
-        ensure!(!self.faces.is_empty(), "missing triangle faces");
+        let empty_render_mesh = allow_empty_render_mesh
+            && deformation.is_none()
+            && self.lightsaber.is_none()
+            && self.lightmap.is_none()
+            && source_vertices == 0;
+        ensure!(
+            !self.faces.is_empty() || empty_render_mesh,
+            "missing triangle faces"
+        );
         if let Some(lightmapped) = self.lightmapped {
             ensure!(
                 lightmapped == self.lightmap.is_some(),
@@ -982,11 +1229,9 @@ impl Geometry {
                             .context("too many vertices after splitting UV seams and hard edges")?;
                         let [x, y, z] = normals[&key];
                         let length = x.hypot(y).hypot(z);
-                        ensure!(
-                            length != 0.,
-                            "smoothing group normals cancel at vertex {}",
-                            key.0
-                        );
+                        if length == 0. {
+                            return Err(CancelledSmoothingNormal(key.0).into());
+                        }
                         positions.push(key.0);
                         if let Some((_, coords)) = lightmap_uv {
                             lightmap_uvs.push(coords);
@@ -1082,18 +1327,7 @@ pub(super) fn export_with_supermodel(
     );
     let game = kq_index::Game::parse(&model.game).context("unknown model edition")?;
     let root = model.root.as_deref().context("model has no root node")?;
-    let header = AsciiHeader {
-        class: ModelClassification::parse(&model.classification)
-            .context("unknown Odyssey model classification")?,
-        subclass: model
-            .classification_unk1
-            .try_into()
-            .context("invalid classification byte")?,
-        settings: TileSettings {
-            affected_by_fog: model.ignorefog == 0,
-            animation_scale: model.animation_scale,
-        },
-    };
+    let header = decoded_header(&model)?;
     ensure!(
         allow_animations || model.animations.is_empty(),
         "static ASCII export requires an unanimated model"
@@ -1112,37 +1346,72 @@ pub(super) fn export_with_supermodel(
     };
     let header_text = model_header(&model.name, supermodel, header);
     let matches_input = |text: &str| -> Result<bool> {
-        let compiled = super::encode_tile_with_supermodel(game, &parse_tile(text)?, parent)?;
+        let compiled = super::encode_tile_with_supermodel(game, &parse_tile(text)?, parent, None)?;
         Ok(compiled.mdl == mdl && compiled.mdx == mdx)
     };
     let animations = super::animation::project_clips(&model, &root.children, &packed)?;
+    let flat = verified_flat_projection(
+        &model.name,
+        root,
+        &animations,
+        &header_text,
+        pykotor,
+        &matches_input,
+    );
+    if flat.is_ok() || pykotor || root.kind != NodeKind::Dummy || root.children.is_empty() {
+        return flat;
+    }
+    if let Ok(text) = project_tile(
+        &model.name,
+        &root.children,
+        &animations,
+        header_text,
+        false,
+        VertexProjectionMode::Stored,
+    ) {
+        if matches!(matches_input(&text), Ok(true)) {
+            return Ok(text);
+        }
+    }
+    flat
+}
+
+fn verified_flat_projection(
+    name: &str,
+    root: &kq_format::mdl::Node,
+    animations: &str,
+    header_text: &str,
+    pykotor: bool,
+    matches_input: &impl Fn(&str) -> Result<bool>,
+) -> Result<String> {
+    use kq_format::mdl::{NodeKind, Vec3};
     if !matches!(root.children.as_slice(), [node] if node.kind == NodeKind::Trimesh
-        && node.name == mesh_node_name(&model.name) && node.children.is_empty())
+        && node.name == mesh_node_name(name) && node.children.is_empty())
     {
         ensure!(
             root.kind == NodeKind::Dummy && !root.children.is_empty(),
             "tile ASCII export requires a dummy root and at least one child"
         );
-        let project = |weld_deformation| {
+        let project = |mode| {
             project_tile(
-                &model.name,
+                name,
                 &root.children,
-                &animations,
-                header_text.clone(),
+                animations,
+                header_text.to_owned(),
                 pykotor,
-                weld_deformation,
+                mode,
             )
         };
-        let text = project(false)?;
+        let text = project(VertexProjectionMode::Flat)?;
         if matches_input(&text)? {
             return Ok(text);
         }
         if !pykotor
-            && super::hierarchy::ordered_nodes(&model.name, &root.children)
+            && super::hierarchy::ordered_nodes(name, &root.children)
                 .iter()
                 .any(|(_, node)| matches!(node.kind, NodeKind::Danglymesh | NodeKind::Skin))
         {
-            let welded = project(true)?;
+            let welded = project(VertexProjectionMode::WeldDeformation)?;
             if matches_input(&welded)? {
                 return Ok(welded);
             }
@@ -1168,12 +1437,12 @@ pub(super) fn export_with_supermodel(
     let indices: Vec<_> = (0..positions.len()).collect();
     let project = |positions, indices| {
         project(
-            &model.name,
+            name,
             node,
             positions,
             indices,
-            &animations,
-            header_text.clone(),
+            animations,
+            header_text.to_owned(),
             pykotor,
         )
     };
@@ -1186,7 +1455,7 @@ pub(super) fn export_with_supermodel(
     // and normals so both sides contribute to the same smoothing group.
     let mut welded = Vec::new();
     let mut shared = HashMap::new();
-    let bits = |v: mdl::Vec3| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()];
+    let bits = |v: Vec3| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()];
     let indices: Vec<_> = mesh
         .verts
         .iter()
@@ -1227,12 +1496,11 @@ fn project(
     pykotor: bool,
 ) -> Result<String> {
     use std::fmt::Write;
-    write_flat_mesh(
+    write_mesh(
         &mut text,
         name,
         node,
-        positions,
-        indices,
+        MeshProjection::Flat { positions, indices },
         (MeshRows::Plain, &[]),
         pykotor,
     )?;
@@ -1240,6 +1508,119 @@ fn project(
     text.push_str(animations);
     writeln!(text, "donemodel {name}")?;
     Ok(text)
+}
+
+fn decoded_header(model: &kq_format::mdl::Model) -> Result<AsciiHeader> {
+    Ok(AsciiHeader {
+        class: ModelClassification::parse(&model.classification)
+            .context("unknown Odyssey model classification")?,
+        subclass: model
+            .classification_unk1
+            .try_into()
+            .context("invalid classification byte")?,
+        settings: TileSettings {
+            affected_by_fog: model.ignorefog == 0,
+            animation_scale: model.animation_scale,
+        },
+    })
+}
+
+pub(super) fn parse_model(
+    model: &kq_format::mdl::Model,
+    use_stored_vertices: bool,
+    allow_empty_render_mesh: bool,
+) -> Result<TileAscii> {
+    use kq_format::mdl::NodeKind;
+    let root = model.root.as_deref().context("model has no root node")?;
+    ensure!(
+        root.kind == NodeKind::Dummy && root.name == model.name && !root.children.is_empty(),
+        "model needs a named dummy root and at least one child"
+    );
+    ensure!(
+        root.controllers
+            .iter()
+            .all(|row| matches!(row.controller_type, 8 | 20)),
+        "model root has unsupported static controllers"
+    );
+    for (_, node) in super::hierarchy::ordered_nodes(&model.name, &root.children) {
+        let supported = |kind| match node.kind {
+            NodeKind::Emitter | NodeKind::Light => true,
+            NodeKind::Trimesh
+            | NodeKind::Danglymesh
+            | NodeKind::Skin
+            | NodeKind::Lightsaber
+            | NodeKind::Aabb => {
+                matches!(kind, 8 | 20 | 36 | 100 | 132)
+            }
+            _ => matches!(kind, 8 | 20),
+        };
+        if let Some(controller) = node
+            .controllers
+            .iter()
+            .find(|row| !supported(row.controller_type))
+        {
+            bail!(
+                "node {} has unsupported static controller {} ({})",
+                node.name,
+                controller.name,
+                controller.controller_type
+            );
+        }
+    }
+    let position = root.position;
+    let orientation = root.orientation;
+    ensure!(
+        [position.x, position.y, position.z] == [0.; 3]
+            && [orientation.x, orientation.y, orientation.z, orientation.w] == [0., 0., 0., 1.],
+        "model root must use the identity transform"
+    );
+    // This projection uses line-oriented, unquoted Odyssey ASCII tokens.
+    // Reject text that could be interpreted as a new directive or comment.
+    let document = serde_json::to_value(model)?;
+    let mut values = vec![&document];
+    while let Some(value) = values.pop() {
+        match value {
+            serde_json::Value::Object(fields) => values.extend(fields.values()),
+            serde_json::Value::Array(items) => values.extend(items),
+            serde_json::Value::String(text) => ensure!(
+                !text.contains(['\r', '\n', '#', '\0']),
+                "model document contains text that cannot be represented in Odyssey ASCII"
+            ),
+            _ => {}
+        }
+    }
+    let supermodel = if model.supermodel.is_empty() {
+        "NULL"
+    } else {
+        &model.supermodel
+    };
+    let header = model_header(&model.name, supermodel, decoded_header(model)?);
+    let clips = super::animation::project_clips(model, &root.children, &Default::default())?;
+    let project = |mode| {
+        project_tile(
+            &model.name,
+            &root.children,
+            &clips,
+            header.clone(),
+            false,
+            mode,
+        )
+    };
+    if use_stored_vertices {
+        return parse_tile_geometry(
+            &project(VertexProjectionMode::Stored)?,
+            allow_empty_render_mesh,
+        );
+    }
+    let flat = project(VertexProjectionMode::Flat)?;
+    match parse_tile(&flat) {
+        Err(error) if error.is::<CancelledSmoothingNormal>() => {
+            let stored = project(VertexProjectionMode::StoredIfAvailable)
+                .context("projecting stored vertices after normal smoothing failed")?;
+            parse_tile(&stored).context("compiling stored vertices after normal smoothing failed")
+        }
+        result => result,
+    }
 }
 
 fn model_header(name: &str, supermodel: &str, header: AsciiHeader) -> String {
@@ -1260,13 +1641,21 @@ fn model_header(name: &str, supermodel: &str, header: AsciiHeader) -> String {
     )
 }
 
+#[derive(Clone, Copy)]
+enum VertexProjectionMode {
+    Flat,
+    WeldDeformation,
+    Stored,
+    StoredIfAvailable,
+}
+
 fn project_tile(
     name: &str,
     nodes: &[kq_format::mdl::Node],
     animations: &str,
     mut text: String,
     pykotor: bool,
-    weld_deformation: bool,
+    mode: VertexProjectionMode,
 ) -> Result<String> {
     use kq_format::mdl::NodeKind;
     use std::fmt::Write;
@@ -1341,31 +1730,55 @@ fn project_tile(
             !pykotor || matches!(rows, MeshRows::Plain),
             "deformed meshes require native mdl-ascii for an exact export"
         );
-        let (positions, indices, source_rows) = if weld_deformation {
-            match rows {
-                MeshRows::Constraints(constraints) => {
-                    weld_vertices(mesh, constraints.iter().map(|value| value.to_bits()))
-                }
-                MeshRows::Weights(weights) => weld_vertices(
-                    mesh,
-                    weights.iter().map(|row| {
-                        row.influences
-                            .iter()
-                            .map(|(bone, weight)| (bone, weight.to_bits()))
-                            .collect::<Vec<_>>()
-                    }),
-                ),
-                MeshRows::Plain => direct_vertices(mesh),
-            }
-        } else {
-            direct_vertices(mesh)
+        let stored = match mode {
+            VertexProjectionMode::Stored => true,
+            VertexProjectionMode::StoredIfAvailable => mesh.verts.iter().all(|vertex| {
+                vertex.normal.is_some()
+                    && vertex.uv.is_some()
+                    && (mesh.tverts1.is_empty() || vertex.uv2.is_some())
+            }),
+            _ => false,
         };
-        write_flat_mesh(
+        if stored {
+            let source_rows: Vec<_> = (0..mesh.verts.len()).collect();
+            write_mesh(
+                &mut text,
+                parent,
+                node,
+                MeshProjection::Stored,
+                (rows, &source_rows),
+                pykotor,
+            )?;
+            continue;
+        }
+        let (positions, indices, source_rows) =
+            if matches!(mode, VertexProjectionMode::WeldDeformation) {
+                match rows {
+                    MeshRows::Constraints(constraints) => {
+                        weld_vertices(mesh, constraints.iter().map(|value| value.to_bits()))
+                    }
+                    MeshRows::Weights(weights) => weld_vertices(
+                        mesh,
+                        weights.iter().map(|row| {
+                            row.influences
+                                .iter()
+                                .map(|(bone, weight)| (bone, weight.to_bits()))
+                                .collect::<Vec<_>>()
+                        }),
+                    ),
+                    MeshRows::Plain => direct_vertices(mesh),
+                }
+            } else {
+                direct_vertices(mesh)
+            };
+        write_mesh(
             &mut text,
             parent,
             node,
-            &positions,
-            &indices,
+            MeshProjection::Flat {
+                positions: &positions,
+                indices: &indices,
+            },
             (rows, &source_rows),
             pykotor,
         )?;
@@ -1388,6 +1801,8 @@ fn write_lightsaber(text: &mut String, parent: &str, node: &kq_format::mdl::Node
         .context("Lightsaber sequence counters are missing")?;
     writeln!(text, "node lightsaber {}\n{{", node.name)?;
     writeln!(text, "  parent {parent}\n  bitmap {}", mesh.bitmap)?;
+    write_header_appearance(text, mesh)?;
+    write_distinct_mesh_orientation(text, node, false)?;
     write_mesh_transform(text, node, false)?;
     writeln!(text, "  inv_count {first} {second}")?;
     writeln!(text, "  verts {}", mesh.verts.len())?;
@@ -1458,12 +1873,64 @@ fn weld_vertices<T: Eq + std::hash::Hash>(
     (positions, indices, source_rows)
 }
 
-fn has_mesh_transform(position: [f32; 3], orientation: [f32; 4]) -> bool {
+pub(super) fn has_mesh_transform(position: [f32; 3], orientation: [f32; 4]) -> bool {
     position.map(f32::to_bits) != [0; 3]
         || orientation.map(f32::to_bits) != [0, 0, 0, 1_f32.to_bits()]
 }
 
-fn write_mesh_transform(
+pub(super) fn mesh_static_value<const N: usize>(
+    node: &kq_format::mdl::Node,
+    kind: u32,
+    label: &str,
+) -> Result<Option<[f32; N]>> {
+    let mut controllers = node
+        .controllers
+        .iter()
+        .filter(|row| row.controller_type == kind);
+    let Some(controller) = controllers.next() else {
+        return Ok(None);
+    };
+    ensure!(
+        controllers.next().is_none(),
+        "duplicate mesh static {label} controller"
+    );
+    let [row] = controller.rows.as_slice() else {
+        bail!("mesh static {label} requires one time-zero row");
+    };
+    ensure!(
+        row.time == 0. && !controller.bezier,
+        "mesh static {label} requires a non-Bezier time-zero row"
+    );
+    let values = row
+        .data
+        .as_slice()
+        .try_into()
+        .with_context(|| format!("mesh static {label} requires {N} values"))?;
+    Ok(Some(values))
+}
+
+fn write_distinct_mesh_orientation(
+    text: &mut String,
+    node: &kq_format::mdl::Node,
+    pykotor: bool,
+) -> Result<()> {
+    use std::fmt::Write;
+
+    let q = node.orientation;
+    if let Some(rotation) = mesh_static_value::<4>(node, 20, "orientation")? {
+        if rotation.map(f32::to_bits) != [q.x, q.y, q.z, q.w].map(f32::to_bits) {
+            ensure!(
+                !pykotor,
+                "use native mdl-ascii for distinct mesh orientations"
+            );
+            let [x, y, z, w] = rotation;
+            writeln!(text, "  controllerorientationquat {x} {y} {z} {w}")?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn write_mesh_transform(
     text: &mut String,
     node: &kq_format::mdl::Node,
     pykotor: bool,
@@ -1472,21 +1939,13 @@ fn write_mesh_transform(
 
     let position = [node.position.x, node.position.y, node.position.z];
     let q = node.orientation;
-    let scale = node
-        .controllers
-        .iter()
-        .find(|controller| controller.controller_type == 36)
-        .map(|controller| {
-            let [row] = controller.rows.as_slice() else {
-                bail!("mesh static scale requires one time-zero row");
-            };
-            let [scale] = row.data.as_slice() else {
-                bail!("mesh static scale requires one scalar");
-            };
-            ensure!(row.time == 0., "mesh static scale requires a time-zero row");
-            Ok(*scale)
-        })
-        .transpose()?;
+    let scale = mesh_static_value::<1>(node, 36, "scale")?.map(|[scale]| scale);
+    if let Some([alpha]) = mesh_static_value(node, 132, "alpha")? {
+        writeln!(text, "  alpha {alpha}")?;
+    }
+    if let Some([r, g, b]) = mesh_static_value(node, 100, "selfillumcolor")? {
+        writeln!(text, "  selfillumcolor {r} {g} {b}")?;
+    }
     if scale.is_none() && !has_mesh_transform(position, [q.x, q.y, q.z, q.w]) {
         return Ok(());
     }
@@ -1510,12 +1969,19 @@ fn write_mesh_transform(
     Ok(())
 }
 
-fn write_flat_mesh(
+enum MeshProjection<'a> {
+    Flat {
+        positions: &'a [kq_format::mdl::Vec3],
+        indices: &'a [usize],
+    },
+    Stored,
+}
+
+fn write_mesh(
     text: &mut String,
     name: &str,
     node: &kq_format::mdl::Node,
-    positions: &[kq_format::mdl::Vec3],
-    indices: &[usize],
+    projection: MeshProjection<'_>,
     (rows, source_rows): (MeshRows<'_>, &[usize]),
     pykotor: bool,
 ) -> Result<()> {
@@ -1528,59 +1994,87 @@ fn write_flat_mesh(
         MeshRows::Constraints(_) => "danglymesh",
         MeshRows::Weights(_) => "skin",
     };
-    writeln!(
-        text,
-        "node {kind} {}\n  parent {name}\n  bitmap {}",
-        node.name, mesh.bitmap
-    )?;
-    write_mesh_transform(text, node, pykotor)?;
-    if let Some(animation) = mesh.uv_animation {
-        writeln!(text, "  animateuv {}", u8::from(animation.enabled))?;
-        writeln!(text, "  uvdirectionx {}", animation.direction[0])?;
-        writeln!(text, "  uvdirectiony {}", animation.direction[1])?;
-        writeln!(text, "  uvjitter {}", animation.jitter)?;
-        writeln!(text, "  uvjitterspeed {}", animation.jitter_speed)?;
+    let stored = matches!(projection, MeshProjection::Stored);
+    writeln!(text, "node {kind} {}", node.name)?;
+    if stored {
+        writeln!(text, "{{")?;
     }
+    writeln!(text, "  parent {name}\n  bitmap {}", mesh.bitmap)?;
+    write_header_appearance(text, mesh)?;
+    write_distinct_mesh_orientation(text, node, pykotor)?;
+    write_mesh_transform(text, node, pykotor)?;
+    write_uv_animation(text, mesh)?;
+    write_inverted_counter(text, node)?;
     if lightmapped {
         writeln!(text, "  lightmap {}", mesh.lightmap)?;
         writeln!(text, "  lightmapped 1")?;
     }
-    writeln!(text, "  verts {}", positions.len())?;
-    for p in positions {
-        writeln!(text, "    {} {} {}", p.x, p.y, p.z)?;
-    }
-    writeln!(text, "  tverts {}", mesh.tverts.len())?;
-    for uv in &mesh.tverts {
-        writeln!(text, "    {} {}", uv.x, uv.y)?;
-    }
-    if lightmapped {
-        writeln!(text, "  tverts1 {}", mesh.tverts1.len())?;
-        for uv in &mesh.tverts1 {
-            writeln!(text, "    {} {}", uv.x, uv.y)?;
+    match projection {
+        MeshProjection::Stored => {
+            writeln!(text, "  verts {}", mesh.verts.len())?;
+            for (index, v) in mesh.verts.iter().enumerate() {
+                let p = v.position;
+                let n = v.normal.context("mesh vertex has no stored normal")?;
+                let uv = v.uv.context("mesh vertex has no stored diffuse UV")?;
+                write!(
+                    text,
+                    "    {index} {} {} {} {} {} {} {} {}",
+                    p.x, p.y, p.z, n.x, n.y, n.z, uv.x, uv.y
+                )?;
+                if lightmapped {
+                    let uv = v.uv2.context("mesh vertex has no stored lightmap UV")?;
+                    write!(text, " {} {}", uv.x, uv.y)?;
+                }
+                writeln!(text)?;
+            }
+            writeln!(text, "  faces {}", mesh.faces.len())?;
+            for face in &mesh.faces {
+                writeln!(
+                    text,
+                    "    {} {} {} 1 -1 -1 -1 {}",
+                    face.v1, face.v2, face.v3, face.material
+                )?;
+            }
         }
-        writeln!(text, "  texindices1 {}", mesh.faces.len())?;
-        for face in &mesh.faces {
-            writeln!(text, "    {} {} {}", face.v1, face.v2, face.v3)?;
+        MeshProjection::Flat { positions, indices } => {
+            writeln!(text, "  verts {}", positions.len())?;
+            for p in positions {
+                writeln!(text, "    {} {} {}", p.x, p.y, p.z)?;
+            }
+            writeln!(text, "  tverts {}", mesh.tverts.len())?;
+            for uv in &mesh.tverts {
+                writeln!(text, "    {} {}", uv.x, uv.y)?;
+            }
+            if lightmapped {
+                writeln!(text, "  tverts1 {}", mesh.tverts1.len())?;
+                for uv in &mesh.tverts1 {
+                    writeln!(text, "    {} {}", uv.x, uv.y)?;
+                }
+                writeln!(text, "  texindices1 {}", mesh.faces.len())?;
+                for face in &mesh.faces {
+                    writeln!(text, "    {} {} {}", face.v1, face.v2, face.v3)?;
+                }
+            }
+            writeln!(text, "  faces {}", mesh.faces.len())?;
+            let vertex = |i: i32| {
+                indices
+                    .get(i as usize)
+                    .context("face references a missing vertex")
+            };
+            for face in &mesh.faces {
+                writeln!(
+                    text,
+                    "    {} {} {} 1 {} {} {} {}",
+                    vertex(face.v1)?,
+                    vertex(face.v2)?,
+                    vertex(face.v3)?,
+                    face.t1,
+                    face.t2,
+                    face.t3,
+                    face.material
+                )?;
+            }
         }
-    }
-    writeln!(text, "  faces {}", mesh.faces.len())?;
-    let vertex = |i: i32| {
-        indices
-            .get(i as usize)
-            .context("face references a missing vertex")
-    };
-    for face in &mesh.faces {
-        writeln!(
-            text,
-            "    {} {} {} 1 {} {} {} {}",
-            vertex(face.v1)?,
-            vertex(face.v2)?,
-            vertex(face.v3)?,
-            face.t1,
-            face.t2,
-            face.t3,
-            face.material
-        )?;
     }
     match rows {
         MeshRows::Constraints(constraints) => {
@@ -1604,7 +2098,7 @@ fn write_flat_mesh(
         }
         MeshRows::Plain => {}
     }
-    writeln!(text, "endnode")?;
+    writeln!(text, "{}", if stored { "}" } else { "endnode" })?;
     Ok(())
 }
 
@@ -1819,19 +2313,52 @@ donemodel sample
     }
 
     #[test]
-    fn refuses_to_export_a_pair_with_non_recompilable_normals() {
+    fn falls_back_to_inline_vertices_for_stored_normals() {
         let mut mesh = parse(INPUT).unwrap();
         mesh.vertices[0].normal = [1., 0., 0.];
-        let pair = super::super::encode_model(kq_index::Game::K2, &mesh).unwrap();
-        let error = export(
-            &pair.mdl,
-            &pair.mdx,
-            std::path::Path::new("sample.mdl"),
-            false,
-            false,
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("cannot round-trip"));
+        let path = std::path::Path::new("sample.mdl");
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let pair = super::super::encode_model(game, &mesh).unwrap();
+            let source = export(&pair.mdl, &pair.mdx, path, false, false).unwrap();
+            assert!(source.contains("node trimesh mesh\n{\n"));
+            let rebuilt = super::super::encode_tile(game, &parse_tile(&source).unwrap()).unwrap();
+            assert_eq!(rebuilt.mdl, pair.mdl);
+            assert_eq!(rebuilt.mdx, pair.mdx);
+            assert!(export(&pair.mdl, &pair.mdx, path, false, true).is_err());
+        }
+    }
+
+    #[test]
+    fn decoded_model_reuses_stored_normals_when_smoothing_cancels() {
+        let source = "newmodel room
+classification Tile
+beginmodelgeom room
+                      node dummy room
+parent NULL
+endnode
+                      node trimesh panel
+{
+parent room
+bitmap stone
+verts 3
+                      0 0 0 0 0 0 1 0 0
+1 1 0 0 0 0 1 1 0
+2 0 1 0 0 0 1 0 1
+                      faces 2
+0 1 2 1 -1 -1 -1 1
+0 2 1 1 -1 -1 -1 1
+}
+                      endmodelgeom room
+donemodel room
+";
+        for game in [kq_index::Game::K1, kq_index::Game::K2] {
+            let pair = super::super::encode_tile(game, &parse_tile(source).unwrap()).unwrap();
+            let path = std::path::Path::new("room.mdl");
+            let model = kq_format::mdl::read_with_mdx(&pair.mdl, &pair.mdx, path).unwrap();
+            let document = parse_model(&model, false, false).unwrap();
+            let rebuilt = super::super::encode_tile(game, &document).unwrap();
+            assert_eq!((rebuilt.mdl, rebuilt.mdx), (pair.mdl, pair.mdx));
+        }
     }
 
     #[test]

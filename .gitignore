@@ -8,3 +8,6 @@ agentdecompile_projects/
 *.rep/
 unused.txt
 *-graph.txt
+
+# Local verification executable.
+/verified-kq

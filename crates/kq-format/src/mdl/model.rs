@@ -300,6 +300,7 @@ pub struct Light {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Emitter {
     /// Wire byte after the fixed-width depth texture name.
+    #[serde(default)]
     pub reserved_byte: u8,
     #[serde(default, skip_serializing_if = "skip_empty_map")]
     pub fields: BTreeMap<String, Property>,
@@ -332,6 +333,9 @@ pub struct Controller {
     pub bezier: bool,
     #[serde(default, skip_serializing_if = "skip_empty_vec")]
     pub rows: Vec<ControllerRow>,
+    /// Original Odyssey packed words in row order, for animation rotations only.
+    #[serde(default, skip_serializing_if = "skip_empty_vec")]
+    pub packed_orientation_words: Vec<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

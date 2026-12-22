@@ -40,6 +40,9 @@ pub struct Args {
     /// Audit conversation links on placed creatures, doors and placeables.
     #[arg(long)]
     dialogues: bool,
+    /// With dialogues enabled, check static camera references against each placement's area.
+    #[arg(long, requires = "dialogues")]
+    dialogue_cameras: bool,
     /// Audit room placement, visibility, and walkmesh transitions.
     #[arg(long)]
     layout: bool,
@@ -270,7 +273,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         .then(|| SoundAudit::new(&index, args.module.as_deref()));
     let mut conversations = args
         .dialogues
-        .then(|| ConversationAudit::new(&index, args.module.as_deref()));
+        .then(|| ConversationAudit::new(&index, args.module.as_deref(), args.dialogue_cameras));
     for area in areas {
         let area = area.to_ascii_lowercase();
         if args.layout {
@@ -494,6 +497,7 @@ fn audit_placements(
                     &placement,
                     source,
                     &field.value,
+                    git,
                     audits.scripts.as_deref_mut(),
                 )?;
                 // The inline field replaces the blueprint value, even when blank.
@@ -538,6 +542,7 @@ fn audit_placements(
                                         &placement,
                                         &source,
                                         &field.value,
+                                        git,
                                         audits.scripts.as_deref_mut(),
                                     )?;
                                 }

@@ -9,6 +9,7 @@ use odyssey_formats::mdl::{
 use std::fs;
 use std::path::Path;
 
+use crate::creature::{build_blueprint, Blueprint};
 use crate::walkmesh::{
     ObjectWalkmeshSource, ObjectWalkmeshTriangle, WalkmeshSource, WalkmeshTriangle,
 };
@@ -24,6 +25,35 @@ fn localized(text: &str) -> Result<F> {
     let mut value = ExoLocString::new(u32::MAX);
     value.add_string(0, text)?;
     Ok(F::ExoLocString(value))
+}
+
+pub(super) fn fixture_character() -> Result<Vec<u8>> {
+    let creature = build_blueprint(&Blueprint {
+        resref: "study_visitor".into(),
+        tag: "study_visitor".into(),
+        name: "Study Visitor".into(),
+        appearance: 0,
+        faction: 0,
+        race: 6,
+        gender: 0,
+        class: 0,
+        level: 1,
+        hit_points: 12,
+        conversation: None,
+    })?;
+    let mut file = GffFile::new_file("BIC ", "study_visitor.bic");
+    file.root = creature.root;
+    file.root
+        .field_mut("IsPC")
+        .expect("the creature builder supplies IsPC")
+        .value = F::Byte(1);
+    fields(&mut file.root, &["Experience"], F::Dword(0));
+    fields(
+        &mut file.root,
+        &["Equip_ItemList", "FeatList", "ItemList"],
+        F::List(Vec::new()),
+    );
+    Ok(file.to_bytes()?)
 }
 
 fn module_header(path: &str, name: &str, areas: &[&str]) -> Result<GffFile> {
@@ -135,7 +165,13 @@ fn ifo() -> Result<Vec<u8>> {
     Ok(file.to_bytes()?)
 }
 
-pub(super) fn are(game: Game, path: &str, name: &str, room_names: &[String]) -> Result<Vec<u8>> {
+pub(super) fn are(
+    game: Game,
+    path: &str,
+    name: &str,
+    room_names: &[String],
+    camera_style: i32,
+) -> Result<Vec<u8>> {
     let mut file = GffFile::new_file("ARE ", path);
     let root = &mut file.root;
     fields(root, &["Name"], localized(name)?);
@@ -156,10 +192,10 @@ pub(super) fn are(game: Game, path: &str, name: &str, room_names: &[String]) -> 
         .collect();
     fields(root, &["Rooms"], F::List(rooms));
     fields(root, &["Expansion_List"], F::List(vec![]));
+    fields(root, &["CameraStyle"], F::Int(camera_style));
     fields(
         root,
         &[
-            "CameraStyle",
             "Creator_ID",
             "ID",
             "ModListenCheck",
@@ -608,7 +644,7 @@ fn study_meshes(game: Game) -> Result<(ModelBytes, ModelBytes)> {
     Ok((platform, explorer))
 }
 
-pub(super) fn module(game: Game, scratch: &Path) -> Result<Vec<u8>> {
+pub(super) fn module(game: Game, scratch: &Path, camera_style: i32) -> Result<Vec<u8>> {
     let (platform, explorer) = study_meshes(game)?;
     let layout = odyssey_formats::lyt::LytFile {
         rooms: vec![odyssey_formats::lyt::Placement {
@@ -625,7 +661,10 @@ pub(super) fn module(game: Game, scratch: &Path) -> Result<Vec<u8>> {
     .to_bytes()?;
     let members: &[(&str, &[u8])] = &[
         ("module.ifo", &ifo()?),
-        ("atrium.are", &are(game, "atrium.are", "Sky Study", &[])?),
+        (
+            "atrium.are",
+            &are(game, "atrium.are", "Sky Study", &[], camera_style)?,
+        ),
         ("atrium.git", &git()?),
         ("study_gate.utt", &trigger_template()?),
         ("study_cross.ncs", &super::encounter::bytecode()),
