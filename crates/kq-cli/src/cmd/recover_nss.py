@@ -1,6 +1,7 @@
 """Recover KotOR include candidates. Never accept without an independent NCS comparison."""
 
 import re
+from hashlib import sha256
 from pathlib import Path
 from collections import defaultdict
 
@@ -7737,6 +7738,114 @@ TAT_DIALOG_NAMES = {
 }
 
 
+# TSL Steam modules/003ebo_s.rim, k_inc_handfight.ncs
+HANDMAIDEN_FIGHT_NCS = "9047b5271326197cbdd3850bcfbb650499186f0ea47d83f2a6e2f775964f68be"
+HANDMAIDEN_PARTY_TAGS = (
+    (0, "NPC_ATTON", "atton"),
+    (1, "NPC_BAO_DUR", "baodur"),
+    (2, "NPC_CANDEROUS", "mand"),
+    (11, "NPC_DISCIPLE", "disciple"),
+    (3, "NPC_G0T0", "g0t0"),
+    (4, "NPC_HANDMAIDEN", "handmaiden"),
+    (10, "NPC_HANHARR", "hanharr"),
+    (5, "NPC_HK_47", "hk47"),
+    (6, "NPC_KREIA", "kreia"),
+    (7, "NPC_MIRA", "mira"),
+    (8, "NPC_T3_M4", "t3m4"),
+    (9, "NPC_VISAS", "visasmarr"),
+)
+
+
+def handmaiden_tag_helpers(s, code, shipped):
+    """Find the exact ordered party-tag switch and its original source span."""
+    tokens = re.compile(LEX.pattern + r"|[^\s]")
+    for name, signature, body, start in functions(code):
+        if signature != ("string", ("int",)):
+            continue
+        header = HEADER.match(code, start)
+        parameter = re.fullmatch(r"\s*int\s+(\w+)\s*", header[3])
+        if not parameter or code.count("{", 0, start) != code.count("}", 0, start):
+            continue
+        expected = f"switch ({parameter[1]}) {{"
+        for value, symbol, tag in HANDMAIDEN_PARTY_TAGS:
+            result = f'return "{tag}";'
+            case = symbol if shipped else value
+            if shipped:
+                result = "{ " + result + " }"
+            expected += f"case {case}: {result} break;"
+        expected += '} return "ERROR";'
+        end = header.end() + len(body)
+        actual = [
+            token for token in tokens.findall(s[header.end() : end])
+            if not token.startswith(("//", "/*"))
+        ]
+        if actual == tokens.findall(expected):
+            yield name, header.start(1), end + 1
+
+
+def handmaiden_party_include(s, path, folder):
+    """Bind the Ebon Hawk fight's flattened helper to the shipped TSL include."""
+    header = folder / "k_inc_glob_party.nss"
+    if not header.is_file():
+        return
+    owners = {
+        entry for directory in {path.parent.resolve(), folder.resolve()}
+        for entry in directory.iterdir() if entry.name.casefold() == header.name
+    }
+    if owners != {folder.resolve() / header.name}:
+        return
+    code = mask(s)
+    if "#" in code or re.search(r"\bGetNPCTag\b", code):
+        return
+    global_reads = re.finditer(r"\bGetGlobalNumber\s*\(([^()]*)\)", code)
+    if not any(
+        s[call.start(1) : call.end(1)].strip() == '"003EBO_Hand_Fight"'
+        for call in global_reads
+    ):
+        return
+    shipped = header.read_text("latin1")
+    shipped_code = mask(shipped)
+    helpers = [name for name, *_ in handmaiden_tag_helpers(shipped, shipped_code, True)]
+    if helpers != ["GetNPCTag"]:
+        return
+    declarations = re.findall(r"(?m)^\s*\w+\s+GetNPCTag\s*\(", shipped_code)
+    if len(declarations) != 2:
+        return
+
+    flattened = list(handmaiden_tag_helpers(s, code, shipped=False))
+    if len(flattened) != 1:
+        return
+    name, start, end = flattened[0]
+    if not re.fullmatch(r"sub\d+", name) or len(re.findall(rf"\b{name}\b", code)) != 3:
+        return
+    prototype = re.search(
+        rf"(?m)^[ \t]*string\s+{name}\s*\(\s*int\s+\w+\s*\)\s*;[ \t]*\r?\n",
+        code,
+    )
+    call = re.search(
+        rf"\bGetObjectByTag\s*\(\s*{name}\s*\(\s*\w+\s*\)\s*,\s*0\s*\)",
+        code,
+    )
+    if not prototype or not call or not prototype.end() <= start < end <= call.start():
+        return
+    # Leave comments and unrelated text untouched. The matching declarations
+    # occupy their own lines in the decompiled source.
+    start_of_line = s.rfind("\n", 0, start) + 1
+    trailing = re.match(r"[ \t]*\r?\n(?:[ \t]*\r?\n)?", s[end:])
+    if s[start_of_line:start].strip() or not trailing:
+        return
+    proto_start, proto_end = prototype.span()
+    if s[proto_start:proto_end].strip() != code[proto_start:proto_end].strip():
+        return
+    if any(token.startswith(("//", "/*")) for token in LEX.findall(s[start:end])):
+        return
+    newline = "\r\n" if "\r\n" in s[proto_start:proto_end] else "\n"
+    body = s[:proto_start] + s[proto_end:start_of_line] + s[end + trailing.end() :]
+    return f'#include "k_inc_glob_party"{newline}{newline}' + replace(
+        body, {name: "GetNPCTag"}
+    )
+
+
 def tat_dialog_include(s, folder):
     """Replace an identical flattened Tatooine dialogue include."""
     header = folder / "k_inc_tat_dialog.nss"
@@ -7803,6 +7912,17 @@ def proposals(path, folder, reference, profile="stock"):
             body = s[s.index("void main()") :] if "void main()" in s else s
             yield encode_source(body.replace(old, 'StartCreditSequence(FALSE, "");'))
         return
+    if (
+        profile == "stock"
+        and path.name.lower() == "k_inc_handfight.nss"
+        and sha256(reference).hexdigest() == HANDMAIDEN_FIGHT_NCS
+    ):
+        party_include = handmaiden_party_include(
+            path.read_bytes().decode("latin1"), path, folder
+        )
+        if party_include:
+            yield party_include.encode("latin1")
+            return
     # This header pulls in the generic globals in the verified order.
     if '#include "k_inc_unk_elder"' in s and (folder / "k_inc_unk_elder.nss").is_file():
         return
