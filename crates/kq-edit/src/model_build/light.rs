@@ -3,7 +3,7 @@
 use std::{collections::HashSet, fmt::Write};
 
 use anyhow::{bail, ensure, Context, Result};
-use kq_format::mdl::{Node, Quat};
+use kq_format::mdl::{controller_id, Node, NodeKind, Quat};
 use odyssey_formats::mdl::{StaticTileLight, TileFlare};
 
 use super::ascii::{numbers, rows};
@@ -49,6 +49,7 @@ impl LightSource {
 pub(super) fn read<'a>(
     name: &str,
     lines: &mut impl Iterator<Item = (usize, Vec<&'a str>)>,
+    preserve_controller_order: bool,
 ) -> Result<(String, LightSource)> {
     let mut light = LightSource {
         name: name.into(),
@@ -120,6 +121,21 @@ pub(super) fn read<'a>(
                 seen.insert(unique_key.to_owned()),
                 "duplicate light directive {key}"
             );
+            if preserve_controller_order && braced {
+                let controller = match key {
+                    "position" if keyed_position => Some("position"),
+                    "orientation" if keyed_orientation => Some("orientation"),
+                    "color" | "radius" | "shadowradius" | "verticaldisplacement" | "multiplier" => {
+                        Some(key)
+                    }
+                    _ => None,
+                };
+                if let Some(controller) = controller {
+                    let kind = controller_id(NodeKind::Light, controller)
+                        .context("unknown light controller")?;
+                    light.controller_order.push(kind);
+                }
+            }
             match (key, values) {
                 ("{", []) if seen.len() == 1 => braced = true,
                 ("parent", [value]) => parent = Some((*value).to_owned()),
@@ -192,6 +208,12 @@ pub(super) fn read<'a>(
             Ok(false)
         })();
         if result.with_context(|| format!("ASCII MDL line {line}"))? {
+            if preserve_controller_order && braced && !seen.contains("positionkey") {
+                // The binary writer always emits a time-zero position.
+                let position = controller_id(NodeKind::Light, "position")
+                    .context("unknown light position controller")?;
+                light.controller_order.insert(0, position);
+            }
             if let Some(position) = unkeyed_position {
                 if seen.contains("positionkey") {
                     ensure!(
