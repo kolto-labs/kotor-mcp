@@ -30,6 +30,8 @@ pub struct RetailLayout {
     #[serde(default)]
     pub bmp_sizes: BTreeMap<String, [u16; 2]>,
     #[serde(default)]
+    pub riff_mp3_files: BTreeSet<String>,
+    #[serde(default)]
     pub capsule_members: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub capsule_area_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
@@ -228,6 +230,8 @@ pub struct RetailLayoutReport {
     pub unsupported_files: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub bmp_sizes: BTreeMap<String, [u16; 2]>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub riff_mp3_files: BTreeSet<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub generated_members: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -503,6 +507,7 @@ pub(super) fn plan(
         loose_camera_models: BTreeMap::new(),
         unsupported_files: Vec::new(),
         bmp_sizes: BTreeMap::new(),
+        riff_mp3_files: BTreeSet::new(),
         generated_members: BTreeMap::new(),
         capsule_area_rooms: BTreeMap::new(),
         capsule_room_layouts: BTreeMap::new(),
@@ -642,6 +647,20 @@ pub(super) fn plan(
         .iter()
         .map(|path| (path.to_ascii_lowercase(), path))
         .collect();
+    for path in &layout.riff_mp3_files {
+        let Some(actual) = generated
+            .get(&path.to_ascii_lowercase())
+            .filter(|path| extension(path) == "mp3")
+        else {
+            return Err(invalid(
+                path,
+                "expected a listed MP3 file for RIFF wrapping",
+            ));
+        };
+        if !report.riff_mp3_files.insert((*actual).clone()) {
+            return Err(invalid(path, "duplicate RIFF MP3 file"));
+        }
+    }
     for (bitmap, size) in &layout.bmp_sizes {
         let Some(path) = generated
             .get(&bitmap.to_ascii_lowercase())
@@ -1086,12 +1105,20 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
             b"\"InstallScript\"\r\n{\r\n}\r\n".to_vec()
         }
         "ltr" => fixture_letter_table(),
+        "bic" => scene::fixture_character()?,
         "ncs" => encounter::return_only_bytecode(),
         "nss" => b"// Original fixture source placeholder\r\n".to_vec(),
         "gui" => gui::placeholder_panel()?,
         "wok" => scene::fixture_area_walkmesh()?,
         "dwk" | "pwk" => scene::fixture_object_walkmesh()?,
         "tga" => image(),
+        "dds" => crate::texture_convert::compress_tga(
+            &image(),
+            crate::texture_convert::BlockCompression::Bc3,
+            true,
+        )
+        .and_then(|texture| crate::texture_convert::to_bioware_dds(&texture, &[]))
+        .map_err(|error| EditError::Format(error.to_string()))?,
         "tpc" => crate::texture_convert::from_tga(&image())
             .and_then(|texture| texture.to_bytes())
             .map_err(|error| EditError::Format(error.to_string()))?,
@@ -1186,6 +1213,8 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
             } else {
                 fixture_vis(rooms)?
             }
+        } else if report.riff_mp3_files.contains(path) {
+            include_bytes!("media/study_riff_mp3.wav").to_vec()
         } else if let Some(size) = report.bmp_sizes.get(path) {
             fixture_files::bmp(*size)
         } else if let Some(clips) = report.loose_camera_models.get(path) {
@@ -1199,6 +1228,14 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
             } else {
                 model.mdx
             }
+        } else if let Some(shape) = path.split_once('/').and_then(|(directory, name)| {
+            if directory.eq_ignore_ascii_case("override") && ext == "2da" {
+                report.table_shapes.get(&name.to_ascii_lowercase())
+            } else {
+                None
+            }
+        }) {
+            shape.encode(path)?
         } else {
             resource(path)?.ok_or_else(|| invalid(path, "planned resource has no writer"))?
         };
@@ -1280,6 +1317,53 @@ fn fixture_vis(observers: &[String]) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
     use crate::template::{init_game_with_layout, GameRootOptions};
+
+    #[test]
+    fn generates_original_player_characters_at_listed_localvault_paths() {
+        use odyssey_formats::gff::{FieldValue, GffFile};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("fixture");
+        let names = ["LocalVault/Visitor.bic", "LocalVault/VisitorBackup.bic"];
+        let layout = serde_json::from_value(serde_json::json!({
+            "game": "k2",
+            "files": names,
+        }))
+        .unwrap();
+        let report =
+            init_game_with_layout(Game::K2, &root, &GameRootOptions::default(), Some(&layout))
+                .unwrap()
+                .retail_layout
+                .unwrap();
+        assert!(report.unsupported_files.is_empty());
+
+        let bytes = fs::read(root.join(names[0])).unwrap();
+        assert_eq!(bytes, fs::read(root.join(names[1])).unwrap());
+        let character = GffFile::parse(&bytes, names[0]).unwrap();
+        assert_eq!(character.type_name(), "BIC ");
+        assert_eq!(
+            character.root.field("IsPC").unwrap().value,
+            FieldValue::Byte(1)
+        );
+        assert_eq!(
+            character.root.field("Experience").unwrap().value,
+            FieldValue::Dword(0)
+        );
+        assert!(matches!(
+            &character.root.field("ClassList").unwrap().value,
+            FieldValue::List(classes) if classes.len() == 1
+        ));
+        assert!(matches!(
+            &character.root.field("SkillList").unwrap().value,
+            FieldValue::List(skills) if skills.len() == 8
+        ));
+        for label in ["Equip_ItemList", "FeatList", "ItemList"] {
+            assert!(matches!(
+                &character.root.field(label).unwrap().value,
+                FieldValue::List(items) if items.is_empty()
+            ));
+        }
+    }
 
     #[test]
     fn indexed_global_catalog_keeps_the_append_position_and_authored_cells() {
@@ -1401,6 +1485,47 @@ mod tests {
     }
 
     #[test]
+    fn loose_override_tables_keep_the_shape_of_the_indexed_copy() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("fixture");
+        let path = "Override/Spells.2DA";
+        let layout = serde_json::from_value(serde_json::json!({
+            "game": "k2",
+            "files": ["data/2da.bif", path],
+            "bif_members": {"data/2da.bif": ["spells.2da"]},
+            "bif_table_shapes": {
+                "spells.2da": {
+                    "columns": ["label", "name"],
+                    "row_labels": ["0", "281"],
+                    "cells": [{"row": 1, "column": "label", "value": "study_spell"}]
+                }
+            }
+        }))
+        .unwrap();
+        init_game_with_layout(Game::K2, &root, &GameRootOptions::default(), Some(&layout)).unwrap();
+
+        let index = kq_index::index::build(&kq_index::discover::open(&root).unwrap()).unwrap();
+        let copies: Vec<_> = index
+            .lookup("spells")
+            .iter()
+            .map(|entry| {
+                kq_index::read_resource(&index, &index.resources[*entry as usize]).unwrap()
+            })
+            .collect();
+        assert_eq!(copies.len(), 2);
+        let selected = index
+            .resolve("spells", ResType::from_extension("2da"))
+            .unwrap();
+        assert_eq!(index.source(selected).kind, kq_index::SourceKind::Override);
+        let loose = kq_index::read_resource(&index, selected).unwrap();
+        assert!(copies.iter().all(|copy| copy == &loose));
+        let table = twoda::TwoDaFile::parse(&loose, path).unwrap();
+        assert_eq!(table.row_count(), 2);
+        assert_eq!(table.row_label(1).unwrap(), "281");
+        assert_eq!(table.cell(1, 0).unwrap(), "study_spell");
+    }
+
+    #[test]
     fn appearance_override_keeps_projected_rows_and_starter_cells() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("fixture");
@@ -1450,6 +1575,34 @@ mod tests {
     }
 
     #[test]
+    fn generates_compact_dds_textures_with_a_complete_mip_chain() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("fixture");
+        let layout = serde_json::from_value(serde_json::json!({
+            "game": "k2",
+            "files": ["Override/FixtureTexture.DDS"],
+        }))
+        .unwrap();
+        init_game_with_layout(Game::K2, &root, &GameRootOptions::default(), Some(&layout)).unwrap();
+        let bytes = fs::read(root.join("override/FixtureTexture.DDS")).unwrap();
+        let texture = odyssey_formats::bioware_dds::Texture::parse(&bytes).unwrap();
+        assert_eq!((texture.width, texture.height), (8, 8));
+        assert_eq!(
+            texture.compression,
+            crate::texture_convert::BlockCompression::Bc3
+        );
+        assert_eq!(
+            texture
+                .levels
+                .iter()
+                .map(|level| level.len())
+                .collect::<Vec<_>>(),
+            [64, 16, 16, 16]
+        );
+        assert!(texture.trailing.is_empty());
+    }
+
+    #[test]
     fn generates_paired_loose_override_models_in_both_editions() {
         for game in [Game::K1, Game::K2] {
             let temp = tempfile::tempdir().unwrap();
@@ -1493,6 +1646,7 @@ mod tests {
             loose_camera_models: BTreeMap::new(),
             game: Game::K2,
             bmp_sizes: BTreeMap::from([("launcher/sample.bmp".into(), [7, 3])]),
+            riff_mp3_files: BTreeSet::new(),
             files: [
                 "data/templates.bif",
                 "data/models.bif",
@@ -1856,6 +2010,7 @@ mod tests {
                 loose_camera_models: BTreeMap::new(),
                 game: Game::K1,
                 bmp_sizes: BTreeMap::new(),
+                riff_mp3_files: BTreeSet::new(),
                 files: paths.into_iter().map(str::to_owned).collect(),
                 capsule_members: BTreeMap::new(),
                 capsule_area_rooms: BTreeMap::new(),

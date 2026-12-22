@@ -117,6 +117,9 @@ pattern across resource names and game editions.
 Listed BMPs use an original uncompressed 24-bit pattern. Set
 `"bmp_sizes": {"launcher/example.bmp": [182, 52]}` to preserve the
 width and height for a listed path. BMPs without dimensions are 8×8.
+Listed DDS files use the compact BioWare header and original 8×8 BC3
+artwork with a complete mip chain.
+
 Listed MP3 paths use an original fade-in and fade-out tone, encoded as mono
 MPEG Layer III audio at 22,050 Hz. kq embeds the 731-byte clip so generating
 the root needs no audio encoder. Reproduce it with FFmpeg 8.0.1 and libmp3lame:
@@ -128,12 +131,32 @@ ffmpeg -hide_banner -loglevel error -nostdin -f lavfi \
   -f mp3 study_tone.mp3
 ```
 
+Use `install-layout --audio-shapes` or MCP `audio_shapes: true` to record
+listed MP3 files that contain MPEG Layer III audio inside RIFF/WAVE.
+Use `--all-files` as well when the MP3 paths are outside the index.
+The exported `riff_mp3_files` list contains paths only. These paths receive
+an original 48,000 Hz stereo MPEG Layer III clip inside the RIFF/WAVE
+container. Other MP3 paths continue to receive the raw mono fixture.
+Reproduce the wrapped clip with FFmpeg 8.0.1 and libmp3lame:
+
+```sh
+ffmpeg -hide_banner -loglevel error -nostdin -f lavfi \
+  -i 'sine=frequency=440:sample_rate=48000:duration=0.125,afade=t=in:d=0.02,afade=t=out:st=0.095:d=0.03' \
+  -map_metadata -1 -fflags +bitexact -ac 2 -c:a libmp3lame -b:a 64k \
+  -f wav study_riff_mp3.wav
+```
+
 Listed PDF and RTF paths contain original fixture documentation.
 An app-ID `*_install.vdf` contains an empty Steam install script.
 A listed [Steam Auto-Cloud marker](https://partner.steamgames.com/doc/features/cloud#steam_auto-cloud)
 (`steam_autocloud.vdf`) uses an anonymous fixture account value of zero.
 The retail launcher, executables and native libraries stay outside
 the generated root.
+
+Listed BIC paths contain an original level-one player character. It uses
+typed creature stats and class and skill records, with empty equipment
+and inventory lists. The filenames come from the layout. The character
+data comes from the generator.
 
 Listed BIK movie paths use the same original silent Bink 1 clip. It is
 one second long, with a solid background for six frames followed by

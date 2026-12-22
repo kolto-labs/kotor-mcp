@@ -7,9 +7,9 @@ mod font;
 mod gui;
 mod inventory;
 pub use inventory::{
-    capture_all_file_paths, capture_camera_model_shapes, capture_indexed_layout,
-    capture_indexed_layout_with_table_shapes, capture_room_shapes, capture_talk_table_shape,
-    IndexedLayout,
+    capture_all_file_paths, capture_audio_shapes, capture_camera_model_shapes,
+    capture_indexed_layout, capture_indexed_layout_with_table_shapes, capture_room_shapes,
+    capture_talk_table_shape, IndexedLayout,
 };
 mod menu;
 mod retail_layout;
