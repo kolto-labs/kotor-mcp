@@ -1703,6 +1703,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
                 "preserve_bounds": { "type": "boolean", "description": "Keep explicit bounds and radii from model-json input." },
                 "controller_metadata_from": { "type": "string", "description": "Original PC MDL whose unchanged controller records supply native metadata." },
                 "node_numbering_from": { "type": "string", "description": "Standalone original PC MDL that supplies node IDs and name order." },
+                "controller_layout_from": { "type": "string", "description": "Original PC MDL with companion MDX whose physical layout receives controller edits." },
                 "supermodel": { "type": "string", "description": "PC binary MDL named by the ASCII or model-json input." },
                 "output": { "type": "string", "description": "Fresh directory under an existing parent." },
                 "dry_run": { "type": "boolean", "description": "Validate and report encoded sizes without writing." },
@@ -2720,6 +2721,11 @@ pub fn build_argv(
                 &mut argv,
                 "node-numbering-from",
                 a.str("node_numbering_from")?,
+            );
+            opt(
+                &mut argv,
+                "controller-layout-from",
+                a.str("controller_layout_from")?,
             );
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
