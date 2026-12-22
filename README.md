@@ -738,6 +738,10 @@ A render mesh can parent another render mesh, a dummy group, or an effect
 node. Its `position` and `orientation` are local to the named parent. Flat
 ASCII uses an axis and angle in radians for `orientation`. Native kq
 export uses `orientationquat x y z w` to keep the stored quaternion exactly.
+If the standard mesh projection cannot reproduce the stored normals,
+`cat --format mdl-ascii` can use a braced mesh block with indexed positions,
+normals and UVs. It returns the source only when both rebuilt files match
+byte for byte. Keep those inline vertex rows when editing the native export.
 Use `scale` for a uniform local scale. The writer leaves the vertices in
 mesh space and computes model bounds from their positions in the full
 hierarchy.
