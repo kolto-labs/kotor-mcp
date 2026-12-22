@@ -126,6 +126,27 @@ pub fn init_game_with_layout(
         bark_path,
         dialogue_path,
     ];
+    let loose_global_catalog = layout.is_none_or(|layout| {
+        let indexed = layout
+            .bif_members
+            .values()
+            .flatten()
+            .any(|name| name.eq_ignore_ascii_case("globalcat.2da"));
+        let global_rim = layout.capsule_members.iter().any(|(path, members)| {
+            retail_layout::is_global_catalog_rim(path)
+                && members
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case("globalcat.2da"))
+        });
+        !(indexed || global_rim)
+            || layout
+                .files
+                .iter()
+                .any(|path| path.eq_ignore_ascii_case("override/globalcat.2da"))
+    });
+    if !loose_global_catalog {
+        files.retain(|path| *path != "override/globalcat.2da");
+    }
     // A layout can put the interface in its original BIF. Otherwise give
     // the starter project a loose header for the compiler to resolve.
     let loose_script_interface = layout.is_none_or(|layout| {
@@ -266,6 +287,12 @@ pub fn init_game_with_layout(
         }
     }
     fs::write(root.join("dialog.tlk"), tlk.to_bytes()?)?;
+    if loose_global_catalog {
+        fs::write(
+            root.join("override/globalcat.2da"),
+            retail_layout::global_catalog(report.retail_layout.as_ref())?,
+        )?;
+    }
     let (appearance, _) = retail_layout::starter_table(
         report.retail_layout.as_ref(),
         "appearance.2da",
@@ -295,22 +322,16 @@ pub fn init_game_with_layout(
         ],
     )?;
     fs::write(root.join("override/camerastyle.2da"), camera)?;
-    let tables = [
-        (
-            "globalcat",
-            twoda::build(&["Name", "Type"], &[("0", vec!["STUDY_GATE", "Boolean"])]),
+    let tables = [(
+        "surfacemat",
+        twoda::build(
+            &["label", "walk", "walkcheck", "lineofsight"],
+            &[
+                ("1", vec!["none", "0", "0", "0"]),
+                ("2", vec!["stone", "1", "1", "0"]),
+            ],
         ),
-        (
-            "surfacemat",
-            twoda::build(
-                &["label", "walk", "walkcheck", "lineofsight"],
-                &[
-                    ("1", vec!["none", "0", "0", "0"]),
-                    ("2", vec!["stone", "1", "1", "0"]),
-                ],
-            ),
-        ),
-    ];
+    )];
     for (name, table) in tables {
         fs::write(
             root.join("override").join(format!("{name}.2da")),
