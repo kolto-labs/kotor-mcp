@@ -252,22 +252,46 @@ pub struct RetailLayoutReport {
     pub(super) dialog_tlk_text: BTreeMap<u32, String>,
 }
 
-/// Keep the indexed table shape when a starter resource shadows it in Override.
+pub(super) enum StarterRow<'a> {
+    First { fallback_label: &'a str },
+    Label(&'a str),
+}
+
+/// Keep the indexed table shape and return the generated row's physical index.
 pub(super) fn starter_table(
     report: Option<&RetailLayoutReport>,
     name: &str,
-    fallback_row_label: &str,
+    target: StarterRow<'_>,
     fields: &[(&str, &str)],
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, i32)> {
     let mut shape = report
         .and_then(|report| report.table_shapes.get(name))
         .cloned()
         .unwrap_or_default();
-    if shape.row_labels.is_empty() {
-        shape.row_labels.push(fallback_row_label.into());
-    }
-    shape.fill_starter_row(0, fields);
-    shape.encode(name)
+    let (label, existing) = match target {
+        StarterRow::First { fallback_label } => {
+            (fallback_label, (!shape.row_labels.is_empty()).then_some(0))
+        }
+        StarterRow::Label(label) => (
+            label,
+            shape
+                .row_labels
+                .iter()
+                .position(|candidate| candidate == label),
+        ),
+    };
+    let row = existing.unwrap_or_else(|| {
+        shape.row_labels.push(label.into());
+        shape.row_labels.len() - 1
+    });
+    shape.fill_starter_row(row, fields);
+    let row_index =
+        i32::try_from(row).map_err(|_| invalid(name, "starter row index exceeds i32"))?;
+    Ok((shape.encode(name)?, row_index))
+}
+
+pub(super) fn is_global_catalog_rim(path: &str) -> bool {
+    path.eq_ignore_ascii_case("rims/global.rim") || path.eq_ignore_ascii_case("rims/miniglobal.rim")
 }
 
 /// Keep the patcher's append index and reserve a row for the original script variable.
@@ -961,13 +985,16 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                     dialogue.clone()
                 } else {
                     match ext {
+                        "2da" if normalized == "globalcat.2da" && is_global_catalog_rim(path) => {
+                            global_catalog(Some(report))?
+                        }
                         "are" => {
                             let rooms = report
                                 .capsule_area_rooms
                                 .get(path)
                                 .and_then(|areas| areas.get(&normalized))
                                 .map_or(&[][..], Vec::as_slice);
-                            scene::are(game, member, "Fixture area", rooms)?
+                            scene::are(game, member, "Fixture area", rooms, 0)?
                         }
                         "git" => {
                             let instances = report
@@ -1116,6 +1143,43 @@ mod tests {
         assert_eq!(table.cell(0, 1).unwrap(), "Number");
         assert_eq!(table.cell(1, 0).unwrap(), "STUDY_GATE");
         assert_eq!(table.cell(1, 1).unwrap(), "Boolean");
+    }
+
+    #[test]
+    fn k1_global_rims_resolve_the_same_catalog_as_the_indexed_copy() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("fixture");
+        let layout = serde_json::from_value(serde_json::json!({
+            "game": "k1",
+            "files": ["data/2da.bif", "rims/global.rim", "rims/miniglobal.rim"],
+            "bif_members": {"data/2da.bif": ["globalcat.2da"]},
+            "capsule_members": {
+                "rims/global.rim": ["globalcat.2da"],
+                "rims/miniglobal.rim": ["globalcat.2da"]
+            },
+            "bif_table_shapes": {
+                "globalcat.2da": {"columns": ["name", "type"], "row_labels": ["0", "1", "2"]}
+            }
+        }))
+        .unwrap();
+        init_game_with_layout(Game::K1, &root, &GameRootOptions::default(), Some(&layout)).unwrap();
+
+        let index = kq_index::index::build(&kq_index::discover::open(&root).unwrap()).unwrap();
+        let effective = index
+            .resolve("globalcat", ResType::from_extension("2da"))
+            .unwrap();
+        assert_eq!(index.source(effective).kind, kq_index::SourceKind::Rims);
+        let bytes = kq_index::read_resource(&index, effective).unwrap();
+        let table = twoda::TwoDaFile::parse(&bytes, "globalcat.2da").unwrap();
+        assert_eq!(table.row_count(), 3);
+        assert_eq!(table.cell(0, 0).unwrap(), "STUDY_GATE");
+        assert_eq!(index.lookup("globalcat").len(), 3);
+        for &entry in index.lookup("globalcat") {
+            assert_eq!(
+                bytes,
+                kq_index::read_resource(&index, &index.resources[entry as usize]).unwrap()
+            );
+        }
     }
 
     #[test]

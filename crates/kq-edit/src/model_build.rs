@@ -93,6 +93,13 @@ pub fn model_build(
     publish_pair(report, pair)
 }
 
+/// Binary inputs used to bind or preserve parts of a rebuilt model.
+#[derive(Clone, Copy, Default)]
+pub struct ModelBuildSources<'a> {
+    pub supermodel: Option<&'a [u8]>,
+    pub controller_metadata: Option<&'a [u8]>,
+}
+
 /// Build ASCII tile geometry and clips.
 pub fn model_build_ascii(
     game: Game,
@@ -111,13 +118,33 @@ pub fn model_build_ascii_with_supermodel(
     output: &Path,
     dry_run: bool,
 ) -> Result<ModelReport> {
-    build_ascii(game, source, parent, output, dry_run, None)
+    model_build_ascii_with_sources(
+        game,
+        source,
+        ModelBuildSources {
+            supermodel: parent,
+            ..Default::default()
+        },
+        output,
+        dry_run,
+    )
+}
+
+/// Build ASCII tile geometry with the supplied native model inputs.
+pub fn model_build_ascii_with_sources(
+    game: Game,
+    source: &str,
+    sources: ModelBuildSources<'_>,
+    output: &Path,
+    dry_run: bool,
+) -> Result<ModelReport> {
+    build_ascii(game, source, sources, output, dry_run, None)
 }
 
 fn build_ascii(
     game: Game,
     source: &str,
-    parent: Option<&[u8]>,
+    sources: ModelBuildSources<'_>,
     output: &Path,
     dry_run: bool,
     authored_bounds: Option<&kq_format::mdl::Model>,
@@ -126,9 +153,14 @@ fn build_ascii(
         ascii::parse_tile(source).map_err(|err| crate::EditError::Format(format!("{err:#}")))?;
     let name = &tile.name;
     let output = fresh_root::destination(output)?;
-    let mut pair = encode_tile_with_supermodel(game, &tile, parent)?;
+    let mut pair = encode_tile_with_supermodel(game, &tile, sources.supermodel)?;
     if let Some(model) = authored_bounds {
         apply_document_bounds(&mut pair.mdl, model)?;
+    }
+    if let Some(source) = sources.controller_metadata {
+        pair = pair
+            .with_source_controller_metadata(source)
+            .map_err(|error| crate::EditError::Format(error.to_string()))?;
     }
     let report = ModelReport {
         game,
@@ -180,12 +212,34 @@ pub fn model_build_document_with_bounds(
     dry_run: bool,
     preserve_bounds: bool,
 ) -> Result<ModelReport> {
+    model_build_document_with_sources(
+        game,
+        model,
+        ModelBuildSources {
+            supermodel: parent,
+            ..Default::default()
+        },
+        output,
+        dry_run,
+        preserve_bounds,
+    )
+}
+
+/// Build decoded model JSON with optional source controller metadata and bounds.
+pub fn model_build_document_with_sources(
+    game: Game,
+    model: &kq_format::mdl::Model,
+    sources: ModelBuildSources<'_>,
+    output: &Path,
+    dry_run: bool,
+    preserve_bounds: bool,
+) -> Result<ModelReport> {
     let source = ascii::project_model(model)
         .map_err(|error| crate::EditError::Format(format!("{error:#}")))?;
     build_ascii(
         game,
         &source,
-        parent,
+        sources,
         output,
         dry_run,
         preserve_bounds.then_some(model),

@@ -63,8 +63,8 @@ BIF path when building this inventory. kq rejects duplicate resource
 keys across BIFs. The report lists supported and unsupported members
 for each archive.
 
-If the layout indexes `globalcat.2da`, Sky Study uses the table in that
-BIF. KQ adds the original threshold variable in an empty projected row
+If the layout places `globalcat.2da` in its BIF or in K1's global RIMs,
+Sky Study uses the catalog from those archives. KQ adds the original threshold variable in an empty projected row
 when one is available. This keeps the existing rows and the position at
 which a patcher appends new rows. A starter root with no indexed catalog
 uses a loose table in Override, as does a layout that requests that path.
