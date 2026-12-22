@@ -290,7 +290,7 @@ pub(super) fn starter_table(
     Ok((shape.encode(name)?, row_index))
 }
 
-pub(super) fn is_global_catalog_rim(path: &str) -> bool {
+pub(super) fn is_k1_global_rim(path: &str) -> bool {
     path.eq_ignore_ascii_case("rims/global.rim") || path.eq_ignore_ascii_case("rims/miniglobal.rim")
 }
 
@@ -983,11 +983,16 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                     .and_then(|dialogues| dialogues.get(&normalized))
                 {
                     dialogue.clone()
+                } else if normalized == "globalcat.2da" && is_k1_global_rim(path) {
+                    global_catalog(Some(report))?
+                } else if let Some(shape) = report
+                    .table_shapes
+                    .get(&normalized)
+                    .filter(|_| game == Game::K1 && is_k1_global_rim(path))
+                {
+                    shape.encode(&normalized)?
                 } else {
                     match ext {
-                        "2da" if normalized == "globalcat.2da" && is_global_catalog_rim(path) => {
-                            global_catalog(Some(report))?
-                        }
                         "are" => {
                             let rooms = report
                                 .capsule_area_rooms
@@ -1143,6 +1148,45 @@ mod tests {
         assert_eq!(table.cell(0, 1).unwrap(), "Number");
         assert_eq!(table.cell(1, 0).unwrap(), "STUDY_GATE");
         assert_eq!(table.cell(1, 1).unwrap(), "Boolean");
+    }
+
+    #[test]
+    fn k1_global_rims_use_the_projected_shape_without_changing_module_tables() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("fixture");
+        let layout = serde_json::from_value(serde_json::json!({
+            "game": "k1",
+            "files": ["data/2da.bif", "rims/global.rim", "rims/miniglobal.rim", "modules/example.rim"],
+            "bif_members": {"data/2da.bif": ["fixture_stats.2da"]},
+            "capsule_members": {
+                "rims/global.rim": ["fixture_stats.2da"],
+                "rims/miniglobal.rim": ["fixture_stats.2da"],
+                "modules/example.rim": ["fixture_stats.2da"]
+            },
+            "bif_table_shapes": {"fixture_stats.2da": {
+                "columns": ["label", "bonus"],
+                "row_labels": ["0", "4", "8"],
+                "cells": [{"row": 1, "column": "bonus", "value": "7"}]
+            }}
+        }))
+        .unwrap();
+        init_game_with_layout(Game::K1, &root, &GameRootOptions::default(), Some(&layout)).unwrap();
+
+        let parse = |path: &str| {
+            let index = kq_index::index::build_capsule(&root.join(path)).unwrap();
+            let resource = index
+                .resolve("fixture_stats", ResType::from_extension("2da"))
+                .unwrap();
+            let bytes = kq_index::read_resource(&index, resource).unwrap();
+            twoda::TwoDaFile::parse(&bytes, "fixture_stats.2da").unwrap()
+        };
+        for path in ["rims/global.rim", "rims/miniglobal.rim"] {
+            let table = parse(path);
+            assert_eq!(table.row_count(), 3);
+            assert_eq!(table.row_label(2).unwrap(), "8");
+            assert_eq!(table.cell(1, 1).unwrap(), "7");
+        }
+        assert_eq!(parse("modules/example.rim").row_count(), 1);
     }
 
     #[test]

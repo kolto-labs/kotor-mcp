@@ -133,7 +133,7 @@ pub fn init_game_with_layout(
             .flatten()
             .any(|name| name.eq_ignore_ascii_case("globalcat.2da"));
         let global_rim = layout.capsule_members.iter().any(|(path, members)| {
-            retail_layout::is_global_catalog_rim(path)
+            retail_layout::is_k1_global_rim(path)
                 && members
                     .iter()
                     .any(|name| name.eq_ignore_ascii_case("globalcat.2da"))
