@@ -10,9 +10,9 @@ use crate::{fresh_root, Result};
 use kq_index::Game;
 use odyssey_formats::mdl::{
     encode_animated_tile_hierarchy_with_mesh_appearance, encode_static_mesh,
-    encode_static_mesh_with_lightmap, set_pc_model_uv_animations, DanglyMesh, Edition, Lightmap,
-    LightsaberMesh, ModelBytes, SkinInfluence, SkinMesh, StaticTileMesh, TileAnimationNode,
-    TileHierarchy, TileHierarchyAnimation, TileParent, Vertex,
+    encode_static_mesh_with_lightmap, set_pc_model_bounds, set_pc_model_uv_animations, DanglyMesh,
+    Edition, Lightmap, LightsaberMesh, ModelBounds, ModelBytes, SkinInfluence, SkinMesh,
+    StaticTileMesh, TileAnimationNode, TileHierarchy, TileHierarchyAnimation, TileParent, Vertex,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -111,11 +111,25 @@ pub fn model_build_ascii_with_supermodel(
     output: &Path,
     dry_run: bool,
 ) -> Result<ModelReport> {
+    build_ascii(game, source, parent, output, dry_run, None)
+}
+
+fn build_ascii(
+    game: Game,
+    source: &str,
+    parent: Option<&[u8]>,
+    output: &Path,
+    dry_run: bool,
+    authored_bounds: Option<&kq_format::mdl::Model>,
+) -> Result<ModelReport> {
     let tile =
         ascii::parse_tile(source).map_err(|err| crate::EditError::Format(format!("{err:#}")))?;
     let name = &tile.name;
     let output = fresh_root::destination(output)?;
-    let pair = encode_tile_with_supermodel(game, &tile, parent)?;
+    let mut pair = encode_tile_with_supermodel(game, &tile, parent)?;
+    if let Some(model) = authored_bounds {
+        apply_document_bounds(&mut pair.mdl, model)?;
+    }
     let report = ModelReport {
         game,
         output,
@@ -154,9 +168,66 @@ pub fn model_build_document(
     output: &Path,
     dry_run: bool,
 ) -> Result<ModelReport> {
+    model_build_document_with_bounds(game, model, parent, output, dry_run, false)
+}
+
+/// Build a decoded model, optionally writing its explicit model and mesh bounds.
+pub fn model_build_document_with_bounds(
+    game: Game,
+    model: &kq_format::mdl::Model,
+    parent: Option<&[u8]>,
+    output: &Path,
+    dry_run: bool,
+    preserve_bounds: bool,
+) -> Result<ModelReport> {
     let source = ascii::project_model(model)
         .map_err(|error| crate::EditError::Format(format!("{error:#}")))?;
-    model_build_ascii_with_supermodel(game, &source, parent, output, dry_run)
+    build_ascii(
+        game,
+        &source,
+        parent,
+        output,
+        dry_run,
+        preserve_bounds.then_some(model),
+    )
+}
+
+fn apply_document_bounds(mdl: &mut [u8], model: &kq_format::mdl::Model) -> Result<()> {
+    fn components(point: kq_format::mdl::Vec3) -> [f32; 3] {
+        [point.x, point.y, point.z]
+    }
+
+    let model_bounds = ModelBounds {
+        min: components(model.bmin),
+        max: components(model.bmax),
+        radius: model.radius,
+    };
+    let mut pending: Vec<_> = model.root.iter().map(Box::as_ref).collect();
+    let mut meshes = Vec::new();
+    while let Some(node) = pending.pop() {
+        pending.extend(&node.children);
+        if let Some(mesh) = &node.mesh {
+            match (mesh.bmin, mesh.bmax) {
+                (None, None) => {}
+                (Some(min), Some(max)) => meshes.push((
+                    node.name.as_str(),
+                    ModelBounds {
+                        min: components(min),
+                        max: components(max),
+                        radius: mesh.radius,
+                    },
+                )),
+                _ => {
+                    return Err(crate::EditError::Format(format!(
+                        "mesh {} needs both bmin and bmax to preserve bounds",
+                        node.name
+                    )))
+                }
+            }
+        }
+    }
+    set_pc_model_bounds(mdl, Some(model_bounds), &meshes)
+        .map_err(|error| crate::EditError::Format(error.to_string()))
 }
 
 fn encode_tile_with_supermodel(
