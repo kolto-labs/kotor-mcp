@@ -1,6 +1,6 @@
 //! Typed editing of the entry point in an Odyssey module's IFO.
 
-use odyssey_formats::gff::{FieldValue, GffField, GffFile};
+use odyssey_formats::gff::{ExoLocString, FieldValue, GffField, GffFile};
 use serde::Deserialize;
 
 use crate::{EditError, Result};
@@ -9,6 +9,7 @@ use crate::{EditError, Result};
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EntryPointEdit {
+    pub name: Option<String>,
     pub area: Option<String>,
     pub position: Option<[f32; 3]>,
     pub facing_degrees: Option<f32>,
@@ -22,6 +23,25 @@ pub fn set_entry_point(ifo: &mut GffFile, edit: &EntryPointEdit) -> Result<()> {
         ));
     }
     let mut updates = Vec::new();
+    if let Some(name) = &edit.name {
+        if name.trim().is_empty() {
+            return Err(EditError::Format(
+                "module name must contain non-whitespace text".into(),
+            ));
+        }
+        let mut localized = match ifo.root.field("Mod_Name").map(|field| &field.value) {
+            Some(FieldValue::ExoLocString(value)) => value.clone(),
+            Some(_) => {
+                return Err(EditError::TypeMismatch {
+                    path: "Mod_Name".into(),
+                    message: "existing IFO field has the wrong wire type".into(),
+                })
+            }
+            None => ExoLocString::new(u32::MAX),
+        };
+        localized.set_string_by_id(0, name, true)?;
+        updates.push(("Mod_Name", FieldValue::ExoLocString(localized)));
+    }
     if let Some(area) = &edit.area {
         let Some(FieldValue::List(areas)) =
             ifo.root.field("Mod_Area_list").map(|field| &field.value)
@@ -63,7 +83,7 @@ pub fn set_entry_point(ifo: &mut GffFile, edit: &EntryPointEdit) -> Result<()> {
     }
     if updates.is_empty() {
         return Err(EditError::Format(
-            "specify an entry area, position, or facing".into(),
+            "specify a module name, entry area, position, or facing".into(),
         ));
     }
     for (label, value) in &updates {
@@ -84,4 +104,51 @@ pub fn set_entry_point(ifo: &mut GffFile, edit: &EntryPointEdit) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn module_name_edit_preserves_other_localized_strings() {
+        let mut ifo = GffFile::new_file("IFO ", "module.ifo");
+        let mut name = ExoLocString::new(u32::MAX);
+        name.add_string(0, "Original").unwrap();
+        name.add_string(1, "Original translated").unwrap();
+        ifo.root
+            .add_field(GffField::new("Mod_Name", FieldValue::ExoLocString(name)));
+
+        set_entry_point(
+            &mut ifo,
+            &EntryPointEdit {
+                name: Some("Edited module".into()),
+                area: None,
+                position: None,
+                facing_degrees: None,
+            },
+        )
+        .unwrap();
+
+        let FieldValue::ExoLocString(name) = &ifo.root.field("Mod_Name").unwrap().value else {
+            panic!("module name is not localized text");
+        };
+        assert_eq!(name.string_by_id(0), "Edited module");
+        assert_eq!(name.string_by_id(1), "Original translated");
+    }
+
+    #[test]
+    fn module_name_edit_rejects_blank_text() {
+        let mut ifo = GffFile::new_file("IFO ", "module.ifo");
+        let result = set_entry_point(
+            &mut ifo,
+            &EntryPointEdit {
+                name: Some("  ".into()),
+                area: None,
+                position: None,
+                facing_degrees: None,
+            },
+        );
+        assert!(result.is_err());
+    }
 }
