@@ -52,7 +52,10 @@ pub fn set_entry_point(ifo: &mut GffFile, edit: &EntryPointEdit) -> Result<()> {
                 });
             }
         }
-        updates.push(("Mod_Tag", FieldValue::ExoString(tag.clone())));
+        updates.push((
+            "Mod_Tag",
+            FieldValue::ExoString(tag.trim().to_owned()),
+        ));
     }
     if let Some(area) = &edit.area {
         let Some(FieldValue::List(areas)) =
