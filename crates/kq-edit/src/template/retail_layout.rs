@@ -1186,6 +1186,99 @@ fn cardinality_integer(field_type: &str, value: &JsonValue) -> Option<FieldValue
     })
 }
 
+#[derive(Clone, Copy)]
+struct CardinalityPart<'a> {
+    label: &'a str,
+    index: Option<usize>,
+}
+
+fn cardinality_parts(path: &str) -> Result<Vec<CardinalityPart<'_>>> {
+    let Some(path) = path.strip_prefix("/Root/") else {
+        return Err(invalid(
+            path,
+            "resource cardinality must target the GFF root",
+        ));
+    };
+    if path.is_empty() {
+        return Err(invalid(path, "resource cardinality path is empty"));
+    }
+    path.split('/')
+        .map(|part| {
+            if let Some(open) = part.rfind('[') {
+                let label = &part[..open];
+                let index = part[open + 1..]
+                    .strip_suffix(']')
+                    .and_then(|value| value.parse().ok());
+                if label.is_empty() || index.is_none() {
+                    return Err(invalid(part, "invalid indexed resource cardinality path"));
+                }
+                Ok(CardinalityPart { label, index })
+            } else {
+                Ok(CardinalityPart {
+                    label: part,
+                    index: None,
+                })
+            }
+        })
+        .collect()
+}
+
+fn cardinality_parent<'a>(
+    structure: &'a mut GffStruct,
+    parts: &[CardinalityPart<'_>],
+    path: &str,
+) -> Result<&'a mut GffStruct> {
+    let Some(part) = parts.first() else {
+        return Ok(structure);
+    };
+    let Some(field) = structure.field_mut(part.label) else {
+        return Err(invalid(
+            path,
+            "generated GFF is missing the declared parent",
+        ));
+    };
+    match (&mut field.value, part.index) {
+        (FieldValue::Struct(child), None) => cardinality_parent(child, &parts[1..], path),
+        (FieldValue::List(rows), Some(index)) => {
+            let Some(child) = rows.get_mut(index) else {
+                return Err(invalid(
+                    path,
+                    "resource cardinality list index is out of range",
+                ));
+            };
+            cardinality_parent(child, &parts[1..], path)
+        }
+        (FieldValue::List(_), None) => Err(invalid(
+            path,
+            "resource cardinality must index a list before descending",
+        )),
+        _ => Err(invalid(
+            path,
+            "resource cardinality parent is not a structure",
+        )),
+    }
+}
+
+fn cardinality_field_mut<'a>(
+    file: &'a mut GffFile,
+    path: &str,
+) -> Result<&'a mut odyssey_formats::gff::GffField> {
+    let parts = cardinality_parts(path)?;
+    let (last, parents) = parts
+        .split_last()
+        .ok_or_else(|| invalid(path, "resource cardinality path is empty"))?;
+    if last.index.is_some() {
+        return Err(invalid(
+            path,
+            "resource cardinality field cannot end with an index",
+        ));
+    }
+    let parent = cardinality_parent(&mut file.root, parents, path)?;
+    parent
+        .field_mut(last.label)
+        .ok_or_else(|| invalid(path, "generated GFF is missing the declared field"))
+}
+
 fn apply_resource_cardinality(
     bytes: Vec<u8>,
     label: &str,
@@ -1196,18 +1289,7 @@ fn apply_resource_cardinality(
     }
     let mut file = GffFile::parse_with(&bytes, label, GffParseOptions::lenient())?;
     for (path, count) in &shape.gff_lists {
-        let Some(field_path) = path.strip_prefix("/Root/") else {
-            return Err(invalid(
-                path,
-                "resource cardinality must target the GFF root",
-            ));
-        };
-        if field_path.contains('/') || field_path.contains('[') {
-            continue;
-        }
-        let Some(field) = file.root.field_mut(field_path) else {
-            return Err(invalid(path, "generated GFF is missing the declared list"));
-        };
+        let field = cardinality_field_mut(&mut file, path)?;
         let FieldValue::List(rows) = &mut field.value else {
             return Err(invalid(
                 path,
@@ -1218,21 +1300,7 @@ fn apply_resource_cardinality(
         rows.truncate(*count);
     }
     for (path, declared) in &shape.gff_fields {
-        let Some(field_path) = path.strip_prefix("/Root/") else {
-            return Err(invalid(
-                path,
-                "resource cardinality must target the GFF root",
-            ));
-        };
-        if field_path.contains('/') || field_path.contains('[') {
-            continue;
-        }
-        let Some(field) = file.root.field_mut(field_path) else {
-            return Err(invalid(
-                path,
-                "generated GFF is missing the declared integer field",
-            ));
-        };
+        let field = cardinality_field_mut(&mut file, path)?;
         let Some(value) = cardinality_integer(&declared.field_type, &declared.value) else {
             return Err(invalid(
                 path,
@@ -2211,9 +2279,14 @@ mod tests {
     #[test]
     fn applies_root_resource_cardinalities_to_generated_gff() {
         let mut file = GffFile::new_file("IFO ", "module.ifo");
+        let mut first_row = GffStruct::new();
+        first_row.add_field(odyssey_formats::gff::GffField::new(
+            "Nested",
+            FieldValue::List(vec![GffStruct::new()]),
+        ));
         file.root.add_field(odyssey_formats::gff::GffField::new(
             "FileList",
-            FieldValue::List(vec![GffStruct::new()]),
+            FieldValue::List(vec![first_row]),
         ));
         file.root.add_field(odyssey_formats::gff::GffField::new(
             "FileN",
@@ -2241,18 +2314,21 @@ mod tests {
             Some(FieldValue::List(rows)) if rows.len() == 3
         ));
         let nested = ResourceCardinality {
-            gff_lists: BTreeMap::from([(String::from("/Root/FileList[0]/Nested"), 1)]),
-            gff_fields: BTreeMap::from([(
-                String::from("/Root/Map/MapResX"),
-                GffFieldCardinality {
-                    field_type: String::from("Int"),
-                    value: serde_json::json!(9),
-                },
-            )]),
+            gff_lists: BTreeMap::from([(String::from("/Root/FileList[0]/Nested"), 2)]),
+            gff_fields: BTreeMap::new(),
         };
         assert!(
             apply_resource_cardinality(file.to_bytes().unwrap(), "module.ifo", &nested).is_ok()
         );
+        let nested_bytes =
+            apply_resource_cardinality(file.to_bytes().unwrap(), "module.ifo", &nested).unwrap();
+        let nested_file = GffFile::parse(&nested_bytes, "module.ifo").unwrap();
+        assert!(matches!(
+            nested_file.root.field("FileList").map(|field| &field.value),
+            Some(FieldValue::List(rows))
+                if matches!(rows[0].field("Nested").map(|field| &field.value),
+                    Some(FieldValue::List(nested)) if nested.len() == 2)
+        ));
         let wrong_type = ResourceCardinality {
             gff_lists: BTreeMap::new(),
             gff_fields: BTreeMap::from([(
