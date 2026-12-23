@@ -5,11 +5,12 @@ use serde::Deserialize;
 
 use crate::{EditError, Result};
 
-/// Changes to the spawn area, position, or facing. Omitted fields are preserved.
+/// Changes to the module tag, spawn area, position, or facing. Omitted fields are preserved.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EntryPointEdit {
     pub name: Option<String>,
+    pub tag: Option<String>,
     pub area: Option<String>,
     pub position: Option<[f32; 3]>,
     pub facing_degrees: Option<f32>,
@@ -41,6 +42,17 @@ pub fn set_entry_point(ifo: &mut GffFile, edit: &EntryPointEdit) -> Result<()> {
         };
         localized.set_string_by_id(0, name, true)?;
         updates.push(("Mod_Name", FieldValue::ExoLocString(localized)));
+    }
+    if let Some(tag) = &edit.tag {
+        if let Some(field) = ifo.root.field("Mod_Tag") {
+            if !matches!(field.value, FieldValue::ExoString(_)) {
+                return Err(EditError::TypeMismatch {
+                    path: "Mod_Tag".into(),
+                    message: "existing IFO field has the wrong wire type".into(),
+                });
+            }
+        }
+        updates.push(("Mod_Tag", FieldValue::ExoString(tag.clone())));
     }
     if let Some(area) = &edit.area {
         let Some(FieldValue::List(areas)) =
@@ -83,7 +95,7 @@ pub fn set_entry_point(ifo: &mut GffFile, edit: &EntryPointEdit) -> Result<()> {
     }
     if updates.is_empty() {
         return Err(EditError::Format(
-            "specify a module name, entry area, position, or facing".into(),
+            "specify a module name, module tag, entry area, position, or facing".into(),
         ));
     }
     for (label, value) in &updates {
@@ -123,6 +135,7 @@ mod tests {
             &mut ifo,
             &EntryPointEdit {
                 name: Some("Edited module".into()),
+                tag: None,
                 area: None,
                 position: None,
                 facing_degrees: None,
@@ -144,11 +157,66 @@ mod tests {
             &mut ifo,
             &EntryPointEdit {
                 name: Some("  ".into()),
+                tag: None,
                 area: None,
                 position: None,
                 facing_degrees: None,
             },
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn module_tag_edit_preserves_other_entry_fields() {
+        let mut ifo = GffFile::new_file("IFO ", "module.ifo");
+        ifo.root.add_field(GffField::new(
+            "Mod_Tag",
+            FieldValue::ExoString("original_tag".into()),
+        ));
+        ifo.root.add_field(GffField::new(
+            "Mod_VO_ID",
+            FieldValue::ExoString("voiceover".into()),
+        ));
+
+        set_entry_point(
+            &mut ifo,
+            &EntryPointEdit {
+                name: None,
+                tag: Some("edited_tag".into()),
+                area: None,
+                position: None,
+                facing_degrees: None,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            ifo.root.field("Mod_Tag").unwrap().value,
+            FieldValue::ExoString("edited_tag".into())
+        );
+        assert_eq!(
+            ifo.root.field("Mod_VO_ID").unwrap().value,
+            FieldValue::ExoString("voiceover".into())
+        );
+    }
+
+    #[test]
+    fn module_tag_edit_accepts_empty_text() {
+        let mut ifo = GffFile::new_file("IFO ", "module.ifo");
+        let result = set_entry_point(
+            &mut ifo,
+            &EntryPointEdit {
+                name: None,
+                tag: Some("".into()),
+                area: None,
+                position: None,
+                facing_degrees: None,
+            },
+        );
+        assert!(result.is_ok());
+        assert_eq!(
+            ifo.root.field("Mod_Tag").unwrap().value,
+            FieldValue::ExoString(String::new())
+        );
     }
 }
