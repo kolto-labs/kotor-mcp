@@ -53,7 +53,7 @@ pub fn set_entry_point(ifo: &mut GffFile, edit: &EntryPointEdit) -> Result<()> {
                 });
             }
         }
-        updates.push(("Mod_Tag", FieldValue::ExoString(tag.clone())));
+        updates.push(("Mod_Tag", FieldValue::ExoString(tag.trim().to_owned())));
     }
     if let Some(voiceover_id) = &edit.voiceover_id {
         if let Some(field) = ifo.root.field("Mod_VO_ID") {
@@ -64,7 +64,10 @@ pub fn set_entry_point(ifo: &mut GffFile, edit: &EntryPointEdit) -> Result<()> {
                 });
             }
         }
-        updates.push(("Mod_VO_ID", FieldValue::ExoString(voiceover_id.clone())));
+        updates.push((
+            "Mod_VO_ID",
+            FieldValue::ExoString(voiceover_id.trim().to_owned()),
+        ));
     }
     if let Some(area) = &edit.area {
         let Some(FieldValue::List(areas)) =
@@ -216,13 +219,13 @@ mod tests {
     }
 
     #[test]
-    fn module_tag_edit_accepts_empty_text() {
+    fn module_tag_edit_normalizes_whitespace_to_empty() {
         let mut ifo = GffFile::new_file("IFO ", "module.ifo");
         let result = set_entry_point(
             &mut ifo,
             &EntryPointEdit {
                 name: None,
-                tag: Some("".into()),
+                tag: Some("  ".into()),
                 voiceover_id: None,
                 area: None,
                 position: None,
@@ -268,6 +271,27 @@ mod tests {
         assert_eq!(
             ifo.root.field("Mod_Hak").unwrap().value,
             FieldValue::ExoString("original_hak".into())
+        );
+    }
+
+    #[test]
+    fn module_voiceover_id_edit_normalizes_whitespace_to_empty() {
+        let mut ifo = GffFile::new_file("IFO ", "module.ifo");
+        let result = set_entry_point(
+            &mut ifo,
+            &EntryPointEdit {
+                name: None,
+                tag: None,
+                voiceover_id: Some("  ".into()),
+                area: None,
+                position: None,
+                facing_degrees: None,
+            },
+        );
+        assert!(result.is_ok());
+        assert_eq!(
+            ifo.root.field("Mod_VO_ID").unwrap().value,
+            FieldValue::ExoString(String::new())
         );
     }
 }
