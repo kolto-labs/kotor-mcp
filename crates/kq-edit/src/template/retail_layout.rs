@@ -6,6 +6,7 @@ use std::path::Path;
 use kq_format::ltr::LETTERS;
 use kq_format::ResType;
 use odyssey_formats::erf::{ErfFile, Resource};
+use odyssey_formats::gff::{FieldValue, GffFile, GffParseOptions, GffStruct};
 use odyssey_formats::{
     lip::{Keyframe, LipFile, Shape},
     ltr::{Alphabet, Context, LtrFile, Position},
@@ -252,6 +253,8 @@ pub struct RetailLayoutReport {
     pub riff_mp3_files: BTreeSet<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub generated_members: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub resource_cardinalities: BTreeMap<String, ResourceCardinality>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub capsule_area_rooms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -527,6 +530,7 @@ pub(super) fn plan(
         bmp_sizes: BTreeMap::new(),
         riff_mp3_files: BTreeSet::new(),
         generated_members: BTreeMap::new(),
+        resource_cardinalities: layout.resource_cardinalities.clone(),
         capsule_area_rooms: BTreeMap::new(),
         capsule_room_layouts: BTreeMap::new(),
         capsule_visibility_rooms: BTreeMap::new(),
@@ -1152,6 +1156,97 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
+fn resource_cardinality<'a>(
+    report: &'a RetailLayoutReport,
+    path: &str,
+) -> Option<&'a ResourceCardinality> {
+    report.resource_cardinalities.get(path).or_else(|| {
+        report
+            .resource_cardinalities
+            .iter()
+            .find(|(candidate, _)| candidate.eq_ignore_ascii_case(path))
+            .map(|(_, shape)| shape)
+    })
+}
+
+fn cardinality_integer(field_type: &str, value: &JsonValue) -> Option<FieldValue> {
+    Some(match field_type {
+        "Byte" => FieldValue::Byte(u8::try_from(value.as_u64()?).ok()?),
+        "Char" => FieldValue::Char(u8::try_from(value.as_u64()?).ok()?),
+        "Word" => FieldValue::Word(u16::try_from(value.as_u64()?).ok()?),
+        "Short" => FieldValue::Short(i16::try_from(value.as_i64()?).ok()?),
+        "Dword" => FieldValue::Dword(u32::try_from(value.as_u64()?).ok()?),
+        "Int" => FieldValue::Int(i32::try_from(value.as_i64()?).ok()?),
+        "Int64" => FieldValue::Int64(value.as_i64()?),
+        "StrRef" => FieldValue::StrRef {
+            byte_size: 4,
+            value: i32::try_from(value.as_i64()?).ok()?,
+        },
+        _ => return None,
+    })
+}
+
+fn apply_resource_cardinality(
+    bytes: Vec<u8>,
+    label: &str,
+    shape: &ResourceCardinality,
+) -> Result<Vec<u8>> {
+    if bytes.len() < 8 || !matches!(&bytes[4..8], b"V3.2" | b"V3.3") {
+        return Ok(bytes);
+    }
+    let mut file = GffFile::parse_with(&bytes, label, GffParseOptions::lenient())?;
+    for (path, count) in &shape.gff_lists {
+        let Some(field_path) = path.strip_prefix("/Root/") else {
+            return Err(invalid(
+                path,
+                "resource cardinality must target the GFF root",
+            ));
+        };
+        if field_path.contains('/') || field_path.contains('[') {
+            continue;
+        }
+        let Some(field) = file.root.field_mut(field_path) else {
+            return Err(invalid(path, "generated GFF is missing the declared list"));
+        };
+        let FieldValue::List(rows) = &mut field.value else {
+            return Err(invalid(
+                path,
+                "generated GFF list cardinality targets a non-list field",
+            ));
+        };
+        rows.resize_with(*count, GffStruct::new);
+        rows.truncate(*count);
+    }
+    for (path, declared) in &shape.gff_fields {
+        let Some(field_path) = path.strip_prefix("/Root/") else {
+            return Err(invalid(
+                path,
+                "resource cardinality must target the GFF root",
+            ));
+        };
+        if field_path.contains('/') || field_path.contains('[') {
+            continue;
+        }
+        let Some(field) = file.root.field_mut(field_path) else {
+            return Err(invalid(
+                path,
+                "generated GFF is missing the declared integer field",
+            ));
+        };
+        let Some(value) = cardinality_integer(&declared.field_type, &declared.value) else {
+            return Err(invalid(
+                path,
+                "unsupported resource integer cardinality type",
+            ));
+        };
+        if field.value.type_code() != value.type_code() {
+            return Err(invalid(path, "generated GFF integer field type differs"));
+        }
+        field.value = value;
+    }
+    Ok(file.to_bytes()?)
+}
+
 pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Result<()> {
     for path in &report.generated_files {
         // BIF files are published with their KEY directory by the template.
@@ -1216,6 +1311,13 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                             .ok_or_else(|| invalid(member, "planned resource has no writer"))?,
                     }
                 };
+                let data = if let Some(shape) =
+                    resource_cardinality(report, &format!("{path}/{member}"))
+                {
+                    apply_resource_cardinality(data, member, shape)?
+                } else {
+                    data
+                };
                 archive.upsert_exact_resource(Resource {
                     resref: resref.into(),
                     res_type: kind.0,
@@ -1257,6 +1359,9 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
         } else {
             resource(path)?.ok_or_else(|| invalid(path, "planned resource has no writer"))?
         };
+        if let Some(shape) = resource_cardinality(report, path) {
+            bytes = apply_resource_cardinality(bytes, path, shape)?;
+        }
         if let Some(kind) = archive_kind {
             super::clear_archive_build_date(&mut bytes, kind);
         }
@@ -2101,5 +2206,66 @@ mod tests {
             .is_err());
             assert!(!root.exists());
         }
+    }
+
+    #[test]
+    fn applies_root_resource_cardinalities_to_generated_gff() {
+        let mut file = GffFile::new_file("IFO ", "module.ifo");
+        file.root.add_field(odyssey_formats::gff::GffField::new(
+            "FileList",
+            FieldValue::List(vec![GffStruct::new()]),
+        ));
+        file.root.add_field(odyssey_formats::gff::GffField::new(
+            "FileN",
+            FieldValue::Int(0),
+        ));
+        let shape = ResourceCardinality {
+            gff_lists: BTreeMap::from([(String::from("/Root/FileList"), 3)]),
+            gff_fields: BTreeMap::from([(
+                String::from("/Root/FileN"),
+                GffFieldCardinality {
+                    field_type: String::from("Int"),
+                    value: serde_json::json!(7),
+                },
+            )]),
+        };
+        let encoded =
+            apply_resource_cardinality(file.to_bytes().unwrap(), "module.ifo", &shape).unwrap();
+        let decoded = GffFile::parse(&encoded, "module.ifo").unwrap();
+        assert!(matches!(
+            decoded.root.field("FileN").map(|field| &field.value),
+            Some(FieldValue::Int(7))
+        ));
+        assert!(matches!(
+            decoded.root.field("FileList").map(|field| &field.value),
+            Some(FieldValue::List(rows)) if rows.len() == 3
+        ));
+        let nested = ResourceCardinality {
+            gff_lists: BTreeMap::from([(String::from("/Root/FileList[0]/Nested"), 1)]),
+            gff_fields: BTreeMap::from([(
+                String::from("/Root/Map/MapResX"),
+                GffFieldCardinality {
+                    field_type: String::from("Int"),
+                    value: serde_json::json!(9),
+                },
+            )]),
+        };
+        assert!(
+            apply_resource_cardinality(file.to_bytes().unwrap(), "module.ifo", &nested).is_ok()
+        );
+        let wrong_type = ResourceCardinality {
+            gff_lists: BTreeMap::new(),
+            gff_fields: BTreeMap::from([(
+                String::from("/Root/FileN"),
+                GffFieldCardinality {
+                    field_type: String::from("Byte"),
+                    value: serde_json::json!(7),
+                },
+            )]),
+        };
+        assert!(
+            apply_resource_cardinality(file.to_bytes().unwrap(), "module.ifo", &wrong_type)
+                .is_err()
+        );
     }
 }
