@@ -2344,4 +2344,93 @@ mod tests {
                 .is_err()
         );
     }
+
+    #[test]
+    fn applies_nested_integer_resource_cardinality() {
+        let mut file = GffFile::new_file("IFO ", "module.ifo");
+        let mut row = GffStruct::new();
+        let mut nested = GffStruct::new();
+        nested.add_field(odyssey_formats::gff::GffField::new(
+            "NestedCount",
+            FieldValue::Int(0),
+        ));
+        row.add_field(odyssey_formats::gff::GffField::new(
+            "Nested",
+            FieldValue::Struct(nested),
+        ));
+        file.root.add_field(odyssey_formats::gff::GffField::new(
+            "FileList",
+            FieldValue::List(vec![row]),
+        ));
+        let shape = ResourceCardinality {
+            gff_lists: BTreeMap::new(),
+            gff_fields: BTreeMap::from([(
+                String::from("/Root/FileList[0]/Nested/NestedCount"),
+                GffFieldCardinality {
+                    field_type: String::from("Int"),
+                    value: serde_json::json!(11),
+                },
+            )]),
+        };
+        let encoded =
+            apply_resource_cardinality(file.to_bytes().unwrap(), "module.ifo", &shape).unwrap();
+        let decoded = GffFile::parse(&encoded, "module.ifo").unwrap();
+        assert!(matches!(
+            decoded.root.field("FileList").map(|field| &field.value),
+            Some(FieldValue::List(rows))
+                if matches!(rows[0].field("Nested").map(|field| &field.value),
+                    Some(FieldValue::Struct(nested))
+                        if matches!(nested.field("NestedCount").map(|field| &field.value),
+                            Some(FieldValue::Int(11)))
+                )
+        ));
+    }
+
+    #[test]
+    fn rejects_invalid_nested_resource_cardinality_paths() {
+        let mut file = GffFile::new_file("IFO ", "module.ifo");
+        let mut row = GffStruct::new();
+        row.add_field(odyssey_formats::gff::GffField::new(
+            "Nested",
+            FieldValue::List(vec![GffStruct::new()]),
+        ));
+        row.add_field(odyssey_formats::gff::GffField::new(
+            "NestedCount",
+            FieldValue::Int(0),
+        ));
+        file.root.add_field(odyssey_formats::gff::GffField::new(
+            "FileList",
+            FieldValue::List(vec![row]),
+        ));
+        let bytes = file.to_bytes().unwrap();
+        for path in [
+            "/Root/Missing/Nested",
+            "/Root/FileList/Nested",
+            "/Root/FileList[4]/Nested",
+            "/Root/FileList[0]/Nested[0]",
+            "/Root/FileList[bad]/Nested",
+            "/Root//Nested",
+            "/Other/FileList[0]/Nested",
+        ] {
+            let shape = ResourceCardinality {
+                gff_lists: BTreeMap::from([(path.to_string(), 2)]),
+                gff_fields: BTreeMap::new(),
+            };
+            assert!(
+                apply_resource_cardinality(bytes.clone(), "module.ifo", &shape).is_err(),
+                "invalid cardinality path unexpectedly succeeded: {path}"
+            );
+        }
+        let overflow = ResourceCardinality {
+            gff_lists: BTreeMap::new(),
+            gff_fields: BTreeMap::from([(
+                String::from("/Root/FileList[0]/NestedCount"),
+                GffFieldCardinality {
+                    field_type: String::from("Int"),
+                    value: serde_json::json!(i64::MAX),
+                },
+            )]),
+        };
+        assert!(apply_resource_cardinality(bytes, "module.ifo", &overflow).is_err());
+    }
 }
