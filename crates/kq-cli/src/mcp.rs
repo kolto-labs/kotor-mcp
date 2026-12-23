@@ -955,6 +955,7 @@ fn all_tool_definitions() -> Vec<Value> {
         "properties": {
             "name": {"type": "string", "description": "Localized module name written to language 0."},
             "tag": {"type": "string", "description": "Module tag written to Mod_Tag."},
+            "voiceover_id": {"type": "string", "description": "Module voice-over identifier written to Mod_VO_ID."},
             "area": {"type": "string", "description": "Area ResRef declared in the IFO."},
             "position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
             "facing_degrees": {"type": "number", "description": "Facing in degrees from +X toward +Y."}

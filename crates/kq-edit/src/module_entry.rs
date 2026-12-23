@@ -5,12 +5,13 @@ use serde::Deserialize;
 
 use crate::{EditError, Result};
 
-/// Changes to the module tag, spawn area, position, or facing. Omitted fields are preserved.
+/// Changes to module metadata, spawn area, position, or facing. Omitted fields are preserved.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EntryPointEdit {
     pub name: Option<String>,
     pub tag: Option<String>,
+    pub voiceover_id: Option<String>,
     pub area: Option<String>,
     pub position: Option<[f32; 3]>,
     pub facing_degrees: Option<f32>,
@@ -54,6 +55,17 @@ pub fn set_entry_point(ifo: &mut GffFile, edit: &EntryPointEdit) -> Result<()> {
         }
         updates.push(("Mod_Tag", FieldValue::ExoString(tag.clone())));
     }
+    if let Some(voiceover_id) = &edit.voiceover_id {
+        if let Some(field) = ifo.root.field("Mod_VO_ID") {
+            if !matches!(field.value, FieldValue::ExoString(_)) {
+                return Err(EditError::TypeMismatch {
+                    path: "Mod_VO_ID".into(),
+                    message: "existing IFO field has the wrong wire type".into(),
+                });
+            }
+        }
+        updates.push(("Mod_VO_ID", FieldValue::ExoString(voiceover_id.clone())));
+    }
     if let Some(area) = &edit.area {
         let Some(FieldValue::List(areas)) =
             ifo.root.field("Mod_Area_list").map(|field| &field.value)
@@ -95,7 +107,7 @@ pub fn set_entry_point(ifo: &mut GffFile, edit: &EntryPointEdit) -> Result<()> {
     }
     if updates.is_empty() {
         return Err(EditError::Format(
-            "specify a module name, module tag, entry area, position, or facing".into(),
+            "specify module metadata, entry area, position, or facing".into(),
         ));
     }
     for (label, value) in &updates {
@@ -136,6 +148,7 @@ mod tests {
             &EntryPointEdit {
                 name: Some("Edited module".into()),
                 tag: None,
+                voiceover_id: None,
                 area: None,
                 position: None,
                 facing_degrees: None,
@@ -158,6 +171,7 @@ mod tests {
             &EntryPointEdit {
                 name: Some("  ".into()),
                 tag: None,
+                voiceover_id: None,
                 area: None,
                 position: None,
                 facing_degrees: None,
@@ -183,6 +197,7 @@ mod tests {
             &EntryPointEdit {
                 name: None,
                 tag: Some("edited_tag".into()),
+                voiceover_id: None,
                 area: None,
                 position: None,
                 facing_degrees: None,
@@ -208,6 +223,7 @@ mod tests {
             &EntryPointEdit {
                 name: None,
                 tag: Some("".into()),
+                voiceover_id: None,
                 area: None,
                 position: None,
                 facing_degrees: None,
@@ -217,6 +233,41 @@ mod tests {
         assert_eq!(
             ifo.root.field("Mod_Tag").unwrap().value,
             FieldValue::ExoString(String::new())
+        );
+    }
+
+    #[test]
+    fn module_voiceover_id_edit_preserves_other_metadata() {
+        let mut ifo = GffFile::new_file("IFO ", "module.ifo");
+        ifo.root.add_field(GffField::new(
+            "Mod_VO_ID",
+            FieldValue::ExoString("original_voice".into()),
+        ));
+        ifo.root.add_field(GffField::new(
+            "Mod_Hak",
+            FieldValue::ExoString("original_hak".into()),
+        ));
+
+        set_entry_point(
+            &mut ifo,
+            &EntryPointEdit {
+                name: None,
+                tag: None,
+                voiceover_id: Some("edited_voice".into()),
+                area: None,
+                position: None,
+                facing_degrees: None,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            ifo.root.field("Mod_VO_ID").unwrap().value,
+            FieldValue::ExoString("edited_voice".into())
+        );
+        assert_eq!(
+            ifo.root.field("Mod_Hak").unwrap().value,
+            FieldValue::ExoString("original_hak".into())
         );
     }
 }
