@@ -10,7 +10,7 @@ pub struct Args {
     /// Module IFO file or indexed resource name.
     target: String,
 
-    /// Module tag, entry area, XYZ position, and facing in degrees as JSON, or '-' for stdin.
+    /// Module metadata, entry area, XYZ position, and facing in degrees as JSON, or '-' for stdin.
     #[arg(value_name = "JSON", allow_hyphen_values = true)]
     entry: String,
 
