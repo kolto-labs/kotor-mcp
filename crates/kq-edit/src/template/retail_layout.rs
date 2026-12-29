@@ -1290,6 +1290,11 @@ fn apply_resource_cardinality(
         return Ok(bytes);
     }
     let mut file = GffFile::parse_with(&bytes, label, GffParseOptions::lenient())?;
+    if bytes.starts_with(b"ARE ") && file.root.field("MiniGame").is_none() {
+        add_fixture_gff_shape(&mut file.root, shape, |path| {
+            path.starts_with("/Root/MiniGame/")
+        })?;
+    }
     for (path, count) in &shape.gff_lists {
         let field = cardinality_field_mut(&mut file, path)?;
         let FieldValue::List(rows) = &mut field.value else {
@@ -1471,16 +1476,12 @@ pub(super) fn bif_paths(report: &RetailLayoutReport) -> impl Iterator<Item = &st
         .map(String::as_str)
 }
 
-/// Build a native GFF shell for a generic BIF fixture.
-fn fixture_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) -> Result<Vec<u8>> {
-    use odyssey_formats::gff::{ExoLocString, GffField};
-
-    fn placeholder(label: &str, text: &str) -> Result<GffField> {
-        let mut localized = ExoLocString::new(u32::MAX);
-        localized.add_string(0, text)?;
-        Ok(GffField::new(label, FieldValue::ExoLocString(localized)))
-    }
-
+fn add_fixture_gff_shape(
+    root: &mut GffStruct,
+    shape: &ResourceCardinality,
+    includes: impl Fn(&str) -> bool,
+) -> Result<()> {
+    use odyssey_formats::gff::GffField;
     fn field_parent<'a>(
         root: &'a mut GffStruct,
         path: &str,
@@ -1501,11 +1502,9 @@ fn fixture_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) 
         ))
     }
 
-    let tag = crate::doc::normalize_gff_type_tag(kind);
-    let mut file = GffFile::new_file(&tag, locator);
     // A list path sorts before the paths of its indexed rows.
-    for (path, count) in &shape.gff_lists {
-        let (parent, label) = field_parent(&mut file.root, path)?;
+    for (path, count) in shape.gff_lists.iter().filter(|(path, _)| includes(path)) {
+        let (parent, label) = field_parent(root, path)?;
         if parent.field(&label).is_some() {
             return Err(invalid(path, "duplicate fixture field"));
         }
@@ -1514,8 +1513,8 @@ fn fixture_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) 
             FieldValue::List((0..*count).map(|_| GffStruct::new()).collect()),
         ));
     }
-    for (path, declared) in &shape.gff_fields {
-        let (parent, label) = field_parent(&mut file.root, path)?;
+    for (path, declared) in shape.gff_fields.iter().filter(|(path, _)| includes(path)) {
+        let (parent, label) = field_parent(root, path)?;
         if parent.field(&label).is_some() {
             return Err(invalid(path, "duplicate fixture field"));
         }
@@ -1523,6 +1522,22 @@ fn fixture_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) 
             .ok_or_else(|| invalid(path, "unsupported resource integer cardinality type"))?;
         parent.add_field(GffField::new(&label, value));
     }
+    Ok(())
+}
+
+/// Build a native GFF fixture from captured structure and typed scalar metadata.
+fn fixture_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) -> Result<Vec<u8>> {
+    use odyssey_formats::gff::{ExoLocString, GffField};
+
+    fn placeholder(label: &str, text: &str) -> Result<GffField> {
+        let mut localized = ExoLocString::new(u32::MAX);
+        localized.add_string(0, text)?;
+        Ok(GffField::new(label, FieldValue::ExoLocString(localized)))
+    }
+
+    let tag = crate::doc::normalize_gff_type_tag(kind);
+    let mut file = GffFile::new_file(&tag, locator);
+    add_fixture_gff_shape(&mut file.root, shape, |_| true)?;
     if kind == "jrl" {
         if let Some(FieldValue::List(categories)) = file
             .root
