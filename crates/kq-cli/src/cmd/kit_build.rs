@@ -1,13 +1,13 @@
 use std::{collections::BTreeSet, fs, path::PathBuf};
 
 use anyhow::{ensure, Context, Result};
-use kq_edit::door::DoorGroup;
+use kq_edit::{door::DoorGroup, model_build::rotate_binary_mdl_z, walkmesh::transform_area};
 use kq_format::{
     bwm,
     layout::{check, check_walkmeshes, LytFile, VisFile},
     mdl,
 };
-use odyssey_formats::{gff::GffFile, walkmesh::translate_area};
+use odyssey_formats::gff::GffFile;
 use serde_json::json;
 
 use super::kit_output::{resref, Manifest, Output, DOORS, FORMAT};
@@ -20,6 +20,9 @@ pub struct Args {
     /// Translation as X,Y,Z relative to the source layout.
     #[arg(long, allow_hyphen_values = true, default_value = "0,0,0", value_parser = offset)]
     offset: [f32; 3],
+    /// Rotation around the Z axis in degrees before translation.
+    #[arg(long, allow_hyphen_values = true, default_value_t = 0.0, value_parser = angle_degrees)]
+    rotate: f64,
     /// New directory receiving native scene resources.
     #[arg(short = 'o', long)]
     output: PathBuf,
@@ -29,6 +32,20 @@ pub struct Args {
     /// Validate and describe the scene without writing.
     #[arg(long)]
     dry_run: bool,
+}
+
+fn angle_degrees(input: &str) -> Result<f64, String> {
+    let angle = input
+        .trim()
+        .parse::<f64>()
+        .map_err(|_| format!("expected finite rotation angle in degrees, got {input:?}"))?;
+    if angle.is_finite() {
+        Ok(angle)
+    } else {
+        Err(format!(
+            "expected finite rotation angle in degrees, got {input:?}"
+        ))
+    }
 }
 
 fn offset(input: &str) -> Result<[f32; 3], String> {
@@ -94,7 +111,12 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         );
     }
 
+    let rotate_radians = args.rotate.to_radians();
+    let rotating = rotate_radians != 0.0;
+    let (sin_t, cos_t) = rotate_radians.sin_cos();
+
     let mut rooms = BTreeSet::new();
+    let mut placed_models = BTreeSet::new();
     let mut meshes = Vec::with_capacity(layout.rooms.len());
     let mut models = Vec::new();
     for placement in &mut layout.rooms {
@@ -103,11 +125,11 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             rooms.insert(room.clone()),
             "repeated connected kit room {room}"
         );
-        shift(&mut placement.position, args.offset);
+        transform_pos(&mut placement.position, args.offset, sin_t, cos_t, rotating);
 
         let name = format!("{room}.wok");
         ensure!(assets.remove(&name), "kit manifest omits {name}");
-        let data = translate_area(&load(&name)?, placement.position)
+        let data = transform_area(&load(&name)?, placement.position, rotate_radians)
             .with_context(|| format!("placing {name}"))?;
         let mesh = bwm::read_for_layout_audit(&data, &args.kit.join(&name))?;
         ensure!(
@@ -116,11 +138,14 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         );
         meshes.push(Some(mesh));
         output.add(name.into(), &data)?;
+        placed_models.insert(room.clone());
         models.push(room);
     }
     for placement in layout.tracks.iter_mut().chain(&mut layout.obstacles) {
-        shift(&mut placement.position, args.offset);
-        models.push(resref(&placement.model)?);
+        transform_pos(&mut placement.position, args.offset, sin_t, cos_t, rotating);
+        let model = resref(&placement.model)?;
+        placed_models.insert(model.clone());
+        models.push(model);
     }
     let mut included = BTreeSet::new();
     while let Some(model) = models.pop() {
@@ -132,7 +157,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         for name in [&filename, &extension] {
             ensure!(assets.remove(name), "kit manifest omits {name}");
         }
-        let data = load(&filename)?;
+        let mut data = load(&filename)?;
         ensure!(
             mdl::sniff_binary(&data),
             "expected binary Odyssey model {filename}"
@@ -153,6 +178,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 "kit omits texture {texture} required by {filename}"
             );
         }
+        if rotating && placed_models.contains(&model) {
+            data = rotate_binary_mdl_z(&data, rotate_radians)
+                .with_context(|| format!("rotating {filename}"))?;
+        }
         output.add(filename.into(), &data)?;
         let mdx = load(&extension)?;
         output.add(extension.into(), &mdx)?;
@@ -163,7 +192,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         "connected kit has invalid room transitions"
     );
     for hook in &mut layout.door_hooks {
-        shift(&mut hook.position, args.offset);
+        transform_pos(&mut hook.position, args.offset, sin_t, cos_t, rotating);
+        if rotating {
+            rotate_quat_xyzw_z(&mut hook.orientation, rotate_radians)?;
+        }
     }
     ensure!(
         manifest.door_placements || args.base_git.is_none(),
@@ -195,7 +227,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         } else {
             GffFile::new_file("GIT ", &name)
         };
-        doors.append_at(&mut destination, args.offset)?;
+        doors.append_transformed(&mut destination, args.offset, rotate_radians)?;
         output.add(name.into(), &destination.to_bytes()?)?;
     }
     for name in assets {
@@ -223,19 +255,61 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             args.output.display()
         );
     } else {
-        ctx.out.json_value(&json!({
+        let mut payload = json!({
             "output": args.output,
             "offset": args.offset,
             "dry_run": args.dry_run,
             "files": files,
             "walkmeshes": graph,
-        }))?;
+        });
+        if rotating {
+            payload["rotate"] = json!(args.rotate);
+        }
+        ctx.out.json_value(&payload)?;
     }
     Ok(exit::OK)
 }
 
-fn shift(position: &mut [f32; 3], offset: [f32; 3]) {
+fn transform_pos(
+    position: &mut [f32; 3],
+    offset: [f32; 3],
+    sin_t: f64,
+    cos_t: f64,
+    rotating: bool,
+) {
+    if rotating {
+        let x = f64::from(position[0]);
+        let y = f64::from(position[1]);
+        position[0] = (x * cos_t - y * sin_t) as f32;
+        position[1] = (x * sin_t + y * cos_t) as f32;
+    }
     for (coordinate, delta) in position.iter_mut().zip(offset) {
         *coordinate += delta;
     }
+}
+
+/// Rotate an LYT DoorHook quaternion (`[qx, qy, qz, qw]`) around the Z axis.
+fn rotate_quat_xyzw_z(orientation: &mut [f32; 4], rotate_radians: f64) -> Result<()> {
+    let [qx, qy, qz, qw] = orientation.map(f64::from);
+    ensure!(
+        [qx, qy, qz, qw].into_iter().all(f64::is_finite),
+        "door hook orientation is nonfinite"
+    );
+    let (sz, cz) = (0.5 * rotate_radians).sin_cos();
+    let nx = cz * qx - sz * qy;
+    let ny = sz * qx + cz * qy;
+    let nz = sz * qw + cz * qz;
+    let nw = cz * qw - sz * qz;
+    let norm = (nx * nx + ny * ny + nz * nz + nw * nw).sqrt();
+    ensure!(
+        norm.is_finite() && norm > 0.0,
+        "door hook orientation has zero norm"
+    );
+    *orientation = [
+        (nx / norm) as f32,
+        (ny / norm) as f32,
+        (nz / norm) as f32,
+        (nw / norm) as f32,
+    ];
+    Ok(())
 }

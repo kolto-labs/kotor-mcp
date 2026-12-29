@@ -247,3 +247,84 @@ pub fn ascii_from_binary(bytes: &[u8], path: &Path) -> anyhow::Result<String> {
         }
     }
 }
+
+/// Rotate an area walkmesh (`.wok`) around Z by `rotate_radians` and then translate by `offset`.
+///
+/// When `rotate_radians == 0.0`, delegates directly to [`odyssey_formats::walkmesh::translate_area`]
+/// so the zero-rotation path remains byte-identical to existing behavior.
+pub fn transform_area(bytes: &[u8], offset: [f32; 3], rotate_radians: f64) -> Result<Vec<u8>> {
+    if !rotate_radians.is_finite() {
+        return Err(EditError::Format("nonfinite walkmesh rotation".into()));
+    }
+    if !offset.iter().all(|v| v.is_finite()) {
+        return Err(EditError::Format("nonfinite walkmesh translation".into()));
+    }
+    if rotate_radians == 0.0 {
+        return odyssey_formats::walkmesh::translate_area(bytes, offset)
+            .map_err(|err| EditError::Format(err.to_string()));
+    }
+    let WalkmeshBuildSource::Area(mut source) =
+        WalkmeshBuildSource::from_binary(bytes, Path::new("area.wok"))?
+    else {
+        return Err(EditError::Format(
+            "expected a BWM V1.0 area walkmesh".into(),
+        ));
+    };
+    let (sin_t, cos_t) = rotate_radians.sin_cos();
+    let transform = |p: &mut [f32; 3]| -> Result<()> {
+        let x = f64::from(p[0]);
+        let y = f64::from(p[1]);
+        let z = f64::from(p[2]);
+        let nx = (x * cos_t - y * sin_t + f64::from(offset[0])) as f32;
+        let ny = (x * sin_t + y * cos_t + f64::from(offset[1])) as f32;
+        let nz = (z + f64::from(offset[2])) as f32;
+        if !nx.is_finite() || !ny.is_finite() || !nz.is_finite() {
+            return Err(EditError::Format(
+                "nonfinite transformed walkmesh coordinate".into(),
+            ));
+        }
+        *p = [nx, ny, nz];
+        Ok(())
+    };
+    transform(&mut source.position)?;
+    for vertex in &mut source.vertices {
+        transform(vertex)?;
+    }
+    source.encode()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transform_area_zero_rotation_matches_translate_area_and_nonzero_rotates() {
+        let source = WalkmeshSource {
+            vertices: vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            triangles: vec![WalkmeshTriangle {
+                vertices: [0, 1, 2],
+                material: 1,
+                walkable: Some(true),
+                transitions: [None, None, None],
+            }],
+            position: [1.0, 0.0, 0.0],
+        };
+        let bytes = source.encode().unwrap();
+        let zero = transform_area(&bytes, [5.0, -3.0, 2.0], 0.0).unwrap();
+        let translated =
+            odyssey_formats::walkmesh::translate_area(&bytes, [5.0, -3.0, 2.0]).unwrap();
+        assert_eq!(zero, translated);
+
+        let rotated =
+            transform_area(&bytes, [10.0, 0.0, 1.0], std::f64::consts::FRAC_PI_2).unwrap();
+        let decoded = bwm::read(&rotated, Path::new("rot.wok")).unwrap();
+        assert!((decoded.vertices[1].x - 10.0).abs() < 1e-4);
+        assert!((decoded.vertices[1].y - 2.0).abs() < 1e-4);
+        assert!((decoded.vertices[1].z - 1.0).abs() < 1e-4);
+        assert!((decoded.vertices[2].x - 9.0).abs() < 1e-4);
+        assert!((decoded.vertices[2].y - 0.0).abs() < 1e-4);
+        assert!((decoded.position.x - 10.0).abs() < 1e-4);
+        assert!((decoded.position.y - 1.0).abs() < 1e-4);
+        assert!((decoded.position.z - 1.0).abs() < 1e-4);
+    }
+}

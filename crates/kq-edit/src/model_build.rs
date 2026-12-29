@@ -937,3 +937,200 @@ pub fn ascii_from_pair_with_supermodel(
     ascii::export_with_supermodel(mdl, mdx, path, true, pykotor, Some(supermodel))
         .map_err(|err| crate::EditError::Format(format!("{err:#}")))
 }
+
+/// Rotate a binary PC Odyssey MDL around the Z axis by `rotate_radians`.
+///
+/// Updates the root node orientation quaternion (`[ow, ox, oy, oz]` at
+/// `12 + root_off + 28`) and recomputes the axis-aligned model bounds (`bmin`/`bmax`
+/// at `12 + 104`) from the rotated bounding-box corners. When `rotate_radians == 0.0`,
+/// returns `bytes` unchanged.
+pub fn rotate_binary_mdl_z(bytes: &[u8], rotate_radians: f64) -> Result<Vec<u8>> {
+    const PREAMBLE: usize = 12;
+    const GEOM_HEADER: usize = 80;
+    const NODE_HEADER: usize = 80;
+    const ROOT_OFF_FIELD: usize = PREAMBLE + 40;
+    const BOUNDS_FIELD: usize = PREAMBLE + 104;
+    const ROOT_ORIENT_OFFSET: usize = 28;
+
+    if !rotate_radians.is_finite() {
+        return Err(crate::EditError::Format("nonfinite model rotation".into()));
+    }
+    if !kq_format::mdl::sniff_binary(bytes) {
+        return Err(crate::EditError::Format(
+            "expected binary Odyssey MDL".into(),
+        ));
+    }
+    if bytes.len() < PREAMBLE + GEOM_HEADER + NODE_HEADER {
+        return Err(crate::EditError::Format("truncated binary MDL".into()));
+    }
+    if rotate_radians == 0.0 {
+        return Ok(bytes.to_vec());
+    }
+
+    let read_f32 = |data: &[u8], off: usize| -> f32 {
+        f32::from_le_bytes(data[off..off + 4].try_into().unwrap())
+    };
+    let root_off = u32::from_le_bytes(
+        bytes[ROOT_OFF_FIELD..ROOT_OFF_FIELD + 4]
+            .try_into()
+            .unwrap(),
+    ) as usize;
+    let orient_at = PREAMBLE
+        .checked_add(root_off)
+        .and_then(|base| base.checked_add(ROOT_ORIENT_OFFSET))
+        .filter(|off| off.checked_add(16).is_some_and(|end| end <= bytes.len()))
+        .ok_or_else(|| crate::EditError::Format("binary MDL root node out of bounds".into()))?;
+    if bytes.len() < BOUNDS_FIELD + 28 {
+        return Err(crate::EditError::Format(
+            "binary MDL bounds out of bounds".into(),
+        ));
+    }
+
+    let ow = f64::from(read_f32(bytes, orient_at));
+    let ox = f64::from(read_f32(bytes, orient_at + 4));
+    let oy = f64::from(read_f32(bytes, orient_at + 8));
+    let oz = f64::from(read_f32(bytes, orient_at + 12));
+    if ![ow, ox, oy, oz].into_iter().all(f64::is_finite) {
+        return Err(crate::EditError::Format(
+            "binary MDL root orientation is nonfinite".into(),
+        ));
+    }
+
+    let (sz, cz) = (0.5 * rotate_radians).sin_cos();
+    let nw = cz * ow - sz * oz;
+    let nx = cz * ox - sz * oy;
+    let ny = sz * ox + cz * oy;
+    let nz = sz * ow + cz * oz;
+    let norm = (nw * nw + nx * nx + ny * ny + nz * nz).sqrt();
+    if !norm.is_finite() || norm == 0.0 {
+        return Err(crate::EditError::Format(
+            "binary MDL root orientation has zero norm".into(),
+        ));
+    }
+    let rotated_orient = [
+        (nw / norm) as f32,
+        (nx / norm) as f32,
+        (ny / norm) as f32,
+        (nz / norm) as f32,
+    ];
+
+    let bmin = [
+        read_f32(bytes, BOUNDS_FIELD),
+        read_f32(bytes, BOUNDS_FIELD + 4),
+        read_f32(bytes, BOUNDS_FIELD + 8),
+    ];
+    let bmax = [
+        read_f32(bytes, BOUNDS_FIELD + 12),
+        read_f32(bytes, BOUNDS_FIELD + 16),
+        read_f32(bytes, BOUNDS_FIELD + 20),
+    ];
+    let radius = read_f32(bytes, BOUNDS_FIELD + 24);
+
+    let mut out = bytes.to_vec();
+    for (slot, value) in out[orient_at..orient_at + 16]
+        .chunks_exact_mut(4)
+        .zip(rotated_orient)
+    {
+        slot.copy_from_slice(&value.to_le_bytes());
+    }
+
+    if bmin
+        .into_iter()
+        .chain(bmax)
+        .chain([radius])
+        .all(f32::is_finite)
+        && radius >= 0.0
+        && bmin[0] <= bmax[0]
+        && bmin[1] <= bmax[1]
+        && bmin[2] <= bmax[2]
+    {
+        let (sin_t, cos_t) = rotate_radians.sin_cos();
+        let mut rmin = [f32::INFINITY; 3];
+        let mut rmax = [f32::NEG_INFINITY; 3];
+        for x in [bmin[0], bmax[0]] {
+            for y in [bmin[1], bmax[1]] {
+                let rx = (f64::from(x) * cos_t - f64::from(y) * sin_t) as f32;
+                let ry = (f64::from(x) * sin_t + f64::from(y) * cos_t) as f32;
+                rmin[0] = rmin[0].min(rx);
+                rmax[0] = rmax[0].max(rx);
+                rmin[1] = rmin[1].min(ry);
+                rmax[1] = rmax[1].max(ry);
+            }
+        }
+        rmin[2] = bmin[2];
+        rmax[2] = bmax[2];
+        let bounds = ModelBounds {
+            min: rmin,
+            max: rmax,
+            radius,
+        };
+        set_pc_model_bounds(&mut out, Some(bounds), &[])
+            .map_err(|err| crate::EditError::Format(err.to_string()))?;
+    }
+
+    Ok(out)
+}
+
+#[cfg(test)]
+mod rotate_tests {
+    use super::*;
+
+    #[test]
+    fn rotate_binary_mdl_z_updates_root_quaternion_and_bounds() {
+        let mesh = StaticMesh {
+            name: "box_room".into(),
+            texture: "wall".into(),
+            vertices: vec![
+                MeshVertex {
+                    position: [0.0, 0.0, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    uv: [0.0, 0.0],
+                },
+                MeshVertex {
+                    position: [4.0, 0.0, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    uv: [1.0, 0.0],
+                },
+                MeshVertex {
+                    position: [4.0, 2.0, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    uv: [1.0, 1.0],
+                },
+            ],
+            triangles: vec![[0, 1, 2]],
+            lightmap: None,
+        };
+        let pair = encode_model(Game::K1, &mesh).unwrap();
+        assert_eq!(rotate_binary_mdl_z(&pair.mdl, 0.0).unwrap(), pair.mdl);
+
+        let rotated = rotate_binary_mdl_z(&pair.mdl, std::f64::consts::FRAC_PI_2).unwrap();
+        let parsed =
+            kq_format::mdl::read_with_mdx(&rotated, &pair.mdx, Path::new("box_room.mdl")).unwrap();
+        let q = parsed.root.unwrap().orientation;
+        let expected_half = std::f32::consts::FRAC_PI_4;
+        assert!((q.w - expected_half.cos()).abs() < 1e-5, "w={}", q.w);
+        assert!(q.x.abs() < 1e-5, "x={}", q.x);
+        assert!(q.y.abs() < 1e-5, "y={}", q.y);
+        assert!((q.z - expected_half.sin()).abs() < 1e-5, "z={}", q.z);
+        assert!(
+            (parsed.bmin.x - -2.0).abs() < 1e-4,
+            "bmin.x={}",
+            parsed.bmin.x
+        );
+        assert!(
+            (parsed.bmax.x - 0.0).abs() < 1e-4,
+            "bmax.x={}",
+            parsed.bmax.x
+        );
+        assert!(
+            (parsed.bmin.y - 0.0).abs() < 1e-4,
+            "bmin.y={}",
+            parsed.bmin.y
+        );
+        assert!(
+            (parsed.bmax.y - 4.0).abs() < 1e-4,
+            "bmax.y={}",
+            parsed.bmax.y
+        );
+    }
+}
