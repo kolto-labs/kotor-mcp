@@ -1313,6 +1313,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             json!({
                 "kit": { "type": "string", "description": "Connected room kit directory." },
                 "offset": { "type": "string", "description": "Optional translation X,Y,Z from source placement." },
+                "rotate": { "type": "number", "description": "Optional rotation around the Z axis in degrees before translation." },
                 "output": { "type": "string", "description": "New resource directory." },
                 "base_git": { "type": "string", "description": "Append door placements to a copy of this area GIT." },
                 "dry_run": { "type": "boolean" }
@@ -1331,6 +1332,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
                 "connected": { "type": "boolean", "description": "Export an ordered native room group instead of a standalone Holocron kit." },
                 "preserve_tpc": { "type": "boolean", "description": "Keep native TPC bytes and any loose TXI sidecar in a connected kit." },
                 "prune_vis": { "type": "boolean", "description": "Drop VIS observers and targets for rooms absent from the LYT in a connected kit." },
+                "allow_missing_models": { "type": "boolean", "description": "Record and skip missing MDL/MDX pairs instead of failing." },
                 "dry_run": { "type": "boolean" }
             }),
             &["module", "area", "output"],
@@ -2144,6 +2146,17 @@ impl<'a> ToolArgs<'a> {
         }
     }
 
+    fn f64(&self, key: &str) -> Result<Option<f64>, String> {
+        match self.map.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => v
+                .as_f64()
+                .filter(|n| n.is_finite())
+                .map(Some)
+                .ok_or_else(|| format!("`{key}` must be a finite number")),
+        }
+    }
+
     fn strs(&self, key: &str) -> Result<Vec<&'a str>, String> {
         match self.map.get(key) {
             None | Some(Value::Null) => Ok(Vec::new()),
@@ -2430,6 +2443,9 @@ pub fn build_argv(
         "kq_kit_build" => {
             argv.push("kit-build".into());
             opt(&mut argv, "offset", a.str("offset")?);
+            if let Some(rotate) = a.f64("rotate")? {
+                argv.push(format!("--rotate={rotate}"));
+            }
             opt(&mut argv, "output", a.str("output")?);
             opt(&mut argv, "base-git", a.str("base_git")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
@@ -2443,6 +2459,11 @@ pub fn build_argv(
             flag(&mut argv, "connected", a.bool("connected")?);
             flag(&mut argv, "preserve-tpc", a.bool("preserve_tpc")?);
             flag(&mut argv, "prune-vis", a.bool("prune_vis")?);
+            flag(
+                &mut argv,
+                "allow-missing-models",
+                a.bool("allow_missing_models")?,
+            );
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
         }
         "kq_gui_resize_batch" => {

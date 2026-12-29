@@ -200,19 +200,77 @@ impl DoorGroup {
 
     /// Append instances at a new placement while retaining all other GIT fields.
     pub fn append_at(&self, target: &mut GffFile, delta: [f32; 3]) -> Result<()> {
+        self.append_transformed(target, delta, 0.0)
+    }
+
+    /// Append instances rotated around Z (in radians) and then translated by `delta`.
+    pub fn append_transformed(
+        &self,
+        target: &mut GffFile,
+        delta: [f32; 3],
+        rotate_radians: f64,
+    ) -> Result<()> {
         if !delta.iter().all(|value| value.is_finite()) {
             return Err(invalid("door offset must be finite"));
+        }
+        if !rotate_radians.is_finite() {
+            return Err(invalid("door rotation must be finite"));
         }
         let existing = rows(target)?
             .iter()
             .filter_map(tag)
             .collect::<BTreeSet<_>>();
+        let (sin_t, cos_t) = rotate_radians.sin_cos();
+        let rotating = rotate_radians != 0.0;
         let mut translated = self.0.clone();
         for row in &mut translated {
             if let Some(tag) = tag(row).filter(|tag| existing.contains(tag)) {
                 return Err(invalid(&format!(
                     "door tag {tag:?} already exists in the target GIT"
                 )));
+            }
+            if rotating {
+                let x = match row.field("X").map(|f| &f.value) {
+                    Some(FieldValue::Float(v)) if v.is_finite() => f64::from(*v),
+                    None => 0.0,
+                    Some(_) => return Err(invalid("X must be a finite float")),
+                };
+                let y = match row.field("Y").map(|f| &f.value) {
+                    Some(FieldValue::Float(v)) if v.is_finite() => f64::from(*v),
+                    None => 0.0,
+                    Some(_) => return Err(invalid("Y must be a finite float")),
+                };
+                let rx = (x * cos_t - y * sin_t) as f32;
+                let ry = (x * sin_t + y * cos_t) as f32;
+                for (label, value) in [("X", rx), ("Y", ry)] {
+                    if !value.is_finite() {
+                        return Err(invalid(&format!(
+                            "{label} exceeds the door coordinate range"
+                        )));
+                    }
+                    match row.field_mut(label).map(|f| &mut f.value) {
+                        Some(FieldValue::Float(slot)) => *slot = value,
+                        None => row.add_field(GffField::new(label, FieldValue::Float(value))),
+                        Some(_) => return Err(invalid(&format!("{label} must be a finite float"))),
+                    }
+                }
+                match row.field_mut("Bearing").map(|f| &mut f.value) {
+                    Some(FieldValue::Float(bearing)) if bearing.is_finite() => {
+                        let rotated = (f64::from(*bearing) + rotate_radians) as f32;
+                        if !rotated.is_finite() {
+                            return Err(invalid("Bearing exceeds the finite float range"));
+                        }
+                        *bearing = rotated;
+                    }
+                    None => {
+                        let rotated = rotate_radians as f32;
+                        if !rotated.is_finite() {
+                            return Err(invalid("Bearing exceeds the finite float range"));
+                        }
+                        row.add_field(GffField::new("Bearing", FieldValue::Float(rotated)));
+                    }
+                    Some(_) => return Err(invalid("Bearing must be a finite float")),
+                }
             }
             for (label, shift) in ["X", "Y", "Z"].into_iter().zip(delta) {
                 match row.field_mut(label).map(|field| &mut field.value) {
@@ -349,5 +407,59 @@ mod tests {
         assert_eq!(restored.root.field("AreaProperties"), Some(&base));
         assert!(group.append_at(&mut target, [0.0; 3]).is_err());
         assert_eq!(target.to_bytes().unwrap(), snapshot);
+    }
+
+    #[test]
+    fn append_transformed_rotates_xy_and_bearing_around_z() {
+        let mut source = GffFile::new_file("GIT ", "doors.git");
+        let mut door = GffStruct::new();
+        door.type_id = 8;
+        for (name, value) in [
+            ("Tag", FieldValue::ExoString("rot_door".into())),
+            ("TemplateResRef", FieldValue::ResRef("steel_door".into())),
+            ("X", FieldValue::Float(2.0)),
+            ("Y", FieldValue::Float(0.0)),
+            ("Z", FieldValue::Float(1.0)),
+            ("Bearing", FieldValue::Float(0.5)),
+        ] {
+            door.add_field(GffField::new(name, value));
+        }
+        source
+            .root
+            .add_field(GffField::new(LIST, FieldValue::List(vec![door])));
+        let group = DoorGroup::from_git(&source).unwrap();
+
+        let mut zero_target = GffFile::new_file("GIT ", "zero.git");
+        let mut ref_target = GffFile::new_file("GIT ", "ref.git");
+        group
+            .append_transformed(&mut zero_target, [3.0, -4.0, 5.0], 0.0)
+            .unwrap();
+        group.append_at(&mut ref_target, [3.0, -4.0, 5.0]).unwrap();
+        assert_eq!(
+            zero_target.to_bytes().unwrap(),
+            ref_target.to_bytes().unwrap()
+        );
+
+        let mut rot_target = GffFile::new_file("GIT ", "rot.git");
+        group
+            .append_transformed(
+                &mut rot_target,
+                [10.0, 20.0, 3.0],
+                std::f64::consts::FRAC_PI_2,
+            )
+            .unwrap();
+        let placed = &rows(&rot_target).unwrap()[0];
+        let f = |name| match placed.field(name).unwrap().value {
+            FieldValue::Float(v) => v,
+            ref other => panic!("expected float for {name}, got {other:?}"),
+        };
+        assert!((f("X") - 10.0).abs() < 1e-4, "X={}", f("X"));
+        assert!((f("Y") - 22.0).abs() < 1e-4, "Y={}", f("Y"));
+        assert!((f("Z") - 4.0).abs() < 1e-4, "Z={}", f("Z"));
+        assert!(
+            (f("Bearing") - (0.5 + std::f32::consts::FRAC_PI_2)).abs() < 1e-4,
+            "Bearing={}",
+            f("Bearing")
+        );
     }
 }

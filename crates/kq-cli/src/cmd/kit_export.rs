@@ -40,6 +40,9 @@ pub struct Args {
     /// Drop VIS observers and targets for rooms absent from the LYT.
     #[arg(long, requires = "connected")]
     prune_vis: bool,
+    /// Record and skip missing MDL/MDX pairs instead of failing.
+    #[arg(long)]
+    allow_missing_models: bool,
 }
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
@@ -138,13 +141,40 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         }
     }
     let mut included = BTreeSet::new();
+    let mut missing_models = Vec::new();
     while let Some(name) = models.pop() {
         if !included.insert(name.clone()) {
             continue;
         }
         let filename = format!("{name}.mdl");
-        let model = asset(&index, &module, &name, &[resource_type("mdl")])?;
-        let mdx = asset(&index, &module, &name, &[resource_type("mdx")])?;
+        let model = container::find_module_dependency(
+            &index,
+            Some(&module),
+            &name,
+            &[resource_type("mdl")],
+        );
+        let mdx = container::find_module_dependency(
+            &index,
+            Some(&module),
+            &name,
+            &[resource_type("mdx")],
+        );
+        if args.allow_missing_models && (model.is_none() || mdx.is_none()) {
+            let mut missing = Vec::new();
+            if model.is_none() {
+                missing.push("mdl");
+            }
+            if mdx.is_none() {
+                missing.push("mdx");
+            }
+            missing_models.push(json!({
+                "model": name,
+                "missing": missing,
+            }));
+            continue;
+        }
+        let model = model.with_context(|| format!("missing {name} (mdl) for module {module}"))?;
+        let mdx = mdx.with_context(|| format!("missing {name} (mdx) for module {module}"))?;
         let mdl = read::read(&index, model)?;
         ensure!(
             mdl::sniff_binary(&mdl),
@@ -345,10 +375,20 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             rooms.len(),
             args.output.display()
         );
+        if !missing_models.is_empty() {
+            println!("Skipped {} missing model(s)", missing_models.len());
+        }
     } else {
-        ctx.out.json_value(&json!({
-            "output": args.output, "dry_run": args.dry_run, "rooms": rooms.keys().collect::<Vec<_>>(), "files": files,
-        }))?;
+        let mut payload = json!({
+            "output": args.output,
+            "dry_run": args.dry_run,
+            "rooms": rooms.keys().collect::<Vec<_>>(),
+            "files": files,
+        });
+        if args.allow_missing_models {
+            payload["missing_models"] = json!(missing_models);
+        }
+        ctx.out.json_value(&payload)?;
     }
     Ok(exit::OK)
 }

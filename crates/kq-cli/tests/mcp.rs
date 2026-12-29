@@ -6374,3 +6374,313 @@ fn mcp_module_build_matches_cli_for_k1_and_k2() {
         }
     }
 }
+
+#[test]
+fn mcp_kit_build_rotate_and_zero_rotation_byte_identical() {
+    use kq_edit::door::{build_blueprint, Blueprint};
+    use kq_edit::walkmesh::{WalkmeshSource, WalkmeshTriangle};
+    use odyssey_formats::gff::{FieldValue, GffField, GffFile, GffStruct};
+    use odyssey_formats::mdl::{encode_static_mesh, Edition, Vertex};
+
+    let dir = tempfile::tempdir().unwrap();
+    let kit = dir.path().join("kit");
+    std::fs::create_dir_all(&kit).unwrap();
+
+    let wok = WalkmeshSource {
+        vertices: vec![[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
+        triangles: vec![WalkmeshTriangle {
+            vertices: [0, 1, 2],
+            material: 1,
+            walkable: Some(true),
+            transitions: [None, None, None],
+        }],
+        position: [0.0, 0.0, 0.0],
+    }
+    .encode()
+    .unwrap();
+    let mdl_pair = encode_static_mesh(
+        Edition::K1,
+        "rm_a",
+        "wall",
+        &[
+            Vertex {
+                position: [0.0, 0.0, 0.0],
+                normal: [0.0, 0.0, 1.0],
+                uv: [0.0, 0.0],
+            },
+            Vertex {
+                position: [4.0, 0.0, 0.0],
+                normal: [0.0, 0.0, 1.0],
+                uv: [1.0, 0.0],
+            },
+            Vertex {
+                position: [4.0, 2.0, 0.0],
+                normal: [0.0, 0.0, 1.0],
+                uv: [1.0, 1.0],
+            },
+        ],
+        &[[0, 1, 2]],
+    )
+    .unwrap();
+    let utd = build_blueprint(&Blueprint {
+        resref: "steel_d".into(),
+        tag: "steel_d".into(),
+        name: "Steel Door".into(),
+        generic_type: 0,
+        lock_dc: None,
+        on_open: None,
+    })
+    .unwrap();
+    let mut doors_git = GffFile::new_file("GIT ", "door-placements.git");
+    let mut door = GffStruct::new();
+    door.type_id = 8;
+    for (k, v) in [
+        ("Tag", FieldValue::ExoString("d1".into())),
+        ("TemplateResRef", FieldValue::ResRef("steel_d".into())),
+        ("X", FieldValue::Float(3.0)),
+        ("Y", FieldValue::Float(0.0)),
+        ("Z", FieldValue::Float(0.0)),
+        ("Bearing", FieldValue::Float(0.25)),
+    ] {
+        door.add_field(GffField::new(k, v));
+    }
+    doors_git
+        .root
+        .add_field(GffField::new("Door List", FieldValue::List(vec![door])));
+
+    std::fs::write(kit.join("rm_a.wok"), &wok).unwrap();
+    std::fs::write(kit.join("rm_a.mdl"), &mdl_pair.mdl).unwrap();
+    std::fs::write(kit.join("rm_a.mdx"), &mdl_pair.mdx).unwrap();
+    std::fs::write(kit.join("wall.tga"), [0u8; 4]).unwrap();
+    std::fs::write(kit.join("steel_d.utd"), utd.to_bytes().unwrap()).unwrap();
+    std::fs::write(
+        kit.join("door-placements.git"),
+        doors_git.to_bytes().unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        kit.join("rotarea.lyt"),
+        "beginlayout\nroomcount 1\n  rm_a 2.0 0.0 0.0\ntrackcount 0\nobstaclecount 0\ndoorhookcount 1\n  rm_a door_0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 1.0\ndonelayout\n",
+    )
+    .unwrap();
+    std::fs::write(kit.join("rotarea.vis"), "rm_a 1\n  rm_a\n").unwrap();
+    std::fs::write(
+        kit.join("kit.json"),
+        serde_json::to_vec(&json!({
+            "format": "kq-connected-room-kit-1",
+            "area": "rotarea",
+            "assets": ["rm_a.wok", "rm_a.mdl", "rm_a.mdx", "wall.tga", "steel_d.utd"],
+            "door_placements": true,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let out_zero_cli = dir.path().join("out_zero_cli");
+    let out_zero_rot = dir.path().join("out_zero_rot");
+    let out_rot_cli = dir.path().join("out_rot_cli");
+    let out_rot_mcp = dir.path().join("out_rot_mcp");
+
+    let run = |args: &[&str], out: &std::path::Path| {
+        let output = Command::new(env!("CARGO_BIN_EXE_kq"))
+            .args(["kit-build"])
+            .arg(&kit)
+            .args(args)
+            .arg("-o")
+            .arg(out)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    run(&["--offset=10,20,3"], &out_zero_cli);
+    run(&["--offset=10,20,3", "--rotate=0"], &out_zero_rot);
+    for name in [
+        "rm_a.wok",
+        "rm_a.mdl",
+        "rm_a.mdx",
+        "rotarea.lyt",
+        "rotarea.git",
+    ] {
+        assert_eq!(
+            std::fs::read(out_zero_cli.join(name)).unwrap(),
+            std::fs::read(out_zero_rot.join(name)).unwrap(),
+            "zero rotation differed for {name}"
+        );
+    }
+
+    run(&["--offset=10,20,3", "--rotate=90"], &out_rot_cli);
+    let replies = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_kit_build",
+            json!({
+                "kit": kit,
+                "offset": "10,20,3",
+                "rotate": 90,
+                "output": out_rot_mcp,
+            }),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(replies[0]["result"]["structuredContent"]["rotate"], 90.0);
+
+    for name in [
+        "rm_a.wok",
+        "rm_a.mdl",
+        "rm_a.mdx",
+        "rotarea.lyt",
+        "rotarea.git",
+    ] {
+        assert_eq!(
+            std::fs::read(out_rot_cli.join(name)).unwrap(),
+            std::fs::read(out_rot_mcp.join(name)).unwrap(),
+            "CLI vs MCP differed for {name}"
+        );
+    }
+
+    let lyt =
+        kq_format::layout::LytFile::parse(&std::fs::read(out_rot_mcp.join("rotarea.lyt")).unwrap())
+            .unwrap();
+    assert!((lyt.rooms[0].position[0] - 10.0).abs() < 1e-4);
+    assert!((lyt.rooms[0].position[1] - 22.0).abs() < 1e-4);
+    assert!((lyt.rooms[0].position[2] - 3.0).abs() < 1e-4);
+    assert!((lyt.door_hooks[0].position[0] - 10.0).abs() < 1e-4);
+    assert!((lyt.door_hooks[0].position[1] - 21.0).abs() < 1e-4);
+    let half = std::f32::consts::FRAC_PI_4;
+    assert!(lyt.door_hooks[0].orientation[0].abs() < 1e-5);
+    assert!(lyt.door_hooks[0].orientation[1].abs() < 1e-5);
+    assert!((lyt.door_hooks[0].orientation[2] - half.sin()).abs() < 1e-5);
+    assert!((lyt.door_hooks[0].orientation[3] - half.cos()).abs() < 1e-5);
+
+    let wok = kq_format::bwm::read(
+        &std::fs::read(out_rot_mcp.join("rm_a.wok")).unwrap(),
+        std::path::Path::new("rm_a.wok"),
+    )
+    .unwrap();
+    assert!((wok.vertices[1].x - 10.0).abs() < 1e-4);
+    assert!((wok.vertices[1].y - 26.0).abs() < 1e-4);
+    assert!((wok.vertices[1].z - 3.0).abs() < 1e-4);
+
+    let mdl = kq_format::mdl::read_with_mdx(
+        &std::fs::read(out_rot_mcp.join("rm_a.mdl")).unwrap(),
+        &std::fs::read(out_rot_mcp.join("rm_a.mdx")).unwrap(),
+        std::path::Path::new("rm_a.mdl"),
+    )
+    .unwrap();
+    let q = mdl.root.unwrap().orientation;
+    assert!((q.w - half.cos()).abs() < 1e-5);
+    assert!((q.z - half.sin()).abs() < 1e-5);
+    assert!((mdl.bmin.x - -2.0).abs() < 1e-4);
+    assert!((mdl.bmax.y - 4.0).abs() < 1e-4);
+
+    let git = GffFile::parse(
+        &std::fs::read(out_rot_mcp.join("rotarea.git")).unwrap(),
+        "rotarea.git",
+    )
+    .unwrap();
+    let placed_door = match git.root.field("Door List").unwrap().value {
+        FieldValue::List(ref rows) => &rows[0],
+        ref other => panic!("expected Door List, got {other:?}"),
+    };
+    let gf = |k| match placed_door.field(k).unwrap().value {
+        FieldValue::Float(v) => v,
+        ref other => panic!("expected float for {k}, got {other:?}"),
+    };
+    assert!((gf("X") - 10.0).abs() < 1e-4);
+    assert!((gf("Y") - 23.0).abs() < 1e-4);
+    assert!((gf("Z") - 3.0).abs() < 1e-4);
+    assert!((gf("Bearing") - (0.25 + std::f32::consts::FRAC_PI_2)).abs() < 1e-4);
+}
+
+#[test]
+fn mcp_kit_export_allow_missing_models_reports_diagnostics() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("k1");
+    let init = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game": "k1", "output": root}),
+        )],
+    );
+    assert_eq!(init[0]["result"]["isError"], false, "{init:?}");
+
+    let unpacked = dir.path().join("unpacked");
+    let unpack = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .arg("-i")
+        .arg(&root)
+        .arg("unpack")
+        .arg(root.join("modules").join("study.mod"))
+        .arg("-o")
+        .arg(&unpacked)
+        .output()
+        .unwrap();
+    assert!(unpack.status.success(), "{unpack:?}");
+    std::fs::remove_file(unpacked.join("platform.mdl")).unwrap();
+    std::fs::remove_file(unpacked.join("platform.mdx")).unwrap();
+    let pack = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["pack"])
+        .arg(&unpacked)
+        .args(["-o"])
+        .arg(root.join("modules").join("study.mod"))
+        .output()
+        .unwrap();
+    assert!(pack.status.success(), "{pack:?}");
+
+    let out_fail = dir.path().join("kit_fail");
+    let fail = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .arg("-i")
+        .arg(&root)
+        .args(["kit-export", "--module", "study", "--area", "atrium", "-o"])
+        .arg(&out_fail)
+        .output()
+        .unwrap();
+    assert!(!fail.status.success());
+    assert!(!out_fail.exists());
+
+    let out_cli = dir.path().join("kit_cli");
+    let ok_cli = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .arg("-i")
+        .arg(&root)
+        .args([
+            "kit-export",
+            "--module",
+            "study",
+            "--area",
+            "atrium",
+            "--allow-missing-models",
+            "-o",
+        ])
+        .arg(&out_cli)
+        .args(["--json"])
+        .output()
+        .unwrap();
+    assert!(ok_cli.status.success(), "{ok_cli:?}");
+    let cli_json: Value = serde_json::from_slice(&ok_cli.stdout).unwrap();
+    assert_eq!(
+        cli_json["missing_models"],
+        json!([{ "model": "platform", "missing": ["mdl", "mdx"] }])
+    );
+
+    let out_mcp = dir.path().join("kit_mcp");
+    let replies = session(
+        &root,
+        &[call(
+            2,
+            "kq_kit_export",
+            json!({
+                "module": "study",
+                "area": "atrium",
+                "output": out_mcp,
+                "allow_missing_models": true,
+            }),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["missing_models"],
+        json!([{ "model": "platform", "missing": ["mdl", "mdx"] }])
+    );
+}
