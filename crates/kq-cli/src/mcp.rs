@@ -1809,7 +1809,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             "kq_ltr_edit",
             "Edit KotOR name probabilities",
             ToolKind::Write,
-            "Set specific probabilities in a native KotOR LTR while preserving every other value. Pass either output for a loose file or to for an install destination. Use dry_run first to preview.",
+            "Set specific probabilities in a native KotOR LTR while preserving every other value. Pass output for a loose file or to for an install destination, and pass dry_run first to preview.",
             json!({
                 "input": { "type": "string", "description": "An LTR path or resource name in the install." },
                 "from": { "type": "string", "description": "Read from this indexed container." },
@@ -3450,7 +3450,6 @@ mod tests {
                         | "kq_generate_patch"
                         | "kq_key_pack"
                         | "kq_layout_build"
-                        | "kq_ltr_edit"
                         | "kq_path_build"
                         | "kq_model_build"
                         | "kq_walkmesh_build"

@@ -82,7 +82,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 false,
             )?;
             if let Some(shadow) = &report.shadowed_by {
-                crate::output::warn(&format!("{filename} is shadowed by {shadow}"));
+                crate::output::warn(format!("{filename} is shadowed by {shadow}"));
             }
             (report.written, report.backup)
         }
