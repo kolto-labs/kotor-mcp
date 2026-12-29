@@ -2,6 +2,7 @@
 //! KotOR resources.
 
 pub mod area_audio;
+pub mod area_build;
 pub mod area_lighting;
 pub mod area_map;
 pub mod camera;

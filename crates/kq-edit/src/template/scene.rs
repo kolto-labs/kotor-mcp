@@ -44,6 +44,7 @@ pub(super) fn fixture_character() -> Result<Vec<u8>> {
         level: 1,
         hit_points: 12,
         conversation: None,
+        ..Default::default()
     })?;
     let mut file = GffFile::new_file("BIC ", "study_visitor.bic");
     file.root = creature.root;

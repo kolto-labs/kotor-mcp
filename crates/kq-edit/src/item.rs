@@ -2,9 +2,9 @@
 
 use crate::{EditError, Result};
 use odyssey_formats::gff::{ExoLocString, FieldValue as F, GffField, GffFile, GffStruct};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Blueprint {
     pub resref: String,
@@ -17,19 +17,29 @@ pub struct Blueprint {
     pub stack_size: u16,
     #[serde(default = "one_byte")]
     pub model_variation: u8,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub texture_variation: Option<u8>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub charges: Option<u8>,
     #[serde(default)]
     pub additional_cost: u32,
     #[serde(default)]
     pub plot: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub properties: Vec<Property>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stolen: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identified: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub palette_id: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade_level: Option<u8>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Property {
     pub property_name: u16,
@@ -40,14 +50,14 @@ pub struct Property {
     pub param1_value: u8,
     #[serde(default = "full_chance")]
     pub chance_appear: u8,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usable: Option<bool>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uses_per_day: Option<u8>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upgrade_type: Option<u8>,
     /// KotOR II property upgrade slot. Omit for KotOR I.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prop_upgrade: Option<u16>,
 }
 
@@ -192,19 +202,154 @@ pub fn build_blueprint(spec: &Blueprint) -> Result<GffFile> {
         ("StackSize", F::Word(spec.stack_size)),
         ("ModelVariation", F::Byte(spec.model_variation)),
         ("AddCost", F::Dword(spec.additional_cost)),
-        ("Identified", F::Byte(1)),
+        (
+            "Identified",
+            F::Byte(u8::from(spec.identified.unwrap_or(true))),
+        ),
         ("Plot", F::Byte(u8::from(spec.plot))),
         ("PropertiesList", F::List(properties)),
     ] {
         file.root.add_field(GffField::new(key, value));
     }
     for (key, value) in [
-        ("TextureVar", spec.texture_variation),
-        ("Charges", spec.charges),
+        ("TextureVar", spec.texture_variation.map(F::Byte)),
+        ("Charges", spec.charges.map(F::Byte)),
+        ("Cost", spec.cost.map(F::Dword)),
+        ("Stolen", spec.stolen.map(|v| F::Byte(u8::from(v)))),
+        ("PaletteID", spec.palette_id.map(F::Byte)),
+        ("UpgradeLevel", spec.upgrade_level.map(F::Byte)),
     ] {
         if let Some(value) = value {
-            file.root.add_field(GffField::new(key, F::Byte(value)));
+            file.root.add_field(GffField::new(key, value));
         }
     }
     Ok(file)
+}
+
+/// Extract a [`Blueprint`] from an existing native `UTI ` GFF file for round-trip editing.
+pub fn extract_blueprint(gff: &GffFile) -> Result<Blueprint> {
+    if gff.type_name().trim() != "UTI" {
+        return Err(EditError::TypeMismatch {
+            path: "UTI".into(),
+            message: format!("expected UTI GFF, found {:?}", gff.type_name().trim()),
+        });
+    }
+    let root = &gff.root;
+    let byte = |node: &GffStruct, k| match node.field(k).map(|f| &f.value) {
+        Some(F::Byte(v)) => Some(*v),
+        _ => None,
+    };
+    let word = |node: &GffStruct, k| match node.field(k).map(|f| &f.value) {
+        Some(F::Word(v)) => Some(*v),
+        _ => None,
+    };
+    let dword = |node: &GffStruct, k| match node.field(k).map(|f| &f.value) {
+        Some(F::Dword(v)) => Some(*v),
+        _ => None,
+    };
+    let loc_str = |k| match root.field(k).map(|f| &f.value) {
+        Some(F::ExoLocString(loc)) => loc
+            .substrings
+            .iter()
+            .find(|s| s.string_id == 0)
+            .or_else(|| loc.substrings.first())
+            .map(|s| s.text.clone())
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
+    let properties = match root.field("PropertiesList").map(|f| &f.value) {
+        Some(F::List(rows)) => rows
+            .iter()
+            .map(|row| Property {
+                property_name: word(row, "PropertyName").unwrap_or_default(),
+                subtype: word(row, "Subtype").unwrap_or_default(),
+                cost_table: byte(row, "CostTable").unwrap_or_default(),
+                cost_value: word(row, "CostValue").unwrap_or_default(),
+                param1: byte(row, "Param1").unwrap_or_default(),
+                param1_value: byte(row, "Param1Value").unwrap_or_default(),
+                chance_appear: byte(row, "ChanceAppear").unwrap_or(100),
+                usable: byte(row, "Useable").map(|v| v != 0),
+                uses_per_day: byte(row, "UsesPerDay"),
+                upgrade_type: byte(row, "UpgradeType"),
+                prop_upgrade: word(row, "PropUpgrade"),
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    Ok(Blueprint {
+        resref: match root.field("TemplateResRef").map(|f| &f.value) {
+            Some(F::ResRef(s)) => s.clone(),
+            _ => String::new(),
+        },
+        tag: match root.field("Tag").map(|f| &f.value) {
+            Some(F::ExoString(s)) => s.clone(),
+            _ => String::new(),
+        },
+        name: loc_str("LocalizedName"),
+        base_item: match root.field("BaseItem").map(|f| &f.value) {
+            Some(F::Int(v)) => *v,
+            _ => 0,
+        },
+        description: loc_str("Description"),
+        stack_size: word(root, "StackSize").unwrap_or(1),
+        model_variation: byte(root, "ModelVariation").unwrap_or(1),
+        texture_variation: byte(root, "TextureVar"),
+        charges: byte(root, "Charges"),
+        additional_cost: dword(root, "AddCost").unwrap_or_default(),
+        plot: byte(root, "Plot").unwrap_or(0) != 0,
+        properties,
+        cost: dword(root, "Cost"),
+        stolen: byte(root, "Stolen").map(|v| v != 0),
+        identified: byte(root, "Identified").map(|v| v != 0),
+        palette_id: byte(root, "PaletteID"),
+        upgrade_level: byte(root, "UpgradeLevel"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rich_item_blueprint_round_trips() {
+        let spec = Blueprint {
+            resref: "relic_blade".into(),
+            tag: "RELIC_BLADE".into(),
+            name: "Relic Vibroblade".into(),
+            base_item: 0,
+            description: "Ancient blade.".into(),
+            stack_size: 1,
+            model_variation: 3,
+            texture_variation: Some(2),
+            charges: Some(5),
+            additional_cost: 250,
+            plot: true,
+            properties: vec![Property {
+                property_name: 1,
+                subtype: 2,
+                cost_table: 3,
+                cost_value: 4,
+                param1: 5,
+                param1_value: 6,
+                chance_appear: 100,
+                usable: Some(true),
+                uses_per_day: Some(2),
+                upgrade_type: Some(1),
+                prop_upgrade: Some(7),
+            }],
+            cost: Some(1000),
+            stolen: Some(false),
+            identified: Some(true),
+            palette_id: Some(14),
+            upgrade_level: Some(2),
+        };
+        let bytes = build_blueprint(&spec).unwrap().to_bytes().unwrap();
+        let parsed = GffFile::parse(&bytes, "relic_blade.uti").unwrap();
+        let extracted = extract_blueprint(&parsed).unwrap();
+        assert_eq!(extracted, spec);
+        assert_eq!(
+            build_blueprint(&extracted).unwrap().to_bytes().unwrap(),
+            bytes
+        );
+    }
 }

@@ -3,14 +3,62 @@
 use std::collections::BTreeSet;
 
 use odyssey_formats::gff::{ExoLocString, FieldValue, GffField, GffFile, GffStruct};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{EditError, Result};
 
 const LIST: &str = "Door List";
 
+/// Optional event script hooks stored on a UTD root struct.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DoorScripts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_closed: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_damaged: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_death: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_disarm: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_heartbeat: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_lock: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_melee_attacked: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_spell_cast_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_trap_triggered: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_unlock: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_user_defined: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_click: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_fail_to_open: Option<String>,
+}
+
+const DOOR_SCRIPT_HOOKS: [(&str, &str); 13] = [
+    ("scripts.on_closed", "OnClosed"),
+    ("scripts.on_damaged", "OnDamaged"),
+    ("scripts.on_death", "OnDeath"),
+    ("scripts.on_disarm", "OnDisarm"),
+    ("scripts.on_heartbeat", "OnHeartbeat"),
+    ("scripts.on_lock", "OnLock"),
+    ("scripts.on_melee_attacked", "OnMeleeAttacked"),
+    ("scripts.on_spell_cast_at", "OnSpellCastAt"),
+    ("scripts.on_trap_triggered", "OnTrapTriggered"),
+    ("scripts.on_unlock", "OnUnlock"),
+    ("scripts.on_user_defined", "OnUserDefined"),
+    ("scripts.on_click", "OnClick"),
+    ("scripts.on_fail_to_open", "OnFailToOpen"),
+];
+
 /// An indestructible generic door blueprint using fields shared by K1 and K2.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Blueprint {
     pub resref: String,
@@ -18,21 +66,60 @@ pub struct Blueprint {
     pub name: String,
     pub generic_type: u8,
     /// When present, the door starts locked at this Open Lock difficulty class.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lock_dc: Option<u8>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_open: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hp: Option<i16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardness: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fort: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ref_save: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub will: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plot: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub static_object: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_required: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_remove_key: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_lock_dc: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interruptable: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scripts: Option<DoorScripts>,
 }
 
 /// Build a UTD. The destination installation supplies the genericdoors.2da row and model.
 pub fn build_blueprint(spec: &Blueprint) -> Result<GffFile> {
     for (path, value) in std::iter::once(("resref", spec.resref.as_str()))
         .chain(spec.on_open.as_deref().map(|name| ("on_open", name)))
+        .chain(
+            spec.conversation
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(|name| ("conversation", name)),
+        )
     {
         validate_resref(path, value)?;
     }
     validate_text("tag", &spec.tag)?;
     validate_text("name", &spec.name)?;
+    if let Some(key_name) = spec.key_name.as_deref().filter(|s| !s.is_empty()) {
+        validate_text("key_name", key_name)?;
+    }
 
     let mut file = GffFile::new_file("UTD ", "door.utd");
     let mut name = ExoLocString::new(u32::MAX);
@@ -46,7 +133,10 @@ pub fn build_blueprint(spec: &Blueprint) -> Result<GffFile> {
         ("Tag", FieldValue::ExoString(spec.tag.clone())),
         ("LocName", FieldValue::ExoLocString(name)),
         ("GenericType", FieldValue::Byte(spec.generic_type)),
-        ("Plot", FieldValue::Byte(1)),
+        (
+            "Plot",
+            FieldValue::Byte(u8::from(spec.plot.unwrap_or(true))),
+        ),
         ("Lockable", FieldValue::Byte(locked)),
         ("Locked", FieldValue::Byte(locked)),
         (
@@ -65,7 +155,150 @@ pub fn build_blueprint(spec: &Blueprint) -> Result<GffFile> {
     ] {
         file.root.add_field(GffField::new(key, value));
     }
+    for (key, value) in [
+        ("Appearance", spec.appearance.map(FieldValue::Dword)),
+        ("HP", spec.hp.map(FieldValue::Short)),
+        ("CurrentHP", spec.hp.map(FieldValue::Short)),
+        ("Hardness", spec.hardness.map(FieldValue::Byte)),
+        ("Fort", spec.fort.map(FieldValue::Byte)),
+        ("Ref", spec.ref_save.map(FieldValue::Byte)),
+        ("Will", spec.will.map(FieldValue::Byte)),
+        (
+            "Static",
+            spec.static_object.map(|v| FieldValue::Byte(u8::from(v))),
+        ),
+        (
+            "KeyRequired",
+            spec.key_required.map(|v| FieldValue::Byte(u8::from(v))),
+        ),
+        ("KeyName", spec.key_name.clone().map(FieldValue::ExoString)),
+        (
+            "AutoRemoveKey",
+            spec.auto_remove_key.map(|v| FieldValue::Byte(u8::from(v))),
+        ),
+        ("CloseLockDC", spec.close_lock_dc.map(FieldValue::Byte)),
+        (
+            "Interruptable",
+            spec.interruptable.map(|v| FieldValue::Byte(u8::from(v))),
+        ),
+        (
+            "Conversation",
+            spec.conversation
+                .as_deref()
+                .map(|s| FieldValue::ResRef(s.to_ascii_lowercase())),
+        ),
+    ] {
+        if let Some(value) = value {
+            file.root.add_field(GffField::new(key, value));
+        }
+    }
+    if let Some(scripts) = &spec.scripts {
+        let vals = [
+            scripts.on_closed.as_deref(),
+            scripts.on_damaged.as_deref(),
+            scripts.on_death.as_deref(),
+            scripts.on_disarm.as_deref(),
+            scripts.on_heartbeat.as_deref(),
+            scripts.on_lock.as_deref(),
+            scripts.on_melee_attacked.as_deref(),
+            scripts.on_spell_cast_at.as_deref(),
+            scripts.on_trap_triggered.as_deref(),
+            scripts.on_unlock.as_deref(),
+            scripts.on_user_defined.as_deref(),
+            scripts.on_click.as_deref(),
+            scripts.on_fail_to_open.as_deref(),
+        ];
+        for ((path, label), value) in DOOR_SCRIPT_HOOKS.into_iter().zip(vals) {
+            if let Some(raw) = value.filter(|s| !s.is_empty()) {
+                validate_resref(path, raw)?;
+                file.root.add_field(GffField::new(
+                    label,
+                    FieldValue::ResRef(raw.to_ascii_lowercase()),
+                ));
+            }
+        }
+    }
     Ok(file)
+}
+
+/// Extract a [`Blueprint`] from an existing native `UTD ` GFF file for round-trip editing.
+pub fn extract_blueprint(gff: &GffFile) -> Result<Blueprint> {
+    if gff.type_name().trim() != "UTD" {
+        return Err(invalid("expected a UTD blueprint"));
+    }
+    let root = &gff.root;
+    let byte = |k| match root.field(k).map(|f| &f.value) {
+        Some(FieldValue::Byte(v)) => Some(*v),
+        _ => None,
+    };
+    let short = |k| match root.field(k).map(|f| &f.value) {
+        Some(FieldValue::Short(v)) => Some(*v),
+        _ => None,
+    };
+    let dword = |k| match root.field(k).map(|f| &f.value) {
+        Some(FieldValue::Dword(v)) => Some(*v),
+        _ => None,
+    };
+    let resref_opt = |k| match root.field(k).map(|f| &f.value) {
+        Some(FieldValue::ResRef(s)) if !s.is_empty() => Some(s.clone()),
+        _ => None,
+    };
+    let locked = byte("Locked").unwrap_or(0) != 0;
+    let lock_dc = if locked { byte("OpenLockDC") } else { None };
+    let scripts_raw = DoorScripts {
+        on_closed: resref_opt("OnClosed"),
+        on_damaged: resref_opt("OnDamaged"),
+        on_death: resref_opt("OnDeath"),
+        on_disarm: resref_opt("OnDisarm"),
+        on_heartbeat: resref_opt("OnHeartbeat"),
+        on_lock: resref_opt("OnLock"),
+        on_melee_attacked: resref_opt("OnMeleeAttacked"),
+        on_spell_cast_at: resref_opt("OnSpellCastAt"),
+        on_trap_triggered: resref_opt("OnTrapTriggered"),
+        on_unlock: resref_opt("OnUnlock"),
+        on_user_defined: resref_opt("OnUserDefined"),
+        on_click: resref_opt("OnClick"),
+        on_fail_to_open: resref_opt("OnFailToOpen"),
+    };
+    let scripts = (scripts_raw != DoorScripts::default()).then_some(scripts_raw);
+    Ok(Blueprint {
+        resref: resref_opt("TemplateResRef").unwrap_or_default(),
+        tag: match root.field("Tag").map(|f| &f.value) {
+            Some(FieldValue::ExoString(s)) => s.clone(),
+            _ => String::new(),
+        },
+        name: match root.field("LocName").map(|f| &f.value) {
+            Some(FieldValue::ExoLocString(loc)) => loc
+                .substrings
+                .iter()
+                .find(|s| s.string_id == 0)
+                .or_else(|| loc.substrings.first())
+                .map(|s| s.text.clone())
+                .unwrap_or_default(),
+            _ => String::new(),
+        },
+        generic_type: byte("GenericType").unwrap_or_default(),
+        lock_dc,
+        on_open: resref_opt("OnOpen"),
+        appearance: dword("Appearance"),
+        hp: short("HP"),
+        hardness: byte("Hardness"),
+        fort: byte("Fort"),
+        ref_save: byte("Ref"),
+        will: byte("Will"),
+        plot: byte("Plot").map(|v| v != 0),
+        static_object: byte("Static").map(|v| v != 0),
+        key_required: byte("KeyRequired").map(|v| v != 0),
+        key_name: match root.field("KeyName").map(|f| &f.value) {
+            Some(FieldValue::ExoString(s)) if !s.is_empty() => Some(s.clone()),
+            _ => None,
+        },
+        auto_remove_key: byte("AutoRemoveKey").map(|v| v != 0),
+        close_lock_dc: byte("CloseLockDC"),
+        interruptable: byte("Interruptable").map(|v| v != 0),
+        conversation: resref_opt("Conversation"),
+        scripts,
+    })
 }
 
 /// A door instance that refers to a UTD resource.
@@ -460,6 +693,45 @@ mod tests {
             (f("Bearing") - (0.5 + std::f32::consts::FRAC_PI_2)).abs() < 1e-4,
             "Bearing={}",
             f("Bearing")
+        );
+    }
+
+    #[test]
+    fn rich_door_blueprint_round_trips() {
+        let spec = Blueprint {
+            resref: "vault_door".into(),
+            tag: "VAULT_DOOR".into(),
+            name: "Vault Blast Door".into(),
+            generic_type: 2,
+            lock_dc: Some(25),
+            on_open: Some("d_open".into()),
+            appearance: Some(4),
+            hp: Some(120),
+            hardness: Some(10),
+            fort: Some(8),
+            ref_save: Some(2),
+            will: Some(1),
+            plot: Some(false),
+            static_object: Some(false),
+            key_required: Some(true),
+            key_name: Some("VAULT_KEY".into()),
+            auto_remove_key: Some(true),
+            close_lock_dc: Some(15),
+            interruptable: Some(true),
+            conversation: Some("d_conv".into()),
+            scripts: Some(DoorScripts {
+                on_unlock: Some("d_unlock".into()),
+                on_fail_to_open: Some("d_fail".into()),
+                ..Default::default()
+            }),
+        };
+        let bytes = build_blueprint(&spec).unwrap().to_bytes().unwrap();
+        let parsed = GffFile::parse(&bytes, "vault_door.utd").unwrap();
+        let extracted = extract_blueprint(&parsed).unwrap();
+        assert_eq!(extracted, spec);
+        assert_eq!(
+            build_blueprint(&extracted).unwrap().to_bytes().unwrap(),
+            bytes
         );
     }
 }

@@ -20,6 +20,7 @@ mod mcp_http;
 mod cmd {
     pub mod add;
     pub mod area_audio_set;
+    pub mod area_build;
     pub mod area_lighting_set;
     pub mod area_map_set;
     pub mod cache;
@@ -277,6 +278,8 @@ enum Command {
     LayoutPositionSet(cmd::layout_edit::Args),
     /// Edit KotOR LTR name-generation probabilities from JSON.
     LtrEdit(cmd::ltr_edit::Args),
+    /// Build a standalone native K1 or K2 area (ARE) resource from JSON.
+    AreaBuild(cmd::area_build::Args),
     /// Build native K1 or K2 module scaffolding (IFO, ARE, GIT, LYT, VIS) from JSON.
     ModuleBuild(cmd::module_build::Args),
     /// Change the area, position, or facing at a module's entry point.
@@ -428,6 +431,7 @@ fn main() -> ExitCode {
         Command::LayoutBuild(a) => cmd::layout_build::run(&ctx, a),
         Command::LayoutPositionSet(a) => cmd::layout_edit::run(&ctx, a),
         Command::LtrEdit(a) => cmd::ltr_edit::run(&ctx, a),
+        Command::AreaBuild(a) => cmd::area_build::run(&ctx, a),
         Command::ModuleBuild(a) => cmd::module_build::run(&ctx, a),
         Command::ModuleEntry(a) => cmd::module_entry::run(&ctx, a),
         Command::PathBuild(a) => cmd::path_build::run(&ctx, a),

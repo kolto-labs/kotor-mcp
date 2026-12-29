@@ -6429,6 +6429,7 @@ fn mcp_kit_build_rotate_and_zero_rotation_byte_identical() {
         generic_type: 0,
         lock_dc: None,
         on_open: None,
+        ..Default::default()
     })
     .unwrap();
     let mut doors_git = GffFile::new_file("GIT ", "door-placements.git");
@@ -6683,4 +6684,160 @@ fn mcp_kit_export_allow_missing_models_reports_diagnostics() {
         replies[0]["result"]["structuredContent"]["missing_models"],
         json!([{ "model": "platform", "missing": ["mdl", "mdx"] }])
     );
+}
+
+#[test]
+fn mcp_area_build_matches_cli_for_k1_and_k2() {
+    let dir = tempfile::tempdir().unwrap();
+    for game in ["k1", "k2"] {
+        let spec = json!({
+            "game": game,
+            "tag": "dock_are",
+            "name": "Docking Area",
+            "comments": "Parity test",
+            "rooms": ["dock_a", "dock_b"],
+            "camera_style": 2,
+            "default_env_map": "env_dock",
+            "flags": 1,
+            "sun_ambient_color": 1118481,
+            "sun_diffuse_color": 2236962,
+            "sun_fog_on": true,
+            "sun_fog_near": 10.0,
+            "sun_fog_far": 80.0,
+            "sun_fog_color": 3355443,
+            "dynamic_ambient_color": 4473924,
+            "stealth_xp": true,
+            "unescapable": true,
+            "disable_transit": false,
+            "alpha_test": 0.25,
+            "scripts": {
+                "on_enter": "a_enter",
+                "on_exit": "a_exit",
+                "on_heartbeat": "a_hb",
+                "on_user_defined": "a_ud"
+            },
+            "grass": {
+                "texture": "grs_01",
+                "density": 1.25,
+                "quad_size": 1.5,
+                "ambient": 100,
+                "diffuse": 200
+            },
+            "map": {
+                "north_axis": 2,
+                "world_pt1_x": -5.0,
+                "world_pt1_y": -5.0,
+                "world_pt2_x": 15.0,
+                "world_pt2_y": 15.0,
+                "map_pt1_x": 0.0,
+                "map_pt1_y": 0.0,
+                "map_pt2_x": 1.0,
+                "map_pt2_y": 1.0,
+                "map_res_x": 128,
+                "map_zoom": 1
+            }
+        });
+        let spec_path = dir.path().join(format!("{game}-area.json"));
+        std::fs::write(&spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
+        let mcp_are = dir.path().join(format!("{game}-mcp.are"));
+        let cli_are = dir.path().join(format!("{game}-cli.are"));
+
+        let preview = session(
+            dir.path(),
+            &[call(
+                1,
+                "kq_area_build",
+                json!({
+                    "spec": spec,
+                    "output": mcp_are,
+                    "dry_run": true,
+                }),
+            )],
+        );
+        assert_eq!(preview[0]["result"]["isError"], false, "{preview:?}");
+        assert!(!mcp_are.exists());
+
+        let built = session(
+            dir.path(),
+            &[call(
+                2,
+                "kq_area_build",
+                json!({
+                    "spec": spec,
+                    "output": mcp_are,
+                    "no_backup": true,
+                }),
+            )],
+        );
+        assert_eq!(built[0]["result"]["isError"], false, "{built:?}");
+
+        let cli = Command::new(env!("CARGO_BIN_EXE_kq"))
+            .args(["area-build"])
+            .arg(&spec_path)
+            .args(["-o"])
+            .arg(&cli_are)
+            .arg("--no-backup")
+            .output()
+            .unwrap();
+        assert!(cli.status.success(), "{cli:?}");
+        assert_eq!(
+            std::fs::read(&mcp_are).unwrap(),
+            std::fs::read(&cli_are).unwrap()
+        );
+    }
+}
+
+#[test]
+fn mcp_extended_blueprint_fields_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("k1");
+    let init = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game": "k1", "output": root}),
+        )],
+    );
+    assert_eq!(init[0]["result"]["isError"], false, "{init:?}");
+
+    let creature_out = root.join("Override").join("rich_npc.utc");
+    let reply = session(
+        &root,
+        &[call(
+            2,
+            "kq_creature_build",
+            json!({
+                "blueprint": {
+                    "resref": "rich_npc",
+                    "tag": "RICH_NPC",
+                    "name": "Rich NPC",
+                    "appearance": 5,
+                    "faction": 1,
+                    "race": 6,
+                    "gender": 0,
+                    "class": 1,
+                    "level": 3,
+                    "hit_points": 32,
+                    "subrace": 1,
+                    "alignment_good_evil": 60,
+                    "attributes": { "str": 14, "dex": 12, "con": 13, "int": 10, "wis": 11, "cha": 12 },
+                    "plot": true,
+                    "scripts": { "on_spawn": "r_spawn" },
+                    "feats": [1, 2],
+                    "inventory": ["medpac_01"]
+                },
+                "output": creature_out,
+                "no_backup": true
+            }),
+        )],
+    );
+    assert_eq!(reply[0]["result"]["isError"], false, "{reply:?}");
+    let bytes = std::fs::read(&creature_out).unwrap();
+    let gff = odyssey_formats::gff::GffFile::parse(&bytes, "rich_npc.utc").unwrap();
+    let extracted = kq_edit::creature::extract_blueprint(&gff).unwrap();
+    assert_eq!(extracted.resref, "rich_npc");
+    assert_eq!(extracted.feats, vec![1, 2]);
+    assert_eq!(extracted.inventory, vec!["medpac_01"]);
+    assert_eq!(extracted.attributes.unwrap().str, 14);
 }
