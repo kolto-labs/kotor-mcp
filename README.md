@@ -1817,6 +1817,25 @@ Use these examples to translate existing workflows. kq uses its own command
 arguments and JSON output. PyKotor package projects defined in
 `pykotorcli.cfg` still use PyKotor for their existing build sequence.
 
+### Pack resources from a PyKotor project
+
+If your target already has converted resources and compiled scripts, copy
+the files you want in the module into a clean staging directory. Apply the
+target's file filters first. For example, if the target filters out
+`scratch.*`, leave `scratch.nss` out of `staged/`. Keep your
+`pykotorcli.cfg` for the steps that prepare those resources.
+
+```sh
+kq pack staged/ -o review.mod --dry-run
+kq pack staged/ -o review.mod
+kq --install review.mod ls
+```
+
+In MCP, call `kq_pack` with `dir: "staged/"`, `output: "review.mod"`,
+and `dry_run: true` to preview. Call it again without `dry_run` to write
+the archive. The pack step archives the files in the staging directory.
+Run conversion and compilation as separate steps before staging.
+
 ### Bring an edited GFF into a module
 
 Save the resource as native GFF in PyKotor or Holocron Toolset. For example,
