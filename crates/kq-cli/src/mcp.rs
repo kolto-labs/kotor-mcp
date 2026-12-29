@@ -389,6 +389,7 @@ fn tool(
             | "kq_generate_patch"
             | "kq_key_pack"
             | "kq_layout_build"
+            | "kq_module_build"
             | "kq_path_build"
             | "kq_model_build"
             | "kq_walkmesh_build"
@@ -1784,6 +1785,20 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
         tool("kq_door_add", "Place a door", ToolKind::Write, "Append a native door to an area GIT; pass dry_run first to preview.", Value::Object(door_p), &["target", "door"]),
         tool("kq_placeable_add", "Place a placeable", ToolKind::Write, "Append a native placeable to an area GIT; pass dry_run first to preview.", Value::Object(placeable_p), &["target", "placeable"]),
         tool(
+            "kq_module_build",
+            "Build module scaffolding",
+            ToolKind::Write,
+            "Build native K1/K2 module scaffolding (IFO, ARE, GIT, LYT, VIS) as a .mod/.erf/.rim archive or loose directory from a JSON spec or file; pass dry_run first to preview.",
+            json!({
+                "input": { "type": "string", "description": "Path to a module JSON spec file (or use inline `spec`)." },
+                "spec": { "type": "object", "description": "Inline module JSON spec: game, area, name, rooms, and optional entry_position, entry_bearing_deg, scripts, tag, camera_style, default_env_map." },
+                "output": { "type": "string", "description": "Destination .mod/.erf/.rim archive or loose directory." },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" }
+            }),
+            &["output"],
+        ),
+        tool(
             "kq_module_entry",
             "Edit a module entry point",
             ToolKind::Write,
@@ -2943,6 +2958,20 @@ pub fn build_argv(
             positionals.extend(a.str("target")?.map(str::to_string));
             positionals.push(placeable.to_string());
         }
+        "kq_module_build" => {
+            argv.push("module-build".into());
+            write_flags(&mut argv, &a)?;
+            let input_arg = match (a.str("input")?, args.get("spec")) {
+                (Some(path), None) => path.to_string(),
+                (None, Some(spec)) if spec.is_object() => spec.to_string(),
+                (Some(_), Some(_)) => {
+                    return Err("pass either `input` or `spec`, not both".into());
+                }
+                (None, Some(_)) => return Err("`spec` must be an object".into()),
+                (None, None) => return Err("missing required `input` or `spec`".into()),
+            };
+            positionals.push(input_arg);
+        }
         "kq_module_entry" => {
             argv.push("module-entry".into());
             opt(&mut argv, "from", a.str("from")?);
@@ -3633,6 +3662,7 @@ mod tests {
             "kq_creature_add",
             "kq_store_build",
             "kq_store_add",
+            "kq_module_build",
             "kq_module_entry",
             "kq_key_pack",
             "kq_trigger_add",
@@ -3693,6 +3723,7 @@ mod tests {
                         | "kq_generate_patch"
                         | "kq_key_pack"
                         | "kq_layout_build"
+                        | "kq_module_build"
                         | "kq_path_build"
                         | "kq_model_build"
                         | "kq_walkmesh_build"
