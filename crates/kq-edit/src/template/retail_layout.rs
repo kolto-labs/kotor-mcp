@@ -1281,6 +1281,55 @@ fn cardinality_field_mut<'a>(
         .ok_or_else(|| invalid(path, "generated GFF is missing the declared field"))
 }
 
+fn add_fixture_area_shape(root: &mut GffStruct, shape: &ResourceCardinality) -> Result<()> {
+    use odyssey_formats::gff::GffField;
+    if root.field("DisableTransit").is_some()
+        && !shape.gff_fields.contains_key("/Root/DisableTransit")
+    {
+        root.delete_field("DisableTransit")?;
+    }
+    if root.field("MiniGame").is_none() {
+        add_fixture_gff_shape(root, shape, |path| path.starts_with("/Root/MiniGame/"))?;
+    }
+    if let Some(FieldValue::List(rooms)) = root.field_mut("Rooms").map(|field| &mut field.value) {
+        let captured_rooms = shape.gff_lists.contains_key("/Root/Rooms");
+        for (index, room) in rooms.iter_mut().enumerate() {
+            if captured_rooms
+                && room.field("DisableWeather").is_some()
+                && !shape
+                    .gff_fields
+                    .contains_key(&format!("/Root/Rooms[{index}]/DisableWeather"))
+            {
+                room.delete_field("DisableWeather")?;
+            }
+            let path = format!("/Root/Rooms[{index}]/PartSounds");
+            let Some(&count) = shape.gff_lists.get(&path) else {
+                continue;
+            };
+            if room.field("PartSounds").is_none() {
+                let sounds = (0..count)
+                    .map(|_| {
+                        let mut row = GffStruct::new();
+                        row.add_field(GffField::new(
+                            "ModelPart",
+                            FieldValue::ExoString(String::new()),
+                        ));
+                        row.add_field(GffField::new(
+                            "OmenEvent",
+                            FieldValue::ExoString(String::new()),
+                        ));
+                        row.add_field(GffField::new("Sound", FieldValue::ResRef(String::new())));
+                        row.add_field(GffField::new("Looping", FieldValue::Byte(0)));
+                        row
+                    })
+                    .collect();
+                room.add_field(GffField::new("PartSounds", FieldValue::List(sounds)));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn apply_resource_cardinality(
     bytes: Vec<u8>,
     label: &str,
@@ -1290,6 +1339,9 @@ fn apply_resource_cardinality(
         return Ok(bytes);
     }
     let mut file = GffFile::parse_with(&bytes, label, GffParseOptions::lenient())?;
+    if bytes.starts_with(b"ARE ") {
+        add_fixture_area_shape(&mut file.root, shape)?;
+    }
     for (path, count) in &shape.gff_lists {
         let field = cardinality_field_mut(&mut file, path)?;
         let FieldValue::List(rows) = &mut field.value else {
@@ -1325,6 +1377,8 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
             continue;
         }
         let archive_kind = crate::doc::archive_kind(&ext);
+        let shape = resource_cardinality(report, path);
+        let projected_gui = shape.filter(|_| ext == "gui");
         let mut bytes = if let Some(members) = report.generated_members.get(path) {
             let kind =
                 archive_kind.ok_or_else(|| invalid(path, "planned archive has no writer"))?;
@@ -1418,6 +1472,9 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                 })?;
             }
             archive.to_bytes()?
+        } else if let Some(shape) = projected_gui {
+            fixture_gff_skeleton("gui", path, shape)
+                .map_err(|error| invalid(path, &error.to_string()))?
         } else if let Some(rooms) = report.loose_room_shapes.get(path) {
             if ext == "lyt" {
                 fixture_lyt(rooms)?
@@ -1450,8 +1507,9 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
         } else {
             resource(path)?.ok_or_else(|| invalid(path, "planned resource has no writer"))?
         };
-        if let Some(shape) = resource_cardinality(report, path) {
-            bytes = apply_resource_cardinality(bytes, path, shape)?;
+        if let Some(shape) = shape.filter(|_| projected_gui.is_none()) {
+            bytes = apply_resource_cardinality(bytes, path, shape)
+                .map_err(|error| invalid(path, &error.to_string()))?;
         }
         if let Some(kind) = archive_kind {
             super::clear_archive_build_date(&mut bytes, kind);
@@ -1471,16 +1529,12 @@ pub(super) fn bif_paths(report: &RetailLayoutReport) -> impl Iterator<Item = &st
         .map(String::as_str)
 }
 
-/// Build a native GFF shell for a generic BIF fixture.
-fn fixture_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) -> Result<Vec<u8>> {
-    use odyssey_formats::gff::{ExoLocString, GffField};
-
-    fn placeholder(label: &str, text: &str) -> Result<GffField> {
-        let mut localized = ExoLocString::new(u32::MAX);
-        localized.add_string(0, text)?;
-        Ok(GffField::new(label, FieldValue::ExoLocString(localized)))
-    }
-
+fn add_fixture_gff_shape(
+    root: &mut GffStruct,
+    shape: &ResourceCardinality,
+    includes: impl Fn(&str) -> bool,
+) -> Result<()> {
+    use odyssey_formats::gff::GffField;
     fn field_parent<'a>(
         root: &'a mut GffStruct,
         path: &str,
@@ -1501,11 +1555,9 @@ fn fixture_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) 
         ))
     }
 
-    let tag = crate::doc::normalize_gff_type_tag(kind);
-    let mut file = GffFile::new_file(&tag, locator);
     // A list path sorts before the paths of its indexed rows.
-    for (path, count) in &shape.gff_lists {
-        let (parent, label) = field_parent(&mut file.root, path)?;
+    for (path, count) in shape.gff_lists.iter().filter(|(path, _)| includes(path)) {
+        let (parent, label) = field_parent(root, path)?;
         if parent.field(&label).is_some() {
             return Err(invalid(path, "duplicate fixture field"));
         }
@@ -1514,8 +1566,8 @@ fn fixture_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) 
             FieldValue::List((0..*count).map(|_| GffStruct::new()).collect()),
         ));
     }
-    for (path, declared) in &shape.gff_fields {
-        let (parent, label) = field_parent(&mut file.root, path)?;
+    for (path, declared) in shape.gff_fields.iter().filter(|(path, _)| includes(path)) {
+        let (parent, label) = field_parent(root, path)?;
         if parent.field(&label).is_some() {
             return Err(invalid(path, "duplicate fixture field"));
         }
@@ -1523,6 +1575,22 @@ fn fixture_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) 
             .ok_or_else(|| invalid(path, "unsupported resource integer cardinality type"))?;
         parent.add_field(GffField::new(&label, value));
     }
+    Ok(())
+}
+
+/// Build a native GFF fixture from captured structure and typed scalar metadata.
+fn fixture_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) -> Result<Vec<u8>> {
+    use odyssey_formats::gff::{ExoLocString, GffField};
+
+    fn placeholder(label: &str, text: &str) -> Result<GffField> {
+        let mut localized = ExoLocString::new(u32::MAX);
+        localized.add_string(0, text)?;
+        Ok(GffField::new(label, FieldValue::ExoLocString(localized)))
+    }
+
+    let tag = crate::doc::normalize_gff_type_tag(kind);
+    let mut file = GffFile::new_file(&tag, locator);
+    add_fixture_gff_shape(&mut file.root, shape, |_| true)?;
     if kind == "jrl" {
         if let Some(FieldValue::List(categories)) = file
             .root
@@ -2021,6 +2089,39 @@ mod tests {
         assert!(report.files.contains(&"modules/study.mod"));
         assert!(root.join("modules/Upper.MOD").is_file());
         assert!(root.join("modules/lower.mod").is_file());
+    }
+
+    #[test]
+    fn generates_declared_shape_for_loose_gui() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("fixture");
+        let path = "override/fixture_p.gui";
+        let layout: RetailLayout = serde_json::from_value(serde_json::json!({
+            "game": "k2",
+            "files": [path],
+            "resource_cardinalities": {
+                (path): {
+                    "gff_lists": {"/Root/CONTROLS": 2},
+                    "gff_fields": {
+                        "/Root/BORDER/DIMENSION": {"type": "Int", "value": 3},
+                        "/Root/CONTROLS[1]/CONTROLTYPE": {"type": "Int", "value": 4}
+                    }
+                }
+            }
+        }))
+        .unwrap();
+        init_game_with_layout(Game::K2, &root, &GameRootOptions::default(), Some(&layout)).unwrap();
+        let bytes = fs::read(root.join(path)).unwrap();
+        let file = GffFile::parse_with(&bytes, path, GffParseOptions::lenient()).unwrap();
+        assert!(matches!(
+            file.root.field("CONTROLS").map(|f| &f.value),
+            Some(FieldValue::List(rows)) if rows.len() == 2
+        ));
+        let shape = &layout.resource_cardinalities[&path.to_ascii_lowercase()];
+        assert_eq!(
+            apply_resource_cardinality(bytes.clone(), path, shape).unwrap(),
+            bytes
+        );
     }
 
     #[test]
@@ -2703,6 +2804,94 @@ mod tests {
                 assert_eq!(
                     rows[0].field("TemplateResRef").unwrap().value,
                     FieldValue::ResRef("authored_door".into())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn indexed_area_emits_disable_transit_only_when_captured() {
+        let bytes = scene::are(Game::K1, "fixture.are", "Fixture area", &[], 0).unwrap();
+        let plain = GffFile::parse_with(&bytes, "fixture.are", GffParseOptions::lenient()).unwrap();
+        assert!(plain.root.field("DisableTransit").is_some());
+        let projected = apply_resource_cardinality(
+            bytes.clone(),
+            "fixture.are",
+            &ResourceCardinality::default(),
+        )
+        .unwrap();
+        let projected =
+            GffFile::parse_with(&projected, "fixture.are", GffParseOptions::lenient()).unwrap();
+        assert!(projected.root.field("DisableTransit").is_none());
+
+        let shape = ResourceCardinality {
+            gff_lists: BTreeMap::new(),
+            gff_fields: BTreeMap::from([(
+                "/Root/DisableTransit".into(),
+                GffFieldCardinality {
+                    field_type: "Byte".into(),
+                    value: serde_json::json!(1),
+                },
+            )]),
+        };
+        let projected = apply_resource_cardinality(bytes, "fixture.are", &shape).unwrap();
+        let projected =
+            GffFile::parse_with(&projected, "fixture.are", GffParseOptions::lenient()).unwrap();
+        assert!(matches!(
+            projected.root.field("DisableTransit").unwrap().value,
+            FieldValue::Byte(1)
+        ));
+    }
+
+    #[test]
+    fn indexed_area_preserves_captured_room_weather_presence() {
+        let bytes = scene::are(
+            Game::K2,
+            "fixture.are",
+            "Fixture area",
+            &["interior".into(), "exterior".into()],
+            0,
+        )
+        .unwrap();
+        let shape = ResourceCardinality {
+            gff_lists: BTreeMap::from([("/Root/Rooms".into(), 2)]),
+            gff_fields: BTreeMap::from([(
+                "/Root/Rooms[1]/DisableWeather".into(),
+                GffFieldCardinality {
+                    field_type: "Byte".into(),
+                    value: serde_json::json!(1),
+                },
+            )]),
+        };
+        let label = "fixture.are";
+        let partial =
+            apply_resource_cardinality(bytes.clone(), label, &ResourceCardinality::default())
+                .unwrap();
+        let exact = apply_resource_cardinality(bytes, label, &shape).unwrap();
+        for (projected, expected) in [
+            (
+                partial,
+                [Some(FieldValue::Byte(0)), Some(FieldValue::Byte(0))],
+            ),
+            (exact, [None, Some(FieldValue::Byte(1))]),
+        ] {
+            let area = GffFile::parse_with(&projected, label, GffParseOptions::lenient()).unwrap();
+            let FieldValue::List(rooms) = &area.root.field("Rooms").unwrap().value else {
+                panic!("expected room list");
+            };
+            assert_eq!(rooms.len(), 2);
+            for (room, (name, weather)) in rooms
+                .iter()
+                .zip(["interior", "exterior"].into_iter().zip(expected))
+            {
+                assert_eq!(
+                    room.field("RoomName").unwrap().value,
+                    FieldValue::ExoString(name.into())
+                );
+                assert_eq!(
+                    room.field("DisableWeather")
+                        .map(|field| field.value.clone()),
+                    weather
                 );
             }
         }
