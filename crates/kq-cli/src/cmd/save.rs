@@ -11,7 +11,7 @@ use kq_edit::{save_journal, write_to_file};
 use kq_format::ResType;
 use odyssey_formats::{
     erf::ErfFile,
-    gff::GffFile,
+    gff::{GffDocument, GffFile, GffWriteMode},
     gvt::{read_globals, set_global, GlobalValue},
     inventory::{read_inventory, set_inventory_value, InventoryItem, InventoryValue},
     party_table::{read_party_table, set_party_value, PartyValue},
@@ -158,6 +158,9 @@ struct SaveWrite {
     /// Show the proposed change without writing anything.
     #[arg(long)]
     dry_run: bool,
+    /// Preserve the GFF layout. Edits that need a rebuild will fail.
+    #[arg(long)]
+    preserve_gff_layout: bool,
     /// Overwrite without creating a backup.
     #[arg(long)]
     no_backup: bool,
@@ -181,8 +184,35 @@ struct Location {
 
 struct SaveResource {
     path: PathBuf,
-    table: GffFile,
-    capsule: Option<(ErfFile, usize)>,
+    source: SaveSource,
+}
+
+enum SaveSource {
+    Loose(Vec<u8>),
+    Capsule(ErfFile, usize),
+}
+
+/// The default file tree and the opt-in layout-preserving tree share the same
+/// edit and preview operations.
+enum SaveDocument<'a> {
+    Rebuild(GffFile),
+    Preserve(GffDocument<'a>),
+}
+
+impl SaveDocument<'_> {
+    fn table_mut(&mut self) -> &mut GffFile {
+        match self {
+            Self::Rebuild(table) => table,
+            Self::Preserve(document) => document.file_mut(),
+        }
+    }
+
+    fn encode(self) -> Result<Vec<u8>> {
+        Ok(match self {
+            Self::Rebuild(table) => table.to_bytes()?,
+            Self::Preserve(document) => document.to_bytes_with(GffWriteMode::Preserve)?,
+        })
+    }
 }
 
 impl SaveResource {
@@ -200,7 +230,7 @@ impl SaveResource {
         };
         let label = path.to_string_lossy();
         let bytes = fs::read(&path).with_context(|| format!("cannot read {label}"))?;
-        let (table, capsule) = if matches!(
+        let source = if matches!(
             bytes.get(..8),
             Some(b"ERF V1.0" | b"MOD V1.0" | b"SAV V1.0")
         ) {
@@ -213,28 +243,36 @@ impl SaveResource {
                 .filter(|(_, member)| {
                     member.res_type == res.0 && member.resref.eq_ignore_ascii_case(resref)
                 });
-            let (index, member) = matches
+            let (index, _) = matches
                 .next()
                 .with_context(|| format!("capsule has no {filename}"))?;
             ensure!(
                 matches.next().is_none(),
                 "capsule contains duplicate {filename} entries"
             );
-            let table = GffFile::parse(&member.data, &filename)?;
-            (table, Some((archive, index)))
+            SaveSource::Capsule(archive, index)
         } else {
-            (GffFile::parse(&bytes, &label)?, None)
+            SaveSource::Loose(bytes)
         };
-        Ok(Self {
-            path,
-            table,
-            capsule,
-        })
+        Ok(Self { path, source })
     }
 
-    fn encode(self) -> Result<Vec<u8>> {
-        let data = self.table.to_bytes()?;
-        let Some((mut archive, index)) = self.capsule else {
+    fn gff_source(&self) -> &[u8] {
+        match &self.source {
+            SaveSource::Loose(bytes) => bytes,
+            SaveSource::Capsule(archive, index) => &archive.resources()[*index].data,
+        }
+    }
+
+    fn parse_table(&self) -> Result<GffFile> {
+        Ok(GffFile::parse(
+            self.gff_source(),
+            &self.path.to_string_lossy(),
+        )?)
+    }
+
+    fn encode(self, data: Vec<u8>) -> Result<Vec<u8>> {
+        let SaveSource::Capsule(mut archive, index) = self.source else {
             return Ok(data);
         };
         let member = &archive.resources()[index];
@@ -252,7 +290,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         Action::Metadata { target } => {
             let save = SaveResource::load(target, "savenfo")?;
             ctx.out.json_value(
-                &json!({"source": save.path, "metadata": metadata_json(&save.table)?}),
+                &json!({"source": save.path, "metadata": metadata_json(&save.parse_table()?)?}),
             )?;
         }
         Action::Rename(args) => {
@@ -266,8 +304,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         }
         Action::Globals { target } => {
             let save = SaveResource::load(target, "globalvars")?;
-            ctx.out
-                .json_value(&json!({"source": save.path, "globals": projected(&save.table)?}))?;
+            ctx.out.json_value(
+                &json!({"source": save.path, "globals": projected(&save.parse_table()?)?}),
+            )?;
         }
         Action::SetGlobal(args) => {
             let value = match serde_json::from_str(&args.value)
@@ -294,8 +333,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         }
         Action::Party { target } => {
             let save = SaveResource::load(target, "partytable")?;
-            ctx.out
-                .json_value(&json!({"source": save.path, "party": party_json(&save.table)?}))?;
+            ctx.out.json_value(
+                &json!({"source": save.path, "party": party_json(&save.parse_table()?)?}),
+            )?;
         }
         Action::SetParty(args) => {
             let value = party_value(args.field, args.value, args.npc_slot)?;
@@ -309,8 +349,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         }
         Action::Journal { target } => {
             let save = SaveResource::load(target, "partytable")?;
-            ctx.out
-                .json_value(&json!({"source": save.path, "journal": journal_json(&save.table)?}))?;
+            ctx.out.json_value(
+                &json!({"source": save.path, "journal": journal_json(&save.parse_table()?)?}),
+            )?;
         }
         Action::SetJournalState(args) => {
             edit(
@@ -324,7 +365,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         Action::Inventory { target } => {
             let save = SaveResource::load(target, "inventory")?;
             ctx.out.json_value(
-                &json!({"source": save.path, "inventory": inventory_json(&save.table)?}),
+                &json!({"source": save.path, "inventory": inventory_json(&save.parse_table()?)?}),
             )?;
         }
         Action::SetInventory(args) => {
@@ -356,27 +397,36 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
 
 fn edit(
     ctx: &Ctx,
-    mut save: SaveResource,
+    save: SaveResource,
     write: SaveWrite,
     project: fn(&GffFile) -> Result<Value>,
     apply: impl FnOnce(&mut GffFile) -> Result<()>,
 ) -> Result<()> {
-    let before = write.dry_run.then(|| project(&save.table)).transpose()?;
-    apply(&mut save.table)?;
+    let label = save.path.to_string_lossy();
+    let mut document = if write.preserve_gff_layout {
+        SaveDocument::Preserve(GffDocument::parse(save.gff_source(), &label)?)
+    } else {
+        SaveDocument::Rebuild(save.parse_table()?)
+    };
+    let before = write
+        .dry_run
+        .then(|| project(document.table_mut()))
+        .transpose()?;
+    apply(document.table_mut())?;
     if let Some(before) = before {
-        return emit_dry_run(
-            ctx,
-            &save.path.to_string_lossy(),
-            &before,
-            &project(&save.table)?,
-        );
+        let after = project(document.table_mut())?;
+        if write.preserve_gff_layout {
+            document.encode()?;
+        }
+        return emit_dry_run(ctx, &label, &before, &after);
     }
     let output = match write.output {
         Some(path) => path,
         None if write.in_place => save.path.clone(),
         None => bail!("pass --output or --in-place to write the edited save"),
     };
-    let report = write_to_file(&output, &save.encode()?, write.no_backup)?;
+    let data = document.encode()?;
+    let report = write_to_file(&output, &save.encode(data)?, write.no_backup)?;
     print_write_report(ctx, &report)
 }
 
@@ -528,9 +578,10 @@ mod tests {
         }
         fs::write(&path, archive.to_bytes().unwrap()).unwrap();
 
-        let mut save = SaveResource::load(path, "globalvars").unwrap();
-        save.table.root.field_mut("ValBoolean").unwrap().value = FieldValue::Void(vec![128]);
-        let bytes = save.encode().unwrap();
+        let save = SaveResource::load(path, "globalvars").unwrap();
+        let mut table = save.parse_table().unwrap();
+        table.root.field_mut("ValBoolean").unwrap().value = FieldValue::Void(vec![128]);
+        let bytes = save.encode(table.to_bytes().unwrap()).unwrap();
         let updated = ErfFile::parse_preserving_names(&bytes, "edited.sav").unwrap();
         assert_eq!(updated.kind, ArchiveKind::Sav);
         assert_eq!(updated.count(), archive.count());
