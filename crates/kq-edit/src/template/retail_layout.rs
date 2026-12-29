@@ -1283,6 +1283,11 @@ fn cardinality_field_mut<'a>(
 
 fn add_fixture_area_shape(root: &mut GffStruct, shape: &ResourceCardinality) -> Result<()> {
     use odyssey_formats::gff::GffField;
+    if root.field("DisableTransit").is_some()
+        && !shape.gff_fields.contains_key("/Root/DisableTransit")
+    {
+        root.delete_field("DisableTransit")?;
+    }
     if root.field("MiniGame").is_none() {
         add_fixture_gff_shape(root, shape, |path| path.starts_with("/Root/MiniGame/"))?;
     }
@@ -2754,6 +2759,40 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn indexed_area_emits_disable_transit_only_when_captured() {
+        let bytes = scene::are(Game::K1, "fixture.are", "Fixture area", &[], 0).unwrap();
+        let plain = GffFile::parse_with(&bytes, "fixture.are", GffParseOptions::lenient()).unwrap();
+        assert!(plain.root.field("DisableTransit").is_some());
+        let projected = apply_resource_cardinality(
+            bytes.clone(),
+            "fixture.are",
+            &ResourceCardinality::default(),
+        )
+        .unwrap();
+        let projected =
+            GffFile::parse_with(&projected, "fixture.are", GffParseOptions::lenient()).unwrap();
+        assert!(projected.root.field("DisableTransit").is_none());
+
+        let shape = ResourceCardinality {
+            gff_lists: BTreeMap::new(),
+            gff_fields: BTreeMap::from([(
+                "/Root/DisableTransit".into(),
+                GffFieldCardinality {
+                    field_type: "Byte".into(),
+                    value: serde_json::json!(1),
+                },
+            )]),
+        };
+        let projected = apply_resource_cardinality(bytes, "fixture.are", &shape).unwrap();
+        let projected =
+            GffFile::parse_with(&projected, "fixture.are", GffParseOptions::lenient()).unwrap();
+        assert!(matches!(
+            projected.root.field("DisableTransit").unwrap().value,
+            FieldValue::Byte(1)
+        ));
     }
 
     #[test]
