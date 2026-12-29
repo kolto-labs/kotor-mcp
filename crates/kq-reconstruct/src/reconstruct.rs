@@ -1518,6 +1518,7 @@ mod tests {
                     own_global_names: vec![],
                     expanded_globals: vec![],
                     own_globals: vec![],
+                    layout: vec![],
                     has_structs: false,
                     functions: vec![],
                 },

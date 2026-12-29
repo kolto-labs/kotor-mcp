@@ -73,6 +73,14 @@ pub struct IncludeFnRecord {
     pub ins_count: usize,
 }
 
+/// Source-ordered segment of an include header's global layout.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LayoutSegment {
+    Include { name: String },
+    Globals { offset: usize, len: usize },
+}
+
 /// One indexed include library (e.g. `k_inc_utility`).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IncludeEntry {
@@ -84,6 +92,10 @@ pub struct IncludeEntry {
     pub expanded_globals: Vec<SerGlobalSlot>,
     /// Own non-`const` global slots (after subtracting transitive includes).
     pub own_globals: Vec<SerGlobalSlot>,
+    /// Source-ordered interleaving of `#include` directives and own-global ranges,
+    /// populated only when own globals appear before an `#include`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layout: Vec<LayoutSegment>,
     /// Whether this include defines any `struct` (which forces `#globals` trampoline).
     pub has_structs: bool,
     /// Functions defined in this include file that were successfully fingerprinted.
@@ -188,7 +200,8 @@ impl IncludeDb {
                 }
             }
         }
-        let mut own_globals_map = HashMap::new();
+        let mut own_globals_map: HashMap<String, (Vec<SerGlobalSlot>, Vec<LayoutSegment>)> =
+            HashMap::new();
         for stem in topo_sort_includes(&parsed) {
             let pi = &parsed[&stem];
             if let Some(dep) = pi
@@ -216,23 +229,57 @@ impl IncludeDb {
                 }
             };
             let expanded = crate::sequences::canonical_sequence(&fp.globals);
-            let mut dep_slots = vec![];
+            let mut expected: Vec<Option<SerGlobalSlot>> = vec![];
             let mut seen = HashSet::new();
-            for dep in &pi.direct_includes {
-                collect_transitive_slots(dep, &parsed, &own_globals_map, &mut seen, &mut dep_slots);
+            seen.insert(stem.to_ascii_lowercase());
+            for seg in &pi.layout {
+                match seg {
+                    LayoutSegment::Include { name } => {
+                        collect_transitive_slots(
+                            name,
+                            &parsed,
+                            &own_globals_map,
+                            &mut seen,
+                            &mut expected,
+                        );
+                    }
+                    LayoutSegment::Globals { len, .. } => {
+                        expected.resize(expected.len() + len, None);
+                    }
+                }
             }
-            let Some(own) = expanded
-                .strip_prefix(&dep_slots[..])
-                .filter(|slots| slots.len() == pi.own_global_names.len())
-            else {
+            let mut dep_slots = 0usize;
+            let mut own = Vec::with_capacity(pi.own_global_names.len());
+            let mut layout_ok = expected.len() == expanded.len();
+            if layout_ok {
+                for (i, slot) in expected.iter().enumerate() {
+                    match slot {
+                        Some(want) => {
+                            dep_slots += 1;
+                            if expanded[i] != *want {
+                                layout_ok = false;
+                                break;
+                            }
+                        }
+                        None => own.push(expanded[i].clone()),
+                    }
+                }
+            } else {
+                dep_slots = expected.iter().filter(|s| s.is_some()).count();
+            }
+            if !layout_ok || own.len() != pi.own_global_names.len() {
                 db.diagnostics.push(format!(
                     "{stem}: unsupported global layout ({} expanded slots, {} dependency slots, {} names)",
-                    expanded.len(), dep_slots.len(), pi.own_global_names.len()
+                    expanded.len(), dep_slots, pi.own_global_names.len()
                 ));
                 continue;
+            }
+            let layout = if is_interleaved_layout(&pi.layout) {
+                pi.layout.clone()
+            } else {
+                Vec::new()
             };
-            let own = own.to_vec();
-            own_globals_map.insert(stem.clone(), own.clone());
+            own_globals_map.insert(stem.clone(), (own.clone(), layout.clone()));
             let fns = fingerprint_include_functions(&stem, &pi.functions, compiler);
             if fns.len() != pi.functions.len() {
                 db.diagnostics.push(format!(
@@ -257,6 +304,7 @@ impl IncludeDb {
                 own_global_names: pi.own_global_names.clone(),
                 expanded_globals: expanded,
                 own_globals: own,
+                layout,
                 has_structs: pi.has_structs,
                 functions: fns,
             };
@@ -305,11 +353,24 @@ impl IncludeDb {
         let Some(entry) = self.includes.get(&key) else {
             return;
         };
-        for dep in &entry.direct_includes {
-            self.expand_one(dep, seen, slots, names);
+        if entry.layout.is_empty() {
+            for dep in &entry.direct_includes {
+                self.expand_one(dep, seen, slots, names);
+            }
+            slots.extend(entry.own_globals.iter().cloned());
+            names.extend(entry.own_global_names.iter().cloned());
+        } else {
+            for seg in &entry.layout {
+                match seg {
+                    LayoutSegment::Include { name } => self.expand_one(name, seen, slots, names),
+                    LayoutSegment::Globals { offset, len } => {
+                        let end = offset + len;
+                        slots.extend(entry.own_globals[*offset..end].iter().cloned());
+                        names.extend(entry.own_global_names[*offset..end].iter().cloned());
+                    }
+                }
+            }
         }
-        slots.extend(entry.own_globals.iter().cloned());
-        names.extend(entry.own_global_names.iter().cloned());
     }
 
     /// Prefer longer global prefixes and fewer directives. If equally good
@@ -386,8 +447,21 @@ struct ParsedFn {
 struct ParsedInclude {
     direct_includes: Vec<String>,
     own_global_names: Vec<String>,
+    layout: Vec<LayoutSegment>,
     has_structs: bool,
     functions: Vec<ParsedFn>,
+}
+
+fn is_interleaved_layout(layout: &[LayoutSegment]) -> bool {
+    let mut saw_globals = false;
+    for seg in layout {
+        match seg {
+            LayoutSegment::Globals { len, .. } if *len > 0 => saw_globals = true,
+            LayoutSegment::Include { .. } if saw_globals => return true,
+            _ => {}
+        }
+    }
+    false
 }
 
 pub fn strip_comments(src: &str) -> String {
@@ -431,6 +505,7 @@ pub fn strip_comments(src: &str) -> String {
 // terminators in string literals, and never count function-local declarations.
 fn parse_include_source(clean: &str) -> ParsedInclude {
     let mut direct_includes = vec![];
+    let mut include_offsets = vec![];
     let mut text = String::new();
     for line in clean.lines() {
         if let Some(directive) = line.trim_start().strip_prefix('#') {
@@ -439,7 +514,9 @@ fn parse_include_source(clean: &str) -> ParsedInclude {
                 .and_then(|tail| tail.split('"').nth(1))
             {
                 let name = raw.to_ascii_lowercase();
-                direct_includes.push(name.strip_suffix(".nss").unwrap_or(&name).to_string());
+                let stem = name.strip_suffix(".nss").unwrap_or(&name).to_string();
+                include_offsets.push((text.len(), stem.clone()));
+                direct_includes.push(stem);
             }
         } else {
             text.push_str(line);
@@ -449,6 +526,16 @@ fn parse_include_source(clean: &str) -> ParsedInclude {
 
     let mut functions = Vec::new();
     let mut own_global_names = Vec::new();
+    let mut layout = Vec::new();
+    let mut inc_cursor = 0usize;
+    let mut flush_includes = |up_to: usize, layout: &mut Vec<LayoutSegment>| {
+        while inc_cursor < include_offsets.len() && include_offsets[inc_cursor].0 <= up_to {
+            layout.push(LayoutSegment::Include {
+                name: include_offsets[inc_cursor].1.clone(),
+            });
+            inc_cursor += 1;
+        }
+    };
     let mut layouts = HashMap::<String, Vec<String>>::new();
     let mut start = 0;
     let mut body = 0;
@@ -473,6 +560,7 @@ fn parse_include_source(clean: &str) -> ParsedInclude {
                 if depth != 0 {
                     continue;
                 }
+                flush_includes(i, &mut layout);
                 let head = text[start..body].trim();
                 let content = &text[body + 1..i];
                 start = i + 1;
@@ -497,15 +585,28 @@ fn parse_include_source(clean: &str) -> ParsedInclude {
                 }
             }
             ';' if depth == 0 => {
-                own_global_names.extend(global_names(&text[start..i], &layouts));
+                flush_includes(i, &mut layout);
+                let names = global_names(&text[start..i], &layouts);
+                if !names.is_empty() {
+                    let offset = own_global_names.len();
+                    let len = names.len();
+                    own_global_names.extend(names);
+                    if let Some(LayoutSegment::Globals { len: prev_len, .. }) = layout.last_mut() {
+                        *prev_len += len;
+                    } else {
+                        layout.push(LayoutSegment::Globals { offset, len });
+                    }
+                }
                 start = i + 1;
             }
             _ => {}
         }
     }
+    flush_includes(text.len(), &mut layout);
     ParsedInclude {
         direct_includes,
         own_global_names,
+        layout,
         has_structs: !layouts.is_empty(),
         functions,
     }
@@ -620,20 +721,35 @@ fn topo_sort_includes(parsed: &BTreeMap<String, ParsedInclude>) -> Vec<String> {
 fn collect_transitive_slots(
     name: &str,
     parsed: &BTreeMap<String, ParsedInclude>,
-    own_map: &HashMap<String, Vec<SerGlobalSlot>>,
+    own_map: &HashMap<String, (Vec<SerGlobalSlot>, Vec<LayoutSegment>)>,
     seen: &mut HashSet<String>,
-    out: &mut Vec<SerGlobalSlot>,
+    out: &mut Vec<Option<SerGlobalSlot>>,
 ) {
-    if !seen.insert(name.to_ascii_lowercase()) {
+    let key = name.to_ascii_lowercase();
+    if !seen.insert(key.clone()) {
         return;
     }
-    if let Some(pi) = parsed.get(name) {
-        for dep in &pi.direct_includes {
-            collect_transitive_slots(dep, parsed, own_map, seen, out);
+    let Some((own, layout)) = own_map.get(&key) else {
+        return;
+    };
+    if layout.is_empty() {
+        if let Some(pi) = parsed.get(&key) {
+            for dep in &pi.direct_includes {
+                collect_transitive_slots(dep, parsed, own_map, seen, out);
+            }
         }
-    }
-    if let Some(own) = own_map.get(name) {
-        out.extend(own.iter().cloned());
+        out.extend(own.iter().cloned().map(Some));
+    } else {
+        for seg in layout {
+            match seg {
+                LayoutSegment::Include { name } => {
+                    collect_transitive_slots(name, parsed, own_map, seen, out);
+                }
+                LayoutSegment::Globals { offset, len } => {
+                    out.extend(own[*offset..offset + len].iter().cloned().map(Some));
+                }
+            }
+        }
     }
 }
 
@@ -781,6 +897,26 @@ mod tests {
         );
         assert_eq!(parsed.functions.len(), 1);
         assert_eq!(parsed.functions[0].params.len(), 2);
+        assert!(!is_interleaved_layout(&parsed.layout));
+
+        let interleaved = r#"
+            int PRE_0 = 1;
+            int PRE_1 = 2;
+            #include "k_inc_drop"
+            int POST_0 = 3;
+        "#;
+        let pi = parse_include_source(interleaved);
+        assert!(is_interleaved_layout(&pi.layout));
+        assert_eq!(
+            pi.layout,
+            [
+                LayoutSegment::Globals { offset: 0, len: 2 },
+                LayoutSegment::Include {
+                    name: "k_inc_drop".into()
+                },
+                LayoutSegment::Globals { offset: 2, len: 1 },
+            ]
+        );
     }
 
     #[test]
@@ -812,6 +948,7 @@ mod tests {
                     own_global_names: vec![format!("g{name}")],
                     expanded_globals: vec![slot.clone()],
                     own_globals: vec![slot.clone()],
+                    layout: vec![],
                     has_structs: false,
                     functions: vec![f],
                 },

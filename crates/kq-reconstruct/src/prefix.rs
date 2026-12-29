@@ -7,7 +7,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::ops::ControlFlow;
 
-use crate::db::{GlobalIncludeMatch, IncludeDb, IncludeEntry, SerGlobalSlot};
+use crate::db::{GlobalIncludeMatch, IncludeDb, IncludeEntry, LayoutSegment, SerGlobalSlot};
 use crate::sequences::SequenceIndex;
 
 /// A tie or an exhausted search must never publish a partial optimum.
@@ -25,12 +25,19 @@ struct Plan {
     tied: bool,
 }
 
+struct GlobalBlock<'a> {
+    slots: &'a [SerGlobalSlot],
+    names: &'a [String],
+}
+
 /// Prepared index for many scripts compiled against the same include set.
 /// Missing dependencies, cycles and inconsistent name counts disqualify
 /// affected headers. Zero-storage wrappers are traversed but never emitted.
 pub struct PrefixMatcher<'a> {
     names: Vec<&'a str>,
     headers: Vec<&'a IncludeEntry>,
+    blocks: Vec<GlobalBlock<'a>>,
+    first_own_block: Vec<Option<usize>>,
     expansions: Vec<Vec<usize>>,
     patterns: SequenceIndex<'a>,
 }
@@ -44,10 +51,14 @@ impl<'a> PrefixMatcher<'a> {
         let mut users = vec![vec![]; n];
         let mut deps = vec![vec![]; n];
         let mut ready = VecDeque::new();
+        let mut blocks = Vec::new();
+        let mut header_blocks: Vec<Vec<usize>> = vec![vec![]; n];
+        let mut first_own_block = vec![None; n];
         for (i, header) in headers.iter().enumerate() {
             remaining[i] = header.direct_includes.len();
             // A missing dependency never becomes ready.
-            if header.own_global_names.len() != header.own_globals.len() {
+            let counts_ok = header.own_global_names.len() == header.own_globals.len();
+            if !counts_ok {
                 remaining[i] += 1;
             }
             for name in &header.direct_includes {
@@ -56,25 +67,87 @@ impl<'a> PrefixMatcher<'a> {
                     deps[i].push(id);
                 }
             }
+            if counts_ok {
+                if header.layout.is_empty() {
+                    if !header.own_globals.is_empty() {
+                        let bid = blocks.len();
+                        blocks.push(GlobalBlock {
+                            slots: &header.own_globals,
+                            names: &header.own_global_names,
+                        });
+                        first_own_block[i] = Some(bid);
+                        header_blocks[i].push(bid);
+                    }
+                } else {
+                    for seg in &header.layout {
+                        if let LayoutSegment::Globals { offset, len } = seg {
+                            if *len == 0 {
+                                continue;
+                            }
+                            let end = offset + len;
+                            let bid = blocks.len();
+                            blocks.push(GlobalBlock {
+                                slots: &header.own_globals[*offset..end],
+                                names: &header.own_global_names[*offset..end],
+                            });
+                            if first_own_block[i].is_none() {
+                                first_own_block[i] = Some(bid);
+                            }
+                            header_blocks[i].push(bid);
+                        }
+                    }
+                }
+            }
             if remaining[i] == 0 {
                 ready.push_back(i);
             }
         }
         // Topological order computes each dependency expansion once. Filter
-        // duplicates in source order so diamond imports retain their layout.
+        // duplicates in source order so diamond imports and interleaved
+        // headers retain their exact bytecode layout.
         let mut expansions: Vec<Vec<usize>> = vec![vec![]; n];
         while let Some(i) = ready.pop_front() {
             let mut seen = HashSet::new();
             let mut order = vec![];
-            for &dep in &deps[i] {
-                for &block in &expansions[dep] {
+            if headers[i].layout.is_empty() {
+                for &dep in &deps[i] {
+                    for &block in &expansions[dep] {
+                        if seen.insert(block) {
+                            order.push(block);
+                        }
+                    }
+                }
+                for &block in &header_blocks[i] {
                     if seen.insert(block) {
                         order.push(block);
                     }
                 }
-            }
-            if !headers[i].own_globals.is_empty() {
-                order.push(i);
+            } else {
+                let mut local_cursor = 0usize;
+                for seg in &headers[i].layout {
+                    match seg {
+                        LayoutSegment::Include { name } => {
+                            if let Ok(dep) =
+                                names.binary_search(&name.to_ascii_lowercase().as_str())
+                            {
+                                for &block in &expansions[dep] {
+                                    if seen.insert(block) {
+                                        order.push(block);
+                                    }
+                                }
+                            }
+                        }
+                        LayoutSegment::Globals { len, .. } if *len > 0 => {
+                            if let Some(&block) = header_blocks[i].get(local_cursor) {
+                                local_cursor += 1;
+                                if seen.insert(block) {
+                                    order.push(block);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
             }
             expansions[i] = order;
             for &user in &users[i] {
@@ -84,15 +157,12 @@ impl<'a> PrefixMatcher<'a> {
                 }
             }
         }
-        let patterns = SequenceIndex::new(
-            &headers
-                .iter()
-                .map(|e| e.own_globals.as_slice())
-                .collect::<Vec<_>>(),
-        );
+        let patterns = SequenceIndex::new(&blocks.iter().map(|b| b.slots).collect::<Vec<_>>());
         Self {
             names,
             headers,
+            blocks,
+            first_own_block,
             expansions,
             patterns,
         }
@@ -137,7 +207,7 @@ impl<'a> PrefixMatcher<'a> {
             .collect();
         let mut pending = BTreeMap::new();
         pending.insert(
-            (0usize, vec![0u64; self.names.len().div_ceil(64)]),
+            (0usize, vec![0u64; self.blocks.len().div_ceil(64)]),
             Plan {
                 headers: vec![],
                 tied: false,
@@ -167,7 +237,7 @@ impl<'a> PrefixMatcher<'a> {
                     return PrefixResult::BudgetExceeded;
                 }
                 work -= 1;
-                if contains(&seen, id) {
+                if self.first_own_block[id].is_some_and(|b| contains(&seen, b)) {
                     continue;
                 }
                 let mut end = pos;
@@ -176,7 +246,7 @@ impl<'a> PrefixMatcher<'a> {
                         if !hits.contains(&(end, block)) {
                             continue 'next;
                         }
-                        end += self.headers[block].own_globals.len();
+                        end += self.blocks[block].slots.len();
                     }
                 }
                 let mut included = seen.clone();
@@ -211,7 +281,7 @@ impl<'a> PrefixMatcher<'a> {
         if plan.tied {
             return PrefixResult::Ambiguous;
         }
-        let mut seen = vec![0; self.names.len().div_ceil(64)];
+        let mut seen = vec![0; self.blocks.len().div_ceil(64)];
         let mut global_names = Vec::with_capacity(matched_slots);
         let mut includes = Vec::new();
         for id in plan.headers {
@@ -219,7 +289,7 @@ impl<'a> PrefixMatcher<'a> {
             for &block in &self.expansions[id] {
                 if !contains(&seen, block) {
                     insert(&mut seen, block);
-                    global_names.extend_from_slice(&self.headers[block].own_global_names);
+                    global_names.extend_from_slice(self.blocks[block].names);
                 }
             }
         }
@@ -259,6 +329,7 @@ mod tests {
                 direct_includes: deps.iter().map(|d| d.to_string()).collect(),
                 own_global_names: (0..values.len()).map(|i| format!("{name}_{i}")).collect(),
                 own_globals: values.iter().copied().map(slot).collect(),
+                layout: vec![],
                 expanded_globals: vec![],
                 has_structs: false,
                 functions: vec![],
@@ -396,5 +467,63 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn interleaved_header_preserves_source_order_and_pragma_once() {
+        let mut db = IncludeDb::default();
+        add(&mut db, "drop", &[], &[10]);
+        db.includes.insert(
+            "stealth".into(),
+            IncludeEntry {
+                name: "stealth".into(),
+                direct_includes: vec!["drop".into()],
+                own_global_names: vec!["pre_0".into(), "post_0".into(), "post_1".into()],
+                own_globals: [1, 2, 3].map(slot).to_vec(),
+                expanded_globals: [1, 10, 2, 3].map(slot).to_vec(),
+                layout: vec![
+                    LayoutSegment::Globals { offset: 0, len: 1 },
+                    LayoutSegment::Include {
+                        name: "drop".into(),
+                    },
+                    LayoutSegment::Globals { offset: 1, len: 2 },
+                ],
+                has_structs: false,
+                functions: vec![],
+            },
+        );
+        let matcher = PrefixMatcher::new(&db);
+
+        // #include "stealth" alone emits [pre, drop, post].
+        assert_eq!(
+            matcher.solve(&[1, 10, 2, 3, 99].map(slot)),
+            PrefixResult::Unique(GlobalIncludeMatch {
+                includes: vec!["stealth".into()],
+                matched_slots: 4,
+                global_names: ["pre_0", "drop_0", "post_0", "post_1"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            })
+        );
+        assert_eq!(
+            db.expand_includes(&["stealth".into()]).1,
+            ["pre_0", "drop_0", "post_0", "post_1"]
+        );
+
+        // #include "drop" then #include "stealth" skips already-emitted drop.
+        assert_eq!(
+            matcher.solve(&[10, 1, 2, 3, 99].map(slot)),
+            PrefixResult::Unique(GlobalIncludeMatch {
+                includes: vec!["drop".into(), "stealth".into()],
+                matched_slots: 4,
+                global_names: ["drop_0", "pre_0", "post_0", "post_1"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            })
+        );
+        assert_eq!(
+            db.expand_includes(&["drop".into(), "stealth".into()]).1,
+            ["drop_0", "pre_0", "post_0", "post_1"]
+        );
     }
 }

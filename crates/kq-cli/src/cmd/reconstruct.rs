@@ -133,7 +133,7 @@ fn database(args: &Args, backend: &OdynsscompBackend) -> Result<IncludeDb> {
     let Some(path) = &args.db_cache else {
         return build();
     };
-    let key = format!("3:{}", cfg.fingerprint()?);
+    let key = format!("4:{}", cfg.fingerprint()?);
     if path.exists() {
         let cache: Cache = serde_json::from_slice(&std::fs::read(path)?)?;
         ensure!(
