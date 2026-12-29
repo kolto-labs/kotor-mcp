@@ -1668,6 +1668,17 @@ A module in this index is the usual trio: `name.rim` + `name_s.rim` +
 | WAV | `wav` `bmu` | kind, rate, channels (not samples) |
 | Already text | `nss` `lyt` `vis` `txi` `ini` `txt` | passed through |
 
+To edit an LTR, pass a loose file path or select an indexed resource by name.
+For example, this previews an edit to the LTR named `names` in a game install.
+
+```sh
+kq -i ./game ltr-edit names.ltr '[{"position":"start","letter":"a","chance":0.75}]' -o ./names.ltr --dry-run
+```
+
+Use `--from` to select a specific indexed container. The MCP tool
+`kq_ltr_edit` accepts the same selection through `input` and `from`.
+Remove `--dry-run` to write the edited loose file. The source archive is read only.
+
 Containers (`key` `bif` `erf` `mod` `sav` `rim` `hak`) are indexed, not
 printed as a blob — `kq ls` lists what is inside them.
 
