@@ -1333,7 +1333,8 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                 let (resref, ext) = crate::doc::split_resref_ext(member)?;
                 let normalized = member.to_ascii_lowercase();
                 let (normalized_resref, _) = crate::doc::split_resref_ext(&normalized)?;
-                let shape = resource_cardinality(report, &format!("{path}/{member}"));
+                let locator = format!("{path}/{member}");
+                let shape = resource_cardinality(report, &locator);
                 let kind = ResType::from_extension(ext)
                     .ok_or_else(|| invalid(member, "planned resource type is unknown"))?;
                 let data = if let Some(dialogue) = report
@@ -1342,6 +1343,10 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                     .and_then(|dialogues| dialogues.get(&normalized))
                 {
                     dialogue.clone()
+                } else if let Some(shape) = shape.filter(|shape| {
+                    ext == "dlg" && (!shape.gff_lists.is_empty() || !shape.gff_fields.is_empty())
+                }) {
+                    fixture_gff_skeleton(ext, &locator, shape)?
                 } else if normalized == "globalcat.2da" && is_k1_global_rim(path) {
                     global_catalog(Some(report))?
                 } else if let Some(shape) = report
@@ -1450,7 +1455,7 @@ pub(super) fn bif_paths(report: &RetailLayoutReport) -> impl Iterator<Item = &st
 }
 
 /// Build a native GFF shell for a generic BIF fixture.
-fn bif_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) -> Result<Vec<u8>> {
+fn fixture_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) -> Result<Vec<u8>> {
     use odyssey_formats::gff::{ExoLocString, GffField};
 
     fn placeholder(label: &str, text: &str) -> Result<GffField> {
@@ -1579,7 +1584,7 @@ pub(super) fn bif_member<'a>(
     };
     if !layout.bif_dialogues.contains_key(name) {
         if let Some(shape) = shape {
-            let data = bif_gff_skeleton(ext, &locator, shape)
+            let data = fixture_gff_skeleton(ext, &locator, shape)
                 .map_err(|error| invalid(&locator, &error.to_string()))?;
             return Ok((resref, kind.0, data));
         }
