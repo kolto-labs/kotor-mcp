@@ -1850,6 +1850,13 @@ In ordered mode, optional numeric metadata defaults to zero when omitted.
 An invalid value, such as `reserved_erf: 65536`, causes the import to fail
 before writing the archive.
 
+Typed ERF, MOD, HAK, and SAV exports include the original header's
+`build_stamp` when present. Keep its `year` and `day` to preserve those
+raw unsigned 32-bit values on ordered import. Omit the stamp to use the
+current build date. Imports without `ordered_directory: true` use the
+current build date for these archive kinds. RIM has no build stamp and
+rejects one on ordered import.
+
 ### Bring an edited GFF into a module
 
 Save the resource as native GFF in PyKotor or Holocron Toolset. For example,

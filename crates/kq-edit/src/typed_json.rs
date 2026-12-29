@@ -128,7 +128,7 @@ pub fn to_typed_json(doc: &Doc) -> Value {
                     resource
                 })
                 .collect();
-            json!({
+            let mut archive = json!({
                 "schema": SCHEMA_VERSION,
                 "format": "ARCHIVE",
                 "ordered_directory": true,
@@ -137,7 +137,11 @@ pub fn to_typed_json(doc: &Doc) -> Value {
                 "loc_strings": loc_strings,
                 "rim_unknown": erf.rim_unknown,
                 "resources": resources,
-            })
+            });
+            if let Some((year, day)) = erf.build_stamp() {
+                archive["build_stamp"] = json!({ "year": year, "day": day });
+            }
+            archive
         }
     }
 }
@@ -817,7 +821,38 @@ fn archive_from_json(obj: &Map<String, Value>) -> Result<Doc> {
         unreachable!()
     };
     if ordered {
-        erf = ErfFile::from_ordered_resources(&path, kind, directory)?;
+        erf = match obj.get("build_stamp") {
+            None => ErfFile::from_ordered_resources(&path, kind, directory)?,
+            Some(_) if matches!(kind, ArchiveKind::Rim) => {
+                return Err(EditError::Schema(
+                    "build_stamp is not supported for RIM archives".into(),
+                ));
+            }
+            Some(stamp) => {
+                let stamp = stamp
+                    .as_object()
+                    .ok_or_else(|| EditError::Schema("build_stamp must be an object".into()))?;
+                let word = |field: &str| -> Result<u32> {
+                    stamp
+                        .get(field)
+                        .ok_or_else(|| {
+                            EditError::Schema(format!("build_stamp.{field} is required"))
+                        })?
+                        .as_u64()
+                        .and_then(|value| u32::try_from(value).ok())
+                        .ok_or_else(|| {
+                            EditError::Schema(format!("build_stamp.{field} must be a u32"))
+                        })
+                };
+                let build_stamp = (word("year")?, word("day")?);
+                ErfFile::from_ordered_resources_with_build_stamp(
+                    &path,
+                    kind,
+                    directory,
+                    build_stamp,
+                )?
+            }
+        };
     }
     erf.loc_string_strref = archive_metadata_integer(
         obj.get("loc_string_strref"),
