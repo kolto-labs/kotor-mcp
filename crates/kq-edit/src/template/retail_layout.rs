@@ -1344,8 +1344,22 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                 {
                     dialogue.clone()
                 } else if let Some(shape) = shape.filter(|shape| {
-                    matches!(ext, "dlg" | "pth" | "uts")
-                        && (!shape.gff_lists.is_empty() || !shape.gff_fields.is_empty())
+                    matches!(
+                        ext,
+                        "dlg"
+                            | "fac"
+                            | "jrl"
+                            | "pth"
+                            | "utc"
+                            | "utd"
+                            | "ute"
+                            | "uti"
+                            | "utm"
+                            | "utp"
+                            | "uts"
+                            | "utt"
+                            | "utw"
+                    ) && (!shape.gff_lists.is_empty() || !shape.gff_fields.is_empty())
                 }) {
                     fixture_gff_skeleton(ext, &locator, shape)
                         .map_err(|error| invalid(&locator, &error.to_string()))?
@@ -1565,6 +1579,44 @@ fn fixture_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) 
             for row in rows {
                 row.type_id = 0;
                 row.add_field(GffField::new("Sound", FieldValue::ResRef(String::new())));
+            }
+        }
+    } else if kind == "fac" {
+        for label in ["FactionList", "RepList"] {
+            if let Some(FieldValue::List(rows)) =
+                file.root.field_mut(label).map(|field| &mut field.value)
+            {
+                for (index, row) in rows.iter_mut().enumerate() {
+                    row.type_id = index as u32;
+                    if label == "FactionList" {
+                        row.add_field(GffField::new(
+                            "FactionName",
+                            FieldValue::ExoString(format!("Fixture Faction {index}")),
+                        ));
+                    }
+                }
+            }
+        }
+    } else if kind == "utm" {
+        let filename = locator.rsplit('/').next().unwrap_or(locator);
+        let (resref, _) = crate::doc::split_resref_ext(filename)?;
+        file.root
+            .add_field(GffField::new("Tag", FieldValue::ExoString(resref.into())));
+        file.root
+            .add_field(GffField::new("ResRef", FieldValue::ResRef(resref.into())));
+        file.root
+            .add_field(placeholder("LocName", "Original fixture store.")?);
+        if let Some(FieldValue::List(rows)) = file
+            .root
+            .field_mut("ItemList")
+            .map(|field| &mut field.value)
+        {
+            for (index, row) in rows.iter_mut().enumerate() {
+                row.type_id = index as u32;
+                row.add_field(GffField::new(
+                    "InventoryRes",
+                    FieldValue::ResRef(String::new()),
+                ));
             }
         }
     } else if kind == "gui" {
