@@ -1829,10 +1829,19 @@ kq -i ROOT import edited.ifo --format native --as module.ifo --to module:study
 kq -i ROOT module-check study
 ```
 
-The import keeps the native resource bytes and backs up the destination
-archive. To continue editing in KQ's typed JSON format, run
+Native GFF import rebuilds the resource from its decoded fields and backs up
+the destination archive. To continue editing in KQ's typed JSON format, run
 `kq export edited.ifo --format typed -o module.json`. Use that export with
 `kq import module.json --format typed -o rebuilt.ifo` to write a loose IFO.
+
+If you need to keep the supplied IFO payload byte for byte, use the archive
+`add` command with the file as its source.
+
+```sh
+kq add ROOT/modules/study.mod module.ifo '{"source":"edited.ifo"}' --in-place --dry-run
+```
+
+Remove `--dry-run` to replace the member and back up the module.
 
 ## Scripting
 
