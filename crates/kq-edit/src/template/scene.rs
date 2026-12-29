@@ -275,12 +275,16 @@ pub(super) fn are(
     );
     if game == Game::K2 {
         fields(root, &["Grass_Emissive"], F::Dword(0));
+    }
+    fields(
+        root,
+        &["ChanceLightning", "ChanceRain", "ChanceSnow"],
+        F::Int(0),
+    );
+    if game == Game::K2 {
         fields(
             root,
             &[
-                "ChanceLightning",
-                "ChanceRain",
-                "ChanceSnow",
                 "DirtyARGBOne",
                 "DirtyARGBTwo",
                 "DirtyARGBThree",

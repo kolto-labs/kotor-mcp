@@ -2277,6 +2277,42 @@ mod tests {
     }
 
     #[test]
+    fn applies_k1_area_weather_cardinalities() {
+        let shape = ResourceCardinality {
+            gff_lists: BTreeMap::new(),
+            gff_fields: ["ChanceLightning", "ChanceRain", "ChanceSnow"]
+                .into_iter()
+                .enumerate()
+                .map(|(index, label)| {
+                    (
+                        format!("/Root/{label}"),
+                        GffFieldCardinality {
+                            field_type: "Int".into(),
+                            value: serde_json::json!(index + 3),
+                        },
+                    )
+                })
+                .collect(),
+        };
+        let label = "m12ab.are";
+        let bytes = scene::are(Game::K1, label, "Fixture area", &[], 2).unwrap();
+        let encoded = apply_resource_cardinality(bytes, label, &shape).unwrap();
+        let area = GffFile::parse(&encoded, label).unwrap();
+        for (field, value) in [
+            ("ChanceLightning", 3),
+            ("ChanceRain", 4),
+            ("ChanceSnow", 5),
+            ("CameraStyle", 2),
+        ] {
+            assert_eq!(
+                area.root.field(field).unwrap().value,
+                FieldValue::Int(value)
+            );
+        }
+        assert!(area.root.field("DirtyARGBOne").is_none());
+    }
+
+    #[test]
     fn applies_root_resource_cardinalities_to_generated_gff() {
         let mut file = GffFile::new_file("IFO ", "module.ifo");
         let mut first_row = GffStruct::new();
