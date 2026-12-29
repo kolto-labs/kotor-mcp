@@ -215,6 +215,12 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         return Ok(exit::OK);
     }
 
+    if format == Format::Obj {
+        let obj = export_obj(&index, resource, &bytes)?;
+        w.write_all(obj.as_bytes())?;
+        return Ok(exit::OK);
+    }
+
     let disasm = if args.disasm || format == Format::Json {
         DisasmMode::On
     } else {
@@ -232,6 +238,63 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     Ok(exit::OK)
 }
 
+fn export_obj(index: &Index, resource: &Resource, bytes: &[u8]) -> Result<String> {
+    let filename = resource.filename();
+    let path = Path::new(&filename);
+    if kq_format::bwm::sniff(bytes) {
+        let bwm = kq_format::bwm::read(bytes, path)?;
+        return Ok(kq_format::obj::from_bwm(&bwm, &resource.resref)?);
+    }
+    if kq_format::mdl::sniff_binary(bytes) {
+        let mdx = resolve_companion_mdx(index, resource)?;
+        let model = kq_format::mdl::read_with_mdx(bytes, &mdx, path)?;
+        return Ok(kq_format::obj::from_model(&model)?);
+    }
+    if kq_format::mdl::sniff_ascii(bytes) {
+        let model = kq_format::mdl::read_ascii(bytes, path)?;
+        return Ok(kq_format::obj::from_model(&model)?);
+    }
+    bail!("--format obj requires an Odyssey MDL or walkmesh (WOK/DWK/PWK)")
+}
+
+fn resolve_companion_mdx(index: &Index, mdl: &Resource) -> Result<Vec<u8>> {
+    use kq_index::SourceKind;
+    // Pair the selected model with its own companion, even if a different
+    // container provides the highest-precedence MDX for this ResRef.
+    let source_kind = index.source(mdl).kind;
+    let loose = matches!(source_kind, SourceKind::Loose | SourceKind::Override) && mdl.offset == 0;
+    if index.kind == kq_index::RootKind::File {
+        return read::loose_mdx(index.file(mdl))?.context("the selected model has no matching MDX");
+    }
+    let companions = index
+        .lookup(&mdl.resref)
+        .iter()
+        .map(|&i| &index.resources[i as usize])
+        .filter(|r| r.restype.extension() == Some("mdx"));
+    let local = companions.clone().find(|r| {
+        if loose {
+            r.source == mdl.source
+                && r.offset == 0
+                && index.file(r).parent() == index.file(mdl).parent()
+        } else {
+            r.file == mdl.file
+        }
+    });
+    let companion = if local.is_none() && source_kind == SourceKind::Chitin {
+        // Chitin keys can place the model and its companion in different BIFs.
+        let mut keyed = companions.filter(|r| index.source(r).kind == SourceKind::Chitin);
+        let companion = keyed.next();
+        if keyed.next().is_some() {
+            bail!("the selected model has multiple MDX companions in chitin.key");
+        }
+        companion
+    } else {
+        local
+    }
+    .context("the selected model has no matching MDX in its source")?;
+    read::read(index, companion)
+}
+
 fn static_model_ascii(
     index: &Index,
     mdl: &Resource,
@@ -239,45 +302,10 @@ fn static_model_ascii(
     format: Format,
     supermodel: Option<&Path>,
 ) -> Result<String> {
-    use kq_index::SourceKind;
     if mdl.restype.extension() != Some("mdl") {
         bail!("mdl-ascii requires a binary MDL");
     }
-    // Pair the selected model with its own companion, even if a different
-    // container provides the highest-precedence MDX for this ResRef.
-    let source_kind = index.source(mdl).kind;
-    let loose = matches!(source_kind, SourceKind::Loose | SourceKind::Override) && mdl.offset == 0;
-    let mdx = if index.kind == kq_index::RootKind::File {
-        read::loose_mdx(index.file(mdl))?.context("the selected model has no matching MDX")?
-    } else {
-        let companions = index
-            .lookup(&mdl.resref)
-            .iter()
-            .map(|&i| &index.resources[i as usize])
-            .filter(|r| r.restype.extension() == Some("mdx"));
-        let local = companions.clone().find(|r| {
-            if loose {
-                r.source == mdl.source
-                    && r.offset == 0
-                    && index.file(r).parent() == index.file(mdl).parent()
-            } else {
-                r.file == mdl.file
-            }
-        });
-        let companion = if local.is_none() && source_kind == SourceKind::Chitin {
-            // Chitin keys can place the model and its companion in different BIFs.
-            let mut keyed = companions.filter(|r| index.source(r).kind == SourceKind::Chitin);
-            let companion = keyed.next();
-            if keyed.next().is_some() {
-                bail!("the selected model has multiple MDX companions in chitin.key");
-            }
-            companion
-        } else {
-            local
-        }
-        .context("the selected model has no matching MDX in its source")?;
-        read::read(index, companion)?
-    };
+    let mdx = resolve_companion_mdx(index, mdl)?;
     let path = mdl.filename();
     let path = Path::new(&path);
     if let Some(supermodel) = supermodel {

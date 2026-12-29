@@ -37,6 +37,8 @@ pub enum Format {
     WalkmeshSource,
     /// MDLOps text for a rebuildable area or placeable walkmesh.
     WalkmeshAscii,
+    /// Wavefront OBJ geometry for MDL/MDX models and WOK/DWK/PWK walkmeshes.
+    Obj,
     /// The resource's exact bytes.
     Raw,
 }
@@ -238,6 +240,9 @@ pub fn render(decoded: &Decoded, format: Format, root: &str) -> Result<String> {
         (_, Format::WalkmeshSource) => anyhow::bail!("walkmesh-source requires a binary walkmesh"),
         (_, Format::MdlAscii | Format::MdlAsciiPykotor) => {
             anyhow::bail!("mdl-ascii requires a matching binary MDL/MDX pair")
+        }
+        (_, Format::Obj) => {
+            anyhow::bail!("obj requires an Odyssey MDL or walkmesh (WOK/DWK/PWK)")
         }
         (Decoded::Value(value), Format::Gron) => text::gron(root, value, &mut s)?,
         (Decoded::Value(value), Format::Outline) => text::outline(value, &mut s)?,
