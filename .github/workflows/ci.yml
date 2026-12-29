@@ -73,6 +73,9 @@ jobs:
           cargo install --path crates/kq-cli --locked --debug --root "$RUNNER_TEMP/kq-cargo"
           "$RUNNER_TEMP/kq-cargo/bin/kq" --version
           "$RUNNER_TEMP/kq-cargo/bin/kq" --help
+          { cat LICENSE; printf '\nDependency license inventory (Cargo-declared expressions)\n\n'; cat crates/kq-cli/DEPENDENCY-LICENSES.txt; } > "$RUNNER_TEMP/kq-expected-notices"
+          "$RUNNER_TEMP/kq-cargo/bin/kq" licenses > "$RUNNER_TEMP/kq-installed-notices"
+          cmp "$RUNNER_TEMP/kq-expected-notices" "$RUNNER_TEMP/kq-installed-notices"
 
   lint:
     if: github.event_name != 'workflow_dispatch'
@@ -85,6 +88,7 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
+      - run: python3 scripts/kq-dependency-inventory.py --check
       - run: cargo clippy --workspace --all-targets --locked
 
   msrv:

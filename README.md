@@ -121,6 +121,11 @@ cargo install --git https://github.com/kolto-labs/kotor-mcp --locked kq-cli
 
 From a checkout: `cargo build --release` → `target/release/kq`.
 
+Run `kq licenses` to read KQ's MIT notice and the license expressions
+declared by its locked dependencies across Linux, macOS, and Windows
+on x86-64 and ARM64. The executable carries the same inventory whether
+you install it through Cargo or an installer.
+
 KotOR / KotOR II themselves are **not** bundled. Point `kq` at an install you
 already have.
 
