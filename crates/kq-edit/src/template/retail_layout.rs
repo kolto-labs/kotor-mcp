@@ -1344,9 +1344,11 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                 {
                     dialogue.clone()
                 } else if let Some(shape) = shape.filter(|shape| {
-                    ext == "dlg" && (!shape.gff_lists.is_empty() || !shape.gff_fields.is_empty())
+                    matches!(ext, "dlg" | "pth" | "uts")
+                        && (!shape.gff_lists.is_empty() || !shape.gff_fields.is_empty())
                 }) {
-                    fixture_gff_skeleton(ext, &locator, shape)?
+                    fixture_gff_skeleton(ext, &locator, shape)
+                        .map_err(|error| invalid(&locator, &error.to_string()))?
                 } else if normalized == "globalcat.2da" && is_k1_global_rim(path) {
                     global_catalog(Some(report))?
                 } else if let Some(shape) = report
@@ -1388,7 +1390,8 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                     }
                 };
                 let data = if let Some(shape) = shape {
-                    apply_resource_cardinality(data, member, shape)?
+                    apply_resource_cardinality(data, &locator, shape)
+                        .map_err(|error| invalid(&locator, &error.to_string()))?
                 } else {
                     data
                 };
@@ -1539,6 +1542,29 @@ fn fixture_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) 
                 for row in rows {
                     row.add_field(placeholder("Text", text)?);
                 }
+            }
+        }
+    } else if kind == "pth" {
+        for (label, type_id) in [("Path_Points", 2), ("Path_Conections", 3)] {
+            if let Some(FieldValue::List(rows)) =
+                file.root.field_mut(label).map(|field| &mut field.value)
+            {
+                for (index, row) in rows.iter_mut().enumerate() {
+                    row.type_id = type_id;
+                    if label == "Path_Points" {
+                        row.add_field(GffField::new("X", FieldValue::Float((index % 16) as f32)));
+                        row.add_field(GffField::new("Y", FieldValue::Float((index / 16) as f32)));
+                    }
+                }
+            }
+        }
+    } else if kind == "uts" {
+        if let Some(FieldValue::List(rows)) =
+            file.root.field_mut("Sounds").map(|field| &mut field.value)
+        {
+            for row in rows {
+                row.type_id = 0;
+                row.add_field(GffField::new("Sound", FieldValue::ResRef(String::new())));
             }
         }
     } else if kind == "gui" {
