@@ -1479,13 +1479,8 @@ fn bif_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) -> R
         ))
     }
 
-    let tag = match kind {
-        "jrl" => "JRL ",
-        "dlg" => "DLG ",
-        "gui" => "GUI ",
-        _ => return Err(invalid(locator, "unsupported BIF fixture shell type")),
-    };
-    let mut file = GffFile::new_file(tag, locator);
+    let tag = crate::doc::normalize_gff_type_tag(kind);
+    let mut file = GffFile::new_file(&tag, locator);
     // A list path sorts before the paths of its indexed rows.
     for (path, count) in &shape.gff_lists {
         let (parent, label) = field_parent(&mut file.root, path)?;
@@ -1541,9 +1536,28 @@ fn bif_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) -> R
                 }
             }
         }
-    } else {
+    } else if kind == "gui" {
         let filename = locator.rsplit('/').next().unwrap_or(locator);
         gui::name_fixture_controls(&mut file, filename)?;
+    } else if matches!(
+        kind,
+        "utc" | "btc" | "bic" | "uti" | "bti" | "utp" | "utd" | "ute" | "utt" | "utw"
+    ) {
+        let filename = locator.rsplit('/').next().unwrap_or(locator);
+        let (resref, _) = crate::doc::split_resref_ext(filename)?;
+        for (label, value) in [
+            ("Tag", FieldValue::ExoString(resref.into())),
+            ("TemplateResRef", FieldValue::ResRef(resref.into())),
+        ] {
+            file.root.add_field(GffField::new(label, value));
+        }
+        if matches!(kind, "utc" | "btc" | "bic") {
+            file.root
+                .add_field(placeholder("FirstName", "Original fixture character.")?);
+        } else {
+            file.root
+                .add_field(placeholder("LocalizedName", "Original fixture object.")?);
+        }
     }
     Ok(file.to_bytes()?)
 }
@@ -1558,8 +1572,13 @@ pub(super) fn bif_member<'a>(
     let kind = ResType::from_extension(ext)
         .ok_or_else(|| invalid(name, "planned resource type is unknown"))?;
     let locator = format!("{archive}/{name}");
-    if matches!(ext, "jrl" | "dlg" | "gui") && !layout.bif_dialogues.contains_key(name) {
-        if let Some(shape) = resource_cardinality(layout, &locator) {
+    let shape = if kind.is_gff() {
+        resource_cardinality(layout, &locator)
+    } else {
+        None
+    };
+    if !layout.bif_dialogues.contains_key(name) {
+        if let Some(shape) = shape {
             let data = bif_gff_skeleton(ext, &locator, shape)
                 .map_err(|error| invalid(&locator, &error.to_string()))?;
             return Ok((resref, kind.0, data));
@@ -1580,7 +1599,7 @@ pub(super) fn bif_member<'a>(
         )?,
         _ => resource(name)?.ok_or_else(|| invalid(name, "planned resource has no writer"))?,
     };
-    let data = if let Some(shape) = resource_cardinality(layout, &locator) {
+    let data = if let Some(shape) = shape {
         apply_resource_cardinality(data, &locator, shape)
             .map_err(|error| invalid(&locator, &error.to_string()))?
     } else {
