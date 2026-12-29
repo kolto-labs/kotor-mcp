@@ -1377,6 +1377,8 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
             continue;
         }
         let archive_kind = crate::doc::archive_kind(&ext);
+        let shape = resource_cardinality(report, path);
+        let projected_gui = shape.filter(|_| ext == "gui");
         let mut bytes = if let Some(members) = report.generated_members.get(path) {
             let kind =
                 archive_kind.ok_or_else(|| invalid(path, "planned archive has no writer"))?;
@@ -1470,6 +1472,9 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                 })?;
             }
             archive.to_bytes()?
+        } else if let Some(shape) = projected_gui {
+            fixture_gff_skeleton("gui", path, shape)
+                .map_err(|error| invalid(path, &error.to_string()))?
         } else if let Some(rooms) = report.loose_room_shapes.get(path) {
             if ext == "lyt" {
                 fixture_lyt(rooms)?
@@ -1502,8 +1507,9 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
         } else {
             resource(path)?.ok_or_else(|| invalid(path, "planned resource has no writer"))?
         };
-        if let Some(shape) = resource_cardinality(report, path) {
-            bytes = apply_resource_cardinality(bytes, path, shape)?;
+        if let Some(shape) = shape.filter(|_| projected_gui.is_none()) {
+            bytes = apply_resource_cardinality(bytes, path, shape)
+                .map_err(|error| invalid(path, &error.to_string()))?;
         }
         if let Some(kind) = archive_kind {
             super::clear_archive_build_date(&mut bytes, kind);
@@ -2083,6 +2089,39 @@ mod tests {
         assert!(report.files.contains(&"modules/study.mod"));
         assert!(root.join("modules/Upper.MOD").is_file());
         assert!(root.join("modules/lower.mod").is_file());
+    }
+
+    #[test]
+    fn generates_declared_shape_for_loose_gui() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("fixture");
+        let path = "override/fixture_p.gui";
+        let layout: RetailLayout = serde_json::from_value(serde_json::json!({
+            "game": "k2",
+            "files": [path],
+            "resource_cardinalities": {
+                (path): {
+                    "gff_lists": {"/Root/CONTROLS": 2},
+                    "gff_fields": {
+                        "/Root/BORDER/DIMENSION": {"type": "Int", "value": 3},
+                        "/Root/CONTROLS[1]/CONTROLTYPE": {"type": "Int", "value": 4}
+                    }
+                }
+            }
+        }))
+        .unwrap();
+        init_game_with_layout(Game::K2, &root, &GameRootOptions::default(), Some(&layout)).unwrap();
+        let bytes = fs::read(root.join(path)).unwrap();
+        let file = GffFile::parse_with(&bytes, path, GffParseOptions::lenient()).unwrap();
+        assert!(matches!(
+            file.root.field("CONTROLS").map(|f| &f.value),
+            Some(FieldValue::List(rows)) if rows.len() == 2
+        ));
+        let shape = &layout.resource_cardinalities[&path.to_ascii_lowercase()];
+        assert_eq!(
+            apply_resource_cardinality(bytes.clone(), path, shape).unwrap(),
+            bytes
+        );
     }
 
     #[test]
