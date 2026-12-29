@@ -389,7 +389,6 @@ fn tool(
             | "kq_generate_patch"
             | "kq_key_pack"
             | "kq_layout_build"
-            | "kq_ltr_edit"
             | "kq_path_build"
             | "kq_model_build"
             | "kq_walkmesh_build"
@@ -1810,11 +1809,12 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             "kq_ltr_edit",
             "Edit KotOR name probabilities",
             ToolKind::Write,
-            "Set specific probabilities in a native KotOR LTR while preserving every other value; pass dry_run first to preview.",
+            "Set specific probabilities in a native KotOR LTR while preserving every other value. Pass either output for a loose file or to for an install destination. Use dry_run first to preview.",
             json!({
                 "input": { "type": "string", "description": "An LTR path or resource name in the install." },
                 "from": { "type": "string", "description": "Read from this indexed container." },
                 "output": { "type": "string", "description": "Destination LTR file." },
+                "to": { "type": "string", "description": "Install destination: override or module:<name>." },
                 "edits": { "type": "array", "minItems": 1, "items": {
                     "type": "object", "additionalProperties": false,
                     "properties": {
@@ -1828,7 +1828,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
                 "dry_run": { "type": "boolean", "description": "Validate and preview without writing." },
                 "no_backup": { "type": "boolean", "description": "Skip backing up an existing destination." }
             }),
-            &["input", "output", "edits"],
+            &["input", "edits"],
         ),
         tool(
             "kq_path_build",
@@ -2986,6 +2986,7 @@ pub fn build_argv(
             argv.push("ltr-edit".into());
             opt(&mut argv, "from", a.str("from")?);
             opt(&mut argv, "output", a.str("output")?);
+            opt(&mut argv, "to", a.str("to")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);
             let edits = args
