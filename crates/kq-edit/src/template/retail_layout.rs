@@ -2434,6 +2434,67 @@ mod tests {
     }
 
     #[test]
+    fn fills_declared_placements_without_replacing_authored_references() {
+        let shape = ResourceCardinality {
+            gff_lists: BTreeMap::from([
+                ("/Root/Door List".into(), 2),
+                ("/Root/Placeable List".into(), 1),
+                ("/Root/SoundList".into(), 1),
+                ("/Root/WaypointList".into(), 1),
+            ]),
+            gff_fields: BTreeMap::from(
+                [
+                    ("/Root/Door List[1]/LinkedToFlags", "Byte", 2),
+                    ("/Root/Placeable List[0]/TweakColor", "Dword", 66051),
+                    ("/Root/SoundList[0]/GeneratedType", "Dword", 1),
+                    ("/Root/WaypointList[0]/Appearance", "Byte", 1),
+                ]
+                .map(|(path, field_type, value)| {
+                    (
+                        path.into(),
+                        GffFieldCardinality {
+                            field_type: field_type.into(),
+                            value: serde_json::json!(value),
+                        },
+                    )
+                }),
+            ),
+        };
+        let instances = GitInstances {
+            doors: vec!["authored_door".into()],
+            ..GitInstances::default()
+        };
+        let bytes =
+            scene::fixture_git(Game::K2, "fixture.git", Some(&instances), Some(&shape)).unwrap();
+        let bytes = apply_resource_cardinality(bytes, "fixture.git", &shape).unwrap();
+        let file = GffFile::parse_with(&bytes, "fixture.git", GffParseOptions::lenient()).unwrap();
+        for (label, index, native_type, field, expected) in [
+            ("Door List", 1, 8, "LinkedToFlags", FieldValue::Byte(2)),
+            (
+                "Placeable List",
+                0,
+                9,
+                "TweakColor",
+                FieldValue::Dword(66051),
+            ),
+            ("SoundList", 0, 6, "GeneratedType", FieldValue::Dword(1)),
+            ("WaypointList", 0, 5, "Appearance", FieldValue::Byte(1)),
+        ] {
+            let FieldValue::List(rows) = &file.root.field(label).unwrap().value else {
+                panic!("expected placement rows");
+            };
+            assert_eq!(rows[index].type_id, native_type);
+            assert_eq!(rows[index].field(field).unwrap().value, expected);
+            if label == "Door List" {
+                assert_eq!(
+                    rows[0].field("TemplateResRef").unwrap().value,
+                    FieldValue::ResRef("authored_door".into())
+                );
+            }
+        }
+    }
+
+    #[test]
     fn applies_root_resource_cardinalities_to_generated_gff() {
         let mut file = GffFile::new_file("IFO ", "module.ifo");
         let mut first_row = GffStruct::new();

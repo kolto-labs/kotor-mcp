@@ -137,21 +137,7 @@ pub fn add_sound_emitter(git: &mut GffFile, placement: &Placement) -> Result<()>
     if placement.position.iter().any(|point| !point.is_finite()) {
         return Err(invalid("position", "three finite coordinates"));
     }
-    let [x, y, z] = placement.position;
-    let mut entry = GffStruct::new();
-    entry.type_id = 6;
-    for (label, value) in [
-        (
-            "TemplateResRef",
-            FieldValue::ResRef(placement.template.to_ascii_lowercase()),
-        ),
-        ("GeneratedType", FieldValue::Dword(0)),
-        ("XPosition", FieldValue::Float(x)),
-        ("YPosition", FieldValue::Float(y)),
-        ("ZPosition", FieldValue::Float(z)),
-    ] {
-        entry.add_field(GffField::new(label, value));
-    }
+    let entry = placement_row(&placement.template, placement.position);
     match git.root.field_mut(LIST) {
         Some(field) => {
             let FieldValue::List(entries) = &mut field.value else {
@@ -164,4 +150,22 @@ pub fn add_sound_emitter(git: &mut GffFile, placement: &Placement) -> Result<()>
             .add_field(GffField::new(LIST, FieldValue::List(vec![entry]))),
     }
     Ok(())
+}
+
+pub(crate) fn placement_row(template: &str, [x, y, z]: [f32; 3]) -> GffStruct {
+    let mut entry = GffStruct::new();
+    entry.type_id = 6;
+    for (label, value) in [
+        (
+            "TemplateResRef",
+            FieldValue::ResRef(template.to_ascii_lowercase()),
+        ),
+        ("GeneratedType", FieldValue::Dword(0)),
+        ("XPosition", FieldValue::Float(x)),
+        ("YPosition", FieldValue::Float(y)),
+        ("ZPosition", FieldValue::Float(z)),
+    ] {
+        entry.add_field(GffField::new(label, value));
+    }
+    entry
 }
