@@ -1331,6 +1331,7 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                 let (resref, ext) = crate::doc::split_resref_ext(member)?;
                 let normalized = member.to_ascii_lowercase();
                 let (normalized_resref, _) = crate::doc::split_resref_ext(&normalized)?;
+                let shape = resource_cardinality(report, &format!("{path}/{member}"));
                 let kind = ResType::from_extension(ext)
                     .ok_or_else(|| invalid(member, "planned resource type is unknown"))?;
                 let data = if let Some(dialogue) = report
@@ -1362,7 +1363,7 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                                 .capsule_git_instances
                                 .get(path)
                                 .and_then(|areas| areas.get(&normalized));
-                            scene::fixture_git(game, member, instances)?
+                            scene::fixture_git(game, member, instances, shape)?
                         }
                         "lyt" => fixture_lyt(&report.capsule_room_layouts[path][&normalized])?,
                         "vis" => fixture_vis(&report.capsule_visibility_rooms[path][&normalized])?,
@@ -1379,9 +1380,7 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                             .ok_or_else(|| invalid(member, "planned resource has no writer"))?,
                     }
                 };
-                let data = if let Some(shape) =
-                    resource_cardinality(report, &format!("{path}/{member}"))
-                {
+                let data = if let Some(shape) = shape {
                     apply_resource_cardinality(data, member, shape)?
                 } else {
                     data
@@ -2310,6 +2309,84 @@ mod tests {
             );
         }
         assert!(area.root.field("DirtyARGBOne").is_none());
+    }
+
+    #[test]
+    fn generates_declared_encounter_geometry_and_spawn_points() {
+        let shape = ResourceCardinality {
+            gff_lists: BTreeMap::from([
+                ("/Root/Encounter List".into(), 1),
+                ("/Root/Encounter List[0]/Geometry".into(), 4),
+                ("/Root/Encounter List[0]/SpawnPointList".into(), 1),
+            ]),
+            gff_fields: BTreeMap::new(),
+        };
+        let canonical = scene::fixture_git(Game::K1, "fixture.git", None, None).unwrap();
+        assert!(apply_resource_cardinality(canonical, "fixture.git", &shape).is_err());
+
+        let bytes = scene::fixture_git(Game::K1, "fixture.git", None, Some(&shape)).unwrap();
+        let bytes = apply_resource_cardinality(bytes, "fixture.git", &shape).unwrap();
+        let file = GffFile::parse_with(&bytes, "fixture.git", GffParseOptions::lenient()).unwrap();
+        let FieldValue::List(encounters) = &file.root.field("Encounter List").unwrap().value else {
+            panic!("expected encounter list");
+        };
+        assert_eq!(encounters.len(), 1);
+        assert_eq!(encounters[0].type_id, 7);
+        let FieldValue::List(vertices) = &encounters[0].field("Geometry").unwrap().value else {
+            panic!("expected geometry");
+        };
+        assert_eq!(vertices.len(), 4);
+        assert!(vertices.iter().all(|vertex| vertex.type_id == 1));
+        let FieldValue::List(spawns) = &encounters[0].field("SpawnPointList").unwrap().value else {
+            panic!("expected spawn points");
+        };
+        assert_eq!(spawns.len(), 1);
+        assert_eq!(spawns[0].type_id, 2);
+        assert!(matches!(
+            spawns[0].field("Orientation").unwrap().value,
+            FieldValue::Float(0.0)
+        ));
+    }
+
+    #[test]
+    fn generates_declared_trigger_geometry_and_link_flags() {
+        let shape = ResourceCardinality {
+            gff_lists: BTreeMap::from([
+                ("/Root/TriggerList".into(), 1),
+                ("/Root/TriggerList[0]/Geometry".into(), 2),
+            ]),
+            gff_fields: BTreeMap::from([(
+                "/Root/TriggerList[0]/LinkedToFlags".into(),
+                GffFieldCardinality {
+                    field_type: "Byte".into(),
+                    value: serde_json::json!(2),
+                },
+            )]),
+        };
+        for game in [Game::K1, Game::K2] {
+            let bytes = scene::fixture_git(game, "fixture.git", None, Some(&shape)).unwrap();
+            let bytes = apply_resource_cardinality(bytes, "fixture.git", &shape).unwrap();
+            let file =
+                GffFile::parse_with(&bytes, "fixture.git", GffParseOptions::lenient()).unwrap();
+            let FieldValue::List(triggers) = &file.root.field("TriggerList").unwrap().value else {
+                panic!("expected trigger list");
+            };
+            assert_eq!(triggers.len(), 1);
+            assert_eq!(triggers[0].type_id, 1);
+            assert!(matches!(
+                triggers[0].field("LinkedToFlags").unwrap().value,
+                FieldValue::Byte(2)
+            ));
+            let FieldValue::List(points) = &triggers[0].field("Geometry").unwrap().value else {
+                panic!("expected geometry");
+            };
+            assert_eq!(points.len(), 2);
+            assert!(points.iter().all(|point| point.type_id == 3));
+            assert!(matches!(
+                points[1].field("PointX").unwrap().value,
+                FieldValue::Float(0.0625)
+            ));
+        }
     }
 
     #[test]

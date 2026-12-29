@@ -147,14 +147,7 @@ pub fn add_trigger(area: &mut GffFile, placement: &Trigger) -> Result<usize> {
     let points = placement
         .geometry
         .iter()
-        .map(|&[x, y, z]| {
-            let mut point = GffStruct::new();
-            point.type_id = 3;
-            for (name, value) in [("PointX", x), ("PointY", y), ("PointZ", z)] {
-                point.add_field(GffField::new(name, F::Float(value)));
-            }
-            point
-        })
+        .map(|&vertex| point(vertex))
         .collect();
     trigger.add_field(GffField::new("Geometry", F::List(points)));
     let Some(field) = area.root.field_mut("TriggerList") else {
@@ -171,6 +164,15 @@ pub fn add_trigger(area: &mut GffFile, placement: &Trigger) -> Result<usize> {
     let index = entries.len();
     entries.push(trigger);
     Ok(index)
+}
+
+pub(crate) fn point([x, y, z]: [f32; 3]) -> GffStruct {
+    let mut point = GffStruct::new();
+    point.type_id = 3;
+    for (name, value) in [("PointX", x), ("PointY", y), ("PointZ", z)] {
+        point.add_field(GffField::new(name, F::Float(value)));
+    }
+    point
 }
 
 /// Common K1/K2 generic scripted or module-transition trigger blueprint.

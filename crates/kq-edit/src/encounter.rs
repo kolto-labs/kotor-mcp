@@ -203,7 +203,7 @@ pub fn build_blueprint(spec: &Blueprint) -> Result<GffFile> {
     Ok(file)
 }
 
-fn point(type_id: u32, [x, y, z]: [f32; 3]) -> GffStruct {
+pub(crate) fn point(type_id: u32, [x, y, z]: [f32; 3]) -> GffStruct {
     let mut result = GffStruct::new();
     result.type_id = type_id;
     put(
