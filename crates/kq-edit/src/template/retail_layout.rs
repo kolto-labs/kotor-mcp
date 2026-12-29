@@ -1281,6 +1281,41 @@ fn cardinality_field_mut<'a>(
         .ok_or_else(|| invalid(path, "generated GFF is missing the declared field"))
 }
 
+fn add_fixture_area_shape(root: &mut GffStruct, shape: &ResourceCardinality) -> Result<()> {
+    use odyssey_formats::gff::GffField;
+    if root.field("MiniGame").is_none() {
+        add_fixture_gff_shape(root, shape, |path| path.starts_with("/Root/MiniGame/"))?;
+    }
+    if let Some(FieldValue::List(rooms)) = root.field_mut("Rooms").map(|field| &mut field.value) {
+        for (index, room) in rooms.iter_mut().enumerate() {
+            let path = format!("/Root/Rooms[{index}]/PartSounds");
+            let Some(&count) = shape.gff_lists.get(&path) else {
+                continue;
+            };
+            if room.field("PartSounds").is_none() {
+                let sounds = (0..count)
+                    .map(|_| {
+                        let mut row = GffStruct::new();
+                        row.add_field(GffField::new(
+                            "ModelPart",
+                            FieldValue::ExoString(String::new()),
+                        ));
+                        row.add_field(GffField::new(
+                            "OmenEvent",
+                            FieldValue::ExoString(String::new()),
+                        ));
+                        row.add_field(GffField::new("Sound", FieldValue::ResRef(String::new())));
+                        row.add_field(GffField::new("Looping", FieldValue::Byte(0)));
+                        row
+                    })
+                    .collect();
+                room.add_field(GffField::new("PartSounds", FieldValue::List(sounds)));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn apply_resource_cardinality(
     bytes: Vec<u8>,
     label: &str,
@@ -1290,10 +1325,8 @@ fn apply_resource_cardinality(
         return Ok(bytes);
     }
     let mut file = GffFile::parse_with(&bytes, label, GffParseOptions::lenient())?;
-    if bytes.starts_with(b"ARE ") && file.root.field("MiniGame").is_none() {
-        add_fixture_gff_shape(&mut file.root, shape, |path| {
-            path.starts_with("/Root/MiniGame/")
-        })?;
+    if bytes.starts_with(b"ARE ") {
+        add_fixture_area_shape(&mut file.root, shape)?;
     }
     for (path, count) in &shape.gff_lists {
         let field = cardinality_field_mut(&mut file, path)?;
