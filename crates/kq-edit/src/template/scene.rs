@@ -10,6 +10,8 @@ use std::fs;
 use std::path::Path;
 
 use crate::creature::{build_blueprint, Blueprint};
+use crate::encounter::point as encounter_point;
+use crate::trigger::point as trigger_point;
 use crate::walkmesh::{
     ObjectWalkmeshSource, ObjectWalkmeshTriangle, WalkmeshSource, WalkmeshTriangle,
 };
@@ -410,10 +412,85 @@ fn placed_object(game: Game, reference: &str, door: bool) -> GffStruct {
     object
 }
 
+fn fixture_polygon(count: usize) -> impl Iterator<Item = [f32; 3]> {
+    // A deterministic non-collinear polygon without retail coordinates.
+    (0..count).map(|i| {
+        let x = i as f32 / 16.0;
+        [x, x * x, 0.0]
+    })
+}
+
+fn fixture_encounter(geometry: Option<usize>, spawns: Option<usize>) -> GffStruct {
+    let mut entry = GffStruct::new();
+    if geometry.is_none() && spawns.is_none() {
+        return entry;
+    }
+    entry.type_id = 7;
+    fields(&mut entry, &["TemplateResRef"], F::ResRef(String::new()));
+    fields(
+        &mut entry,
+        &["XPosition", "YPosition", "ZPosition"],
+        F::Float(0.0),
+    );
+    if let Some(count) = geometry {
+        let vertices = fixture_polygon(count)
+            .map(|vertex| encounter_point(1, vertex))
+            .collect();
+        fields(&mut entry, &["Geometry"], F::List(vertices));
+    }
+    if let Some(count) = spawns {
+        let points = (0..count)
+            .map(|_| {
+                let mut spawn = encounter_point(2, [0.0; 3]);
+                fields(&mut spawn, &["Orientation"], F::Float(0.0));
+                spawn
+            })
+            .collect();
+        fields(&mut entry, &["SpawnPointList"], F::List(points));
+    }
+    entry
+}
+
+fn fixture_trigger(geometry: Option<usize>, linked: bool) -> GffStruct {
+    let mut entry = GffStruct::new();
+    if geometry.is_none() && !linked {
+        return entry;
+    }
+    entry.type_id = 1;
+    fields(&mut entry, &["Tag"], F::ExoString(String::new()));
+    fields(&mut entry, &["TemplateResRef"], F::ResRef(String::new()));
+    fields(
+        &mut entry,
+        &[
+            "XPosition",
+            "YPosition",
+            "ZPosition",
+            "XOrientation",
+            "YOrientation",
+            "ZOrientation",
+        ],
+        F::Float(0.0),
+    );
+    if let Some(count) = geometry {
+        fields(
+            &mut entry,
+            &["Geometry"],
+            F::List(fixture_polygon(count).map(trigger_point).collect()),
+        );
+    }
+    if linked {
+        fields(&mut entry, &["LinkedToModule"], F::ResRef(String::new()));
+        fields(&mut entry, &["LinkedTo"], F::ExoString(String::new()));
+        fields(&mut entry, &["LinkedToFlags"], F::Byte(0));
+    }
+    entry
+}
+
 pub(super) fn fixture_git(
     game: Game,
     path: &str,
     instances: Option<&super::GitInstances>,
+    shape: Option<&super::retail_layout::ResourceCardinality>,
 ) -> Result<Vec<u8>> {
     let mut file = area_instances(path);
     if let Some(instances) = instances {
@@ -449,7 +526,39 @@ pub(super) fn fixture_git(
                 .value = F::List(list);
         }
     }
-    fields(&mut file.root, &["TriggerList"], F::List(vec![]));
+    let mut triggers = Vec::new();
+    if let Some(shape) = shape {
+        let encounters = &shape.gff_lists;
+        if let Some(&count) = encounters.get("/Root/Encounter List") {
+            let rows = (0..count)
+                .map(|index| {
+                    let path = format!("/Root/Encounter List[{index}]");
+                    fixture_encounter(
+                        encounters.get(&format!("{path}/Geometry")).copied(),
+                        encounters.get(&format!("{path}/SpawnPointList")).copied(),
+                    )
+                })
+                .collect();
+            file.root
+                .field_mut("Encounter List")
+                .expect("fixture GIT has an encounter list")
+                .value = F::List(rows);
+        }
+        if let Some(&count) = shape.gff_lists.get("/Root/TriggerList") {
+            triggers = (0..count)
+                .map(|index| {
+                    let path = format!("/Root/TriggerList[{index}]");
+                    fixture_trigger(
+                        shape.gff_lists.get(&format!("{path}/Geometry")).copied(),
+                        shape
+                            .gff_fields
+                            .contains_key(&format!("{path}/LinkedToFlags")),
+                    )
+                })
+                .collect();
+        }
+    }
+    fields(&mut file.root, &["TriggerList"], F::List(triggers));
     Ok(file.to_bytes()?)
 }
 
