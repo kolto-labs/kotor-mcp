@@ -474,9 +474,7 @@ fn ordered_archive_rejects_invalid_wire_metadata() {
     ] {
         let mut malformed = ordered.clone();
         *malformed.pointer_mut(pointer).unwrap() = value;
-        let error = from_typed_json(&malformed)
-            .err()
-            .expect("invalid ordered metadata");
+        let error = from_typed_json(&malformed).expect_err("invalid ordered metadata");
         assert!(error.to_string().contains(field), "{error}");
         malformed
             .as_object_mut()
