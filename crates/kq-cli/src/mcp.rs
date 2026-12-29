@@ -400,6 +400,8 @@ fn tool(
             | "kq_save_set_party"
             | "kq_save_inventory"
             | "kq_save_set_inventory"
+            | "kq_save_journal"
+            | "kq_save_set_journal_state"
     ) {
         properties.insert("install".into(), install_prop());
     }
@@ -1462,6 +1464,32 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             &["target", "field", "value"],
         ),
         tool(
+            "kq_save_journal",
+            "Inspect a saved journal",
+            ToolKind::Read,
+            "Read saved quest IDs, states, and timestamps from a KotOR party table.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, PARTYTABLE.res, or SAVEGAME.sav path." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_save_set_journal_state",
+            "Set a saved quest state",
+            ToolKind::Write,
+            "Change the state of an existing saved quest. Use output or in_place to write; pass dry_run first to preview.",
+            json!({
+                "target": { "type": "string", "description": "Save folder, PARTYTABLE.res, or SAVEGAME.sav path." },
+                "plot_id": { "type": "string", "description": "Existing quest identifier." },
+                "state": { "type": "integer", "minimum": i32::MIN, "maximum": i32::MAX },
+                "output": { "type": "string", "description": "Output file path." },
+                "in_place": { "type": "boolean" },
+                "dry_run": { "type": "boolean" },
+                "no_backup": { "type": "boolean" },
+            }),
+            &["target", "plot_id", "state"],
+        ),
+        tool(
             "kq_save_inventory",
             "Inspect saved inventory",
             ToolKind::Read,
@@ -2393,11 +2421,13 @@ pub fn build_argv(
             positionals.extend(a.str("link")?.map(str::to_string));
             positionals.extend(a.uint("index")?.map(|index| index.to_string()));
         }
-        "kq_save_metadata" | "kq_save_globals" | "kq_save_party" | "kq_save_inventory" => {
+        "kq_save_metadata" | "kq_save_globals" | "kq_save_party" | "kq_save_inventory"
+        | "kq_save_journal" => {
             let action = match name {
                 "kq_save_metadata" => "metadata",
                 "kq_save_globals" => "globals",
                 "kq_save_party" => "party",
+                "kq_save_journal" => "journal",
                 _ => "inventory",
             };
             argv.extend(["save".into(), action.into()]);
@@ -2424,6 +2454,19 @@ pub fn build_argv(
                     .map(str::to_string),
             );
             positionals.extend(args.get("value").map(Value::to_string));
+        }
+        "kq_save_set_journal_state" => {
+            argv.extend(["save".into(), "set-journal-state".into()]);
+            write_flags(&mut argv, &a)?;
+            for key in ["target", "plot_id"] {
+                positionals.extend(a.str(key)?.map(str::to_string));
+            }
+            let state = args
+                .get("state")
+                .and_then(Value::as_i64)
+                .and_then(|value| i32::try_from(value).ok())
+                .ok_or_else(|| "`state` must be a signed 32-bit integer".to_string())?;
+            positionals.push(state.to_string());
         }
         "kq_save_set_inventory" => {
             argv.extend(["save".into(), "set-inventory".into()]);
@@ -3414,6 +3457,7 @@ mod tests {
             "kq_save_set_global",
             "kq_save_set_party",
             "kq_save_set_inventory",
+            "kq_save_set_journal_state",
             "kq_generate_patch",
         ];
         let tools = tool_definitions();
@@ -3461,6 +3505,8 @@ mod tests {
                         | "kq_save_set_party"
                         | "kq_save_inventory"
                         | "kq_save_set_inventory"
+                        | "kq_save_journal"
+                        | "kq_save_set_journal_state"
                 )
             );
         }
