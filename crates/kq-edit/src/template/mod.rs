@@ -280,7 +280,7 @@ pub fn init_game_with_layout(
                     .get(*path)
                     .into_iter()
                     .flatten()
-                    .map(move |name| retail_layout::bif_member(game, name, layout))
+                    .map(move |name| retail_layout::bif_member(game, path, name, layout))
             })
             .collect::<Result<Vec<_>>>()?;
         contents.push(members);
