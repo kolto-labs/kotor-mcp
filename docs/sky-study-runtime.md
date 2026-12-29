@@ -9,6 +9,22 @@ kq init-game --game k1 --output "$PWD/sky-study-k1"
 kq init-game --game k2 --output "$PWD/sky-study-k2"
 ```
 
+## Asset and tool licenses
+
+The clean-room Sky Study and template assets that we authored from scratch and
+track as generated outputs are dedicated under
+[CC0-1.0](https://creativecommons.org/publicdomain/zero/1.0/). Retail game
+assets, user-supplied content, and third-party components retain their
+respective terms. See the [recorded distribution decision](https://github.com/kolto-labs/kotor-mcp/issues/122#issuecomment-7977761697).
+
+The KQ workspace and `kq-cli` are [MIT](../LICENSE). KQ ships its MIT
+notice, [dependency license inventory](../crates/kq-cli/DEPENDENCY-LICENSES.txt),
+and [third-party notices](../crates/kq-cli/THIRD-PARTY-NOTICES.txt).
+Provide reone and its platform libraries on the host. Install `odynsscomp` and
+`OdyPatcher` separately under AGPL-3.0. KQ links neither tool. The runtime,
+platform libraries, and external tools ship separately from KQ. Runtime and
+patcher notices come with their respective packages.
+
 ## Mirror the names in a retail layout
 
 For installation testing, pass `kq init-game` a names-only JSON file
