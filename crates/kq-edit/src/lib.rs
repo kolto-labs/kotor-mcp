@@ -21,6 +21,7 @@ pub mod key_pack;
 pub mod layout_build;
 pub mod ltr;
 pub mod model_build;
+pub mod module_build;
 pub mod module_entry;
 pub mod obj_import;
 pub mod ops;

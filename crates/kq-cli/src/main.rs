@@ -62,6 +62,7 @@ mod cmd {
     pub mod mod_install;
     pub mod model_build;
     pub mod model_edit;
+    pub mod module_build;
     pub mod module_check;
     pub mod module_diff;
     pub mod module_entry;
@@ -276,6 +277,8 @@ enum Command {
     LayoutPositionSet(cmd::layout_edit::Args),
     /// Edit KotOR LTR name-generation probabilities from JSON.
     LtrEdit(cmd::ltr_edit::Args),
+    /// Build native K1 or K2 module scaffolding (IFO, ARE, GIT, LYT, VIS) from JSON.
+    ModuleBuild(cmd::module_build::Args),
     /// Change the area, position, or facing at a module's entry point.
     ModuleEntry(cmd::module_entry::Args),
     /// Build an Odyssey navigation path graph (.pth) from typed JSON.
@@ -425,6 +428,7 @@ fn main() -> ExitCode {
         Command::LayoutBuild(a) => cmd::layout_build::run(&ctx, a),
         Command::LayoutPositionSet(a) => cmd::layout_edit::run(&ctx, a),
         Command::LtrEdit(a) => cmd::ltr_edit::run(&ctx, a),
+        Command::ModuleBuild(a) => cmd::module_build::run(&ctx, a),
         Command::ModuleEntry(a) => cmd::module_entry::run(&ctx, a),
         Command::PathBuild(a) => cmd::path_build::run(&ctx, a),
         Command::ModelBuild(a) => cmd::model_build::run(&ctx, a),

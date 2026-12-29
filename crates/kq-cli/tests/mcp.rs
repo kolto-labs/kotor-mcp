@@ -6271,3 +6271,106 @@ fn mcp_obj_roundtrip_builds_model_and_walkmesh() {
         std::fs::read(&cli_wok).unwrap()
     );
 }
+
+#[test]
+fn mcp_module_build_matches_cli_for_k1_and_k2() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("k1");
+    let init = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game": "k1", "output": root}),
+        )],
+    );
+    assert_eq!(init[0]["result"]["isError"], false, "{init:?}");
+
+    for game in ["k1", "k2"] {
+        let spec = json!({
+            "game": game,
+            "area": "dockbay1",
+            "name": "Docking Bay One",
+            "tag": "dock_bay",
+            "entry_position": [1.5, -2.0, 0.25],
+            "entry_bearing_deg": 90.0,
+            "rooms": [
+                { "model": "dock_a", "position": [0.0, 0.0, 0.0] },
+                { "model": "dock_b", "position": [12.0, 0.0, 0.0], "visible": ["dock_a"] },
+            ],
+            "camera_style": 1,
+            "on_enter": "k_on_enter",
+            "on_mod_load": "k_mod_load",
+            "default_env_map": "env_dock",
+        });
+        let spec_path = dir.path().join(format!("{game}-spec.json"));
+        std::fs::write(&spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
+
+        let mcp_mod = dir.path().join(format!("{game}-mcp.mod"));
+        let cli_mod = dir.path().join(format!("{game}-cli.mod"));
+
+        let preview = session(
+            dir.path(),
+            &[call(
+                2,
+                "kq_module_build",
+                json!({
+                    "spec": spec,
+                    "output": mcp_mod,
+                    "dry_run": true,
+                }),
+            )],
+        );
+        assert_eq!(preview[0]["result"]["isError"], false, "{preview:?}");
+        assert!(!mcp_mod.exists());
+
+        let built = session(
+            dir.path(),
+            &[call(
+                3,
+                "kq_module_build",
+                json!({
+                    "spec": spec,
+                    "output": mcp_mod,
+                    "no_backup": true,
+                }),
+            )],
+        );
+        assert_eq!(built[0]["result"]["isError"], false, "{built:?}");
+
+        let cli = Command::new(env!("CARGO_BIN_EXE_kq"))
+            .args(["module-build"])
+            .arg(&spec_path)
+            .args(["-o"])
+            .arg(&cli_mod)
+            .arg("--no-backup")
+            .output()
+            .unwrap();
+        assert!(cli.status.success(), "{cli:?}");
+        assert_eq!(
+            std::fs::read(&mcp_mod).unwrap(),
+            std::fs::read(&cli_mod).unwrap()
+        );
+
+        if game == "k1" {
+            let mod_dest = root.join("modules").join("dockbay1.mod");
+            std::fs::copy(&mcp_mod, &mod_dest).unwrap();
+
+            let scene = Command::new(env!("CARGO_BIN_EXE_kq"))
+                .arg("-i")
+                .arg(&root)
+                .args(["scene", "list", "dockbay1.git", "--from", "dockbay1.mod"])
+                .output()
+                .unwrap();
+            assert!(scene.status.success(), "{scene:?}");
+
+            let layout = Command::new(env!("CARGO_BIN_EXE_kq"))
+                .arg("-i")
+                .arg(&root)
+                .args(["layout-check", "--area", "dockbay1", "--module", "dockbay1"])
+                .output()
+                .unwrap();
+            assert!(layout.status.success(), "{layout:?}");
+        }
+    }
+}
