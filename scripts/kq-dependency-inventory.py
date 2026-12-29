@@ -19,7 +19,7 @@ def render_inventory():
     for target in TARGETS:
         graph = subprocess.check_output(
             [
-                "cargo", "tree", "--locked", "-p", "kq-cli", "--target", target,
+                "cargo", "tree", "--color", "never", "--locked", "-p", "kq-cli", "--target", target,
                 "--edges", "normal", "--prefix", "none", "--format", "{p}|{l}",
             ],
             cwd=ROOT,
