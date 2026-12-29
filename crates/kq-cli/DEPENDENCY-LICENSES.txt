@@ -42,7 +42,7 @@ kotor-diff v0.2.1 (https://github.com/kolto-labs/bioware-formats?rev=72a5e109cad
 kotor-formats v0.4.0 (https://github.com/kolto-labs/bioware-formats?rev=72a5e109cadd448fb9d8732f0e62a275bd49e45b#72a5e109) | MIT | aarch64-apple-darwin, aarch64-pc-windows-msvc, aarch64-unknown-linux-gnu, x86_64-apple-darwin, x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu
 kotor-ncs v0.2.0 (https://github.com/kolto-labs/bioware-formats?rev=72a5e109cadd448fb9d8732f0e62a275bd49e45b#72a5e109) | MIT | aarch64-apple-darwin, aarch64-pc-windows-msvc, aarch64-unknown-linux-gnu, x86_64-apple-darwin, x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu
 kotor-ncs-isa v0.2.0 (https://github.com/kolto-labs/bioware-formats?rev=72a5e109cadd448fb9d8732f0e62a275bd49e45b#72a5e109) | MIT | aarch64-apple-darwin, aarch64-pc-windows-msvc, aarch64-unknown-linux-gnu, x86_64-apple-darwin, x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu
-kq-cli v0.4.0 | MIT | aarch64-apple-darwin, aarch64-pc-windows-msvc, aarch64-unknown-linux-gnu, x86_64-apple-darwin, x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu
+kq-cli v0.5.0 | MIT | aarch64-apple-darwin, aarch64-pc-windows-msvc, aarch64-unknown-linux-gnu, x86_64-apple-darwin, x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu
 kq-edit v0.1.0 | MIT | aarch64-apple-darwin, aarch64-pc-windows-msvc, aarch64-unknown-linux-gnu, x86_64-apple-darwin, x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu
 kq-format v0.1.0 | MIT | aarch64-apple-darwin, aarch64-pc-windows-msvc, aarch64-unknown-linux-gnu, x86_64-apple-darwin, x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu
 kq-index v0.1.0 | MIT | aarch64-apple-darwin, aarch64-pc-windows-msvc, aarch64-unknown-linux-gnu, x86_64-apple-darwin, x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu

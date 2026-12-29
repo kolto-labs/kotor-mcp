@@ -175,7 +175,7 @@ kotor-ncs v0.2.0 (MIT)
 kotor-ncs-isa v0.2.0 (MIT)
   LICENSE → 75ec4a8c3e3b6884a1a51dd071346408a3ef1d3cee877654788823ab85b569b9
 
-kq-cli v0.4.0 (MIT)
+kq-cli v0.5.0 (MIT)
   LICENSE → a6ffdf11a218942d6f009ccfb674965811d140552dd11d969f248752bd8c5f61
 
 kq-edit v0.1.0 (MIT)
