@@ -1449,19 +1449,16 @@ pub(super) fn bif_paths(report: &RetailLayoutReport) -> impl Iterator<Item = &st
 
 pub(super) fn bif_member<'a>(
     game: Game,
+    archive: &str,
     name: &'a str,
     layout: &RetailLayoutReport,
 ) -> Result<(&'a str, u16, Vec<u8>)> {
     let (resref, ext) = crate::doc::split_resref_ext(name)?;
     let kind = ResType::from_extension(ext)
         .ok_or_else(|| invalid(name, "planned resource type is unknown"))?;
-    if let Some(bytes) = layout.bif_dialogues.get(name) {
-        return Ok((resref, kind.0, bytes.clone()));
-    }
-    if name == "globalcat.2da" {
-        return Ok((resref, kind.0, global_catalog(Some(layout))?));
-    }
     let data = match (ext, layout.table_shapes.get(name)) {
+        ("dlg", _) if layout.bif_dialogues.contains_key(name) => layout.bif_dialogues[name].clone(),
+        ("2da", _) if name == "globalcat.2da" => global_catalog(Some(layout))?,
         ("2da", Some(shape)) => shape.encode(name)?,
         ("mdl", _) => scene::fixture_model(game, resref)?.mdl,
         ("mdx", _) => scene::fixture_model(game, resref)?.mdx,
@@ -1473,6 +1470,13 @@ pub(super) fn bif_member<'a>(
                 .unwrap_or_else(|| &layout.bif_room_layouts[resref]),
         )?,
         _ => resource(name)?.ok_or_else(|| invalid(name, "planned resource has no writer"))?,
+    };
+    let locator = format!("{archive}/{name}");
+    let data = if let Some(shape) = resource_cardinality(layout, &locator) {
+        apply_resource_cardinality(data, &locator, shape)
+            .map_err(|error| invalid(&locator, &error.to_string()))?
+    } else {
+        data
     };
     Ok((resref, kind.0, data))
 }
