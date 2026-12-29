@@ -1447,6 +1447,97 @@ pub(super) fn bif_paths(report: &RetailLayoutReport) -> impl Iterator<Item = &st
         .map(String::as_str)
 }
 
+/// Build a native journal or dialogue shell for a generic BIF fixture.
+fn bif_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) -> Result<Vec<u8>> {
+    use odyssey_formats::gff::{ExoLocString, GffField};
+
+    fn placeholder(label: &str, text: &str) -> Result<GffField> {
+        let mut localized = ExoLocString::new(u32::MAX);
+        localized.add_string(0, text)?;
+        Ok(GffField::new(label, FieldValue::ExoLocString(localized)))
+    }
+
+    fn field_parent<'a>(
+        root: &'a mut GffStruct,
+        path: &str,
+    ) -> Result<(&'a mut GffStruct, String)> {
+        let parts = cardinality_parts(path)?;
+        let (field, parents) = parts
+            .split_last()
+            .ok_or_else(|| invalid(path, "resource cardinality path is empty"))?;
+        if field.index.is_some() {
+            return Err(invalid(
+                path,
+                "resource cardinality field cannot end with an index",
+            ));
+        }
+        Ok((
+            cardinality_parent(root, parents, path)?,
+            field.label.to_owned(),
+        ))
+    }
+
+    let tag = if kind == "jrl" { "JRL " } else { "DLG " };
+    let mut file = GffFile::new_file(tag, locator);
+    // A list path sorts before the paths of its indexed rows.
+    for (path, count) in &shape.gff_lists {
+        let (parent, label) = field_parent(&mut file.root, path)?;
+        if parent.field(&label).is_some() {
+            return Err(invalid(path, "duplicate fixture field"));
+        }
+        parent.add_field(GffField::new(
+            &label,
+            FieldValue::List((0..*count).map(|_| GffStruct::new()).collect()),
+        ));
+    }
+    for (path, declared) in &shape.gff_fields {
+        let (parent, label) = field_parent(&mut file.root, path)?;
+        if parent.field(&label).is_some() {
+            return Err(invalid(path, "duplicate fixture field"));
+        }
+        let value = cardinality_integer(&declared.field_type, &declared.value)
+            .ok_or_else(|| invalid(path, "unsupported resource integer cardinality type"))?;
+        parent.add_field(GffField::new(&label, value));
+    }
+    if kind == "jrl" {
+        if let Some(FieldValue::List(categories)) = file
+            .root
+            .field_mut("Categories")
+            .map(|field| &mut field.value)
+        {
+            for (index, category) in categories.iter_mut().enumerate() {
+                category.add_field(GffField::new(
+                    "Tag",
+                    FieldValue::ExoString(format!("fixture_quest_{index}")),
+                ));
+                category.add_field(placeholder("Name", "Original fixture quest.")?);
+                if let Some(FieldValue::List(entries)) = category
+                    .field_mut("EntryList")
+                    .map(|field| &mut field.value)
+                {
+                    for entry in entries {
+                        entry.add_field(placeholder("Text", "Original fixture journal entry.")?);
+                    }
+                }
+            }
+        }
+    } else {
+        for (label, text) in [
+            ("EntryList", "Original fixture line."),
+            ("ReplyList", "Continue."),
+        ] {
+            if let Some(FieldValue::List(rows)) =
+                file.root.field_mut(label).map(|field| &mut field.value)
+            {
+                for row in rows {
+                    row.add_field(placeholder("Text", text)?);
+                }
+            }
+        }
+    }
+    Ok(file.to_bytes()?)
+}
+
 pub(super) fn bif_member<'a>(
     game: Game,
     archive: &str,
@@ -1456,6 +1547,14 @@ pub(super) fn bif_member<'a>(
     let (resref, ext) = crate::doc::split_resref_ext(name)?;
     let kind = ResType::from_extension(ext)
         .ok_or_else(|| invalid(name, "planned resource type is unknown"))?;
+    let locator = format!("{archive}/{name}");
+    if matches!(ext, "jrl" | "dlg") && !layout.bif_dialogues.contains_key(name) {
+        if let Some(shape) = resource_cardinality(layout, &locator) {
+            let data = bif_gff_skeleton(ext, &locator, shape)
+                .map_err(|error| invalid(&locator, &error.to_string()))?;
+            return Ok((resref, kind.0, data));
+        }
+    }
     let data = match (ext, layout.table_shapes.get(name)) {
         ("dlg", _) if layout.bif_dialogues.contains_key(name) => layout.bif_dialogues[name].clone(),
         ("2da", _) if name == "globalcat.2da" => global_catalog(Some(layout))?,
@@ -1471,7 +1570,6 @@ pub(super) fn bif_member<'a>(
         )?,
         _ => resource(name)?.ok_or_else(|| invalid(name, "planned resource has no writer"))?,
     };
-    let locator = format!("{archive}/{name}");
     let data = if let Some(shape) = resource_cardinality(layout, &locator) {
         apply_resource_cardinality(data, &locator, shape)
             .map_err(|error| invalid(&locator, &error.to_string()))?
