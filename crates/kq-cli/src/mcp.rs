@@ -1812,7 +1812,8 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             ToolKind::Write,
             "Set specific probabilities in a native KotOR LTR while preserving every other value; pass dry_run first to preview.",
             json!({
-                "input": { "type": "string", "description": "Existing LTR file." },
+                "input": { "type": "string", "description": "An LTR path or resource name in the install." },
+                "from": { "type": "string", "description": "Read from this indexed container." },
                 "output": { "type": "string", "description": "Destination LTR file." },
                 "edits": { "type": "array", "minItems": 1, "items": {
                     "type": "object", "additionalProperties": false,
@@ -2983,6 +2984,7 @@ pub fn build_argv(
         }
         "kq_ltr_edit" => {
             argv.push("ltr-edit".into());
+            opt(&mut argv, "from", a.str("from")?);
             opt(&mut argv, "output", a.str("output")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
             flag(&mut argv, "no-backup", a.bool("no_backup")?);

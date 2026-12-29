@@ -50,7 +50,7 @@ The server speaks MCP over stdio and Streamable HTTP (`POST /mcp`, protocol revi
 | `kq_walkmesh_build` | `kq walkmesh-build` | Write | Build a [native area walkmesh](../README.md#kq-walkmesh-build-file--o-roomwok) from a JSON `file` on the server into a `.wok` `output` path |
 | `kq_texture_convert` | `kq texture-convert` | Write | Convert loose or indexed TGA, TPC and DDS textures, with separate Microsoft and compact BioWare DDS output |
 | `kq_gui_resize` | `kq gui-resize` | Write | Resize a loose or indexed GUI layout to explicit width and height with a dry run |
-| `kq_ltr_edit` | `kq ltr-edit` | Write | Edit selected KotOR name probabilities with an output path and dry run |
+| `kq_ltr_edit` | `kq ltr-edit` | Write | Edit selected KotOR name probabilities from a loose or indexed LTR with an output path and dry run |
 | `kq_txi_set` | `kq txi-set` | Write | Set a scalar or coordinate block in loose or indexed TXI, or edit native TPC metadata with `embedded: true` |
 | `kq_path_build` | `kq path-build` | Write | Build a native PTH from ordered navigation points and directed edges |
 | `kq_model_build` | `kq model-build` | Write | Build matching static PC Odyssey MDL and MDX resources with optional lightmap coordinates |

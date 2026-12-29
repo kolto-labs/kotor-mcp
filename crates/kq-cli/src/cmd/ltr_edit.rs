@@ -3,12 +3,15 @@ use std::{fs, io, path::PathBuf};
 use anyhow::{Context, Result};
 use kq_edit::{ltr, write_to_file};
 
-use crate::{exit, Ctx};
+use crate::{exit, read::read_named, Ctx};
 
 #[derive(clap::Args)]
 pub struct Args {
-    /// Existing KotOR LTR file.
+    /// A KotOR LTR path or resource name in the install.
     input: PathBuf,
+    /// Read the LTR from this indexed container.
+    #[arg(long)]
+    from: Option<String>,
     /// Probability edits as a JSON array, @FILE, or - for stdin.
     #[arg(value_name = "JSON|@FILE|-")]
     edits: String,
@@ -24,8 +27,18 @@ pub struct Args {
 }
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
-    let source =
-        fs::read(&args.input).with_context(|| format!("reading {}", args.input.display()))?;
+    let (source, bytes) =
+        if args.from.is_none() && (args.input.is_file() || args.input.components().count() > 1) {
+            let bytes = fs::read(&args.input)
+                .with_context(|| format!("reading {}", args.input.display()))?;
+            (args.input.display().to_string(), bytes)
+        } else {
+            let target = args
+                .input
+                .to_str()
+                .context("indexed resource names must be UTF-8")?;
+            read_named(ctx, target, args.from.as_deref(), "ltr")?
+        };
     let edits = if args.edits == "-" {
         io::read_to_string(io::stdin().lock()).context("reading LTR edits from stdin")?
     } else if let Some(path) = args.edits.strip_prefix('@') {
@@ -34,7 +47,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         args.edits
     };
     let edits: Vec<_> = serde_json::from_str(&edits).context("parsing LTR edits")?;
-    let (encoded, changes) = ltr::edit_probabilities(&source, &edits)?;
+    let (encoded, changes) = ltr::edit_probabilities(&bytes, &edits)?;
     let backup = if args.dry_run {
         None
     } else {
@@ -62,6 +75,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         }
     } else {
         ctx.out.json_value(&serde_json::json!({
+            "source": source,
             "dry_run": args.dry_run,
             "output": args.output,
             "backup": backup,
