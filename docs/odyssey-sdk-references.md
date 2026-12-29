@@ -1,7 +1,9 @@
 # References for Odyssey authoring and validation
 
 The [PyKotor and Holocron parity tracker](https://github.com/kolto-labs/kotor-mcp/issues/14)
-records which native workflows kq has implemented. Use the references below
+records which native workflows kq has implemented. For the layered crate
+design shared by the CLI, MCP server, and future GUI SDK, see
+[Odyssey SDK layered architecture](odyssey-sdk-architecture.md). Use the references below
 to choose how to check the next change.
 
 ## Odyssey tools
