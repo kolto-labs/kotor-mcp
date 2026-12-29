@@ -365,7 +365,7 @@ source = "git+https://github.com/kolto-labs/bioware-formats?rev=c730550ec97c7ccd
 
 [[package]]
 name = "kq-cli"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "aurora-formats",

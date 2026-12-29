@@ -18,6 +18,26 @@
 * accept `cat --module ROOT --tag TAG --type EXT` for typed placed GIT objects
 * accept standalone resource/archive paths in `cat --from` without installation discovery
 
+## [0.6.0](https://github.com/kolto-labs/kotor-mcp/compare/v0.5.0...v0.6.0) (2026-12-29)
+
+
+### Features
+
+* **3d:** add glTF/GLB export and Wavefront OBJ import ([#306](https://github.com/kolto-labs/kotor-mcp/issues/306)) ([0852e35](https://github.com/kolto-labs/kotor-mcp/commit/0852e35c897ce24c3ac8c0360cd3abd770d232f0))
+* **3d:** add glTF/GLB import for models, walkmeshes, and odyssey-sdk ([#313](https://github.com/kolto-labs/kotor-mcp/issues/313)) ([c930557](https://github.com/kolto-labs/kotor-mcp/commit/c930557e12759306d5a08d6f6ec9f68f5c99d4f1))
+* **edit:** add area-build and broader blueprint fields with round-trip extractors ([#311](https://github.com/kolto-labs/kotor-mcp/issues/311)) ([9752ad2](https://github.com/kolto-labs/kotor-mcp/commit/9752ad2287b1e2edbdc4ab4acecd179fef759888))
+* **kit:** add door-hook snapping and missing-asset diagnostics ([#312](https://github.com/kolto-labs/kotor-mcp/issues/312)) ([02a7919](https://github.com/kolto-labs/kotor-mcp/commit/02a791999951cb2eb31091a7cb697b661f3a384b))
+* **kit:** add kit-build Z rotation and kit-export missing-model diagnostics ([#309](https://github.com/kolto-labs/kotor-mcp/issues/309)) ([e9b94e0](https://github.com/kolto-labs/kotor-mcp/commit/e9b94e0949f511cd1696a862bde4da71767d510e))
+* **module:** add kq module-build and kq_module_build scaffolding ([#307](https://github.com/kolto-labs/kotor-mcp/issues/307)) ([26def22](https://github.com/kolto-labs/kotor-mcp/commit/26def2262a5d4c8fed5ccc0741d94ce71bfc284a))
+* **obj:** export Odyssey models and walkmeshes to Wavefront OBJ ([#303](https://github.com/kolto-labs/kotor-mcp/issues/303)) ([0b96b1d](https://github.com/kolto-labs/kotor-mcp/commit/0b96b1d4fa886c8f5cdae9582ded77bbd7d358e6))
+* preserve ERF build stamps in ordered typed JSON ([#298](https://github.com/kolto-labs/kotor-mcp/issues/298)) ([6bfbb25](https://github.com/kolto-labs/kotor-mcp/commit/6bfbb25e9721174c9ef86a222197cf076db25c16))
+* **scene:** list, transform, and remove placed GIT entities ([#301](https://github.com/kolto-labs/kotor-mcp/issues/301)) ([7819176](https://github.com/kolto-labs/kotor-mcp/commit/781917683d6422179e90b24817c3a4457360a7a9))
+
+
+### Bug Fixes
+
+* validate Windows archive extraction names ([#297](https://github.com/kolto-labs/kotor-mcp/issues/297)) ([7e635d2](https://github.com/kolto-labs/kotor-mcp/commit/7e635d2f52f18dd872a4a3e32c562f434c093751))
+
 ## [0.5.0](https://github.com/kolto-labs/kotor-mcp/compare/v0.4.0...v0.5.0) (2026-12-29)
 
 
