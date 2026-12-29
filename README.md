@@ -1844,6 +1844,9 @@ entries in their original order, including repeated names and names that
 differ only by case. Each entry keeps its own payload and numeric resource
 type. Keep the marker when editing the export. Older exports can opt in
 by adding it if every resource has a numeric `res_type`.
+In ordered mode, optional numeric metadata defaults to zero when omitted.
+An invalid value, such as `reserved_erf: 65536`, causes the import to fail
+before writing the archive.
 
 ### Bring an edited GFF into a module
 

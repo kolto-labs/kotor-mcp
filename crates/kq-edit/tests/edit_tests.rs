@@ -420,6 +420,88 @@ fn typed_archives_preserve_observed_names_and_accept_legacy_input() {
 }
 
 #[test]
+fn ordered_archive_rejects_invalid_wire_metadata() {
+    let ordered = serde_json::json!({
+        "schema": SCHEMA_VERSION,
+        "format": "ARCHIVE",
+        "ordered_directory": true,
+        "kind": "mod",
+        "loc_string_strref": u32::MAX,
+        "rim_unknown": u32::MAX,
+        "loc_strings": [{"language_id": u32::MAX, "text": "Fixture"}],
+        "resources": [{
+            "resref": "room",
+            "res_type": 0,
+            "reserved_erf": u16::MAX,
+            "reserved_rim": u16::MAX,
+            "data_base64": "AQ==",
+        }],
+    });
+    let decoded = to_typed_json(&from_typed_json(&ordered).unwrap());
+    assert_eq!(decoded["loc_string_strref"], u32::MAX);
+    assert_eq!(decoded["rim_unknown"], u32::MAX);
+    assert_eq!(decoded["loc_strings"], ordered["loc_strings"]);
+    assert_eq!(decoded["resources"][0]["reserved_erf"], u16::MAX);
+    assert_eq!(decoded["resources"][0]["reserved_rim"], u16::MAX);
+
+    let mut defaults = ordered.clone();
+    for (pointer, field, value) in [
+        (
+            "/resources/0/reserved_erf",
+            "reserved_erf",
+            serde_json::json!(65536),
+        ),
+        (
+            "/resources/0/reserved_rim",
+            "reserved_rim",
+            serde_json::json!(false),
+        ),
+        (
+            "/loc_string_strref",
+            "loc_string_strref",
+            serde_json::json!(-1),
+        ),
+        (
+            "/rim_unknown",
+            "rim_unknown",
+            serde_json::json!(4294967296_u64),
+        ),
+        (
+            "/loc_strings/0/language_id",
+            "language_id",
+            serde_json::json!("1"),
+        ),
+    ] {
+        let mut malformed = ordered.clone();
+        *malformed.pointer_mut(pointer).unwrap() = value;
+        let error = from_typed_json(&malformed)
+            .err()
+            .expect("invalid ordered metadata");
+        assert!(error.to_string().contains(field), "{error}");
+        malformed
+            .as_object_mut()
+            .unwrap()
+            .remove("ordered_directory");
+        let legacy = to_typed_json(&from_typed_json(&malformed).unwrap());
+        assert_eq!(legacy.pointer(pointer).unwrap(), 0);
+
+        let (parent, key) = pointer.rsplit_once('/').unwrap();
+        defaults
+            .pointer_mut(parent)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+    }
+    let defaults = to_typed_json(&from_typed_json(&defaults).unwrap());
+    assert_eq!(defaults["loc_string_strref"], 0);
+    assert_eq!(defaults["rim_unknown"], 0);
+    assert_eq!(defaults["loc_strings"][0]["language_id"], 0);
+    assert_eq!(defaults["resources"][0]["reserved_erf"], 0);
+    assert_eq!(defaults["resources"][0]["reserved_rim"], 0);
+}
+
+#[test]
 fn typed_archive_round_trip_keeps_repeated_directory_entries_in_order() {
     use odyssey_formats::erf::{ArchiveDirectory, LocString, Resource};
     use odyssey_formats::latin1::decode_nul_terminated;
