@@ -1680,9 +1680,18 @@ For example, this previews an edit to the LTR named `names` in a game install.
 kq -i ./game ltr-edit names.ltr '[{"position":"start","letter":"a","chance":0.75}]' -o ./names.ltr --dry-run
 ```
 
-Use `--from` to select a specific indexed container. The MCP tool
-`kq_ltr_edit` accepts the same selection through `input` and `from`.
-Remove `--dry-run` to write the edited loose file. The source archive is read only.
+Use `--from` to select a specific indexed container. Use `-o` for a loose
+file or `--to override` or `--to module:<name>` to write into an install.
+To edit the copy inside a module even when an Override copy exists, select the
+same module explicitly on both sides.
+
+```sh
+kq -i ./game ltr-edit names.ltr '[{"position":"start","letter":"a","chance":0.75}]' --from study.mod --to module:study --dry-run
+```
+
+Remove `--dry-run` to apply the edit. Updating an existing module creates a
+backup unless you pass `--no-backup`. The MCP tool `kq_ltr_edit` accepts
+`install`, `input`, `from`, and either `output` or `to`.
 
 Containers (`key` `bif` `erf` `mod` `sav` `rim` `hak`) are indexed, not
 printed as a blob — `kq ls` lists what is inside them.

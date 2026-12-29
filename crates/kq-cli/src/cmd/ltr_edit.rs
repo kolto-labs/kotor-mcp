@@ -1,9 +1,14 @@
 use std::{fs, io, path::PathBuf};
 
 use anyhow::{Context, Result};
-use kq_edit::{ltr, write_to_file};
+use kq_edit::{ltr, write_resource_to_install, write_to_file};
 
-use crate::{exit, read::read_named, Ctx};
+use crate::{
+    edit_target::{parse_dest, require_install_root, valid_resref_filename, TargetOrigin},
+    exit,
+    read::read_named,
+    Ctx,
+};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -16,8 +21,16 @@ pub struct Args {
     #[arg(value_name = "JSON|@FILE|-")]
     edits: String,
     /// Destination LTR file.
-    #[arg(short = 'o', long)]
-    output: PathBuf,
+    #[arg(
+        short = 'o',
+        long,
+        required_unless_present = "to",
+        conflicts_with = "to"
+    )]
+    output: Option<PathBuf>,
+    /// Install destination: `override` or `module:<name>`.
+    #[arg(long)]
+    to: Option<String>,
     /// Validate the edits and report the original values without writing.
     #[arg(long)]
     dry_run: bool,
@@ -48,17 +61,46 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     };
     let edits: Vec<_> = serde_json::from_str(&edits).context("parsing LTR edits")?;
     let (encoded, changes) = ltr::edit_probabilities(&bytes, &edits)?;
-    let backup = if args.dry_run {
-        None
+    let (output, backup) = if let Some(destination) = &args.to {
+        let dest = parse_dest(destination)?;
+        let root = require_install_root(ctx, &TargetOrigin::Indexed { install_root: None })?;
+        let stem = args
+            .input
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .context("install resource names must be UTF-8")?;
+        let (filename, _) = valid_resref_filename(&format!("{stem}.ltr"))?;
+        if args.dry_run {
+            (PathBuf::from(format!("{destination}/{filename}")), None)
+        } else {
+            let report = write_resource_to_install(
+                &root,
+                &dest,
+                &filename,
+                &encoded,
+                args.no_backup,
+                false,
+            )?;
+            if let Some(shadow) = &report.shadowed_by {
+                crate::output::warn(format!("{filename} is shadowed by {shadow}"));
+            }
+            (report.written, report.backup)
+        }
     } else {
-        write_to_file(&args.output, &encoded, args.no_backup)?.backup
+        let output = args.output.context("specify --output or --to")?;
+        let backup = if args.dry_run {
+            None
+        } else {
+            write_to_file(&output, &encoded, args.no_backup)?.backup
+        };
+        (output, backup)
     };
     if ctx.out.text {
         println!(
             "{} {} probabilities in {}",
             if args.dry_run { "Would set" } else { "Set" },
             changes.len(),
-            args.output.display()
+            output.display()
         );
         for change in changes {
             println!(
@@ -77,7 +119,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         ctx.out.json_value(&serde_json::json!({
             "source": source,
             "dry_run": args.dry_run,
-            "output": args.output,
+            "output": output,
             "backup": backup,
             "changes": changes,
         }))?;
