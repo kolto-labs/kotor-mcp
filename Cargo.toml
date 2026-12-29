@@ -3,7 +3,6 @@ resolver = "2"
 members = ["crates/kq-format", "crates/kq-index", "crates/kq-cli", "crates/kq-ncs", "crates/kq-edit", "crates/kq-reconstruct"]
 
 [workspace.package]
-version = "0.1.0"
 edition = "2021"
 rust-version = "1.82"
 license = "MIT"
