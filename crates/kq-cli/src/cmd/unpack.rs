@@ -79,6 +79,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             !name.contains(['/', '\\', ':', '\0']),
             "invalid archive member filename: {name}"
         );
+        ensure!(
+            !cfg!(windows) || valid_windows_filename(&name),
+            "invalid Windows archive member filename: {name:?}"
+        );
         if is_key {
             ensure!(
                 names.insert(name.clone()),
@@ -148,6 +152,32 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     } else {
         exit::OK
     })
+}
+
+fn valid_windows_filename(name: &str) -> bool {
+    if name.is_empty()
+        || name.ends_with(['.', ' '])
+        || name.bytes().any(|byte| byte < b' ')
+        || name.contains(['<', '>', ':', '"', '/', '\\', '|', '?', '*'])
+    {
+        return false;
+    }
+
+    // Device names remain reserved when followed by an extension.
+    let stem = name
+        .split_once('.')
+        .map_or(name, |(stem, _)| stem)
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return false;
+    }
+    !stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|suffix| {
+            matches!(suffix.as_bytes(), [b'1'..=b'9']) || matches!(suffix, "¹" | "²" | "³")
+        })
 }
 
 fn matches(filter: Option<&str>, resref: &str, restype: ResType) -> bool {
@@ -246,4 +276,52 @@ fn resolve_archive_path(ctx: &Ctx, spec: &str) -> Result<PathBuf> {
         }
     }
     bail!("archive `{spec}` not found on disk or in install");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_windows_filename;
+
+    #[test]
+    fn windows_filenames_reject_reserved_device_names() {
+        for stem in ["cOn", "PrN", "aUx", "NuL"] {
+            assert!(!valid_windows_filename(stem), "{stem}");
+            assert!(!valid_windows_filename(&format!("{stem}.tar.gz")), "{stem}");
+        }
+        for prefix in ["cOm", "LpT"] {
+            for digit in ['1', '2', '3', '4', '5', '6', '7', '8', '9', '¹', '²', '³'] {
+                let name = format!("{prefix}{digit}");
+                assert!(!valid_windows_filename(&name), "{name}");
+                assert!(!valid_windows_filename(&format!("{name}.utc")), "{name}");
+            }
+        }
+        assert!(!valid_windows_filename("COM1 .utc"));
+    }
+
+    #[test]
+    fn windows_filenames_reject_invalid_characters_and_endings() {
+        for character in ('\0'..='\u{1f}').chain(['<', '>', ':', '"', '/', '\\', '|', '?', '*']) {
+            let name = format!("a{character}b.utc");
+            assert!(!valid_windows_filename(&name), "{name:?}");
+        }
+        for name in ["", ".", "..", "resource.", "resource.utc "] {
+            assert!(!valid_windows_filename(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn windows_filenames_accept_unicode_and_non_device_names() {
+        for name in [
+            "señor.utc",
+            "測試.utc",
+            "café ¹.uti",
+            ".resource",
+            "NULled.ifo",
+            "COM0.utc",
+            "LPT10.utc",
+            "COM⁴.utc",
+        ] {
+            assert!(valid_windows_filename(name), "{name}");
+        }
+    }
 }
