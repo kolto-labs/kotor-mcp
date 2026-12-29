@@ -12,11 +12,11 @@ use crate::{edit_target::print_write_report, exit, Ctx};
 
 #[derive(clap::Args)]
 pub struct Args {
-    /// Walkmesh source JSON, ASCII, or Wavefront OBJ file (`-` reads stdin).
+    /// Walkmesh source JSON, ASCII, Wavefront OBJ, glTF 2.0 JSON, or binary GLB v2 file (`-` reads stdin).
     #[arg(value_name = "FILE")]
     file: String,
 
-    /// ASCII supports area WOK, placeable PWK, and combined MDLOps DWK input; OBJ supports WOK, DWK, and PWK.
+    /// ASCII supports area WOK, placeable PWK, and combined MDLOps DWK input; OBJ, glTF, and GLB support WOK, DWK, and PWK.
     #[arg(long, value_enum, default_value = "json")]
     input_format: InputFormat,
 
@@ -42,6 +42,18 @@ enum InputFormat {
     Json,
     Ascii,
     Obj,
+    Gltf,
+    Glb,
+}
+
+fn read_bytes(file: &str) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    if file == "-" {
+        stdin().lock().read_to_end(&mut bytes)?;
+    } else {
+        bytes = std::fs::read(file).with_context(|| format!("reading {file}"))?;
+    }
+    Ok(bytes)
 }
 
 fn read_ascii(file: &str) -> Result<String> {
@@ -85,6 +97,14 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                     kq_edit::obj_import::walkmesh_from_obj(&read_ascii(&args.file)?)
                         .with_context(|| format!("parsing OBJ WOK from {}", args.file))?
                 }
+                InputFormat::Gltf => {
+                    kq_edit::gltf_import::parse_gltf_to_walkmesh(&read_bytes(&args.file)?)
+                        .with_context(|| format!("parsing glTF WOK from {}", args.file))?
+                }
+                InputFormat::Glb => {
+                    kq_edit::gltf_import::parse_glb_to_walkmesh(&read_bytes(&args.file)?)
+                        .with_context(|| format!("parsing GLB WOK from {}", args.file))?
+                }
             };
             (
                 source.encode()?,
@@ -109,6 +129,14 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 InputFormat::Obj => {
                     kq_edit::obj_import::object_walkmesh_from_obj(&read_ascii(&args.file)?)
                         .with_context(|| format!("parsing OBJ {extension} from {}", args.file))?
+                }
+                InputFormat::Gltf => {
+                    kq_edit::gltf_import::parse_gltf_to_object_walkmesh(&read_bytes(&args.file)?)
+                        .with_context(|| format!("parsing glTF {extension} from {}", args.file))?
+                }
+                InputFormat::Glb => {
+                    kq_edit::gltf_import::parse_glb_to_object_walkmesh(&read_bytes(&args.file)?)
+                        .with_context(|| format!("parsing GLB {extension} from {}", args.file))?
                 }
             };
             (

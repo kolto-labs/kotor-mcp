@@ -15,6 +15,7 @@ pub mod encounter;
 pub mod error;
 pub mod faction;
 mod fresh_root;
+pub mod gltf_import;
 pub mod gui;
 pub mod install;
 pub mod item;

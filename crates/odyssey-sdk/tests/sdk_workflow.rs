@@ -112,6 +112,28 @@ fn sdk_end_to_end_k1_workflow() {
         .expect("export_model_glb");
     assert_valid_glb(&model_glb);
 
+    // Verify all 3D imports for the model (round-trip OBJ, glTF, GLB).
+    let imported_model_obj = project
+        .import_model_obj(&model_obj, "platform")
+        .expect("import_model_obj");
+    assert!(!imported_model_obj.vertices.is_empty());
+    assert!(!imported_model_obj.triangles.is_empty());
+
+    let imported_model_gltf = project
+        .import_model_gltf(model_gltf.as_bytes(), "platform")
+        .expect("import_model_gltf");
+    assert!(!imported_model_gltf.vertices.is_empty());
+    assert!(!imported_model_gltf.triangles.is_empty());
+
+    let imported_model_glb = project
+        .import_model_glb(&model_glb, "platform")
+        .expect("import_model_glb");
+    assert_eq!(
+        imported_model_glb.vertices.len(),
+        imported_model_gltf.vertices.len()
+    );
+    assert_eq!(imported_model_glb.triangles, imported_model_gltf.triangles);
+
     // Verify all 3D exports for the walkmesh.
     let wok_path = Path::new("platform.wok");
     let wok_obj = project
@@ -129,6 +151,35 @@ fn sdk_end_to_end_k1_workflow() {
         .export_walkmesh_glb(&wok_bytes, wok_path)
         .expect("export_walkmesh_glb");
     assert_valid_glb(&wok_glb);
+
+    // Verify all 3D imports for the walkmesh (round-trip OBJ, glTF, GLB).
+    let imported_wok_obj = project
+        .import_walkmesh_obj(&wok_obj)
+        .expect("import_walkmesh_obj");
+    assert!(!imported_wok_obj
+        .encode()
+        .expect("encode obj wok")
+        .is_empty());
+
+    let imported_wok_gltf = project
+        .import_walkmesh_gltf(wok_gltf.as_bytes())
+        .expect("import_walkmesh_gltf");
+    let encoded_gltf_wok = imported_wok_gltf.encode().expect("encode gltf wok");
+    assert!(!encoded_gltf_wok.is_empty());
+
+    let imported_wok_glb = project
+        .import_walkmesh_glb(&wok_glb)
+        .expect("import_walkmesh_glb");
+    let encoded_glb_wok = imported_wok_glb.encode().expect("encode glb wok");
+    assert_eq!(encoded_glb_wok, encoded_gltf_wok);
+    assert_eq!(
+        imported_wok_glb.vertices.len(),
+        imported_wok_obj.vertices.len()
+    );
+    assert_eq!(
+        imported_wok_glb.triangles.len(),
+        imported_wok_obj.triangles.len()
+    );
 
     // Empty walkmesh label falls back safely without panicking.
     let unnamed_obj = project
@@ -235,6 +286,12 @@ fn sdk_end_to_end_k1_workflow() {
     assert!(project
         .export_walkmesh_glb(b"not a walkmesh", wok_path)
         .is_err());
+    assert!(project.import_model_obj("v 0 0 0\n", "bad").is_err());
+    assert!(project.import_model_gltf(b"not json", "bad").is_err());
+    assert!(project.import_model_glb(b"glTF", "bad").is_err());
+    assert!(project.import_walkmesh_obj("v 0 0 0\n").is_err());
+    assert!(project.import_walkmesh_gltf(b"not json").is_err());
+    assert!(project.import_walkmesh_glb(b"glTF").is_err());
     assert!(project
         .remove_entity(&mut git, EntityKind::Trigger, 0)
         .is_err());
@@ -285,6 +342,13 @@ fn sdk_edge_cases_and_reexports() {
         let _ = std::any::TypeId::of::<odyssey_sdk::kq_format::ResType>();
         let _ = std::any::TypeId::of::<odyssey_sdk::kq_index::Game>();
         let _ = std::any::TypeId::of::<odyssey_sdk::kq_edit::EditError>();
+        let _ = std::any::TypeId::of::<odyssey_sdk::StaticMesh>();
+        let _ = std::any::TypeId::of::<odyssey_sdk::MeshVertex>();
+        let _ = std::any::TypeId::of::<odyssey_sdk::MeshLightmap>();
+        let _ = std::any::TypeId::of::<odyssey_sdk::WalkmeshSource>();
+        let _ = std::any::TypeId::of::<odyssey_sdk::WalkmeshTriangle>();
+        let _ = std::any::TypeId::of::<odyssey_sdk::ObjectWalkmeshSource>();
+        let _ = std::any::TypeId::of::<odyssey_sdk::ObjectWalkmeshTriangle>();
         let _ = std::any::TypeId::of::<odyssey_sdk::aurora_formats::tlk::TlkFile>();
         let _ = std::any::TypeId::of::<odyssey_sdk::odyssey_formats::gff::GffFile>();
     };

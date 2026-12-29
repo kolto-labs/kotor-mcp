@@ -6273,6 +6273,227 @@ fn mcp_obj_roundtrip_builds_model_and_walkmesh() {
 }
 
 #[test]
+fn mcp_gltf_and_glb_roundtrip_builds_model_and_walkmesh() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("k1");
+    let init = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game": "k1", "output": root}),
+        )],
+    );
+    assert_eq!(init[0]["result"]["isError"], false, "{init:?}");
+
+    for format in ["gltf", "glb"] {
+        let mdl_path = dir.path().join(format!("platform.{format}"));
+        let wok_path = dir.path().join(format!("platform_wok.{format}"));
+        for (resref, out) in [("platform.mdl", &mdl_path), ("platform.wok", &wok_path)] {
+            let exported = Command::new(env!("CARGO_BIN_EXE_kq"))
+                .arg("-i")
+                .arg(&root)
+                .args(["cat", resref, "--from", "study.mod", "--format", format])
+                .output()
+                .unwrap();
+            assert!(exported.status.success(), "{exported:?}");
+            std::fs::write(out, &exported.stdout).unwrap();
+        }
+
+        let mcp_mdl_dir = dir.path().join(format!("mcp-mdl-{format}"));
+        let cli_mdl_dir = dir.path().join(format!("cli-mdl-{format}"));
+        let mcp_wok = dir.path().join(format!("mcp-{format}.wok"));
+        let cli_wok = dir.path().join(format!("cli-{format}.wok"));
+
+        // dry_run previews without writing files.
+        let preview = session(
+            &root,
+            &[
+                call(
+                    2,
+                    "kq_model_build",
+                    json!({
+                        "game": "k1",
+                        "input": mdl_path,
+                        "input_format": format,
+                        "output": mcp_mdl_dir,
+                        "dry_run": true,
+                    }),
+                ),
+                call(
+                    3,
+                    "kq_walkmesh_build",
+                    json!({
+                        "file": wok_path,
+                        "input_format": format,
+                        "output": mcp_wok,
+                        "dry_run": true,
+                        "no_backup": true,
+                    }),
+                ),
+            ],
+        );
+        assert_eq!(preview[0]["result"]["isError"], false, "{:?}", preview[0]);
+        assert_eq!(preview[1]["result"]["isError"], false, "{:?}", preview[1]);
+        assert!(!mcp_mdl_dir.exists());
+        assert!(!mcp_wok.exists());
+
+        // Real MCP builds.
+        let replies = session(
+            &root,
+            &[
+                call(
+                    4,
+                    "kq_model_build",
+                    json!({
+                        "game": "k1",
+                        "input": mdl_path,
+                        "input_format": format,
+                        "output": mcp_mdl_dir,
+                    }),
+                ),
+                call(
+                    5,
+                    "kq_walkmesh_build",
+                    json!({
+                        "file": wok_path,
+                        "input_format": format,
+                        "output": mcp_wok,
+                        "no_backup": true,
+                    }),
+                ),
+            ],
+        );
+        assert_eq!(replies[0]["result"]["isError"], false, "{:?}", replies[0]);
+        assert_eq!(replies[1]["result"]["isError"], false, "{:?}", replies[1]);
+
+        // Matching CLI builds.
+        let cli_mdl = Command::new(env!("CARGO_BIN_EXE_kq"))
+            .args(["model-build", "--game", "k1", "--input"])
+            .arg(&mdl_path)
+            .args(["--input-format", format, "--output"])
+            .arg(&cli_mdl_dir)
+            .output()
+            .unwrap();
+        assert!(cli_mdl.status.success(), "{cli_mdl:?}");
+        let cli_report: serde_json::Value = serde_json::from_slice(&cli_mdl.stdout).unwrap();
+        let mcp_report: serde_json::Value =
+            serde_json::from_str(replies[0]["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(mcp_report["mdl"], cli_report["mdl"]);
+        assert_eq!(mcp_report["mdx"], cli_report["mdx"]);
+        for key in ["mdl", "mdx"] {
+            let name = cli_report[key].as_str().unwrap();
+            assert_eq!(
+                std::fs::read(mcp_mdl_dir.join(name)).unwrap(),
+                std::fs::read(cli_mdl_dir.join(name)).unwrap(),
+                "{format} {key} mismatch between MCP and CLI"
+            );
+        }
+
+        let cli_w = Command::new(env!("CARGO_BIN_EXE_kq"))
+            .args(["walkmesh-build"])
+            .arg(&wok_path)
+            .args(["--input-format", format, "-o"])
+            .arg(&cli_wok)
+            .arg("--no-backup")
+            .output()
+            .unwrap();
+        assert!(cli_w.status.success(), "{cli_w:?}");
+        assert_eq!(
+            std::fs::read(&mcp_wok).unwrap(),
+            std::fs::read(&cli_wok).unwrap(),
+            "{format} wok mismatch between MCP and CLI"
+        );
+
+        // Verify rebuilt MDL/MDX and WOK decode cleanly as valid binary resources.
+        let mdl_name = cli_report["mdl"].as_str().unwrap();
+        let mdx_name = cli_report["mdx"].as_str().unwrap();
+        let rebuilt_mdl = std::fs::read(mcp_mdl_dir.join(mdl_name)).unwrap();
+        let rebuilt_mdx = std::fs::read(mcp_mdl_dir.join(mdx_name)).unwrap();
+        let parsed_mdl =
+            kq_format::mdl::read_with_mdx(&rebuilt_mdl, &rebuilt_mdx, &mcp_mdl_dir.join(mdl_name))
+                .expect("rebuilt MDL/MDX must decode cleanly");
+        assert!(!parsed_mdl.name.is_empty());
+
+        let rebuilt_wok = std::fs::read(&mcp_wok).unwrap();
+        let parsed_wok =
+            kq_format::bwm::read(&rebuilt_wok, &mcp_wok).expect("rebuilt WOK must decode cleanly");
+        assert!(!parsed_wok.vertices.is_empty());
+        assert!(!parsed_wok.faces.is_empty());
+
+        // Compare rebuilt WOK vertex/face counts against original Sky Study platform.wok.
+        let orig_wok_export = Command::new(env!("CARGO_BIN_EXE_kq"))
+            .arg("-i")
+            .arg(&root)
+            .args([
+                "cat",
+                "platform.wok",
+                "--from",
+                "study.mod",
+                "--format",
+                "json",
+            ])
+            .output()
+            .unwrap();
+        assert!(orig_wok_export.status.success());
+        let orig_wok_json: serde_json::Value =
+            serde_json::from_slice(&orig_wok_export.stdout).unwrap();
+        let orig_verts = orig_wok_json["content"]["vertices"]
+            .as_array()
+            .unwrap()
+            .len();
+        let orig_faces = orig_wok_json["content"]["faces"].as_array().unwrap().len();
+        assert_eq!(parsed_wok.vertices.len(), orig_verts);
+        assert_eq!(parsed_wok.faces.len(), orig_faces);
+
+        // Verify .dwk and .pwk outputs round-trip identically via CLI and MCP.
+        for ext in ["dwk", "pwk"] {
+            let mcp_obj = dir.path().join(format!("mcp-{format}.{ext}"));
+            let cli_obj = dir.path().join(format!("cli-{format}.{ext}"));
+            let mcp_reply = session(
+                &root,
+                &[call(
+                    6,
+                    "kq_walkmesh_build",
+                    json!({
+                        "file": wok_path,
+                        "input_format": format,
+                        "output": mcp_obj,
+                        "no_backup": true,
+                    }),
+                )],
+            );
+            assert_eq!(
+                mcp_reply[0]["result"]["isError"], false,
+                "{:?}",
+                mcp_reply[0]
+            );
+            let cli_obj_out = Command::new(env!("CARGO_BIN_EXE_kq"))
+                .args(["walkmesh-build"])
+                .arg(&wok_path)
+                .args(["--input-format", format, "-o"])
+                .arg(&cli_obj)
+                .arg("--no-backup")
+                .output()
+                .unwrap();
+            assert!(cli_obj_out.status.success(), "{cli_obj_out:?}");
+            let mcp_bytes = std::fs::read(&mcp_obj).unwrap();
+            assert_eq!(
+                mcp_bytes,
+                std::fs::read(&cli_obj).unwrap(),
+                "{format} {ext} mismatch between MCP and CLI"
+            );
+            let parsed_obj = kq_format::bwm::read(&mcp_bytes, &mcp_obj)
+                .expect("rebuilt object walkmesh must decode cleanly");
+            assert_eq!(parsed_obj.walkmesh_type, 0);
+            assert_eq!(parsed_obj.vertices.len(), orig_verts);
+            assert_eq!(parsed_obj.faces.len(), orig_faces);
+        }
+    }
+}
+
+#[test]
 fn mcp_module_build_matches_cli_for_k1_and_k2() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("k1");
