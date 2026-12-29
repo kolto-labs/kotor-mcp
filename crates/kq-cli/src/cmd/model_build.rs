@@ -16,7 +16,7 @@ pub struct Args {
     /// Path to the JSON or ASCII input.
     #[arg(long, value_name = "FILE")]
     input: PathBuf,
-    /// Use json for a single mesh, ascii for Odyssey source, or model-json for a decoded MDL.
+    /// Use json for a single mesh, ascii for Odyssey source, model-json for a decoded MDL, or obj for Wavefront OBJ.
     #[arg(long, value_enum, default_value = "json")]
     input_format: InputFormat,
     /// PC binary parent named by the ASCII or model-json input.
@@ -62,6 +62,7 @@ enum InputFormat {
     Json,
     Ascii,
     ModelJson,
+    Obj,
 }
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
@@ -80,7 +81,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         !args.preserve_mesh_statistics || matches!(args.input_format, InputFormat::ModelJson),
         "--preserve-mesh-statistics requires model-json input"
     );
-    if matches!(args.input_format, InputFormat::Json) {
+    if matches!(args.input_format, InputFormat::Json | InputFormat::Obj) {
         anyhow::ensure!(
             args.supermodel.is_none(),
             "--supermodel requires ascii or model-json input"
@@ -151,6 +152,18 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         InputFormat::Json => {
             let mesh: StaticMesh = serde_json::from_slice(&bytes)
                 .with_context(|| format!("reading mesh JSON from {}", args.input.display()))?;
+            model_build(game, &mesh, &args.output, args.dry_run)?
+        }
+        InputFormat::Obj => {
+            let fallback = args
+                .input
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("mesh");
+            let text = std::str::from_utf8(&bytes)
+                .with_context(|| format!("decoding OBJ UTF-8 from {}", args.input.display()))?;
+            let mesh = kq_edit::obj_import::static_mesh_from_obj(text, fallback)
+                .with_context(|| format!("parsing Wavefront OBJ from {}", args.input.display()))?;
             model_build(game, &mesh, &args.output, args.dry_run)?
         }
         InputFormat::Ascii => model_build_ascii_with_statistics(

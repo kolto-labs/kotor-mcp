@@ -6081,3 +6081,193 @@ fn mcp_cat_obj_exports_generated_model_and_walkmesh() {
         }
     }
 }
+
+#[test]
+fn mcp_cat_gltf_and_glb_export_generated_assets() {
+    use base64::Engine;
+
+    let dir = tempfile::tempdir().unwrap();
+    for game in ["k1", "k2"] {
+        let root = dir.path().join(game);
+        let init = session(
+            dir.path(),
+            &[call(
+                1,
+                "kq_init_game",
+                json!({"game": game, "output": root}),
+            )],
+        );
+        assert_eq!(init[0]["result"]["isError"], false, "{init:?}");
+
+        for resref in ["platform.mdl", "platform.wok"] {
+            let replies = session(
+                &root,
+                &[
+                    call(
+                        2,
+                        "kq_cat",
+                        json!({"resref": resref, "from": "study.mod", "format": "gltf"}),
+                    ),
+                    call(
+                        3,
+                        "kq_cat",
+                        json!({"resref": resref, "from": "study.mod", "format": "glb"}),
+                    ),
+                ],
+            );
+            assert_eq!(
+                replies[0]["result"]["isError"], false,
+                "{game} {resref} gltf"
+            );
+            assert_eq!(
+                replies[1]["result"]["isError"], false,
+                "{game} {resref} glb"
+            );
+            assert_eq!(
+                replies[0]["result"]["structuredContent"]["asset"]["version"],
+                "2.0"
+            );
+
+            let cli_gltf = Command::new(env!("CARGO_BIN_EXE_kq"))
+                .arg("-i")
+                .arg(&root)
+                .args(["cat", resref, "--from", "study.mod", "--format", "gltf"])
+                .output()
+                .unwrap();
+            assert!(cli_gltf.status.success());
+            let cli_doc: Value = serde_json::from_slice(&cli_gltf.stdout).unwrap();
+            assert_eq!(cli_doc, replies[0]["result"]["structuredContent"]);
+
+            let glb_b64 = replies[1]["result"]["structuredContent"]["glb_base64"]
+                .as_str()
+                .unwrap();
+            let mcp_glb = base64::engine::general_purpose::STANDARD
+                .decode(glb_b64)
+                .unwrap();
+            assert_eq!(&mcp_glb[0..4], b"glTF");
+            let cli_glb = Command::new(env!("CARGO_BIN_EXE_kq"))
+                .arg("-i")
+                .arg(&root)
+                .args(["cat", resref, "--from", "study.mod", "--format", "glb"])
+                .output()
+                .unwrap();
+            assert!(cli_glb.status.success());
+            assert_eq!(cli_glb.stdout, mcp_glb);
+        }
+    }
+}
+
+#[test]
+fn mcp_obj_roundtrip_builds_model_and_walkmesh() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("k1");
+    let init = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game": "k1", "output": root}),
+        )],
+    );
+    assert_eq!(init[0]["result"]["isError"], false, "{init:?}");
+
+    let mdl_obj_path = dir.path().join("platform.obj");
+    let wok_obj_path = dir.path().join("platform_wok.obj");
+    for (resref, out) in [
+        ("platform.mdl", &mdl_obj_path),
+        ("platform.wok", &wok_obj_path),
+    ] {
+        let exported = Command::new(env!("CARGO_BIN_EXE_kq"))
+            .arg("-i")
+            .arg(&root)
+            .args(["cat", resref, "--from", "study.mod", "--format", "obj"])
+            .output()
+            .unwrap();
+        assert!(exported.status.success(), "{exported:?}");
+        std::fs::write(out, &exported.stdout).unwrap();
+    }
+
+    let mcp_mdl_dir = dir.path().join("mcp-mdl");
+    let cli_mdl_dir = dir.path().join("cli-mdl");
+    let mcp_wok = dir.path().join("mcp.wok");
+    let cli_wok = dir.path().join("cli.wok");
+    let preview = session(
+        &root,
+        &[call(
+            2,
+            "kq_model_build",
+            json!({
+                "game": "k1",
+                "input": mdl_obj_path,
+                "input_format": "obj",
+                "output": mcp_mdl_dir,
+                "dry_run": true,
+            }),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["isError"], false, "{:?}", preview[0]);
+    assert!(!mcp_mdl_dir.exists());
+
+    let replies = session(
+        &root,
+        &[
+            call(
+                3,
+                "kq_model_build",
+                json!({
+                    "game": "k1",
+                    "input": mdl_obj_path,
+                    "input_format": "obj",
+                    "output": mcp_mdl_dir,
+                }),
+            ),
+            call(
+                4,
+                "kq_walkmesh_build",
+                json!({
+                    "file": wok_obj_path,
+                    "input_format": "obj",
+                    "output": mcp_wok,
+                    "no_backup": true,
+                }),
+            ),
+        ],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{:?}", replies[0]);
+    assert_eq!(replies[1]["result"]["isError"], false, "{:?}", replies[1]);
+
+    let cli_mdl = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["model-build", "--game", "k1", "--input"])
+        .arg(&mdl_obj_path)
+        .args(["--input-format", "obj", "--output"])
+        .arg(&cli_mdl_dir)
+        .output()
+        .unwrap();
+    assert!(cli_mdl.status.success(), "{cli_mdl:?}");
+    let cli_report: serde_json::Value = serde_json::from_slice(&cli_mdl.stdout).unwrap();
+    let mcp_report: serde_json::Value =
+        serde_json::from_str(replies[0]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(mcp_report["mdl"], cli_report["mdl"]);
+    assert_eq!(mcp_report["mdx"], cli_report["mdx"]);
+    for key in ["mdl", "mdx"] {
+        let name = cli_report[key].as_str().unwrap();
+        assert_eq!(
+            std::fs::read(mcp_mdl_dir.join(name)).unwrap(),
+            std::fs::read(cli_mdl_dir.join(name)).unwrap()
+        );
+    }
+
+    let cli_w = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["walkmesh-build"])
+        .arg(&wok_obj_path)
+        .args(["--input-format", "obj", "-o"])
+        .arg(&cli_wok)
+        .arg("--no-backup")
+        .output()
+        .unwrap();
+    assert!(cli_w.status.success(), "{cli_w:?}");
+    assert_eq!(
+        std::fs::read(&mcp_wok).unwrap(),
+        std::fs::read(&cli_wok).unwrap()
+    );
+}

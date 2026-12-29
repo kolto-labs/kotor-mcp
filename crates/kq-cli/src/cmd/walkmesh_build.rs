@@ -12,11 +12,11 @@ use crate::{edit_target::print_write_report, exit, Ctx};
 
 #[derive(clap::Args)]
 pub struct Args {
-    /// Walkmesh source JSON or ASCII file (`-` reads stdin).
+    /// Walkmesh source JSON, ASCII, or Wavefront OBJ file (`-` reads stdin).
     #[arg(value_name = "FILE")]
     file: String,
 
-    /// ASCII supports area WOK, placeable PWK, and combined MDLOps DWK input.
+    /// ASCII supports area WOK, placeable PWK, and combined MDLOps DWK input; OBJ supports WOK, DWK, and PWK.
     #[arg(long, value_enum, default_value = "json")]
     input_format: InputFormat,
 
@@ -41,6 +41,7 @@ pub struct Args {
 enum InputFormat {
     Json,
     Ascii,
+    Obj,
 }
 
 fn read_ascii(file: &str) -> Result<String> {
@@ -80,6 +81,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 InputFormat::Json => read_source(&args.file)?,
                 InputFormat::Ascii => WalkmeshSource::from_ascii(&read_ascii(&args.file)?)
                     .with_context(|| format!("parsing ASCII WOK from {}", args.file))?,
+                InputFormat::Obj => {
+                    kq_edit::obj_import::walkmesh_from_obj(&read_ascii(&args.file)?)
+                        .with_context(|| format!("parsing OBJ WOK from {}", args.file))?
+                }
             };
             (
                 source.encode()?,
@@ -100,6 +105,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 InputFormat::Ascii => {
                     ObjectWalkmeshSource::from_placeable_ascii(&read_ascii(&args.file)?)
                         .with_context(|| format!("parsing ASCII PWK from {}", args.file))?
+                }
+                InputFormat::Obj => {
+                    kq_edit::obj_import::object_walkmesh_from_obj(&read_ascii(&args.file)?)
+                        .with_context(|| format!("parsing OBJ {extension} from {}", args.file))?
                 }
             };
             (
