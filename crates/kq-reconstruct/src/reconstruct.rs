@@ -896,11 +896,31 @@ fn strip_matched_globals(src: &str, count: usize, names: &[String]) -> Option<(S
     }
     removed.sort_by_key(|r| r.start);
     let mut result = src.to_owned();
+    let mut prev_start = result.len();
     for range in removed.into_iter().rev() {
-        if contains_comment(&src[range.clone()]) {
-            return None;
+        let mut expanded = range.clone();
+        let line_start = result[..range.start].rfind('\n').map_or(0, |i| i + 1);
+        let line_end = result[range.end..]
+            .find('\n')
+            .map_or(result.len(), |i| range.end + i + 1);
+        if line_end <= prev_start
+            && result[line_start..range.start]
+                .chars()
+                .all(|c| c == ' ' || c == '\t')
+            && result[range.end..line_end]
+                .chars()
+                .all(|c| matches!(c, ' ' | '\t' | '\r' | '\n'))
+        {
+            expanded = line_start..line_end;
         }
-        result.replace_range(range, "");
+        if contains_comment(&src[expanded.clone()]) {
+            if contains_comment(&src[range.clone()]) {
+                return None;
+            }
+            expanded = range;
+        }
+        prev_start = expanded.start;
+        result.replace_range(expanded, "");
     }
     Some((result, map))
 }
@@ -1101,30 +1121,50 @@ pub(crate) fn pass_recover_constants(src: &str) -> Option<String> {
 fn pass_cleanup_syntax(src: &str) -> Option<String> {
     let mut out = src.to_owned();
     let code = code_view(src);
-    let entry = Regex::new(r"^(?:void\b|int\s+StartingConditional\b|#include\b)").unwrap();
+    let inc_re = Regex::new(r"^#include\b").unwrap();
+    let fn_header = Regex::new(
+        r"^(?:void|int|float|string|object|location|effect|vector|talent|event|itemproperty|struct\s+\w+)\s+[A-Za-z_]\w*\s*\(",
+    )
+    .unwrap();
     for m in PROTECTED
         .find_iter(src)
         .collect::<Vec<_>>()
         .into_iter()
         .rev()
     {
-        if matches!(m.as_str().trim(), "// Globals" | "// Prototypes") {
-            let tail = code[m.end()..].trim_start();
-            if tail.is_empty() || entry.is_match(tail) {
-                // Excision can leave hundreds of whitespace-only lines. Only
-                // trim the vacated section, never spacing inside protected text.
-                let start = src[..m.start()].rfind('\n').map_or(0, |i| i + 1);
-                if src[start..m.start()].trim().is_empty() {
-                    let tail = &out[m.end()..];
-                    let mut end = m.end();
-                    for line in tail.split_inclusive('\n') {
-                        if !line.trim().is_empty() {
-                            break;
-                        }
-                        end += line.len();
-                    }
-                    out.replace_range(start..end, "");
+        let banner = m.as_str().trim();
+        let is_empty = match banner {
+            "// Globals" => {
+                let tail = code[m.end()..].trim_start();
+                tail.is_empty() || inc_re.is_match(tail) || fn_header.is_match(tail)
+            }
+            "// Prototypes" => {
+                let tail = code[m.end()..].trim_start();
+                if tail.is_empty() || inc_re.is_match(tail) {
+                    true
+                } else {
+                    let first_semi = tail.find(';');
+                    let first_brace = tail.find('{');
+                    first_brace.is_some()
+                        && first_semi.is_none_or(|semi| first_brace.unwrap() < semi)
                 }
+            }
+            _ => false,
+        };
+        if is_empty {
+            // Excision can leave hundreds of whitespace-only lines. Only
+            // trim the vacated section, never spacing inside protected text.
+            let start = src[..m.start()].rfind('\n').map_or(0, |i| i + 1);
+            if src[start..m.start()].trim().is_empty() {
+                let tail = &out[m.end()..];
+                let mut end = m.end();
+                for line in tail.split_inclusive('\n') {
+                    if !line.trim().is_empty() {
+                        break;
+                    }
+                    end += line.len();
+                }
+                out.replace_range(start..end, "");
             }
         }
     }
@@ -1442,6 +1482,46 @@ mod tests {
             "#include \"x\"\r\n\r\nvoid main() { // Globals\r\n}\r\n"
         );
         assert!(pass_cleanup_syntax(&out).is_none());
+    }
+
+    #[test]
+    fn strip_matched_globals_leaves_no_whitespace_only_lines() {
+        let crlf =
+            "// Globals\r\n\tint intGLOB_1 = 0;\r\n\tint intGLOB_2 = 1;\r\n\r\nvoid main() {}\r\n";
+        let (after_all, _) =
+            strip_matched_globals(crlf, 2, &["G_ONE".into(), "G_TWO".into()]).unwrap();
+        assert_eq!(after_all, "// Globals\r\n\r\nvoid main() {}\r\n");
+        assert!(!after_all.contains("\t\r\n"));
+
+        let (after_one, _) = strip_matched_globals(crlf, 1, &["G_ONE".into()]).unwrap();
+        assert_eq!(
+            after_one,
+            "// Globals\r\n\tint intGLOB_2 = 1;\r\n\r\nvoid main() {}\r\n"
+        );
+
+        let lf = "// Globals\n\tint intGLOB_1 = 0;\n\tint intGLOB_2 = 1;\n\nvoid main() {}\n";
+        let (after_lf, _) =
+            strip_matched_globals(lf, 2, &["G_ONE".into(), "G_TWO".into()]).unwrap();
+        assert_eq!(after_lf, "// Globals\n\nvoid main() {}\n");
+    }
+
+    #[test]
+    fn cleanup_syntax_drops_empty_globals_before_non_void_prototypes_and_helpers() {
+        let with_proto = "// Globals\r\n\r\n// Prototypes\r\nint sub1();\r\n";
+        assert_eq!(
+            pass_cleanup_syntax(with_proto).unwrap(),
+            "// Prototypes\r\nint sub1();\r\n"
+        );
+
+        let with_helper =
+            "// Globals\r\n\r\n// Prototypes\r\n\r\nstring sub1() { return \"\"; }\r\n";
+        assert_eq!(
+            pass_cleanup_syntax(with_helper).unwrap(),
+            "string sub1() { return \"\"; }\r\n"
+        );
+
+        let with_remaining_global = "// Globals\r\n\tint gKeep = 1;\r\n\r\nvoid main() {}\r\n";
+        assert!(pass_cleanup_syntax(with_remaining_global).is_none());
     }
 
     #[test]
