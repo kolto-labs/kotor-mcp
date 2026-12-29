@@ -1292,7 +1292,16 @@ fn add_fixture_area_shape(root: &mut GffStruct, shape: &ResourceCardinality) -> 
         add_fixture_gff_shape(root, shape, |path| path.starts_with("/Root/MiniGame/"))?;
     }
     if let Some(FieldValue::List(rooms)) = root.field_mut("Rooms").map(|field| &mut field.value) {
+        let captured_rooms = shape.gff_lists.contains_key("/Root/Rooms");
         for (index, room) in rooms.iter_mut().enumerate() {
+            if captured_rooms
+                && room.field("DisableWeather").is_some()
+                && !shape
+                    .gff_fields
+                    .contains_key(&format!("/Root/Rooms[{index}]/DisableWeather"))
+            {
+                room.delete_field("DisableWeather")?;
+            }
             let path = format!("/Root/Rooms[{index}]/PartSounds");
             let Some(&count) = shape.gff_lists.get(&path) else {
                 continue;
@@ -2793,6 +2802,60 @@ mod tests {
             projected.root.field("DisableTransit").unwrap().value,
             FieldValue::Byte(1)
         ));
+    }
+
+    #[test]
+    fn indexed_area_preserves_captured_room_weather_presence() {
+        let bytes = scene::are(
+            Game::K2,
+            "fixture.are",
+            "Fixture area",
+            &["interior".into(), "exterior".into()],
+            0,
+        )
+        .unwrap();
+        let shape = ResourceCardinality {
+            gff_lists: BTreeMap::from([("/Root/Rooms".into(), 2)]),
+            gff_fields: BTreeMap::from([(
+                "/Root/Rooms[1]/DisableWeather".into(),
+                GffFieldCardinality {
+                    field_type: "Byte".into(),
+                    value: serde_json::json!(1),
+                },
+            )]),
+        };
+        let label = "fixture.are";
+        let partial =
+            apply_resource_cardinality(bytes.clone(), label, &ResourceCardinality::default())
+                .unwrap();
+        let exact = apply_resource_cardinality(bytes, label, &shape).unwrap();
+        for (projected, expected) in [
+            (
+                partial,
+                [Some(FieldValue::Byte(0)), Some(FieldValue::Byte(0))],
+            ),
+            (exact, [None, Some(FieldValue::Byte(1))]),
+        ] {
+            let area = GffFile::parse_with(&projected, label, GffParseOptions::lenient()).unwrap();
+            let FieldValue::List(rooms) = &area.root.field("Rooms").unwrap().value else {
+                panic!("expected room list");
+            };
+            assert_eq!(rooms.len(), 2);
+            for (room, (name, weather)) in rooms
+                .iter()
+                .zip(["interior", "exterior"].into_iter().zip(expected))
+            {
+                assert_eq!(
+                    room.field("RoomName").unwrap().value,
+                    FieldValue::ExoString(name.into())
+                );
+                assert_eq!(
+                    room.field("DisableWeather")
+                        .map(|field| field.value.clone()),
+                    weather
+                );
+            }
+        }
     }
 
     #[test]
