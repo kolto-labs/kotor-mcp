@@ -1586,6 +1586,26 @@ Item paths use zero-based indices. `2.0` selects the first item inside the third
 top-level item. The MCP equivalents are `kq_save_inventory` and
 `kq_save_set_inventory`.
 
+Use `kq save journal ./saves/slot1` to find a saved quest's plot ID and state.
+To preview a change to an existing entry:
+
+```sh
+kq save set-journal-state ./saves/slot1 study_quest 2 --dry-run
+```
+
+Use a state defined for that plot in the game's journal. This updates the saved
+state and retains the entry's original timestamps. Use `--output` for a separate
+copy or `--in-place` to update the selected party table or capsule with a backup.
+MCP exposes the same operations as `kq_save_journal` and
+`kq_save_set_journal_state`.
+
+Save edits rebuild the selected GFF resource by default. Use
+`--preserve-gff-layout` (`preserve_gff_layout` in MCP) to keep its original table
+layout and change only the selected same-size field values. Preview also checks
+whether the change fits the original layout. If it does not fit, the edit stops
+before writing. For an edit inside `SAVEGAME.sav`, the option applies to the
+embedded GFF, and KQ still uses the normal capsule replacement and backup path.
+
 ### `kq generate-patch`
 
 Generate a package for selected differences between two installations of the
@@ -1809,10 +1829,19 @@ kq -i ROOT import edited.ifo --format native --as module.ifo --to module:study
 kq -i ROOT module-check study
 ```
 
-The import keeps the native resource bytes and backs up the destination
-archive. To continue editing in KQ's typed JSON format, run
+Native GFF import rebuilds the resource from its decoded fields and backs up
+the destination archive. To continue editing in KQ's typed JSON format, run
 `kq export edited.ifo --format typed -o module.json`. Use that export with
 `kq import module.json --format typed -o rebuilt.ifo` to write a loose IFO.
+
+If you need to keep the supplied IFO payload byte for byte, use the archive
+`add` command with the file as its source.
+
+```sh
+kq add ROOT/modules/study.mod module.ifo '{"source":"edited.ifo"}' --in-place --dry-run
+```
+
+Remove `--dry-run` to replace the member and back up the module.
 
 ## Scripting
 
