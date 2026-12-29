@@ -1693,6 +1693,18 @@ Remove `--dry-run` to apply the edit. Updating an existing module creates a
 backup unless you pass `--no-backup`. The MCP tool `kq_ltr_edit` accepts
 `install`, `input`, `from`, and either `output` or `to`.
 
+To bring in an entire LTR you authored in PyKotor, import the native file.
+Use an explicit destination and preview first.
+
+```sh
+kq -i ./game import ./names.ltr --format native --to module:study --dry-run
+```
+
+Use `export` and `import --format typed` or their `kq_export` and `kq_import`
+MCP tools to carry the complete table in `kq-typed-1` JSON. The typed document
+stores the validated native bytes as base64, including trailing bytes. For
+individual probability edits, use `ltr-edit`.
+
 Containers (`key` `bif` `erf` `mod` `sav` `rim` `hak`) are indexed, not
 printed as a blob — `kq ls` lists what is inside them.
 
