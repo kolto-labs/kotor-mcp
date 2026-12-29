@@ -1836,6 +1836,15 @@ and `dry_run: true` to preview. Call it again without `dry_run` to write
 the archive. The pack step archives the files in the staging directory.
 Run conversion and compilation as separate steps before staging.
 
+### Round-trip a typed archive
+
+Exports from `kq export ARCHIVE --format typed` set
+`ordered_directory: true`. When you import that JSON, KQ keeps directory
+entries in their original order, including repeated names and names that
+differ only by case. Each entry keeps its own payload and numeric resource
+type. Keep the marker when editing the export. Older exports can opt in
+by adding it if every resource has a numeric `res_type`.
+
 ### Bring an edited GFF into a module
 
 Save the resource as native GFF in PyKotor or Holocron Toolset. For example,

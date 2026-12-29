@@ -385,6 +385,7 @@ fn typed_archives_preserve_observed_names_and_accept_legacy_input() {
         .add_archive_member("tile  copy.tpc", &[9], true)
         .is_err());
     let json = to_typed_json(&doc);
+    assert_eq!(json["ordered_directory"], true);
     let resources = json["resources"].as_array().unwrap();
     assert!(resources
         .iter()
@@ -403,11 +404,70 @@ fn typed_archives_preserve_observed_names_and_accept_legacy_input() {
         "kind": "mod",
         "resources": [{"resref": "tile copy", "res_type": tpc, "data_base64": "AQ=="}],
     });
+    let mut ordered = legacy.clone();
+    ordered["ordered_directory"] = serde_json::json!(true);
+    let Doc::Archive(ordered) = from_typed_json(&ordered).unwrap() else {
+        panic!("expected archive");
+    };
+    assert_eq!(ordered.resource_data("tile copy", tpc).unwrap(), &[1]);
+    assert!(ordered.resource_data("tilecopy", tpc).is_err());
+
     let Doc::Archive(legacy) = from_typed_json(&legacy).unwrap() else {
         panic!("expected archive");
     };
     assert_eq!(legacy.resource_data("tilecopy", tpc).unwrap(), &[1]);
     assert!(legacy.resource_data("tile copy", tpc).is_err());
+}
+
+#[test]
+fn typed_archive_round_trip_keeps_repeated_directory_entries_in_order() {
+    use odyssey_formats::erf::{ArchiveDirectory, LocString, Resource};
+    use odyssey_formats::latin1::decode_nul_terminated;
+
+    let names = ["Zed", "room", "Room", "room", "alpha"];
+    let tpc = ResType::from_extension("tpc").unwrap().0;
+    for (kind, format) in [(ArchiveKind::Mod, "mod"), (ArchiveKind::Rim, "rim")] {
+        let resources = names
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| Resource {
+                resref: name.into(),
+                res_type: tpc,
+                reserved_erf: index as u16,
+                reserved_rim: if format == "rim" {
+                    50 + index as u16
+                } else {
+                    0
+                },
+                data: vec![index as u8],
+            })
+            .collect();
+        let mut source = ErfFile::from_ordered_resources("original", kind, resources).unwrap();
+        if format == "mod" {
+            source.loc_string_strref = 17;
+            source.loc_strings.push(LocString {
+                language_id: 0,
+                text: "Original fixture".into(),
+            });
+        } else {
+            source.rim_unknown = 17;
+        }
+        let doc = Doc::parse(&source.to_bytes().unwrap(), format, "original").unwrap();
+        let typed = to_typed_json(&doc);
+        let Doc::Archive(mut roundtrip) = from_typed_json(&typed).unwrap() else {
+            panic!("expected archive");
+        };
+        let bytes = roundtrip.to_bytes().unwrap();
+        let directory = ArchiveDirectory::parse(&bytes, "roundtrip").unwrap();
+        assert_eq!(directory.entries().len(), names.len());
+        for (index, (entry, expected_name)) in directory.entries().zip(names).enumerate() {
+            assert_eq!(decode_nul_terminated(entry.resref), expected_name);
+            assert_eq!(entry.res_type, tpc);
+            assert_eq!(directory.payload(entry).unwrap(), &[index as u8]);
+        }
+        let decoded = Doc::parse(&bytes, format, "roundtrip").unwrap();
+        assert_eq!(to_typed_json(&decoded), typed);
+    }
 }
 
 #[test]

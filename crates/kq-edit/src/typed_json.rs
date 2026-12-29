@@ -131,6 +131,7 @@ pub fn to_typed_json(doc: &Doc) -> Value {
             json!({
                 "schema": SCHEMA_VERSION,
                 "format": "ARCHIVE",
+                "ordered_directory": true,
                 "kind": kind,
                 "loc_string_strref": erf.loc_string_strref,
                 "loc_strings": loc_strings,
@@ -690,26 +691,25 @@ fn archive_from_json(obj: &Map<String, Value>) -> Result<Doc> {
         other => return Err(EditError::Schema(format!("unknown archive kind `{other}`"))),
     };
 
-    let mut erf = ErfFile::create(&format!("from-typed.{kind_str}"), kind);
-    erf.loc_string_strref = obj
-        .get("loc_string_strref")
-        .and_then(Value::as_u64)
-        .unwrap_or(0) as u32;
-    erf.rim_unknown = obj.get("rim_unknown").and_then(Value::as_u64).unwrap_or(0) as u32;
-    if let Some(arr) = obj.get("loc_strings").and_then(Value::as_array) {
-        for item in arr {
-            let language_id = item.get("language_id").and_then(Value::as_u64).unwrap_or(0) as u32;
-            let text = item
-                .get("text")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            erf.loc_strings.push(ErfLocString { language_id, text });
+    let ordered = match obj.get("ordered_directory") {
+        Some(Value::Bool(value)) => *value,
+        None => false,
+        Some(_) => {
+            return Err(EditError::Schema(
+                "ordered_directory must be a boolean".into(),
+            ))
         }
+    };
+    let path = format!("from-typed.{kind_str}");
+    let mut doc = Doc::Archive(ErfFile::create(&path, kind));
+    let mut directory = Vec::new();
+    let resources = obj.get("resources").and_then(Value::as_array);
+    if ordered && resources.is_none() {
+        return Err(EditError::Schema(
+            "ordered archive resources must be an array".into(),
+        ));
     }
-
-    let mut doc = Doc::Archive(erf);
-    if let Some(resources) = obj.get("resources").and_then(Value::as_array) {
+    if let Some(resources) = resources {
         for (idx, item) in resources.iter().enumerate() {
             let r_obj = item
                 .as_object()
@@ -738,9 +738,6 @@ fn archive_from_json(obj: &Map<String, Value>) -> Result<Doc> {
                         "archive resource {idx} invalid resref"
                     )));
                 }
-                let Doc::Archive(erf) = &mut doc else {
-                    unreachable!()
-                };
                 let resource = ErfResource {
                     resref: resref.to_string(),
                     res_type,
@@ -754,16 +751,33 @@ fn archive_from_json(obj: &Map<String, Value>) -> Result<Doc> {
                         .unwrap_or(0) as u16,
                     data: bytes,
                 };
-                match r_obj.get("resref_exact") {
-                    Some(Value::Bool(true)) => erf.upsert_exact_resource(resource)?,
-                    None | Some(Value::Bool(false)) => erf.upsert_resource(resource)?,
+                let exact = match r_obj.get("resref_exact") {
+                    Some(Value::Bool(value)) => *value,
+                    None => false,
                     Some(_) => {
                         return Err(EditError::Schema(format!(
                             "archive resource {idx} resref_exact must be a boolean"
                         )));
                     }
+                };
+                if ordered {
+                    directory.push(resource);
+                } else {
+                    let Doc::Archive(erf) = &mut doc else {
+                        unreachable!()
+                    };
+                    if exact {
+                        erf.upsert_exact_resource(resource)?;
+                    } else {
+                        erf.upsert_resource(resource)?;
+                    }
                 }
             } else {
+                if ordered {
+                    return Err(EditError::Schema(format!(
+                        "ordered archive resource {idx} missing res_type"
+                    )));
+                }
                 let ext = r_obj
                     .get("ext")
                     .and_then(Value::as_str)
@@ -775,7 +789,30 @@ fn archive_from_json(obj: &Map<String, Value>) -> Result<Doc> {
             }
         }
     }
-    Ok(doc)
+    let Doc::Archive(mut erf) = doc else {
+        unreachable!()
+    };
+    if ordered {
+        erf = ErfFile::from_ordered_resources(&path, kind, directory)?;
+    }
+    erf.loc_string_strref = obj
+        .get("loc_string_strref")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as u32;
+    erf.rim_unknown = obj.get("rim_unknown").and_then(Value::as_u64).unwrap_or(0) as u32;
+    if let Some(arr) = obj.get("loc_strings").and_then(Value::as_array) {
+        for item in arr {
+            let language_id = item.get("language_id").and_then(Value::as_u64).unwrap_or(0) as u32;
+            let text = item
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            erf.loc_strings.push(ErfLocString { language_id, text });
+        }
+    }
+
+    Ok(Doc::Archive(erf))
 }
 
 fn archive_kind_str(kind: ArchiveKind) -> &'static str {
