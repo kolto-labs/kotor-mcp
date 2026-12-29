@@ -77,6 +77,7 @@ mod cmd {
     pub mod recover_nss;
     pub mod rm;
     pub mod save;
+    pub mod scene;
     mod script_audit;
     pub mod set;
     pub mod sound_add;
@@ -236,6 +237,8 @@ enum Command {
     Faction(cmd::faction::Args),
     /// Inspect and edit module journal quests.
     Journal(cmd::journal::Args),
+    /// List, transform, and remove placed entities in an area GIT.
+    Scene(cmd::scene::Args),
     PlaceableAdd(cmd::placeable_add::Args),
     /// Build a native UTS sound emitter blueprint from JSON.
     SoundBuild(cmd::sound_build::Args),
@@ -438,6 +441,7 @@ fn main() -> ExitCode {
         Command::AreaMapSet(a) => cmd::area_map_set::run(&ctx, a),
         Command::Faction(a) => cmd::faction::run(&ctx, a),
         Command::Journal(a) => cmd::journal::run(&ctx, a),
+        Command::Scene(a) => cmd::scene::run(&ctx, a),
         Command::DoorAdd(a) => cmd::door_add::run(&ctx, a),
         Command::PlaceableAdd(a) => cmd::placeable_add::run(&ctx, a),
         Command::SoundBuild(a) => cmd::sound_build::run(&ctx, a),

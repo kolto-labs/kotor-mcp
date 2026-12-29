@@ -565,6 +565,59 @@ fn all_tool_definitions() -> Vec<Value> {
         "state".into(),
         json!({"type":"string","enum":["active","completed"]}),
     );
+    let scene_kinds = json!([
+        "creature",
+        "door",
+        "placeable",
+        "waypoint",
+        "trigger",
+        "sound",
+        "store",
+        "encounter",
+        "camera"
+    ]);
+    let mut scene_transform = write_props(true);
+    scene_transform.insert(
+        "target".into(),
+        json!({"type":"string","description":"Area GIT resource name, binary file, or kq-typed-1 JSON."}),
+    );
+    scene_transform.insert(
+        "kind".into(),
+        json!({"type":"string","enum":scene_kinds,"description":"Entity category to modify."}),
+    );
+    scene_transform.insert(
+        "index".into(),
+        json!({"type":"integer","minimum":0,"maximum":u32::MAX,"description":"Zero-based index within that entity list."}),
+    );
+    scene_transform.insert(
+        "position".into(),
+        json!({"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Absolute XYZ coordinates."}),
+    );
+    scene_transform.insert(
+        "translate".into(),
+        json!({"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Relative XYZ offset."}),
+    );
+    scene_transform.insert(
+        "bearing".into(),
+        json!({"type":"number","description":"Facing angle in radians (door, placeable, creature, waypoint, store)."}),
+    );
+    scene_transform.insert(
+        "orientation".into(),
+        json!({"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4,"description":"Quaternion XYZW orientation (camera only)."}),
+    );
+    let mut scene_remove = write_props(true);
+    scene_remove.insert(
+        "target".into(),
+        json!({"type":"string","description":"Area GIT resource name, binary file, or kq-typed-1 JSON."}),
+    );
+    scene_remove.insert(
+        "kind".into(),
+        json!({"type":"string","enum":scene_kinds,"description":"Entity category to remove from."}),
+    );
+    scene_remove.insert(
+        "index".into(),
+        json!({"type":"integer","minimum":0,"maximum":u32::MAX,"description":"Zero-based index within that entity list."}),
+    );
     let mut dialogue_redirect = dialogue_write;
     dialogue_redirect.insert(
         "link".into(),
@@ -1673,6 +1726,34 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             Value::Object(journal_end),
             &["target", "quest", "entry", "state"],
         ),
+        tool(
+            "kq_scene_list",
+            "List placed scene entities",
+            ToolKind::Read,
+            "List placed entities across all nine Odyssey area GIT lists, optionally filtered by kind.",
+            json!({
+                "target": { "type": "string", "description": "Area GIT resource name, binary file, or kq-typed-1 JSON." },
+                "from": { "type": "string", "description": "Container to read the GIT from." },
+                "kind": { "type": "string", "enum": scene_kinds, "description": "Optional entity category filter." },
+            }),
+            &["target"],
+        ),
+        tool(
+            "kq_scene_transform",
+            "Transform a placed scene entity",
+            ToolKind::Write,
+            &format!("Move or rotate a placed entity in an area GIT without altering unrelated fields.{WRITE_SUFFIX}"),
+            Value::Object(scene_transform),
+            &["target", "kind", "index"],
+        ),
+        tool(
+            "kq_scene_remove",
+            "Remove a placed scene entity",
+            ToolKind::Write,
+            &format!("Remove a placed entity from an area GIT by kind and index.{WRITE_SUFFIX}"),
+            Value::Object(scene_remove),
+            &["target", "kind", "index"],
+        ),
         tool("kq_faction_show", "Read saved faction reputations", ToolKind::Read, "Read faction slots and directional reputation records from a save folder, SAVEGAME.sav or loose FAC.", json!({"target":{"type":"string"}}), &["target"]),
         tool("kq_faction_set_reputation", "Edit a saved faction reputation", ToolKind::Write, "Update how one faction perceives another in a save capsule or loose FAC; pass dry_run first to preview.", Value::Object(faction_write), &["target","observer","subject","value"]),
         tool("kq_area_lighting_set", "Set area lighting", ToolKind::Write, "Edit native ARE sun and dynamic lighting or sun fog; pass dry_run first to preview.", Value::Object(area_lighting_p), &["target","lighting"]),
@@ -2643,6 +2724,61 @@ pub fn build_argv(
             positionals.extend(a.uint("entry")?.map(|id| id.to_string()));
             positionals.extend(a.str("state")?.map(str::to_string));
         }
+        "kq_scene_list" => {
+            argv.extend(["scene".into(), "list".into()]);
+            opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "kind", a.str("kind")?);
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_scene_transform" => {
+            argv.extend(["scene".into(), "transform".into()]);
+            opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "kind", a.str("kind")?);
+            if let Some(index) = a.uint("index")? {
+                argv.push(format!("--index={index}"));
+            }
+            for (key, len) in [
+                ("position", 3usize),
+                ("translate", 3usize),
+                ("orientation", 4usize),
+            ] {
+                if let Some(val) = args.get(key).filter(|v| !v.is_null()) {
+                    let arr = val
+                        .as_array()
+                        .filter(|items| items.len() == len)
+                        .ok_or_else(|| {
+                            format!("`{key}` must be an array of {len} finite numbers")
+                        })?;
+                    let mut nums = Vec::with_capacity(len);
+                    for item in arr {
+                        let n = item.as_f64().filter(|n| n.is_finite()).ok_or_else(|| {
+                            format!("`{key}` must be an array of {len} finite numbers")
+                        })?;
+                        nums.push(n.to_string());
+                    }
+                    argv.push(format!("--{key}={}", nums.join(",")));
+                }
+            }
+            if let Some(val) = args.get("bearing").filter(|v| !v.is_null()) {
+                let n = val
+                    .as_f64()
+                    .filter(|n| n.is_finite())
+                    .ok_or_else(|| "`bearing` must be a finite number".to_string())?;
+                argv.push(format!("--bearing={n}"));
+            }
+            write_flags(&mut argv, &a)?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
+        "kq_scene_remove" => {
+            argv.extend(["scene".into(), "remove".into()]);
+            opt(&mut argv, "from", a.str("from")?);
+            opt(&mut argv, "kind", a.str("kind")?);
+            if let Some(index) = a.uint("index")? {
+                argv.push(format!("--index={index}"));
+            }
+            write_flags(&mut argv, &a)?;
+            positionals.extend(a.str("target")?.map(str::to_string));
+        }
         "kq_faction_show" => {
             argv.extend(["faction".into(), "show".into()]);
             positionals.extend(a.str("target")?.map(str::to_owned));
@@ -3438,6 +3574,8 @@ mod tests {
             "kq_init_game",
             "kq_install_layout",
             "kq_journal_set_end",
+            "kq_scene_transform",
+            "kq_scene_remove",
             "kq_faction_set_reputation",
             "kq_area_lighting_set",
             "kq_area_audio_set",
@@ -3546,6 +3684,9 @@ mod tests {
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_layout_check"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_journal_show"));
         assert!(!ro_tools.iter().any(|t| t["name"] == "kq_journal_set_end"));
+        assert!(ro_tools.iter().any(|t| t["name"] == "kq_scene_list"));
+        assert!(!ro_tools.iter().any(|t| t["name"] == "kq_scene_transform"));
+        assert!(!ro_tools.iter().any(|t| t["name"] == "kq_scene_remove"));
         assert!(ro_tools.iter().any(|t| t["name"] == "kq_save_inventory"));
         assert!(!ro_tools
             .iter()
