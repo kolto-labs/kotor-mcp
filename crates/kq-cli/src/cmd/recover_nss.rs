@@ -26,6 +26,9 @@ pub struct Args {
     /// Test a same-name NSS from another archive against the original reference.
     #[arg(long, conflicts_with = "emit_treasure_include")]
     counterpart: Option<PathBuf>,
+    /// Print unchanged source only if no recovery proposal matches and its NCS is exact.
+    #[arg(long, conflicts_with_all = ["emit_treasure_include", "emit_creature_include", "emit_spells_include", "counterpart"])]
+    pass_through_if_exact: bool,
     /// Original NCS from the same archive.
     #[arg(long)]
     reference: PathBuf,
@@ -281,7 +284,7 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
         "{}",
         String::from_utf8_lossy(&proposal.stderr)
     );
-    if proposal.stdout.is_empty() {
+    if proposal.stdout.is_empty() && !a.pass_through_if_exact {
         return Ok(exit::NO_MATCH);
     }
     // Candidates are NUL-separated. A fresh directory prevents stale output
@@ -299,7 +302,8 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
     } else {
         None
     };
-    for candidate in candidates {
+    // An empty proposal stream contains no candidate, even when pass-through is enabled.
+    for candidate in candidates.filter(|_| !proposal.stdout.is_empty()) {
         let dir = tempfile::tempdir()?;
         let source = dir.path().join("candidate.nss");
         let compiled = dir.path().join("candidate.ncs");
@@ -333,6 +337,39 @@ pub fn run(_: &Ctx, a: Args) -> anyhow::Result<i32> {
                 .write_all(header.unwrap_or(candidate))?;
             return Ok(exit::OK);
         }
+    }
+    // Recovery proposals always take priority. Compile a byte-preserving copy of
+    // the input only after every proposal has failed to match, using the same
+    // engine table (including the selected profile), game and includes.
+    if a.pass_through_if_exact {
+        let original = fs::read(&a.source)?;
+        // Never turn an empty source into an empty successful stdout result.
+        if !original.is_empty() {
+            let dir = tempfile::tempdir()?;
+            let source = dir.path().join("candidate.nss");
+            let compiled = dir.path().join("candidate.ncs");
+            fs::write(&source, &original)?;
+            let result = Command::new(&a.compiler)
+                .arg("-c")
+                .arg(&source)
+                .args(["-g", a.game.as_str(), "-n"])
+                .arg(&nwscript)
+                .arg("-i")
+                .arg(&a.includes)
+                .arg("-o")
+                .arg(&compiled)
+                .output()
+                .context("running odynsscomp for exact source pass-through")?;
+            if result.status.success() && fs::read(compiled)? == reference {
+                std::io::stdout().lock().write_all(&original)?;
+                return Ok(exit::OK);
+            }
+        }
+    }
+    // A failed pass-through preserves the ordinary recovery result. Spawn,
+    // input and output I/O errors still propagate; they never authorize output.
+    if proposal.stdout.is_empty() {
+        return Ok(exit::NO_MATCH);
     }
     ensure!(
         compiled_any,

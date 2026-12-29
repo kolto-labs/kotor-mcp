@@ -2078,6 +2078,20 @@ the destination before kq reads the source. The command prints raw NSS only
 when the compiler reproduces every byte. Exit 3 means no proposal, 5 means
 different bytes, and 1 means an input or compiler error.
 
+Use `--pass-through-if-exact` to allow the unchanged input as a fallback. kq
+tries every recovery proposal first. If none matches, it compiles a temporary
+copy of the original source with the same compiler, game, selected declaration
+profile and include directory. It prints the original source bytes only when
+the complete compiled NCS equals `--reference`. This preserves line endings and
+source encoding; it does not establish the source's historical provenance.
+The flag cannot be combined with `--counterpart` or any `--emit-*-include` mode.
+
+A fallback that fails compilation or differs leaves the normal recovery exit
+status in place: 3 with no proposals, 5 if any proposal compiled, or 1 if all
+proposals failed compilation. Empty source is never emitted as a successful
+fallback. Python, process-launch and file I/O errors still fail the command.
+Keep the output separate from the input, as in the example above.
+
 If another archive has a script with the same filename, pass its path with
 `--counterpart`. Keep `--reference` pointed at the NCS you're trying to
 reproduce. For example, you can check a copy of `k_ai_master.nss` from
