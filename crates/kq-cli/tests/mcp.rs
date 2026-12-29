@@ -6841,3 +6841,207 @@ fn mcp_extended_blueprint_fields_round_trip() {
     assert_eq!(extracted.inventory, vec!["medpac_01"]);
     assert_eq!(extracted.attributes.unwrap().str, 14);
 }
+
+#[test]
+fn mcp_kit_build_snap_aligns_hook_position_and_bearing() {
+    use kq_edit::walkmesh::{WalkmeshSource, WalkmeshTriangle};
+    use odyssey_formats::mdl::{encode_static_mesh, Edition, Vertex};
+
+    let dir = tempfile::tempdir().unwrap();
+    let kit = dir.path().join("kit");
+    std::fs::create_dir_all(&kit).unwrap();
+
+    let wok = WalkmeshSource {
+        vertices: vec![[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
+        triangles: vec![WalkmeshTriangle {
+            vertices: [0, 1, 2],
+            material: 1,
+            walkable: Some(true),
+            transitions: [None, None, None],
+        }],
+        position: [0.0, 0.0, 0.0],
+    }
+    .encode()
+    .unwrap();
+    let mdl_pair = encode_static_mesh(
+        Edition::K1,
+        "rm_a",
+        "wall",
+        &[
+            Vertex {
+                position: [0.0, 0.0, 0.0],
+                normal: [0.0, 0.0, 1.0],
+                uv: [0.0, 0.0],
+            },
+            Vertex {
+                position: [4.0, 0.0, 0.0],
+                normal: [0.0, 0.0, 1.0],
+                uv: [1.0, 0.0],
+            },
+            Vertex {
+                position: [4.0, 2.0, 0.0],
+                normal: [0.0, 0.0, 1.0],
+                uv: [1.0, 1.0],
+            },
+        ],
+        &[[0, 1, 2]],
+    )
+    .unwrap();
+
+    std::fs::write(kit.join("rm_a.wok"), &wok).unwrap();
+    std::fs::write(kit.join("rm_a.mdl"), &mdl_pair.mdl).unwrap();
+    std::fs::write(kit.join("rm_a.mdx"), &mdl_pair.mdx).unwrap();
+    std::fs::write(kit.join("wall.tga"), [0u8; 4]).unwrap();
+    std::fs::write(
+        kit.join("snaparea.lyt"),
+        "beginlayout\nroomcount 1\n  rm_a 0.0 0.0 0.0\ntrackcount 0\nobstaclecount 0\ndoorhookcount 1\n  rm_a door_0 0.0 2.0 1.0 0.5 0.0 0.0 0.0 1.0\ndonelayout\n",
+    )
+    .unwrap();
+    std::fs::write(kit.join("snaparea.vis"), "rm_a 1\n  rm_a\n").unwrap();
+    std::fs::write(
+        kit.join("kit.json"),
+        serde_json::to_vec(&json!({
+            "format": "kq-connected-room-kit-1",
+            "area": "snaparea",
+            "assets": ["rm_a.wok", "rm_a.mdl", "rm_a.mdx", "wall.tga"],
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let out_cli = dir.path().join("out_cli");
+    let out_mcp = dir.path().join("out_mcp");
+    let cli = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["kit-build"])
+        .arg(&kit)
+        .args(["--snap=RM_A:DOOR_0=10,20,3,90", "-o"])
+        .arg(&out_cli)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(cli.status.success(), "{cli:?}");
+    let cli_json: Value = serde_json::from_slice(&cli.stdout).unwrap();
+    assert_eq!(cli_json["snap"]["room"], "rm_a");
+    assert_eq!(cli_json["snap"]["door"], "door_0");
+
+    let replies = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_kit_build",
+            json!({
+                "kit": kit,
+                "snap": "RM_A:DOOR_0=10,20,3,90",
+                "output": out_mcp,
+            }),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    for name in ["rm_a.wok", "rm_a.mdl", "rm_a.mdx", "snaparea.lyt"] {
+        assert_eq!(
+            std::fs::read(out_cli.join(name)).unwrap(),
+            std::fs::read(out_mcp.join(name)).unwrap(),
+            "CLI vs MCP differed for {name}"
+        );
+    }
+    let lyt =
+        kq_format::layout::LytFile::parse(&std::fs::read(out_mcp.join("snaparea.lyt")).unwrap())
+            .unwrap();
+    let h = &lyt.door_hooks[0];
+    assert!((h.position[0] - 10.0).abs() < 1e-4, "hx={}", h.position[0]);
+    assert!((h.position[1] - 20.0).abs() < 1e-4, "hy={}", h.position[1]);
+    assert!((h.position[2] - 3.0).abs() < 1e-4, "hz={}", h.position[2]);
+    let half = std::f32::consts::FRAC_PI_4;
+    assert!((h.orientation[2] - half.sin()).abs() < 1e-5);
+    assert!((h.orientation[3] - half.cos()).abs() < 1e-5);
+
+    // Reject conflicting --offset with --snap.
+    let bad = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["kit-build"])
+        .arg(&kit)
+        .args(["--snap=rm_a:door_0=10,20,3", "--offset=1,0,0", "-o"])
+        .arg(dir.path().join("bad"))
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+}
+
+#[test]
+fn mcp_kit_export_allow_missing_assets_reports_all_categories() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("k1");
+    let init = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game": "k1", "output": root}),
+        )],
+    );
+    assert_eq!(init[0]["result"]["isError"], false, "{init:?}");
+
+    let unpacked = dir.path().join("unpacked");
+    let unpack = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .arg("-i")
+        .arg(&root)
+        .arg("unpack")
+        .arg(root.join("modules").join("study.mod"))
+        .arg("-o")
+        .arg(&unpacked)
+        .output()
+        .unwrap();
+    assert!(unpack.status.success(), "{unpack:?}");
+    for name in ["platform.wok", "platform.mdl", "platform.mdx"] {
+        std::fs::remove_file(unpacked.join(name)).unwrap();
+    }
+    let pack = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["pack"])
+        .arg(&unpacked)
+        .args(["-o"])
+        .arg(root.join("modules").join("study.mod"))
+        .output()
+        .unwrap();
+    assert!(pack.status.success(), "{pack:?}");
+
+    let out_fail = dir.path().join("kit_fail");
+    let fail = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .arg("-i")
+        .arg(&root)
+        .args([
+            "kit-export",
+            "--module",
+            "study",
+            "--area",
+            "atrium",
+            "--allow-missing-models",
+            "-o",
+        ])
+        .arg(&out_fail)
+        .output()
+        .unwrap();
+    assert!(!fail.status.success());
+
+    let out_mcp = dir.path().join("kit_mcp");
+    let replies = session(
+        &root,
+        &[call(
+            2,
+            "kq_kit_export",
+            json!({
+                "module": "study",
+                "area": "atrium",
+                "output": out_mcp,
+                "allow_missing_assets": true,
+            }),
+        )],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{replies:?}");
+    let sc = &replies[0]["result"]["structuredContent"];
+    assert_eq!(sc["missing_walkmeshes"], json!(["platform"]));
+    assert_eq!(
+        sc["missing_models"],
+        json!([{ "model": "platform", "missing": ["mdl", "mdx"] }])
+    );
+    assert_eq!(sc["missing_textures"], json!([]));
+    assert_eq!(sc["missing_blueprints"], json!([]));
+}
