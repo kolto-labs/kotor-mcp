@@ -1162,8 +1162,8 @@ TLK entries, NCS as decompiled NSS (or disassembly with `disasm`). Reads the loa
                 "type": { "type": "string", "description": "Resource type when the name is ambiguous." },
                 "format": {
                     "type": "string",
-                    "enum": ["json", "gron", "outline", "mdl-ascii", "mdl-ascii-pykotor", "walkmesh-source", "walkmesh-ascii", "obj"],
-                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported PC tile MDL/MDX pair. mdl-ascii-pykotor: use PyKotor's counted AABB header. walkmesh-source: editable JSON for walkmesh-build. walkmesh-ascii: MDLOps text for an area WOK or placeable PWK. obj: Wavefront OBJ geometry for an MDL/MDX model or WOK/DWK/PWK walkmesh."
+                    "enum": ["json", "gron", "outline", "mdl-ascii", "mdl-ascii-pykotor", "walkmesh-source", "walkmesh-ascii", "obj", "gltf", "glb"],
+                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported PC tile MDL/MDX pair. mdl-ascii-pykotor: use PyKotor's counted AABB header. walkmesh-source: editable JSON for walkmesh-build. walkmesh-ascii: MDLOps text for an area WOK or placeable PWK. obj: Wavefront OBJ geometry. gltf: self-contained glTF 2.0 JSON. glb: base64-encoded binary GLB v2 container."
                 },
                 "supermodel": { "type": "string", "description": "Binary MDL parent for exact ASCII export of a linked model." },
                 "from": { "type": "string", "description": "Container label from kq_which, or a resource/archive file path." },
@@ -1847,8 +1847,8 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             "Encode a supported PC Odyssey model in a fresh directory. Use ascii or model-json for supported grouped geometry and animation, or json for a single Tile mesh. Model JSON rebuilds through the PC model writer and may regenerate binary metadata; pass dry_run first to preview.",
             json!({
                 "game": { "type": "string", "enum": ["k1", "k2"] },
-                "input": { "type": "string", "description": "Path to a mesh JSON, decoded MDL JSON or ASCII MDL." },
-                "input_format": { "type": "string", "enum": ["json", "ascii", "model-json"], "default": "json" },
+                "input": { "type": "string", "description": "Path to a mesh JSON, decoded MDL JSON, ASCII MDL, or Wavefront OBJ." },
+                "input_format": { "type": "string", "enum": ["json", "ascii", "model-json", "obj"], "default": "json" },
                 "preserve_bounds": { "type": "boolean", "description": "Keep explicit bounds and radii from model-json input." },
                 "preserve_mesh_statistics": { "type": "boolean", "description": "Keep stored centroids and surface areas from model-json input." },
                 "preserve_ascii_statistics": { "type": "boolean", "description": "Keep explicit ASCII bounds, radii, mesh centroids, and surface areas." },
@@ -1963,8 +1963,8 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             ToolKind::Write,
             "Build a native .wok, .dwk, or .pwk from typed JSON; pass dry_run first to preview.",
             json!({
-                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position, or an ASCII WOK, PWK, or combined MDLOps DWK." },
-                "input_format": { "type": "string", "enum": ["json", "ascii"], "description": "Default json. Use ascii for supported WOK, PWK and DWK text." },
+                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position, an ASCII WOK/PWK/combined MDLOps DWK, or a Wavefront OBJ." },
+                "input_format": { "type": "string", "enum": ["json", "ascii", "obj"], "description": "Default json. Use ascii for supported WOK, PWK and DWK text, or obj for Wavefront OBJ." },
                 "door_state": { "type": "string", "enum": ["closed", "open1", "open2"], "description": "Required for ASCII DWK output. Select one collision state from the combined file." },
                 "output": { "type": "string", "description": "Output area (.wok), door (.dwk), or placeable (.pwk) walkmesh path." },
                 "dry_run": { "type": "boolean", "description": "Validate and report the encoded size without writing." },
@@ -2285,10 +2285,15 @@ pub fn build_argv(
                         | "walkmesh-source"
                         | "walkmesh-ascii"
                         | "obj"
+                        | "gltf"
+                        | "glb"
                 ) {
                     return Err(format!(
-                        "`format` must be json, gron, outline, mdl-ascii, mdl-ascii-pykotor, walkmesh-source, walkmesh-ascii, or obj (got {f})"
+                        "`format` must be json, gron, outline, mdl-ascii, mdl-ascii-pykotor, walkmesh-source, walkmesh-ascii, obj, gltf, or glb (got {f})"
                     ));
+                }
+                if f == "glb" {
+                    argv.push("--base64".into());
                 }
             }
             if a.str("resref")?.is_none() && a.str("tag")?.is_none() {
@@ -3116,9 +3121,9 @@ pub fn build_argv(
             }
             let input_format = a.str("input_format")?;
             if let Some(format) = input_format {
-                if !matches!(format, "json" | "ascii") {
+                if !matches!(format, "json" | "ascii" | "obj") {
                     return Err(format!(
-                        "`input_format` must be json or ascii (got {format})"
+                        "`input_format` must be json, ascii, or obj (got {format})"
                     ));
                 }
             }
@@ -3382,6 +3387,25 @@ fn call_tool(
             preview,
             false,
             Some(json!({"obj": run.stdout})),
+        ));
+    }
+    if run.code == exit::OK
+        && name == "kq_cat"
+        && args.get("format").and_then(Value::as_str) == Some("gltf")
+    {
+        let structured = serde_json::from_str::<Value>(run.stdout.trim()).ok();
+        let preview = truncate(run.stdout.clone());
+        return Ok(tool_result_with_structured(preview, false, structured));
+    }
+    if run.code == exit::OK
+        && name == "kq_cat"
+        && args.get("format").and_then(Value::as_str) == Some("glb")
+    {
+        let glb_b64 = run.stdout.trim().to_string();
+        return Ok(tool_result_with_structured(
+            truncate(glb_b64.clone()),
+            false,
+            Some(json!({"glb_base64": glb_b64})),
         ));
     }
     if name == "kq_recover_nss" && run.code == exit::DIFFER {

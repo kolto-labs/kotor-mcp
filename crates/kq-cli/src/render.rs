@@ -39,6 +39,10 @@ pub enum Format {
     WalkmeshAscii,
     /// Wavefront OBJ geometry for MDL/MDX models and WOK/DWK/PWK walkmeshes.
     Obj,
+    /// Self-contained glTF 2.0 JSON for MDL/MDX models and WOK/DWK/PWK walkmeshes.
+    Gltf,
+    /// Binary GLB v2 container for MDL/MDX models and WOK/DWK/PWK walkmeshes.
+    Glb,
     /// The resource's exact bytes.
     Raw,
 }
@@ -241,8 +245,8 @@ pub fn render(decoded: &Decoded, format: Format, root: &str) -> Result<String> {
         (_, Format::MdlAscii | Format::MdlAsciiPykotor) => {
             anyhow::bail!("mdl-ascii requires a matching binary MDL/MDX pair")
         }
-        (_, Format::Obj) => {
-            anyhow::bail!("obj requires an Odyssey MDL or walkmesh (WOK/DWK/PWK)")
+        (_, Format::Obj | Format::Gltf | Format::Glb) => {
+            anyhow::bail!("obj/gltf/glb requires an Odyssey MDL or walkmesh (WOK/DWK/PWK)")
         }
         (Decoded::Value(value), Format::Gron) => text::gron(root, value, &mut s)?,
         (Decoded::Value(value), Format::Outline) => text::outline(value, &mut s)?,

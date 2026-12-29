@@ -41,6 +41,10 @@ pub struct Args {
     #[arg(long)]
     raw: bool,
 
+    /// Base64-encode binary output (for `--format glb` or `--raw`).
+    #[arg(long)]
+    base64: bool,
+
     /// Show NCS instruction disassembly instead of decompiled NSS.
     #[arg(long)]
     disasm: bool,
@@ -71,6 +75,7 @@ impl Args {
                 format: None,
                 supermodel: None,
                 raw: false,
+                base64: false,
                 disasm: false,
                 from: Some(target),
                 module: None,
@@ -83,6 +88,7 @@ impl Args {
                 format: None,
                 supermodel: None,
                 raw: false,
+                base64: false,
                 disasm: false,
                 from,
                 module: None,
@@ -188,8 +194,21 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     let stdout = std::io::stdout();
     let mut w = stdout.lock();
 
+    if args.base64 && !matches!(format, Format::Raw | Format::Glb) {
+        bail!("--base64 requires --raw or --format glb");
+    }
+
     if format == Format::Raw {
-        w.write_all(&bytes)?;
+        if args.base64 {
+            use base64::Engine;
+            writeln!(
+                w,
+                "{}",
+                base64::engine::general_purpose::STANDARD.encode(&bytes)
+            )?;
+        } else {
+            w.write_all(&bytes)?;
+        }
         return Ok(exit::OK);
     }
 
@@ -218,6 +237,27 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     if format == Format::Obj {
         let obj = export_obj(&index, resource, &bytes)?;
         w.write_all(obj.as_bytes())?;
+        return Ok(exit::OK);
+    }
+
+    if format == Format::Gltf {
+        let gltf = export_gltf(&index, resource, &bytes)?;
+        w.write_all(gltf.as_bytes())?;
+        return Ok(exit::OK);
+    }
+
+    if format == Format::Glb {
+        let glb = export_glb(&index, resource, &bytes)?;
+        if args.base64 {
+            use base64::Engine;
+            writeln!(
+                w,
+                "{}",
+                base64::engine::general_purpose::STANDARD.encode(&glb)
+            )?;
+        } else {
+            w.write_all(&glb)?;
+        }
         return Ok(exit::OK);
     }
 
@@ -255,6 +295,44 @@ fn export_obj(index: &Index, resource: &Resource, bytes: &[u8]) -> Result<String
         return Ok(kq_format::obj::from_model(&model)?);
     }
     bail!("--format obj requires an Odyssey MDL or walkmesh (WOK/DWK/PWK)")
+}
+
+fn export_gltf(index: &Index, resource: &Resource, bytes: &[u8]) -> Result<String> {
+    let filename = resource.filename();
+    let path = Path::new(&filename);
+    if kq_format::bwm::sniff(bytes) {
+        let bwm = kq_format::bwm::read(bytes, path)?;
+        return Ok(kq_format::gltf::from_bwm_gltf(&bwm, &resource.resref)?);
+    }
+    if kq_format::mdl::sniff_binary(bytes) {
+        let mdx = resolve_companion_mdx(index, resource)?;
+        let model = kq_format::mdl::read_with_mdx(bytes, &mdx, path)?;
+        return Ok(kq_format::gltf::from_model_gltf(&model)?);
+    }
+    if kq_format::mdl::sniff_ascii(bytes) {
+        let model = kq_format::mdl::read_ascii(bytes, path)?;
+        return Ok(kq_format::gltf::from_model_gltf(&model)?);
+    }
+    bail!("--format gltf requires an Odyssey MDL or walkmesh (WOK/DWK/PWK)")
+}
+
+fn export_glb(index: &Index, resource: &Resource, bytes: &[u8]) -> Result<Vec<u8>> {
+    let filename = resource.filename();
+    let path = Path::new(&filename);
+    if kq_format::bwm::sniff(bytes) {
+        let bwm = kq_format::bwm::read(bytes, path)?;
+        return Ok(kq_format::gltf::from_bwm_glb(&bwm, &resource.resref)?);
+    }
+    if kq_format::mdl::sniff_binary(bytes) {
+        let mdx = resolve_companion_mdx(index, resource)?;
+        let model = kq_format::mdl::read_with_mdx(bytes, &mdx, path)?;
+        return Ok(kq_format::gltf::from_model_glb(&model)?);
+    }
+    if kq_format::mdl::sniff_ascii(bytes) {
+        let model = kq_format::mdl::read_ascii(bytes, path)?;
+        return Ok(kq_format::gltf::from_model_glb(&model)?);
+    }
+    bail!("--format glb requires an Odyssey MDL or walkmesh (WOK/DWK/PWK)")
 }
 
 fn resolve_companion_mdx(index: &Index, mdl: &Resource) -> Result<Vec<u8>> {
