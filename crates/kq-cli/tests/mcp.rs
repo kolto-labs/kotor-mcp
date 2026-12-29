@@ -5858,3 +5858,152 @@ fn install_layout_round_trips_the_riff_container_of_named_mp3_files() {
     assert!(!raw_bytes.starts_with(b"RIFF"));
     assert_eq!(raw_bytes, std::fs::read(source.join(raw)).unwrap());
 }
+
+#[test]
+fn mcp_scene_lifecycle_matches_cli_on_generated_roots() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("k1");
+    let init = session(
+        dir.path(),
+        &[call(
+            1,
+            "kq_init_game",
+            json!({"game": "k1", "output": root}),
+        )],
+    );
+    assert_eq!(init[0]["result"]["isError"], false, "{init:?}");
+
+    let listed = session(
+        &root,
+        &[call(
+            2,
+            "kq_scene_list",
+            json!({"target": "atrium.git", "from": "study.mod"}),
+        )],
+    );
+    assert_eq!(listed[0]["result"]["isError"], false, "{listed:?}");
+    let count = listed[0]["result"]["structuredContent"]["count"]
+        .as_u64()
+        .unwrap();
+    assert!(
+        count >= 1,
+        "expected at least one placed entity in study.git"
+    );
+    let first = &listed[0]["result"]["structuredContent"]["entities"][0];
+    let kind = first["kind"].as_str().unwrap();
+    let index = first["index"].as_u64().unwrap();
+
+    let mcp_out = dir.path().join("mcp-moved.git");
+    let cli_out = dir.path().join("cli-moved.git");
+    let preview = session(
+        &root,
+        &[call(
+            3,
+            "kq_scene_transform",
+            json!({
+                "target": "atrium.git",
+                "from": "study.mod",
+                "kind": kind,
+                "index": index,
+                "translate": [1.5, -2.0, 0.25],
+                "output": mcp_out,
+                "dry_run": true,
+            }),
+        )],
+    );
+    assert_eq!(preview[0]["result"]["isError"], false, "{preview:?}");
+    assert!(
+        preview[0]["result"]["structuredContent"]["changes"]
+            .as_u64()
+            .unwrap()
+            >= 1
+    );
+    assert!(!mcp_out.exists());
+
+    let moved = session(
+        &root,
+        &[call(
+            4,
+            "kq_scene_transform",
+            json!({
+                "target": "atrium.git",
+                "from": "study.mod",
+                "kind": kind,
+                "index": index,
+                "translate": [1.5, -2.0, 0.25],
+                "output": mcp_out,
+                "no_backup": true,
+            }),
+        )],
+    );
+    assert_eq!(moved[0]["result"]["isError"], false, "{moved:?}");
+
+    let cli_move = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .arg("-i")
+        .arg(&root)
+        .args([
+            "scene",
+            "transform",
+            "atrium.git",
+            "--from",
+            "study.mod",
+            "--kind",
+            kind,
+            "--index",
+            &index.to_string(),
+            "--translate",
+            "1.5,-2.0,0.25",
+            "-o",
+        ])
+        .arg(&cli_out)
+        .arg("--no-backup")
+        .output()
+        .unwrap();
+    assert!(cli_move.status.success(), "{cli_move:?}");
+    assert_eq!(
+        std::fs::read(&mcp_out).unwrap(),
+        std::fs::read(&cli_out).unwrap()
+    );
+
+    let mcp_removed = dir.path().join("mcp-removed.git");
+    let cli_removed = dir.path().join("cli-removed.git");
+    let rm = session(
+        &root,
+        &[call(
+            5,
+            "kq_scene_remove",
+            json!({
+                "target": mcp_out,
+                "kind": kind,
+                "index": index,
+                "output": mcp_removed,
+                "no_backup": true,
+            }),
+        )],
+    );
+    assert_eq!(rm[0]["result"]["isError"], false, "{rm:?}");
+    let cli_rm = Command::new(env!("CARGO_BIN_EXE_kq"))
+        .args(["scene", "remove"])
+        .arg(&cli_out)
+        .args(["--kind", kind, "--index", &index.to_string(), "-o"])
+        .arg(&cli_removed)
+        .arg("--no-backup")
+        .output()
+        .unwrap();
+    assert!(cli_rm.status.success(), "{cli_rm:?}");
+    assert_eq!(
+        std::fs::read(&mcp_removed).unwrap(),
+        std::fs::read(&cli_removed).unwrap()
+    );
+
+    let after = session(
+        dir.path(),
+        &[call(6, "kq_scene_list", json!({"target": mcp_removed}))],
+    );
+    assert_eq!(
+        after[0]["result"]["structuredContent"]["count"]
+            .as_u64()
+            .unwrap(),
+        count - 1
+    );
+}

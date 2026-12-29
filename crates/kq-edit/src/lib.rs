@@ -27,6 +27,7 @@ pub mod path;
 pub mod path_graph;
 pub mod placeable;
 pub mod save_journal;
+pub mod scene;
 pub mod sound_emitter;
 pub mod store;
 pub mod template;
