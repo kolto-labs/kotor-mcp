@@ -22,8 +22,8 @@ clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 # random hasher support and its rand/getrandom dependency tree.
 twox-hash = { version = "2", default-features = false, features = ["std", "xxhash3_64"] }
 
-kotor-ncs-isa = { git = "https://github.com/kolto-labs/bioware-formats", rev = "a5998174c65a7899e4b352f40e42c0b1057c1424" }
-kotor-ncs = { git = "https://github.com/kolto-labs/bioware-formats", rev = "a5998174c65a7899e4b352f40e42c0b1057c1424" }
-aurora-formats = { git = "https://github.com/kolto-labs/bioware-formats", rev = "a5998174c65a7899e4b352f40e42c0b1057c1424" }
-odyssey-formats = { git = "https://github.com/kolto-labs/bioware-formats", rev = "a5998174c65a7899e4b352f40e42c0b1057c1424" }
-kotor-diff = { git = "https://github.com/kolto-labs/bioware-formats", rev = "a5998174c65a7899e4b352f40e42c0b1057c1424", features = ["json"] }
+kotor-ncs-isa = { git = "https://github.com/kolto-labs/bioware-formats", rev = "72a5e109cadd448fb9d8732f0e62a275bd49e45b" }
+kotor-ncs = { git = "https://github.com/kolto-labs/bioware-formats", rev = "72a5e109cadd448fb9d8732f0e62a275bd49e45b" }
+aurora-formats = { git = "https://github.com/kolto-labs/bioware-formats", rev = "72a5e109cadd448fb9d8732f0e62a275bd49e45b" }
+odyssey-formats = { git = "https://github.com/kolto-labs/bioware-formats", rev = "72a5e109cadd448fb9d8732f0e62a275bd49e45b" }
+kotor-diff = { git = "https://github.com/kolto-labs/bioware-formats", rev = "72a5e109cadd448fb9d8732f0e62a275bd49e45b", features = ["json"] }
