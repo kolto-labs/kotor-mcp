@@ -2349,6 +2349,47 @@ mod tests {
     }
 
     #[test]
+    fn generates_declared_trigger_geometry_and_link_flags() {
+        let shape = ResourceCardinality {
+            gff_lists: BTreeMap::from([
+                ("/Root/TriggerList".into(), 1),
+                ("/Root/TriggerList[0]/Geometry".into(), 2),
+            ]),
+            gff_fields: BTreeMap::from([(
+                "/Root/TriggerList[0]/LinkedToFlags".into(),
+                GffFieldCardinality {
+                    field_type: "Byte".into(),
+                    value: serde_json::json!(2),
+                },
+            )]),
+        };
+        for game in [Game::K1, Game::K2] {
+            let bytes = scene::fixture_git(game, "fixture.git", None, Some(&shape)).unwrap();
+            let bytes = apply_resource_cardinality(bytes, "fixture.git", &shape).unwrap();
+            let file =
+                GffFile::parse_with(&bytes, "fixture.git", GffParseOptions::lenient()).unwrap();
+            let FieldValue::List(triggers) = &file.root.field("TriggerList").unwrap().value else {
+                panic!("expected trigger list");
+            };
+            assert_eq!(triggers.len(), 1);
+            assert_eq!(triggers[0].type_id, 1);
+            assert!(matches!(
+                triggers[0].field("LinkedToFlags").unwrap().value,
+                FieldValue::Byte(2)
+            ));
+            let FieldValue::List(points) = &triggers[0].field("Geometry").unwrap().value else {
+                panic!("expected geometry");
+            };
+            assert_eq!(points.len(), 2);
+            assert!(points.iter().all(|point| point.type_id == 3));
+            assert!(matches!(
+                points[1].field("PointX").unwrap().value,
+                FieldValue::Float(0.0625)
+            ));
+        }
+    }
+
+    #[test]
     fn applies_root_resource_cardinalities_to_generated_gff() {
         let mut file = GffFile::new_file("IFO ", "module.ifo");
         let mut first_row = GffStruct::new();
