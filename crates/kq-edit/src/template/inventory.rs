@@ -30,8 +30,10 @@ pub struct IndexedLayout {
     pub riff_mp3_files: BTreeSet<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub loose_camera_models: BTreeMap<String, Vec<String>>,
-    pub capsule_members: BTreeMap<String, BTreeSet<String>>,
-    pub bif_members: BTreeMap<String, BTreeSet<String>>,
+    /// Sorted physical directory entries, retaining repeated names.
+    pub capsule_members: BTreeMap<String, Vec<String>>,
+    /// Sorted KEY entries associated with each BIF, retaining repeated names.
+    pub bif_members: BTreeMap<String, Vec<String>>,
     /// Exact structural counts and integer fields for every indexed GFF
     /// resource. These are compared by the clean-room template verifier so a
     /// names-only projection cannot silently change the shape of a resource.
@@ -66,8 +68,8 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
     }
     let install = kq_index::discover::open(&index.root)?;
     let mut files = BTreeMap::new();
-    let mut capsule_members = BTreeMap::<String, BTreeSet<String>>::new();
-    let mut bif_members = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut capsule_members = BTreeMap::<String, Vec<String>>::new();
+    let mut bif_members = BTreeMap::<String, Vec<String>>::new();
     let mut populated_bifs = BTreeSet::new();
     let paths: Vec<String> = index
         .files
@@ -101,7 +103,7 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
         bif_members
             .entry(paths[resource.file as usize].clone())
             .or_default()
-            .insert(member);
+            .push(member);
     }
 
     for (id, source) in index.sources.iter().enumerate() {
@@ -111,6 +113,10 @@ pub fn capture_indexed_layout(index: &Index) -> Result<IndexedLayout> {
             record_path(&mut files, &path)?;
             bif_members.entry(path).or_default();
         }
+    }
+
+    for members in bif_members.values_mut() {
+        members.sort_unstable();
     }
 
     // Discover physical capsules directly so valid empty archives and
@@ -340,11 +346,13 @@ pub fn capture_talk_table_shape(index: &Index, layout: &mut IndexedLayout) -> Re
     Ok(())
 }
 
-fn capture_capsule(path: &Path) -> Result<BTreeSet<String>> {
-    native_capsule_entries(path)?
+fn capture_capsule(path: &Path) -> Result<Vec<String>> {
+    let mut members = native_capsule_entries(path)?
         .into_iter()
         .map(|entry| inventory_member(entry.filename(), &entry.resref, false))
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    members.sort_unstable();
+    Ok(members)
 }
 
 fn inventory_member(member: String, resref: &str, is_bif: bool) -> Result<String> {
@@ -612,6 +620,37 @@ fn invalid(path: &str, message: &str) -> EditError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_capsule_retains_repeated_physical_entries() {
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("repeated.rim");
+        let names = ["sound", "Sound", "sound"];
+        let restype = kq_format::restype::ResType::from_extension("uts").unwrap();
+        let directory_start = 120_u32;
+        let payload_start = directory_start + 32 * names.len() as u32;
+        let mut rim = Vec::from(&b"RIM V1.0"[..]);
+        rim.extend(0_u32.to_le_bytes());
+        rim.extend((names.len() as u32).to_le_bytes());
+        rim.extend(directory_start.to_le_bytes());
+        rim.resize(directory_start as usize, 0);
+        for (index, name) in names.into_iter().enumerate() {
+            let mut resref = [0; 16];
+            resref[..name.len()].copy_from_slice(name.as_bytes());
+            rim.extend(resref);
+            rim.extend(u32::from(restype.0).to_le_bytes());
+            rim.extend((index as u32).to_le_bytes());
+            rim.extend((payload_start + index as u32).to_le_bytes());
+            rim.extend(1_u32.to_le_bytes());
+        }
+        rim.extend([0; 3]);
+        fs::write(&path, rim).unwrap();
+
+        assert_eq!(
+            capture_capsule(&path).unwrap(),
+            ["Sound.uts", "sound.uts", "sound.uts"]
+        );
+    }
 
     #[test]
     fn resource_cardinality_json_uses_stable_contract() {
