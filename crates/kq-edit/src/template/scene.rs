@@ -10,6 +10,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::creature::{build_blueprint, Blueprint};
+use crate::encounter::point;
 use crate::walkmesh::{
     ObjectWalkmeshSource, ObjectWalkmeshTriangle, WalkmeshSource, WalkmeshTriangle,
 };
@@ -410,10 +411,46 @@ fn placed_object(game: Game, reference: &str, door: bool) -> GffStruct {
     object
 }
 
+fn fixture_encounter(geometry: Option<usize>, spawns: Option<usize>) -> GffStruct {
+    let mut entry = GffStruct::new();
+    if geometry.is_none() && spawns.is_none() {
+        return entry;
+    }
+    entry.type_id = 7;
+    fields(&mut entry, &["TemplateResRef"], F::ResRef(String::new()));
+    fields(
+        &mut entry,
+        &["XPosition", "YPosition", "ZPosition"],
+        F::Float(0.0),
+    );
+    if let Some(count) = geometry {
+        // A deterministic non-collinear polygon without retail coordinates.
+        let vertices = (0..count)
+            .map(|i| {
+                let x = i as f32 / 16.0;
+                point(1, [x, x * x, 0.0])
+            })
+            .collect();
+        fields(&mut entry, &["Geometry"], F::List(vertices));
+    }
+    if let Some(count) = spawns {
+        let points = (0..count)
+            .map(|_| {
+                let mut spawn = point(2, [0.0; 3]);
+                fields(&mut spawn, &["Orientation"], F::Float(0.0));
+                spawn
+            })
+            .collect();
+        fields(&mut entry, &["SpawnPointList"], F::List(points));
+    }
+    entry
+}
+
 pub(super) fn fixture_git(
     game: Game,
     path: &str,
     instances: Option<&super::GitInstances>,
+    shape: Option<&super::retail_layout::ResourceCardinality>,
 ) -> Result<Vec<u8>> {
     let mut file = area_instances(path);
     if let Some(instances) = instances {
@@ -447,6 +484,24 @@ pub(super) fn fixture_git(
                 .field_mut(label)
                 .expect("fixture GIT has a typed instance list")
                 .value = F::List(list);
+        }
+    }
+    if let Some(shape) = shape {
+        let encounters = &shape.gff_lists;
+        if let Some(&count) = encounters.get("/Root/Encounter List") {
+            let rows = (0..count)
+                .map(|index| {
+                    let path = format!("/Root/Encounter List[{index}]");
+                    fixture_encounter(
+                        encounters.get(&format!("{path}/Geometry")).copied(),
+                        encounters.get(&format!("{path}/SpawnPointList")).copied(),
+                    )
+                })
+                .collect();
+            file.root
+                .field_mut("Encounter List")
+                .expect("fixture GIT has an encounter list")
+                .value = F::List(rows);
         }
     }
     fields(&mut file.root, &["TriggerList"], F::List(vec![]));
