@@ -1586,6 +1586,19 @@ Item paths use zero-based indices. `2.0` selects the first item inside the third
 top-level item. The MCP equivalents are `kq_save_inventory` and
 `kq_save_set_inventory`.
 
+Use `kq save journal ./saves/slot1` to find a saved quest's plot ID and state.
+To preview a change to an existing entry:
+
+```sh
+kq save set-journal-state ./saves/slot1 study_quest 2 --dry-run
+```
+
+Use a state defined for that plot in the game's journal. This updates the saved
+state and retains the entry's original timestamps. Use `--output` for a separate
+copy or `--in-place` to update the selected party table or capsule with a backup.
+MCP exposes the same operations as `kq_save_journal` and
+`kq_save_set_journal_state`.
+
 ### `kq generate-patch`
 
 Generate a package for selected differences between two installations of the
