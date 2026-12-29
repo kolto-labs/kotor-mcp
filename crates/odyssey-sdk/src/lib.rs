@@ -79,7 +79,18 @@ impl OdysseyProject {
     }
 
     /// Read the raw bytes of an indexed resource.
+    ///
+    /// Returns an error if `resource` refers to a file slot outside this
+    /// project's index instead of panicking.
     pub fn read_resource(&self, resource: &Resource) -> Result<Vec<u8>> {
+        if self.index.files.get(resource.file as usize).is_none() {
+            anyhow::bail!(
+                "resource {} references out-of-bounds file index {} (index has {} files)",
+                resource.filename(),
+                resource.file,
+                self.index.files.len()
+            );
+        }
         kq_index::read_resource(&self.index, resource)
             .with_context(|| format!("failed to read resource {}", resource.filename()))
     }
@@ -187,9 +198,12 @@ impl OdysseyProject {
 }
 
 fn walkmesh_name(path: &Path) -> String {
-    path.file_stem()
+    let raw = path
+        .file_stem()
         .and_then(|stem| stem.to_str())
         .filter(|stem| !stem.trim().is_empty())
-        .unwrap_or("walkmesh")
-        .to_string()
+        .unwrap_or("walkmesh");
+    raw.chars()
+        .map(|ch| if matches!(ch, '\r' | '\n') { '_' } else { ch })
+        .collect()
 }

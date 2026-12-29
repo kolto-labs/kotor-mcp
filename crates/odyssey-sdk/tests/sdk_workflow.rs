@@ -270,3 +270,212 @@ fn sdk_opens_k2_clean_room_and_resolves_assets() {
         .expect("k2 glb");
     assert_valid_glb(&glb);
 }
+
+#[test]
+fn sdk_edge_cases_and_reexports() {
+    // Confirm all required crate and type re-exports are reachable at the root.
+    let _: fn() = || {
+        let _ = std::any::TypeId::of::<odyssey_sdk::Freshness>();
+        let _ = std::any::TypeId::of::<odyssey_sdk::Install>();
+        let _ = std::any::TypeId::of::<odyssey_sdk::RootKind>();
+        let _ = std::any::TypeId::of::<odyssey_sdk::SceneEntity>();
+        let _ = std::any::TypeId::of::<odyssey_sdk::GameRootOptions>();
+        let _ = std::any::TypeId::of::<odyssey_sdk::GameRootReport>();
+        let _ = std::any::TypeId::of::<odyssey_sdk::kq_ncs::Decompiled>();
+        let _ = std::any::TypeId::of::<odyssey_sdk::kq_format::ResType>();
+        let _ = std::any::TypeId::of::<odyssey_sdk::kq_index::Game>();
+        let _ = std::any::TypeId::of::<odyssey_sdk::kq_edit::EditError>();
+        let _ = std::any::TypeId::of::<odyssey_sdk::aurora_formats::tlk::TlkFile>();
+        let _ = std::any::TypeId::of::<odyssey_sdk::odyssey_formats::gff::GffFile>();
+    };
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().join("k1_edges");
+    OdysseyProject::init_clean_room(Game::K1, &root, false).expect("init k1");
+
+    // Re-initializing an existing destination directory must fail cleanly.
+    assert!(OdysseyProject::init_clean_room(Game::K1, &root, false).is_err());
+
+    let project = OdysseyProject::open(&root).expect("open k1");
+    let mdl_type = ResType::from_extension("mdl").expect("mdl restype");
+    let wok_type = ResType::from_extension("wok").expect("wok restype");
+    let git_type = ResType::from_extension("git").expect("git restype");
+
+    // Case-insensitive ResRef resolution.
+    assert!(project.resolve("PLATFORM", mdl_type).is_some());
+
+    // Out-of-bounds Resource::file must return Err rather than panic.
+    let bad_resource = odyssey_sdk::Resource {
+        resref: "ghost".into(),
+        restype: mdl_type,
+        file: u32::MAX,
+        offset: 0,
+        size: 16,
+        source: 0,
+    };
+    let err = project
+        .read_resource(&bad_resource)
+        .expect_err("out-of-bounds resource file must error");
+    assert!(
+        err.to_string().contains("out-of-bounds"),
+        "unexpected error: {err}"
+    );
+
+    // ASCII MDL export works with empty companion MDX bytes.
+    let ascii_mdl = br#"
+newmodel ascii_tri
+setsupermodel ascii_tri NULL
+classification effect
+beginmodelgeom ascii_tri
+  node dummy ascii_tri
+  {
+    parent NULL
+    position 0 0 0
+    orientation 0 0 0 1
+  }
+  node trimesh tri
+  {
+    parent ascii_tri
+    position 0 0 0
+    orientation 0 0 0 1
+    bitmap studytex
+    render 1
+    verts 3
+      0 0 0
+      1 0 0
+      0 1 0
+    faces 1
+      0 1 2 1 0 0 0 0
+  }
+endmodelgeom ascii_tri
+donemodel ascii_tri
+"#;
+    let ascii_path = Path::new("ascii_tri.mdl");
+    assert_valid_obj(
+        &project
+            .export_model_obj(ascii_mdl, b"", ascii_path)
+            .expect("ascii obj"),
+    );
+    assert_valid_gltf(
+        &project
+            .export_model_gltf(ascii_mdl, b"", ascii_path)
+            .expect("ascii gltf"),
+    );
+    assert_valid_glb(
+        &project
+            .export_model_glb(ascii_mdl, b"", ascii_path)
+            .expect("ascii glb"),
+    );
+
+    // Walkmesh naming edge cases: nested path, whitespace stem, newline injection, non-UTF-8 stem.
+    let wok_bytes = project
+        .read_resource(project.resolve("platform", wok_type).expect("wok"))
+        .expect("read wok");
+    let nested = project
+        .export_walkmesh_obj(&wok_bytes, Path::new("rooms/custom_room.wok"))
+        .expect("nested walkmesh obj");
+    assert!(nested.contains("o custom_room\n"));
+
+    let blank = project
+        .export_walkmesh_obj(&wok_bytes, Path::new("   .wok"))
+        .expect("blank stem walkmesh obj");
+    assert!(blank.contains("o walkmesh\n"));
+
+    let injected = project
+        .export_walkmesh_obj(&wok_bytes, Path::new("room\nv 999 999 999.wok"))
+        .expect("newline sanitized walkmesh obj");
+    assert!(
+        !injected.lines().any(|line| line == "v 999 999 999"),
+        "newline in walkmesh path must not inject OBJ directives:\n{injected}"
+    );
+    assert!(injected.contains("o room_v_999_999_999\n"));
+
+    #[cfg(unix)]
+    {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let non_utf8 = Path::new(OsStr::from_bytes(b"\xff\xfe.wok"));
+        let fallback = project
+            .export_walkmesh_obj(&wok_bytes, non_utf8)
+            .expect("non-utf8 walkmesh obj");
+        assert!(fallback.contains("o walkmesh\n"));
+    }
+
+    // Scene translate + mutual-exclusivity validation + non-GIT rejection.
+    let git_bytes = project
+        .read_resource(project.resolve("atrium", git_type).expect("git"))
+        .expect("read git");
+    let mut git = GffFile::parse(&git_bytes, "atrium.git").expect("parse git");
+    let before = project
+        .list_scene(&git, Some(EntityKind::Trigger))
+        .expect("list trigger")[0]
+        .position
+        .expect("trigger position");
+    let shifted = project
+        .transform_entity(
+            &mut git,
+            EntityKind::Trigger,
+            0,
+            &TransformSpec {
+                translate: Some([1.0, -2.0, 0.5]),
+                ..TransformSpec::default()
+            },
+        )
+        .expect("translate trigger");
+    assert_eq!(
+        shifted.position,
+        Some([before[0] + 1.0, before[1] - 2.0, before[2] + 0.5])
+    );
+    assert!(project
+        .transform_entity(
+            &mut git,
+            EntityKind::Trigger,
+            0,
+            &TransformSpec {
+                position: Some([0.0, 0.0, 0.0]),
+                translate: Some([1.0, 0.0, 0.0]),
+                ..TransformSpec::default()
+            },
+        )
+        .is_err());
+
+    let k2_spec = ModuleSpec {
+        game: Game::K2,
+        area: "sdkk2_01".into(),
+        name: "SDK K2 Bay".into(),
+        tag: "sdk_k2_bay".into(),
+        entry_position: [0.0, 0.0, 0.0],
+        entry_bearing_deg: 0.0,
+        rooms: vec![ModuleRoomSpec {
+            model: "room_a".into(),
+            position: [0.0, 0.0, 0.0],
+            visible: None,
+        }],
+        camera_style: 0,
+        on_enter: None,
+        on_exit: None,
+        on_heartbeat: None,
+        on_user_defined: None,
+        on_mod_load: None,
+        on_client_enter: None,
+        default_env_map: None,
+    };
+    let k2_module = OdysseyProject::build_module(&k2_spec).expect("build k2 module");
+    assert_eq!(k2_module.game, Game::K2);
+    let mut non_git = GffFile::parse(&k2_module.are, "sdkk2_01.are").expect("parse are");
+    assert!(project.list_scene(&non_git, None).is_err());
+    assert!(project
+        .transform_entity(
+            &mut non_git,
+            EntityKind::Trigger,
+            0,
+            &TransformSpec {
+                position: Some([0.0, 0.0, 0.0]),
+                ..TransformSpec::default()
+            },
+        )
+        .is_err());
+    assert!(project
+        .remove_entity(&mut non_git, EntityKind::Trigger, 0)
+        .is_err());
+}

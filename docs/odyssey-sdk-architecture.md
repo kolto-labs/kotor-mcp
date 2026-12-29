@@ -17,7 +17,7 @@ An Odyssey Development Kit (ODK) should not depend on the CLI or MCP server. Eve
 |   kq-index          Install discovery, precedence, index cache    |
 |   kq-edit           Typed docs, builders, scene ops, safe writes  |
 |   kq-ncs            NCS decompilation & disassembly glue          |
-|   kq-reconstruct    NWScript corpus/include reconstruction        |
+|   kq-reconstruct    NWScript corpus/include (not in odyssey-sdk)  |
 |   kq-format         Format decoders, OBJ & glTF/GLB interchange   |
 +-------------------------------------------------------------------+
                               |
