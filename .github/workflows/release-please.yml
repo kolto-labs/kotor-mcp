@@ -15,9 +15,13 @@ permissions:
 
 jobs:
   installer-preflight:
+    # source-only preflight only validates installer file presence and script syntax
+    # (pwsh parser + sh -n), which are OS-independent. Pin to ubuntu-latest so hosted
+    # macOS arm64 runner capacity constraints cannot block release-please.
     uses: ./.github/workflows/verify-installers.yml
     with:
       source-only: true
+      runner: ubuntu-latest
     permissions:
       contents: read
 
