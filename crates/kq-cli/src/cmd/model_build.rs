@@ -16,7 +16,7 @@ pub struct Args {
     /// Path to the JSON or ASCII input.
     #[arg(long, value_name = "FILE")]
     input: PathBuf,
-    /// Use json for a single mesh, ascii for Odyssey source, model-json for a decoded MDL, or obj for Wavefront OBJ.
+    /// Use json for a single mesh, ascii for Odyssey source, model-json for a decoded MDL, obj for Wavefront OBJ, gltf for glTF 2.0 JSON, or glb for binary GLB v2.
     #[arg(long, value_enum, default_value = "json")]
     input_format: InputFormat,
     /// PC binary parent named by the ASCII or model-json input.
@@ -63,6 +63,8 @@ enum InputFormat {
     Ascii,
     ModelJson,
     Obj,
+    Gltf,
+    Glb,
 }
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
@@ -81,7 +83,10 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         !args.preserve_mesh_statistics || matches!(args.input_format, InputFormat::ModelJson),
         "--preserve-mesh-statistics requires model-json input"
     );
-    if matches!(args.input_format, InputFormat::Json | InputFormat::Obj) {
+    if matches!(
+        args.input_format,
+        InputFormat::Json | InputFormat::Obj | InputFormat::Gltf | InputFormat::Glb
+    ) {
         anyhow::ensure!(
             args.supermodel.is_none(),
             "--supermodel requires ascii or model-json input"
@@ -164,6 +169,26 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 .with_context(|| format!("decoding OBJ UTF-8 from {}", args.input.display()))?;
             let mesh = kq_edit::obj_import::static_mesh_from_obj(text, fallback)
                 .with_context(|| format!("parsing Wavefront OBJ from {}", args.input.display()))?;
+            model_build(game, &mesh, &args.output, args.dry_run)?
+        }
+        InputFormat::Gltf => {
+            let fallback = args
+                .input
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("mesh");
+            let mesh = kq_edit::gltf_import::parse_gltf_to_static_mesh(&bytes, fallback)
+                .with_context(|| format!("parsing glTF 2.0 from {}", args.input.display()))?;
+            model_build(game, &mesh, &args.output, args.dry_run)?
+        }
+        InputFormat::Glb => {
+            let fallback = args
+                .input
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("mesh");
+            let mesh = kq_edit::gltf_import::parse_glb_to_static_mesh(&bytes, fallback)
+                .with_context(|| format!("parsing GLB v2 from {}", args.input.display()))?;
             model_build(game, &mesh, &args.output, args.dry_run)?
         }
         InputFormat::Ascii => model_build_ascii_with_statistics(

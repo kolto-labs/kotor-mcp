@@ -17,9 +17,13 @@ pub use kq_index;
 pub use kq_ncs;
 pub use odyssey_formats;
 
+pub use kq_edit::model_build::{MeshLightmap, MeshVertex, StaticMesh};
 pub use kq_edit::module_build::{ModuleFiles, ModuleRoomSpec, ModuleSpec};
 pub use kq_edit::scene::{EntityKind, SceneEntity, TransformSpec};
 pub use kq_edit::template::{GameRootOptions, GameRootReport};
+pub use kq_edit::walkmesh::{
+    ObjectWalkmeshSource, ObjectWalkmeshTriangle, WalkmeshSource, WalkmeshTriangle,
+};
 pub use kq_format::ResType;
 pub use kq_index::{Freshness, Game, Index, Install, Resource, RootKind};
 
@@ -156,6 +160,39 @@ impl OdysseyProject {
         let name = walkmesh_name(path);
         kq_format::gltf::from_bwm_glb(&bwm, &name)
             .with_context(|| format!("failed to export walkmesh {} to GLB", path.display()))
+    }
+
+    /// Parse Wavefront OBJ text into a static Odyssey [`StaticMesh`].
+    pub fn import_model_obj(&self, obj: &str, default_name: &str) -> Result<StaticMesh> {
+        kq_edit::obj_import::static_mesh_from_obj(obj, default_name)
+            .with_context(|| format!("failed to import model OBJ `{default_name}`"))
+    }
+
+    /// Parse self-contained glTF 2.0 JSON bytes into a static Odyssey [`StaticMesh`].
+    pub fn import_model_gltf(&self, gltf: &[u8], default_name: &str) -> Result<StaticMesh> {
+        kq_edit::gltf_import::parse_gltf_to_static_mesh(gltf, default_name)
+            .with_context(|| format!("failed to import model glTF `{default_name}`"))
+    }
+
+    /// Parse binary GLB v2 bytes into a static Odyssey [`StaticMesh`].
+    pub fn import_model_glb(&self, glb: &[u8], default_name: &str) -> Result<StaticMesh> {
+        kq_edit::gltf_import::parse_glb_to_static_mesh(glb, default_name)
+            .with_context(|| format!("failed to import model GLB `{default_name}`"))
+    }
+
+    /// Parse Wavefront OBJ text into an area [`WalkmeshSource`].
+    pub fn import_walkmesh_obj(&self, obj: &str) -> Result<WalkmeshSource> {
+        kq_edit::obj_import::walkmesh_from_obj(obj).context("failed to import walkmesh OBJ")
+    }
+
+    /// Parse self-contained glTF 2.0 JSON bytes into an area [`WalkmeshSource`].
+    pub fn import_walkmesh_gltf(&self, gltf: &[u8]) -> Result<WalkmeshSource> {
+        kq_edit::gltf_import::parse_gltf_to_walkmesh(gltf).context("failed to import walkmesh glTF")
+    }
+
+    /// Parse binary GLB v2 bytes into an area [`WalkmeshSource`].
+    pub fn import_walkmesh_glb(&self, glb: &[u8]) -> Result<WalkmeshSource> {
+        kq_edit::gltf_import::parse_glb_to_walkmesh(glb).context("failed to import walkmesh GLB")
     }
 
     /// List placed entities in an area `GIT`, optionally filtered to one [`EntityKind`].

@@ -1881,8 +1881,8 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             "Encode a supported PC Odyssey model in a fresh directory. Use ascii or model-json for supported grouped geometry and animation, or json for a single Tile mesh. Model JSON rebuilds through the PC model writer and may regenerate binary metadata; pass dry_run first to preview.",
             json!({
                 "game": { "type": "string", "enum": ["k1", "k2"] },
-                "input": { "type": "string", "description": "Path to a mesh JSON, decoded MDL JSON, ASCII MDL, or Wavefront OBJ." },
-                "input_format": { "type": "string", "enum": ["json", "ascii", "model-json", "obj"], "default": "json" },
+                "input": { "type": "string", "description": "Path to a mesh JSON, decoded MDL JSON, ASCII MDL, Wavefront OBJ, glTF 2.0 JSON, or binary GLB v2." },
+                "input_format": { "type": "string", "enum": ["json", "ascii", "model-json", "obj", "gltf", "glb"], "default": "json" },
                 "preserve_bounds": { "type": "boolean", "description": "Keep explicit bounds and radii from model-json input." },
                 "preserve_mesh_statistics": { "type": "boolean", "description": "Keep stored centroids and surface areas from model-json input." },
                 "preserve_ascii_statistics": { "type": "boolean", "description": "Keep explicit ASCII bounds, radii, mesh centroids, and surface areas." },
@@ -1997,8 +1997,8 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
             ToolKind::Write,
             "Build a native .wok, .dwk, or .pwk from typed JSON; pass dry_run first to preview.",
             json!({
-                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position, an ASCII WOK/PWK/combined MDLOps DWK, or a Wavefront OBJ." },
-                "input_format": { "type": "string", "enum": ["json", "ascii", "obj"], "description": "Default json. Use ascii for supported WOK, PWK and DWK text, or obj for Wavefront OBJ." },
+                "file": { "type": "string", "description": "Path to a JSON file with vertices, triangles, and optional position, an ASCII WOK/PWK/combined MDLOps DWK, a Wavefront OBJ, a glTF 2.0 JSON, or a binary GLB v2." },
+                "input_format": { "type": "string", "enum": ["json", "ascii", "obj", "gltf", "glb"], "description": "Default json. Use ascii for supported WOK, PWK and DWK text, obj for Wavefront OBJ, gltf for glTF 2.0 JSON, or glb for binary GLB v2." },
                 "door_state": { "type": "string", "enum": ["closed", "open1", "open2"], "description": "Required for ASCII DWK output. Select one collision state from the combined file." },
                 "output": { "type": "string", "description": "Output area (.wok), door (.dwk), or placeable (.pwk) walkmesh path." },
                 "dry_run": { "type": "boolean", "description": "Validate and report the encoded size without writing." },
@@ -3208,9 +3208,9 @@ pub fn build_argv(
             }
             let input_format = a.str("input_format")?;
             if let Some(format) = input_format {
-                if !matches!(format, "json" | "ascii" | "obj") {
+                if !matches!(format, "json" | "ascii" | "obj" | "gltf" | "glb") {
                     return Err(format!(
-                        "`input_format` must be json, ascii, or obj (got {format})"
+                        "`input_format` must be json, ascii, obj, gltf, or glb (got {format})"
                     ));
                 }
             }
