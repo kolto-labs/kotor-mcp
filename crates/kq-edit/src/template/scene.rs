@@ -9,6 +9,7 @@ use odyssey_formats::mdl::{
 use std::fs;
 use std::path::Path;
 
+use crate::camera::{camera_row, Camera};
 use crate::creature::{build_blueprint, Blueprint};
 use crate::encounter::point as encounter_point;
 use crate::trigger::point as trigger_point;
@@ -528,6 +529,31 @@ pub(super) fn fixture_git(
     }
     let mut triggers = Vec::new();
     if let Some(shape) = shape {
+        if let Some(&count) = shape.gff_lists.get("/Root/CameraList") {
+            let rows = (0..count)
+                .map(|index| {
+                    if !shape
+                        .gff_fields
+                        .contains_key(&format!("/Root/CameraList[{index}]/CameraID"))
+                    {
+                        return GffStruct::new();
+                    }
+                    camera_row(&Camera {
+                        camera_id: 0,
+                        position: [0.0; 3],
+                        orientation: [0.0, 0.0, 0.0, 1.0],
+                        field_of_view: 60.0,
+                        height: 0.0,
+                        pitch: 0.0,
+                        mic_range: None,
+                    })
+                })
+                .collect();
+            file.root
+                .field_mut("CameraList")
+                .expect("fixture GIT has a camera list")
+                .value = F::List(rows);
+        }
         let encounters = &shape.gff_lists;
         if let Some(&count) = encounters.get("/Root/Encounter List") {
             let rows = (0..count)

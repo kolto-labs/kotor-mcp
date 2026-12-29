@@ -2390,6 +2390,50 @@ mod tests {
     }
 
     #[test]
+    fn generates_native_camera_rows_for_declared_camera_ids() {
+        let shape = ResourceCardinality {
+            gff_lists: BTreeMap::from([("/Root/CameraList".into(), 2)]),
+            gff_fields: BTreeMap::from([
+                (
+                    "/Root/CameraList[0]/CameraID".into(),
+                    GffFieldCardinality {
+                        field_type: "Int".into(),
+                        value: serde_json::json!(778),
+                    },
+                ),
+                (
+                    "/Root/CameraList[1]/CameraID".into(),
+                    GffFieldCardinality {
+                        field_type: "Int".into(),
+                        value: serde_json::json!(14),
+                    },
+                ),
+            ]),
+        };
+        for game in [Game::K1, Game::K2] {
+            let bytes = scene::fixture_git(game, "fixture.git", None, Some(&shape)).unwrap();
+            let bytes = apply_resource_cardinality(bytes, "fixture.git", &shape).unwrap();
+            let file =
+                GffFile::parse_with(&bytes, "fixture.git", GffParseOptions::lenient()).unwrap();
+            let FieldValue::List(cameras) = &file.root.field("CameraList").unwrap().value else {
+                panic!("expected camera list");
+            };
+            assert_eq!(cameras.len(), 2);
+            for (camera, id) in cameras.iter().zip([778, 14]) {
+                assert_eq!(camera.type_id, 14);
+                assert!(matches!(
+                    camera.field("CameraID").unwrap().value,
+                    FieldValue::Int(value) if value == id
+                ));
+                assert!(matches!(
+                    camera.field("Orientation").unwrap().value,
+                    FieldValue::Orientation([0., 0., 0., 1.])
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn applies_root_resource_cardinalities_to_generated_gff() {
         let mut file = GffFile::new_file("IFO ", "module.ifo");
         let mut first_row = GffStruct::new();
