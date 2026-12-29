@@ -680,6 +680,26 @@ fn ssf_from_json(obj: &Map<String, Value>) -> Result<Doc> {
     Ok(Doc::Ssf(ssf))
 }
 
+fn archive_metadata_integer(
+    value: Option<&Value>,
+    field: &str,
+    maximum: u64,
+    ordered: bool,
+) -> Result<u64> {
+    let Some(value) = value else {
+        return Ok(0);
+    };
+    let number = value.as_u64();
+    if ordered {
+        return number.filter(|&number| number <= maximum).ok_or_else(|| {
+            EditError::Schema(format!(
+                "ordered archive {field} must be an integer in 0..={maximum}"
+            ))
+        });
+    }
+    Ok(number.unwrap_or(0))
+}
+
 fn archive_from_json(obj: &Map<String, Value>) -> Result<Doc> {
     let kind_str = obj.get("kind").and_then(Value::as_str).unwrap_or("erf");
     let kind = match kind_str.to_ascii_lowercase().as_str() {
@@ -741,14 +761,18 @@ fn archive_from_json(obj: &Map<String, Value>) -> Result<Doc> {
                 let resource = ErfResource {
                     resref: resref.to_string(),
                     res_type,
-                    reserved_erf: r_obj
-                        .get("reserved_erf")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0) as u16,
-                    reserved_rim: r_obj
-                        .get("reserved_rim")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0) as u16,
+                    reserved_erf: archive_metadata_integer(
+                        r_obj.get("reserved_erf"),
+                        "reserved_erf",
+                        u16::MAX.into(),
+                        ordered,
+                    )? as u16,
+                    reserved_rim: archive_metadata_integer(
+                        r_obj.get("reserved_rim"),
+                        "reserved_rim",
+                        u16::MAX.into(),
+                        ordered,
+                    )? as u16,
                     data: bytes,
                 };
                 let exact = match r_obj.get("resref_exact") {
@@ -795,14 +819,26 @@ fn archive_from_json(obj: &Map<String, Value>) -> Result<Doc> {
     if ordered {
         erf = ErfFile::from_ordered_resources(&path, kind, directory)?;
     }
-    erf.loc_string_strref = obj
-        .get("loc_string_strref")
-        .and_then(Value::as_u64)
-        .unwrap_or(0) as u32;
-    erf.rim_unknown = obj.get("rim_unknown").and_then(Value::as_u64).unwrap_or(0) as u32;
+    erf.loc_string_strref = archive_metadata_integer(
+        obj.get("loc_string_strref"),
+        "loc_string_strref",
+        u32::MAX.into(),
+        ordered,
+    )? as u32;
+    erf.rim_unknown = archive_metadata_integer(
+        obj.get("rim_unknown"),
+        "rim_unknown",
+        u32::MAX.into(),
+        ordered,
+    )? as u32;
     if let Some(arr) = obj.get("loc_strings").and_then(Value::as_array) {
         for item in arr {
-            let language_id = item.get("language_id").and_then(Value::as_u64).unwrap_or(0) as u32;
+            let language_id = archive_metadata_integer(
+                item.get("language_id"),
+                "language_id",
+                u32::MAX.into(),
+                ordered,
+            )? as u32;
             let text = item
                 .get("text")
                 .and_then(Value::as_str)
