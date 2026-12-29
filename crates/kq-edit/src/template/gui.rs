@@ -131,6 +131,70 @@ pub(super) fn dialogue() -> Result<Vec<u8>> {
     Ok(file.to_bytes()?)
 }
 
+pub(super) fn fixture_panel_roles(filename: &str) -> Option<&'static [(&'static str, i32)]> {
+    match filename.to_ascii_lowercase().as_str() {
+        "saveload.gui" | "saveload_p.gui" => Some(SAVE_LOAD),
+        "loadscreen.gui" | "loadscreen_p.gui" => Some(LOADING_SCREEN),
+        _ => None,
+    }
+}
+
+pub(super) fn name_fixture_controls(file: &mut GffFile, filename: &str) -> Result<()> {
+    let roles = fixture_panel_roles(filename);
+    let root_tag = if roles.is_some() {
+        ROOT
+    } else {
+        "KQ_FIXTURE_PLACEHOLDER"
+    };
+    file.root.type_id = u32::MAX;
+    file.root
+        .add_field(GffField::new("TAG", F::ExoString(root_tag.into())));
+    let Some(F::List(controls)) = file
+        .root
+        .field_mut("CONTROLS")
+        .map(|field| &mut field.value)
+    else {
+        return if roles.is_some() {
+            Err(crate::EditError::Format(
+                "projected panel has no control list".into(),
+            ))
+        } else {
+            Ok(())
+        };
+    };
+    let mut assigned = vec![None; controls.len()];
+    for &(tag, kind) in roles.unwrap_or_default() {
+        let index = controls.iter().enumerate().position(|(index, control)| {
+            assigned[index].is_none()
+                && matches!(control.field("CONTROLTYPE").map(|field| &field.value), Some(F::Int(actual)) if *actual == kind)
+        }).ok_or_else(|| crate::EditError::Format(format!(
+            "projected panel has no control of type {kind} for {tag}"
+        )))?;
+        assigned[index] = Some(tag);
+    }
+    for (index, (control, tag)) in controls.iter_mut().zip(assigned).enumerate() {
+        let name = tag.map_or_else(|| format!("KQ_FIXTURE_CONTROL_{index}"), str::to_owned);
+        control.add_field(GffField::new("TAG", F::ExoString(name)));
+        if roles.is_some() {
+            control.add_field(GffField::new("Obj_Parent", F::ExoString(root_tag.into())));
+        }
+        if tag == Some("LB_GAMES") {
+            let Some(F::Struct(item)) =
+                control.field_mut("PROTOITEM").map(|field| &mut field.value)
+            else {
+                return Err(crate::EditError::Format(
+                    "projected save list has no prototype item".into(),
+                ));
+            };
+            item.add_field(GffField::new(
+                "TAG",
+                F::ExoString("FIXTURE_LIST_ITEM".into()),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn placeholder_panel() -> Result<Vec<u8>> {
     let mut file = GffFile::new_file("GUI ", "placeholder.gui");
     file.root = control(2, "KQ_FIXTURE_PLACEHOLDER", [0, 0, 800, 600]);

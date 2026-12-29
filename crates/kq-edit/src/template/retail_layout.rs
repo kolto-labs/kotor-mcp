@@ -1077,15 +1077,8 @@ fn resource(path: &str) -> Result<Option<Vec<u8>>> {
     if filename.eq_ignore_ascii_case("nwscript.nss") {
         return Ok(Some(encounter::script_interface()));
     }
-    if filename.eq_ignore_ascii_case("saveload.gui")
-        || filename.eq_ignore_ascii_case("saveload_p.gui")
-    {
-        return Ok(Some(gui::panel(gui::SAVE_LOAD)?));
-    }
-    if filename.eq_ignore_ascii_case("loadscreen.gui")
-        || filename.eq_ignore_ascii_case("loadscreen_p.gui")
-    {
-        return Ok(Some(gui::panel(gui::LOADING_SCREEN)?));
+    if let Some(roles) = gui::fixture_panel_roles(filename) {
+        return Ok(Some(gui::panel(roles)?));
     }
     let ext = extension(path);
     let image = || {
@@ -1227,10 +1220,17 @@ fn cardinality_parent<'a>(
     structure: &'a mut GffStruct,
     parts: &[CardinalityPart<'_>],
     path: &str,
+    create_structs: bool,
 ) -> Result<&'a mut GffStruct> {
     let Some(part) = parts.first() else {
         return Ok(structure);
     };
+    if create_structs && part.index.is_none() && structure.field(part.label).is_none() {
+        structure.add_field(odyssey_formats::gff::GffField::new(
+            part.label,
+            FieldValue::Struct(GffStruct::new()),
+        ));
+    }
     let Some(field) = structure.field_mut(part.label) else {
         return Err(invalid(
             path,
@@ -1238,7 +1238,9 @@ fn cardinality_parent<'a>(
         ));
     };
     match (&mut field.value, part.index) {
-        (FieldValue::Struct(child), None) => cardinality_parent(child, &parts[1..], path),
+        (FieldValue::Struct(child), None) => {
+            cardinality_parent(child, &parts[1..], path, create_structs)
+        }
         (FieldValue::List(rows), Some(index)) => {
             let Some(child) = rows.get_mut(index) else {
                 return Err(invalid(
@@ -1246,7 +1248,7 @@ fn cardinality_parent<'a>(
                     "resource cardinality list index is out of range",
                 ));
             };
-            cardinality_parent(child, &parts[1..], path)
+            cardinality_parent(child, &parts[1..], path, create_structs)
         }
         (FieldValue::List(_), None) => Err(invalid(
             path,
@@ -1273,7 +1275,7 @@ fn cardinality_field_mut<'a>(
             "resource cardinality field cannot end with an index",
         ));
     }
-    let parent = cardinality_parent(&mut file.root, parents, path)?;
+    let parent = cardinality_parent(&mut file.root, parents, path, false)?;
     parent
         .field_mut(last.label)
         .ok_or_else(|| invalid(path, "generated GFF is missing the declared field"))
@@ -1447,7 +1449,7 @@ pub(super) fn bif_paths(report: &RetailLayoutReport) -> impl Iterator<Item = &st
         .map(String::as_str)
 }
 
-/// Build a native journal or dialogue shell for a generic BIF fixture.
+/// Build a native GFF shell for a generic BIF fixture.
 fn bif_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) -> Result<Vec<u8>> {
     use odyssey_formats::gff::{ExoLocString, GffField};
 
@@ -1472,12 +1474,17 @@ fn bif_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) -> R
             ));
         }
         Ok((
-            cardinality_parent(root, parents, path)?,
+            cardinality_parent(root, parents, path, true)?,
             field.label.to_owned(),
         ))
     }
 
-    let tag = if kind == "jrl" { "JRL " } else { "DLG " };
+    let tag = match kind {
+        "jrl" => "JRL ",
+        "dlg" => "DLG ",
+        "gui" => "GUI ",
+        _ => return Err(invalid(locator, "unsupported BIF fixture shell type")),
+    };
     let mut file = GffFile::new_file(tag, locator);
     // A list path sorts before the paths of its indexed rows.
     for (path, count) in &shape.gff_lists {
@@ -1521,7 +1528,7 @@ fn bif_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) -> R
                 }
             }
         }
-    } else {
+    } else if kind == "dlg" {
         for (label, text) in [
             ("EntryList", "Original fixture line."),
             ("ReplyList", "Continue."),
@@ -1534,6 +1541,9 @@ fn bif_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) -> R
                 }
             }
         }
+    } else {
+        let filename = locator.rsplit('/').next().unwrap_or(locator);
+        gui::name_fixture_controls(&mut file, filename)?;
     }
     Ok(file.to_bytes()?)
 }
@@ -1548,7 +1558,7 @@ pub(super) fn bif_member<'a>(
     let kind = ResType::from_extension(ext)
         .ok_or_else(|| invalid(name, "planned resource type is unknown"))?;
     let locator = format!("{archive}/{name}");
-    if matches!(ext, "jrl" | "dlg") && !layout.bif_dialogues.contains_key(name) {
+    if matches!(ext, "jrl" | "dlg" | "gui") && !layout.bif_dialogues.contains_key(name) {
         if let Some(shape) = resource_cardinality(layout, &locator) {
             let data = bif_gff_skeleton(ext, &locator, shape)
                 .map_err(|error| invalid(&locator, &error.to_string()))?;
