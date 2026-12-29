@@ -664,3 +664,28 @@ fn roundtrip_real_install() {
         );
     }
 }
+
+#[test]
+fn ltr_document_round_trip_preserves_probability_words_and_suffix() {
+    use kq_edit::{from_typed_json, to_typed_json, Doc};
+
+    let mut bytes = b"LTR V1.0\x1c".to_vec();
+    bytes.resize(9 + 4 * 3 * 28 * (1 + 28 + 28 * 28), 0);
+    bytes[9..13].copy_from_slice(&0x7fc0_1234u32.to_le_bytes());
+    bytes.extend_from_slice(&[0, 0xff, 0x80, 1]);
+    let mut doc = Doc::parse(&bytes, "", "authored.ltr").unwrap();
+    assert_eq!(doc.default_extension(), "ltr");
+    assert_eq!(doc.encode().unwrap(), bytes);
+    let typed = to_typed_json(&doc);
+    assert_eq!(typed["format"], "LTR");
+    assert_eq!(from_typed_json(&typed).unwrap().encode().unwrap(), bytes);
+
+    let mut wrong_format = b"LIP V1.0".to_vec();
+    wrong_format.extend_from_slice(&0f32.to_le_bytes());
+    wrong_format.extend_from_slice(&0u32.to_le_bytes());
+    assert!(Doc::parse(&wrong_format, "lip", "valid.lip").is_ok());
+    assert!(Doc::parse(&wrong_format, "ltr", "mislabeled.ltr").is_err());
+    assert!(Doc::parse(&bytes[..13], "ltr", "truncated.ltr").is_err());
+    bytes[8] = 26;
+    assert!(Doc::parse(&bytes, "ltr", "wrong-alphabet.ltr").is_err());
+}
