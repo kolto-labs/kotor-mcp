@@ -128,6 +128,7 @@ pub enum Doc {
     Ssf(SsfFile),
     Lip(LipFile),
     Ncs(Vec<u8>),
+    Ltr(Vec<u8>),
     Archive(ErfFile),
 }
 
@@ -137,6 +138,11 @@ impl Doc {
     /// Uses `kq-format`'s resource-type table (and header sniffing fallback)
     /// rather than duplicating format lists.
     pub fn parse(bytes: &[u8], restype_or_ext: &str, path_label: &str) -> Result<Self> {
+        let rt = resolve_restype(bytes, restype_or_ext);
+        if rt.and_then(ResType::extension) == Some("ltr") {
+            crate::ltr::parse(bytes)?;
+            return Ok(Self::Ltr(bytes.to_vec()));
+        }
         if kq_format::ncs::sniff(bytes) || restype_or_ext.eq_ignore_ascii_case("ncs") {
             if bytes.len() < 13 || u32::from_be_bytes(bytes[9..13].try_into().unwrap()) < 13 {
                 return Err(EditError::Format(
@@ -150,7 +156,6 @@ impl Doc {
         if lip::sniff(bytes) {
             return Ok(Self::Lip(LipFile::parse(bytes, path_label)?));
         }
-        let rt = resolve_restype(bytes, restype_or_ext);
         let ext_label = rt
             .and_then(|t| t.extension())
             .map(str::to_string)
@@ -196,7 +201,7 @@ impl Doc {
             Self::Tlk(tlk) => Ok(tlk.to_bytes()?),
             Self::Ssf(ssf) => Ok(ssf.to_bytes()?),
             Self::Lip(lip) => Ok(lip.to_bytes()?),
-            Self::Ncs(bytes) => Ok(bytes.clone()),
+            Self::Ncs(bytes) | Self::Ltr(bytes) => Ok(bytes.clone()),
             Self::Archive(erf) => Ok(erf.to_bytes()?),
         }
     }
@@ -210,6 +215,7 @@ impl Doc {
             Self::Ssf(_) => "SSF",
             Self::Lip(_) => "LIP",
             Self::Ncs(_) => "NCS",
+            Self::Ltr(_) => "LTR",
             Self::Archive(_) => "ARCHIVE",
         }
     }
@@ -230,6 +236,7 @@ impl Doc {
             Self::Ssf(_) => "ssf".into(),
             Self::Lip(_) => "lip".into(),
             Self::Ncs(_) => "ncs".into(),
+            Self::Ltr(_) => "ltr".into(),
             Self::Archive(a) => match a.kind {
                 ArchiveKind::Erf => "erf",
                 ArchiveKind::Mod => "mod",
@@ -573,6 +580,7 @@ fn sniff_restype(bytes: &[u8]) -> Option<ResType> {
             b"SAV " => ResType::from_extension("sav"),
             b"HAK " => ResType::from_extension("hak"),
             b"RIM " => ResType::from_extension("rim"),
+            b"LTR " => ResType::from_extension("ltr"),
             _ => None,
         };
     }

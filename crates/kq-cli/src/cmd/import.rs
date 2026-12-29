@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use kq_edit::{from_typed_json, is_typed_json, to_typed_json, Doc};
+use kq_edit::{from_typed_json, is_typed_json, Doc};
 use serde_json::Value;
 
 use crate::edit_target::{commit_doc_write, valid_resref_filename, TargetOrigin, WriteFlags};
@@ -81,24 +81,28 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         bail!("importing from stdin requires --as <RESREF.EXT> or -o <FILE>");
     };
 
-    let is_ncs = matches!(doc, Doc::Ncs(_));
-    let is_ncs_name = |name: &str| {
-        name.rsplit_once('.')
-            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("ncs"))
-    };
-    if is_ncs != is_ncs_name(&filename) {
-        bail!("NCS content and .ncs destination must match");
-    }
-    if args.write.in_place && args.file != "-" && is_ncs != is_ncs_name(&args.file) {
-        bail!("NCS content and the in-place file's .ncs extension must match");
-    }
-    if let Some(output) = &args.write.output {
-        let output_is_ncs = output
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("ncs"));
-        if is_ncs != output_is_ncs {
-            bail!("NCS content and .ncs output must match");
+    for (matches_doc, format, extension) in [
+        (matches!(doc, Doc::Ncs(_)), "NCS", "ncs"),
+        (matches!(doc, Doc::Ltr(_)), "LTR", "ltr"),
+    ] {
+        let has_extension = |name: &str| {
+            name.rsplit_once('.')
+                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case(extension))
+        };
+        if matches_doc != has_extension(&filename) {
+            bail!("{format} content and .{extension} destination must match");
+        }
+        if args.write.in_place && args.file != "-" && matches_doc != has_extension(&args.file) {
+            bail!("{format} content and the in-place file's .{extension} extension must match");
+        }
+        if let Some(output) = &args.write.output {
+            let matches_output = output
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(extension));
+            if matches_doc != matches_output {
+                bail!("{format} content and .{extension} output must match");
+            }
         }
     }
 
@@ -120,7 +124,6 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     };
 
     let before = serde_json::json!({});
-    let _ = to_typed_json(&doc);
     commit_doc_write(
         ctx,
         &mut doc,

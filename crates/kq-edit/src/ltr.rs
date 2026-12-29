@@ -49,11 +49,8 @@ fn letter_index(byte: u8) -> Option<usize> {
     LETTERS.iter().position(|&letter| letter == byte)
 }
 
-/// Apply an ordered batch to native bytes. Every unselected word is serialized unchanged.
-pub fn edit_probabilities(
-    bytes: &[u8],
-    edits: &[ProbabilityEdit],
-) -> Result<(Vec<u8>, Vec<ProbabilityChange>)> {
+/// Parse a KotOR table and retain any opaque bytes after it.
+pub(crate) fn parse(bytes: &[u8]) -> Result<(LtrFile, &[u8])> {
     // KQ's LTR reader accepts bytes after the complete probability table.
     // Keep that suffix intact when editing a file that the reader accepts.
     let (table, suffix) = match LtrFile::parse(bytes) {
@@ -63,10 +60,19 @@ pub fn edit_probabilities(
         }
         parsed => (parsed, &[][..]),
     };
-    let mut table = table.map_err(|error| EditError::Format(error.to_string()))?;
+    let table = table.map_err(|error| EditError::Format(error.to_string()))?;
     if table.alphabet() != Alphabet::KnightsOfTheOldRepublic {
         return Err(EditError::Format("expected a KotOR 28-letter LTR".into()));
     }
+    Ok((table, suffix))
+}
+
+/// Apply an ordered batch to native bytes. Every unselected word is serialized unchanged.
+pub fn edit_probabilities(
+    bytes: &[u8],
+    edits: &[ProbabilityEdit],
+) -> Result<(Vec<u8>, Vec<ProbabilityChange>)> {
+    let (mut table, suffix) = parse(bytes)?;
     if edits.is_empty() {
         return Err(EditError::Schema("expected at least one LTR edit".into()));
     }
