@@ -1,0 +1,22 @@
+[package]
+name = "odyssey-sdk"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Public core SDK facade for Odyssey (KotOR 1/2) resource indexing, editing, module scaffolding, and 3D interchange."
+
+[dependencies]
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+kq-format = { path = "../kq-format" }
+kq-index = { path = "../kq-index" }
+kq-ncs = { path = "../kq-ncs" }
+kq-edit = { path = "../kq-edit" }
+odyssey-formats = { workspace = true }
+aurora-formats = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/kq-format", "crates/kq-index", "crates/kq-cli", "crates/kq-ncs", "crates/kq-edit", "crates/kq-reconstruct"]
+members = ["crates/kq-format", "crates/kq-index", "crates/kq-cli", "crates/kq-ncs", "crates/kq-edit", "crates/kq-reconstruct", "crates/odyssey-sdk"]
 
 [workspace.package]
 edition = "2021"

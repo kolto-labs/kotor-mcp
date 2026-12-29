@@ -515,6 +515,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "odyssey-sdk"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "aurora-formats",
+ "kq-edit",
+ "kq-format",
+ "kq-index",
+ "kq-ncs",
+ "odyssey-formats",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
