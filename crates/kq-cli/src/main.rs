@@ -205,6 +205,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Print KQ’s MIT notice and the locked dependency license inventory.
+    Licenses,
     /// Rank possible shared helpers in decompiled module scripts.
     NssFamilies(cmd::nss_families::Args),
     /// Print an NSS reconstruction only if it compiles to the supplied NCS.
@@ -397,6 +399,21 @@ fn main() -> ExitCode {
     };
 
     let result = match cli.command {
+        Command::Licenses => {
+            use std::io::Write;
+            std::io::stdout()
+                .lock()
+                .write_all(
+                    concat!(
+                        include_str!("../../../LICENSE"),
+                        "\nDependency license inventory (Cargo-declared expressions)\n\n",
+                        include_str!("../DEPENDENCY-LICENSES.txt"),
+                    )
+                    .as_bytes(),
+                )
+                .map(|()| exit::OK)
+                .map_err(anyhow::Error::from)
+        }
         Command::KeyPack(a) => cmd::key_pack::run(&ctx, a),
         Command::KitExport(a) => cmd::kit_export::run(&ctx, a),
         Command::KitBuild(a) => cmd::kit_build::run(&ctx, a),

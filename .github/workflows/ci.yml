@@ -85,6 +85,7 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
+      - run: python3 scripts/kq-dependency-inventory.py --check
       - run: cargo clippy --workspace --all-targets --locked
 
   msrv:
