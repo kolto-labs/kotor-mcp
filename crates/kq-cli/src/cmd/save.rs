@@ -7,7 +7,7 @@ use std::{
 };
 
 use anyhow::{bail, ensure, Context, Result};
-use kq_edit::write_to_file;
+use kq_edit::{save_journal, write_to_file};
 use kq_format::ResType;
 use odyssey_formats::{
     erf::ErfFile,
@@ -54,6 +54,13 @@ enum Action {
     },
     /// Update one existing party resource or companion influence value.
     SetParty(SetParty),
+    /// Show saved quest IDs, states, and timestamps from the party table.
+    Journal {
+        /// Save folder, loose PARTYTABLE.res, or a SAVEGAME.sav containing that resource.
+        target: PathBuf,
+    },
+    /// Change the state of one existing saved journal entry.
+    SetJournalState(SetJournalState),
     /// Show saved inventory items and nested container contents.
     Inventory {
         /// Save folder, loose INVENTORY.res, or a SAVEGAME.sav containing that resource.
@@ -107,6 +114,19 @@ enum PartyField {
     Components,
     Chemicals,
     Influence,
+}
+
+#[derive(clap::Args)]
+struct SetJournalState {
+    /// Save folder, loose PARTYTABLE.res, or a SAVEGAME.sav containing that resource.
+    target: PathBuf,
+    /// Existing quest identifier as recorded in the save.
+    plot_id: String,
+    /// New native signed journal state.
+    #[arg(allow_negative_numbers = true)]
+    state: i32,
+    #[command(flatten)]
+    write: SaveWrite,
 }
 
 #[derive(clap::Args)]
@@ -287,6 +307,20 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                 |table| Ok(set_party_value(table, value)?),
             )?;
         }
+        Action::Journal { target } => {
+            let save = SaveResource::load(target, "partytable")?;
+            ctx.out
+                .json_value(&json!({"source": save.path, "journal": journal_json(&save.table)?}))?;
+        }
+        Action::SetJournalState(args) => {
+            edit(
+                ctx,
+                SaveResource::load(args.target, "partytable")?,
+                args.write,
+                journal_json,
+                |table| Ok(save_journal::set_state(table, &args.plot_id, args.state)?),
+            )?;
+        }
         Action::Inventory { target } => {
             let save = SaveResource::load(target, "inventory")?;
             ctx.out.json_value(
@@ -344,6 +378,10 @@ fn edit(
     };
     let report = write_to_file(&output, &save.encode()?, write.no_backup)?;
     print_write_report(ctx, &report)
+}
+
+fn journal_json(table: &GffFile) -> Result<Value> {
+    Ok(serde_json::to_value(save_journal::read(table)?)?)
 }
 
 fn metadata_json(table: &GffFile) -> Result<Value> {
