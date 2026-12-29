@@ -1549,10 +1549,11 @@ fn faction_write_updates_only_one_directed_pair_in_a_save_capsule() {
     let mut capsule = ErfFile::create("SAVEGAME.sav", ArchiveKind::Mod);
     for (name, ext, data) in [
         ("repute", "fac", fac.to_bytes().unwrap()),
-        ("unrelated", "nss", vec![1, 2, 3]),
+        ("tile copy", "nss", vec![1, 2, 3]),
+        ("tilecopy", "nss", vec![4, 5, 6]),
     ] {
         capsule
-            .upsert_resource(Resource {
+            .upsert_exact_resource(Resource {
                 resref: name.into(),
                 res_type: extension_to_res_type(ext),
                 reserved_erf: 0,
@@ -1605,13 +1606,18 @@ fn faction_write_updates_only_one_directed_pair_in_a_save_capsule() {
     assert_eq!(result[2]["result"]["isError"], true);
     assert_eq!(std::fs::read(save).unwrap(), original);
 
-    let edited = ErfFile::parse(&std::fs::read(output).unwrap(), "edited.sav").unwrap();
+    let edited =
+        ErfFile::parse_preserving_names(&std::fs::read(output).unwrap(), "edited.sav").unwrap();
     assert_eq!(edited.kind, ArchiveKind::Mod);
+    let neighbors: Vec<_> = edited
+        .resources()
+        .iter()
+        .filter(|resource| resource.res_type == extension_to_res_type("nss"))
+        .map(|resource| (resource.resref.as_str(), resource.data.as_slice()))
+        .collect();
     assert_eq!(
-        edited
-            .resource_data("unrelated", extension_to_res_type("nss"))
-            .unwrap(),
-        &[1, 2, 3]
+        neighbors,
+        vec![("tile copy", &[1, 2, 3][..]), ("tilecopy", &[4, 5, 6][..])]
     );
 }
 

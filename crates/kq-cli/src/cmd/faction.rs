@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use kq_edit::{faction, to_typed_json, write_to_file, Doc};
 use odyssey_formats::erf::{extension_to_res_type, ErfFile};
 use odyssey_formats::gff::GffFile;
@@ -95,7 +95,7 @@ fn load(target: &Path) -> Result<Loaded> {
             archive: None,
         });
     }
-    let archive = ErfFile::parse(&bytes, &label)
+    let archive = ErfFile::parse_preserving_names(&bytes, &label)
         .with_context(|| format!("{label} is neither a loose FAC nor a save capsule"))?;
     let fac = {
         let mut members = fac_members(&archive);
@@ -145,12 +145,12 @@ fn edit(
     };
     let mut bytes = fac.to_bytes()?;
     if let Some(mut archive) = archive {
-        let mut member = fac_members(&archive)
-            .next()
-            .context("missing REPUTE.FAC")?
-            .clone();
-        member.data = bytes;
-        archive.upsert_resource(member)?;
+        let member = fac_members(&archive).next().context("missing REPUTE.FAC")?;
+        let (name, res_type) = (member.resref.clone(), member.res_type);
+        ensure!(
+            archive.replace_resource_data(&name, res_type, &bytes),
+            "capsule member {name} disappeared before writing"
+        );
         bytes = archive.to_bytes()?;
     }
     let report = write_to_file(output, &bytes, write.no_backup)?;
