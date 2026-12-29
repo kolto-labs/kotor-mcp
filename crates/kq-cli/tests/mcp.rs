@@ -6007,3 +6007,77 @@ fn mcp_scene_lifecycle_matches_cli_on_generated_roots() {
         count - 1
     );
 }
+
+#[test]
+fn mcp_cat_obj_exports_generated_model_and_walkmesh() {
+    let dir = tempfile::tempdir().unwrap();
+    for game in ["k1", "k2"] {
+        let root = dir.path().join(game);
+        let init = session(
+            dir.path(),
+            &[call(
+                1,
+                "kq_init_game",
+                json!({"game": game, "output": root}),
+            )],
+        );
+        assert_eq!(init[0]["result"]["isError"], false, "{init:?}");
+
+        let replies = session(
+            &root,
+            &[
+                call(
+                    2,
+                    "kq_cat",
+                    json!({"resref": "platform.mdl", "from": "study.mod", "format": "obj"}),
+                ),
+                call(
+                    3,
+                    "kq_cat",
+                    json!({"resref": "platform.wok", "from": "study.mod", "format": "obj"}),
+                ),
+                call(
+                    4,
+                    "kq_cat",
+                    json!({"resref": "atrium.git", "from": "study.mod", "format": "obj"}),
+                ),
+            ],
+        );
+        assert_eq!(
+            replies[0]["result"]["isError"], false,
+            "{game} mdl: {:?}",
+            replies[0]
+        );
+        assert_eq!(
+            replies[1]["result"]["isError"], false,
+            "{game} wok: {:?}",
+            replies[1]
+        );
+        assert_eq!(
+            replies[2]["result"]["isError"], true,
+            "{game} git should fail"
+        );
+
+        let mdl_obj = replies[0]["result"]["structuredContent"]["obj"]
+            .as_str()
+            .unwrap();
+        let wok_obj = replies[1]["result"]["structuredContent"]["obj"]
+            .as_str()
+            .unwrap();
+        assert!(mdl_obj.starts_with("# Exported by kq from Odyssey MDL:"));
+        assert!(mdl_obj.contains("\nv ") && mdl_obj.contains("\nf "));
+        assert!(wok_obj.starts_with("# Exported by kq from Odyssey BWM:"));
+        assert!(wok_obj.contains("\nv ") && wok_obj.contains("\nf "));
+
+        for (resref, expected) in [("platform.mdl", mdl_obj), ("platform.wok", wok_obj)] {
+            let cli = Command::new(env!("CARGO_BIN_EXE_kq"))
+                .arg("-i")
+                .arg(&root)
+                .args(["cat", resref, "--from", "study.mod", "--format", "obj"])
+                .output()
+                .unwrap();
+            assert!(cli.status.success(), "{cli:?}");
+            assert_eq!(String::from_utf8(cli.stdout).unwrap(), expected);
+        }
+    }
+}

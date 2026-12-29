@@ -18,6 +18,7 @@ pub mod ltr;
 pub mod mdl;
 pub mod ncs;
 pub mod ncs_actions;
+pub mod obj;
 pub mod reader;
 pub mod restype;
 pub mod rim;

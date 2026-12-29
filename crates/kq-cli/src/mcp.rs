@@ -1162,8 +1162,8 @@ TLK entries, NCS as decompiled NSS (or disassembly with `disasm`). Reads the loa
                 "type": { "type": "string", "description": "Resource type when the name is ambiguous." },
                 "format": {
                     "type": "string",
-                    "enum": ["json", "gron", "outline", "mdl-ascii", "mdl-ascii-pykotor", "walkmesh-source", "walkmesh-ascii"],
-                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported PC tile MDL/MDX pair. mdl-ascii-pykotor: use PyKotor's counted AABB header. walkmesh-source: editable JSON for walkmesh-build. walkmesh-ascii: MDLOps text for an area WOK or placeable PWK."
+                    "enum": ["json", "gron", "outline", "mdl-ascii", "mdl-ascii-pykotor", "walkmesh-source", "walkmesh-ascii", "obj"],
+                    "description": "json (default): decoded envelope. gron: one `path = value` line per leaf, best for quoting fields. outline: indented tree. mdl-ascii: recompilable text for a supported PC tile MDL/MDX pair. mdl-ascii-pykotor: use PyKotor's counted AABB header. walkmesh-source: editable JSON for walkmesh-build. walkmesh-ascii: MDLOps text for an area WOK or placeable PWK. obj: Wavefront OBJ geometry for an MDL/MDX model or WOK/DWK/PWK walkmesh."
                 },
                 "supermodel": { "type": "string", "description": "Binary MDL parent for exact ASCII export of a linked model." },
                 "from": { "type": "string", "description": "Container label from kq_which, or a resource/archive file path." },
@@ -2284,9 +2284,10 @@ pub fn build_argv(
                         | "mdl-ascii-pykotor"
                         | "walkmesh-source"
                         | "walkmesh-ascii"
+                        | "obj"
                 ) {
                     return Err(format!(
-                        "`format` must be json, gron, outline, mdl-ascii, mdl-ascii-pykotor, walkmesh-source, or walkmesh-ascii (got {f})"
+                        "`format` must be json, gron, outline, mdl-ascii, mdl-ascii-pykotor, walkmesh-source, walkmesh-ascii, or obj (got {f})"
                     ));
                 }
             }
@@ -3370,6 +3371,17 @@ fn call_tool(
             preview,
             false,
             Some(json!({"ascii": run.stdout})),
+        ));
+    }
+    if run.code == exit::OK
+        && name == "kq_cat"
+        && args.get("format").and_then(Value::as_str) == Some("obj")
+    {
+        let preview = truncate(run.stdout.clone());
+        return Ok(tool_result_with_structured(
+            preview,
+            false,
+            Some(json!({"obj": run.stdout})),
         ));
     }
     if name == "kq_recover_nss" && run.code == exit::DIFFER {
