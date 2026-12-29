@@ -10,7 +10,6 @@ use kq_format::{
     layout::{check, check_walkmeshes, LytFile, VisFile},
     mdl, ResType,
 };
-use kq_index::{Index, Resource};
 use odyssey_formats::{gff::GffFile, walkmesh::translate_area};
 use serde_json::json;
 
@@ -43,6 +42,9 @@ pub struct Args {
     /// Record and skip missing MDL/MDX pairs instead of failing.
     #[arg(long)]
     allow_missing_models: bool,
+    /// Record and skip missing WOK, MDL/MDX, texture/lightmap, and UTD blueprint assets instead of failing.
+    #[arg(long)]
+    allow_missing_assets: bool,
 }
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
@@ -84,12 +86,16 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         }
         Ok(())
     };
+    let allow_missing_models = args.allow_missing_models || args.allow_missing_assets;
     let mut world_walkmeshes = Vec::new();
     let mut components = Vec::new();
     let mut rooms = BTreeMap::new();
     let mut models = Vec::new();
     let mut textures = BTreeSet::new();
     let mut lightmaps = BTreeSet::new();
+    let mut missing_walkmeshes = Vec::new();
+    let mut missing_textures = Vec::new();
+    let mut missing_blueprints = Vec::new();
     for room in &layout.rooms {
         let name = resref(&room.model)?;
         if let Some(previous) = rooms.insert(name.clone(), room.position) {
@@ -104,7 +110,24 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             continue;
         }
 
-        let wok = asset(&index, &module, &name, &[resource_type("wok")])?;
+        let wok_lookup = container::find_module_dependency(
+            &index,
+            Some(&module),
+            &name,
+            &[resource_type("wok")],
+        );
+        let Some(wok) = wok_lookup else {
+            if args.allow_missing_assets {
+                missing_walkmeshes.push(name.clone());
+                if args.connected {
+                    world_walkmeshes.push(None);
+                }
+                components.push(json!({"id": name, "name": name, "native": 1, "doorhooks": []}));
+                models.push(name);
+                continue;
+            }
+            anyhow::bail!("missing {name} (wok) for module {module}");
+        };
         let wok_name = format!("{name}.wok");
         let baked = read::read(&index, wok)?;
         let wok_bytes = translate_area(&baked, room.position.map(|x| -x))
@@ -159,7 +182,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             &name,
             &[resource_type("mdx")],
         );
-        if args.allow_missing_models && (model.is_none() || mdx.is_none()) {
+        if allow_missing_models && (model.is_none() || mdx.is_none()) {
             let mut missing = Vec::new();
             if model.is_none() {
                 missing.push("mdl");
@@ -213,7 +236,18 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             let name = resref(&name)?;
             let tga = resource_type("tga");
             let tpc = resource_type("tpc");
-            let image = asset(&index, &module, &name, &[tga, tpc])?;
+            let image_lookup =
+                container::find_module_dependency(&index, Some(&module), &name, &[tga, tpc]);
+            let Some(image) = image_lookup else {
+                if args.allow_missing_assets {
+                    missing_textures.push(json!({
+                        "name": name,
+                        "kind": if folder == "lightmaps" { "lightmap" } else { "texture" },
+                    }));
+                    continue;
+                }
+                anyhow::bail!("missing {name} (tga/tpc) for module {module}");
+            };
             let bytes = read::read(&index, image)?;
             let (extension, pixels, embedded_txi) = if image.restype == tpc && args.preserve_tpc {
                 ensure!(
@@ -291,7 +325,19 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
                     .map(resref)
                     .collect::<Result<BTreeSet<_>>>()?
                 {
-                    let file = asset(&index, &module, &template, &[resource_type("utd")])?;
+                    let file_lookup = container::find_module_dependency(
+                        &index,
+                        Some(&module),
+                        &template,
+                        &[resource_type("utd")],
+                    );
+                    let Some(file) = file_lookup else {
+                        if args.allow_missing_assets {
+                            missing_blueprints.push(template);
+                            continue;
+                        }
+                        anyhow::bail!("missing {template} (utd) for module {module}");
+                    };
                     let bytes = read::read(&index, file)?;
                     let filename = format!("{template}.utd");
                     let utd = GffFile::parse(&bytes, &filename)?;
@@ -378,6 +424,21 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         if !missing_models.is_empty() {
             println!("Skipped {} missing model(s)", missing_models.len());
         }
+        if !missing_walkmeshes.is_empty() {
+            println!("Skipped {} missing walkmesh(es)", missing_walkmeshes.len());
+        }
+        if !missing_textures.is_empty() {
+            println!(
+                "Skipped {} missing texture/lightmap(s)",
+                missing_textures.len()
+            );
+        }
+        if !missing_blueprints.is_empty() {
+            println!(
+                "Skipped {} missing door blueprint(s)",
+                missing_blueprints.len()
+            );
+        }
     } else {
         let mut payload = json!({
             "output": args.output,
@@ -385,8 +446,13 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             "rooms": rooms.keys().collect::<Vec<_>>(),
             "files": files,
         });
-        if args.allow_missing_models {
+        if allow_missing_models {
             payload["missing_models"] = json!(missing_models);
+        }
+        if args.allow_missing_assets {
+            payload["missing_walkmeshes"] = json!(missing_walkmeshes);
+            payload["missing_textures"] = json!(missing_textures);
+            payload["missing_blueprints"] = json!(missing_blueprints);
         }
         ctx.out.json_value(&payload)?;
     }
@@ -395,20 +461,4 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
 
 fn resource_type(extension: &str) -> ResType {
     ResType::from_extension(extension).expect("registered Odyssey kit resource type")
-}
-
-fn asset<'a>(
-    index: &'a Index,
-    module: &str,
-    name: &str,
-    kinds: &[ResType],
-) -> Result<&'a Resource> {
-    container::find_module_dependency(index, Some(module), name, kinds).with_context(|| {
-        let extensions = kinds
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("/");
-        format!("missing {name} ({extensions}) for module {module}")
-    })
 }

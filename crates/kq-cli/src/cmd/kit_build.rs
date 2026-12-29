@@ -23,6 +23,9 @@ pub struct Args {
     /// Rotation around the Z axis in degrees before translation.
     #[arg(long, allow_hyphen_values = true, default_value_t = 0.0, value_parser = angle_degrees)]
     rotate: f64,
+    /// Snap a named door hook onto target world coordinates: ROOM:DOOR=X,Y,Z[,BEARING_DEG].
+    #[arg(long, allow_hyphen_values = true, value_parser = parse_snap)]
+    snap: Option<SnapSpec>,
     /// New directory receiving native scene resources.
     #[arg(short = 'o', long)]
     output: PathBuf,
@@ -32,6 +35,62 @@ pub struct Args {
     /// Validate and describe the scene without writing.
     #[arg(long)]
     dry_run: bool,
+}
+
+#[derive(Clone, Debug)]
+struct SnapSpec {
+    room: String,
+    door: String,
+    target: [f32; 3],
+    bearing_deg: Option<f64>,
+}
+
+fn parse_snap(input: &str) -> Result<SnapSpec, String> {
+    let invalid =
+        || format!("expected ROOM:DOOR=X,Y,Z[,BEARING_DEG] with finite numbers, got {input:?}");
+    let (hook, coords) = input.split_once('=').ok_or_else(invalid)?;
+    let (room, door) = hook.split_once(':').ok_or_else(invalid)?;
+    let room = room.trim();
+    let door = door.trim();
+    if room.is_empty() || door.is_empty() {
+        return Err(invalid());
+    }
+    let parts: Vec<&str> = coords.split(',').map(str::trim).collect();
+    if !matches!(parts.len(), 3 | 4) {
+        return Err(invalid());
+    }
+    let x = parts[0].parse::<f32>().map_err(|_| invalid())?;
+    let y = parts[1].parse::<f32>().map_err(|_| invalid())?;
+    let z = parts[2].parse::<f32>().map_err(|_| invalid())?;
+    if ![x, y, z].into_iter().all(f32::is_finite) {
+        return Err(invalid());
+    }
+    let bearing_deg = if parts.len() == 4 {
+        let angle = parts[3].parse::<f64>().map_err(|_| invalid())?;
+        if !angle.is_finite() {
+            return Err(invalid());
+        }
+        Some(angle)
+    } else {
+        None
+    };
+    Ok(SnapSpec {
+        room: room.to_string(),
+        door: door.to_string(),
+        target: [x, y, z],
+        bearing_deg,
+    })
+}
+
+fn quat_xyzw_yaw_rad(orientation: [f32; 4]) -> Result<f64> {
+    let [qx, qy, qz, qw] = orientation.map(f64::from);
+    ensure!(
+        [qx, qy, qz, qw].into_iter().all(f64::is_finite),
+        "door hook orientation is nonfinite"
+    );
+    let sin_y = 2.0 * (qw * qz + qx * qy);
+    let cos_y = 1.0 - 2.0 * (qy * qy + qz * qz);
+    Ok(sin_y.atan2(cos_y))
 }
 
 fn angle_degrees(input: &str) -> Result<f64, String> {
@@ -111,7 +170,63 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         );
     }
 
-    let rotate_radians = args.rotate.to_radians();
+    let (effective_offset, effective_rotate_deg, snap_report) = if let Some(snap) = &args.snap {
+        ensure!(
+            args.offset == [0.0; 3],
+            "--snap cannot be combined with a non-zero --offset"
+        );
+        ensure!(
+            snap.bearing_deg.is_none() || args.rotate == 0.0,
+            "--snap with BEARING_DEG cannot be combined with a non-zero --rotate"
+        );
+        let matches: Vec<_> = layout
+            .door_hooks
+            .iter()
+            .filter(|h| {
+                h.room.eq_ignore_ascii_case(&snap.room) && h.door.eq_ignore_ascii_case(&snap.door)
+            })
+            .collect();
+        ensure!(
+            matches.len() == 1,
+            "expected exactly one door hook {}:{} in {lyt_name}, found {}",
+            snap.room,
+            snap.door,
+            matches.len()
+        );
+        let hook = matches[0];
+        let rotate_deg = if let Some(target_deg) = snap.bearing_deg {
+            let current_deg = quat_xyzw_yaw_rad(hook.orientation)?.to_degrees();
+            target_deg - current_deg
+        } else {
+            args.rotate
+        };
+        let rad = rotate_deg.to_radians();
+        let (sin_r, cos_r) = rad.sin_cos();
+        let hx = f64::from(hook.position[0]);
+        let hy = f64::from(hook.position[1]);
+        let rx = (hx * cos_r - hy * sin_r) as f32;
+        let ry = (hx * sin_r + hy * cos_r) as f32;
+        let computed_offset = [
+            snap.target[0] - rx,
+            snap.target[1] - ry,
+            snap.target[2] - hook.position[2],
+        ];
+        ensure!(
+            computed_offset.into_iter().all(f32::is_finite),
+            "computed snap offset is nonfinite"
+        );
+        let report = json!({
+            "room": hook.room,
+            "door": hook.door,
+            "computed_offset": computed_offset,
+            "computed_rotate_deg": rotate_deg,
+        });
+        (computed_offset, rotate_deg, Some(report))
+    } else {
+        (args.offset, args.rotate, None)
+    };
+
+    let rotate_radians = effective_rotate_deg.to_radians();
     let rotating = rotate_radians != 0.0;
     let (sin_t, cos_t) = rotate_radians.sin_cos();
 
@@ -125,7 +240,13 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
             rooms.insert(room.clone()),
             "repeated connected kit room {room}"
         );
-        transform_pos(&mut placement.position, args.offset, sin_t, cos_t, rotating);
+        transform_pos(
+            &mut placement.position,
+            effective_offset,
+            sin_t,
+            cos_t,
+            rotating,
+        );
 
         let name = format!("{room}.wok");
         ensure!(assets.remove(&name), "kit manifest omits {name}");
@@ -142,7 +263,13 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         models.push(room);
     }
     for placement in layout.tracks.iter_mut().chain(&mut layout.obstacles) {
-        transform_pos(&mut placement.position, args.offset, sin_t, cos_t, rotating);
+        transform_pos(
+            &mut placement.position,
+            effective_offset,
+            sin_t,
+            cos_t,
+            rotating,
+        );
         let model = resref(&placement.model)?;
         placed_models.insert(model.clone());
         models.push(model);
@@ -192,7 +319,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         "connected kit has invalid room transitions"
     );
     for hook in &mut layout.door_hooks {
-        transform_pos(&mut hook.position, args.offset, sin_t, cos_t, rotating);
+        transform_pos(&mut hook.position, effective_offset, sin_t, cos_t, rotating);
         if rotating {
             rotate_quat_xyzw_z(&mut hook.orientation, rotate_radians)?;
         }
@@ -227,7 +354,7 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
         } else {
             GffFile::new_file("GIT ", &name)
         };
-        doors.append_transformed(&mut destination, args.offset, rotate_radians)?;
+        doors.append_transformed(&mut destination, effective_offset, rotate_radians)?;
         output.add(name.into(), &destination.to_bytes()?)?;
     }
     for name in assets {
@@ -257,13 +384,16 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32> {
     } else {
         let mut payload = json!({
             "output": args.output,
-            "offset": args.offset,
+            "offset": effective_offset,
             "dry_run": args.dry_run,
             "files": files,
             "walkmeshes": graph,
         });
         if rotating {
-            payload["rotate"] = json!(args.rotate);
+            payload["rotate"] = json!(effective_rotate_deg);
+        }
+        if let Some(snap) = snap_report {
+            payload["snap"] = snap;
         }
         ctx.out.json_value(&payload)?;
     }

@@ -1315,6 +1315,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
                 "kit": { "type": "string", "description": "Connected room kit directory." },
                 "offset": { "type": "string", "description": "Optional translation X,Y,Z from source placement." },
                 "rotate": { "type": "number", "description": "Optional rotation around the Z axis in degrees before translation." },
+                "snap": { "type": "string", "description": "Optional door-hook snap target ROOM:DOOR=X,Y,Z[,BEARING_DEG]." },
                 "output": { "type": "string", "description": "New resource directory." },
                 "base_git": { "type": "string", "description": "Append door placements to a copy of this area GIT." },
                 "dry_run": { "type": "boolean" }
@@ -1334,6 +1335,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
                 "preserve_tpc": { "type": "boolean", "description": "Keep native TPC bytes and any loose TXI sidecar in a connected kit." },
                 "prune_vis": { "type": "boolean", "description": "Drop VIS observers and targets for rooms absent from the LYT in a connected kit." },
                 "allow_missing_models": { "type": "boolean", "description": "Record and skip missing MDL/MDX pairs instead of failing." },
+                "allow_missing_assets": { "type": "boolean", "description": "Record and skip missing WOK, MDL/MDX, texture/lightmap, and UTD blueprint assets instead of failing." },
                 "dry_run": { "type": "boolean" }
             }),
             &["module", "area", "output"],
@@ -2461,6 +2463,7 @@ pub fn build_argv(
             if let Some(rotate) = a.f64("rotate")? {
                 argv.push(format!("--rotate={rotate}"));
             }
+            opt(&mut argv, "snap", a.str("snap")?);
             opt(&mut argv, "output", a.str("output")?);
             opt(&mut argv, "base-git", a.str("base_git")?);
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
@@ -2478,6 +2481,11 @@ pub fn build_argv(
                 &mut argv,
                 "allow-missing-models",
                 a.bool("allow_missing_models")?,
+            );
+            flag(
+                &mut argv,
+                "allow-missing-assets",
+                a.bool("allow_missing_assets")?,
             );
             flag(&mut argv, "dry-run", a.bool("dry_run")?);
         }
