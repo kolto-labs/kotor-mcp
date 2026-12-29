@@ -1407,6 +1407,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
                 "in_place": { "type": "boolean" },
                 "dry_run": { "type": "boolean" },
                 "no_backup": { "type": "boolean" },
+                "preserve_gff_layout": { "type": "boolean", "description": "Keep the original GFF layout and reject edits that require rebuilding." },
             }),
             &["target", "title"],
         ),
@@ -1433,6 +1434,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
                 "in_place": { "type": "boolean" },
                 "dry_run": { "type": "boolean" },
                 "no_backup": { "type": "boolean" },
+                "preserve_gff_layout": { "type": "boolean", "description": "Keep the original GFF layout and reject edits that require rebuilding." },
             }),
             &["target", "name", "value"],
         ),
@@ -1460,6 +1462,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
                 "in_place": { "type": "boolean" },
                 "dry_run": { "type": "boolean" },
                 "no_backup": { "type": "boolean" },
+                "preserve_gff_layout": { "type": "boolean", "description": "Keep the original GFF layout and reject edits that require rebuilding." },
             }),
             &["target", "field", "value"],
         ),
@@ -1486,6 +1489,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
                 "in_place": { "type": "boolean" },
                 "dry_run": { "type": "boolean" },
                 "no_backup": { "type": "boolean" },
+                "preserve_gff_layout": { "type": "boolean", "description": "Keep the original GFF layout and reject edits that require rebuilding." },
             }),
             &["target", "plot_id", "state"],
         ),
@@ -1513,6 +1517,7 @@ equality and report SHA-256 hashes and first differing offsets under `ncs`. Use 
                 "in_place": { "type": "boolean" },
                 "dry_run": { "type": "boolean" },
                 "no_backup": { "type": "boolean" },
+                "preserve_gff_layout": { "type": "boolean", "description": "Keep the original GFF layout and reject edits that require rebuilding." },
             }),
             &["target", "item", "field", "value"],
         ),
@@ -2435,6 +2440,11 @@ pub fn build_argv(
         }
         "kq_save_rename" => {
             argv.extend(["save".into(), "rename".into()]);
+            flag(
+                &mut argv,
+                "preserve-gff-layout",
+                a.bool("preserve_gff_layout")?,
+            );
             write_flags(&mut argv, &a)?;
             for key in ["target", "title"] {
                 positionals.extend(a.str(key)?.map(str::to_string));
@@ -2444,6 +2454,11 @@ pub fn build_argv(
             let global = name == "kq_save_set_global";
             let action = if global { "set-global" } else { "set-party" };
             argv.extend(["save".into(), action.into()]);
+            flag(
+                &mut argv,
+                "preserve-gff-layout",
+                a.bool("preserve_gff_layout")?,
+            );
             write_flags(&mut argv, &a)?;
             if let Some(slot) = a.uint("npc_slot")? {
                 argv.push(format!("--npc-slot={slot}"));
@@ -2457,6 +2472,11 @@ pub fn build_argv(
         }
         "kq_save_set_journal_state" => {
             argv.extend(["save".into(), "set-journal-state".into()]);
+            flag(
+                &mut argv,
+                "preserve-gff-layout",
+                a.bool("preserve_gff_layout")?,
+            );
             write_flags(&mut argv, &a)?;
             for key in ["target", "plot_id"] {
                 positionals.extend(a.str(key)?.map(str::to_string));
@@ -2470,6 +2490,11 @@ pub fn build_argv(
         }
         "kq_save_set_inventory" => {
             argv.extend(["save".into(), "set-inventory".into()]);
+            flag(
+                &mut argv,
+                "preserve-gff-layout",
+                a.bool("preserve_gff_layout")?,
+            );
             write_flags(&mut argv, &a)?;
             for key in ["target", "item", "field"] {
                 positionals.extend(a.str(key)?.map(str::to_string));

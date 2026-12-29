@@ -1599,6 +1599,13 @@ copy or `--in-place` to update the selected party table or capsule with a backup
 MCP exposes the same operations as `kq_save_journal` and
 `kq_save_set_journal_state`.
 
+Save edits rebuild the selected GFF resource by default. Use
+`--preserve-gff-layout` (`preserve_gff_layout` in MCP) to keep its original table
+layout and change only the selected same-size field values. Preview also checks
+whether the change fits the original layout. If it does not fit, the edit stops
+before writing. For an edit inside `SAVEGAME.sav`, the option applies to the
+embedded GFF, and KQ still uses the normal capsule replacement and backup path.
+
 ### `kq generate-patch`
 
 Generate a package for selected differences between two installations of the
