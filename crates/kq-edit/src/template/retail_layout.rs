@@ -1335,7 +1335,8 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                 let (resref, ext) = crate::doc::split_resref_ext(member)?;
                 let normalized = member.to_ascii_lowercase();
                 let (normalized_resref, _) = crate::doc::split_resref_ext(&normalized)?;
-                let shape = resource_cardinality(report, &format!("{path}/{member}"));
+                let locator = format!("{path}/{member}");
+                let shape = resource_cardinality(report, &locator);
                 let kind = ResType::from_extension(ext)
                     .ok_or_else(|| invalid(member, "planned resource type is unknown"))?;
                 let data = if let Some(dialogue) = report
@@ -1344,6 +1345,26 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                     .and_then(|dialogues| dialogues.get(&normalized))
                 {
                     dialogue.clone()
+                } else if let Some(shape) = shape.filter(|shape| {
+                    matches!(
+                        ext,
+                        "dlg"
+                            | "fac"
+                            | "jrl"
+                            | "pth"
+                            | "utc"
+                            | "utd"
+                            | "ute"
+                            | "uti"
+                            | "utm"
+                            | "utp"
+                            | "uts"
+                            | "utt"
+                            | "utw"
+                    ) && (!shape.gff_lists.is_empty() || !shape.gff_fields.is_empty())
+                }) {
+                    fixture_gff_skeleton(ext, &locator, shape)
+                        .map_err(|error| invalid(&locator, &error.to_string()))?
                 } else if normalized == "globalcat.2da" && is_k1_global_rim(path) {
                     global_catalog(Some(report))?
                 } else if let Some(shape) = report
@@ -1385,7 +1406,8 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
                     }
                 };
                 let data = if let Some(shape) = shape {
-                    apply_resource_cardinality(data, member, shape)?
+                    apply_resource_cardinality(data, &locator, shape)
+                        .map_err(|error| invalid(&locator, &error.to_string()))?
                 } else {
                     data
                 };
@@ -1399,7 +1421,7 @@ pub(super) fn write(root: &Path, report: &RetailLayoutReport, game: Game) -> Res
             }
             archive.to_bytes()?
         } else if let Some(shape) = projected_gui {
-            bif_gff_skeleton("gui", path, shape)
+            fixture_gff_skeleton("gui", path, shape)
                 .map_err(|error| invalid(path, &error.to_string()))?
         } else if let Some(rooms) = report.loose_room_shapes.get(path) {
             if ext == "lyt" {
@@ -1456,7 +1478,7 @@ pub(super) fn bif_paths(report: &RetailLayoutReport) -> impl Iterator<Item = &st
 }
 
 /// Build a native GFF shell for a generic BIF fixture.
-fn bif_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) -> Result<Vec<u8>> {
+fn fixture_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) -> Result<Vec<u8>> {
     use odyssey_formats::gff::{ExoLocString, GffField};
 
     fn placeholder(label: &str, text: &str) -> Result<GffField> {
@@ -1542,6 +1564,67 @@ fn bif_gff_skeleton(kind: &str, locator: &str, shape: &ResourceCardinality) -> R
                 }
             }
         }
+    } else if kind == "pth" {
+        for (label, type_id) in [("Path_Points", 2), ("Path_Conections", 3)] {
+            if let Some(FieldValue::List(rows)) =
+                file.root.field_mut(label).map(|field| &mut field.value)
+            {
+                for (index, row) in rows.iter_mut().enumerate() {
+                    row.type_id = type_id;
+                    if label == "Path_Points" {
+                        row.add_field(GffField::new("X", FieldValue::Float((index % 16) as f32)));
+                        row.add_field(GffField::new("Y", FieldValue::Float((index / 16) as f32)));
+                    }
+                }
+            }
+        }
+    } else if kind == "uts" {
+        if let Some(FieldValue::List(rows)) =
+            file.root.field_mut("Sounds").map(|field| &mut field.value)
+        {
+            for row in rows {
+                row.type_id = 0;
+                row.add_field(GffField::new("Sound", FieldValue::ResRef(String::new())));
+            }
+        }
+    } else if kind == "fac" {
+        for label in ["FactionList", "RepList"] {
+            if let Some(FieldValue::List(rows)) =
+                file.root.field_mut(label).map(|field| &mut field.value)
+            {
+                for (index, row) in rows.iter_mut().enumerate() {
+                    row.type_id = index as u32;
+                    if label == "FactionList" {
+                        row.add_field(GffField::new(
+                            "FactionName",
+                            FieldValue::ExoString(format!("Fixture Faction {index}")),
+                        ));
+                    }
+                }
+            }
+        }
+    } else if kind == "utm" {
+        let filename = locator.rsplit('/').next().unwrap_or(locator);
+        let (resref, _) = crate::doc::split_resref_ext(filename)?;
+        file.root
+            .add_field(GffField::new("Tag", FieldValue::ExoString(resref.into())));
+        file.root
+            .add_field(GffField::new("ResRef", FieldValue::ResRef(resref.into())));
+        file.root
+            .add_field(placeholder("LocName", "Original fixture store.")?);
+        if let Some(FieldValue::List(rows)) = file
+            .root
+            .field_mut("ItemList")
+            .map(|field| &mut field.value)
+        {
+            for (index, row) in rows.iter_mut().enumerate() {
+                row.type_id = index as u32;
+                row.add_field(GffField::new(
+                    "InventoryRes",
+                    FieldValue::ResRef(String::new()),
+                ));
+            }
+        }
     } else if kind == "gui" {
         let filename = locator.rsplit('/').next().unwrap_or(locator);
         gui::name_fixture_controls(&mut file, filename)?;
@@ -1585,7 +1668,7 @@ pub(super) fn bif_member<'a>(
     };
     if !layout.bif_dialogues.contains_key(name) {
         if let Some(shape) = shape {
-            let data = bif_gff_skeleton(ext, &locator, shape)
+            let data = fixture_gff_skeleton(ext, &locator, shape)
                 .map_err(|error| invalid(&locator, &error.to_string()))?;
             return Ok((resref, kind.0, data));
         }
