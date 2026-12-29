@@ -12,12 +12,13 @@ An Odyssey Development Kit (ODK) should not depend on the CLI or MCP server. Eve
                               |
                               v
 +-------------------------------------------------------------------+
-| Shared core (future `odyssey-sdk` facade crate)                   |
+| Shared core (`odyssey-sdk` facade crate)                          |
+|   odyssey-sdk       Public project, export, scene & module API    |
 |   kq-index          Install discovery, precedence, index cache    |
 |   kq-edit           Typed docs, builders, scene ops, safe writes  |
 |   kq-ncs            NCS decompilation & disassembly glue          |
 |   kq-reconstruct    NWScript corpus/include reconstruction        |
-|   kq-format         Format decoders & OBJ interchange             |
+|   kq-format         Format decoders, OBJ & glTF/GLB interchange   |
 +-------------------------------------------------------------------+
                               |
                               v
@@ -46,21 +47,21 @@ Out-of-process companions (invoked as external executables, never linked):
 | --- | --- | --- | --- |
 | Prefab / PackedScene authoring | Blueprint templates (`UTC`, `UTD`, `UTE`, `UTI`, `UTM`, `UTP`, `UTS`, `UTT`, `UTW`) | `kq creature-build`, `kq door-build`, `kq placeable-build`, ... | `kq_creature_build`, `kq_door_build`, `kq_placeable_build`, ... |
 | Scene graph / hierarchy | Placed area `GIT` entity lists (all 9 kinds) | `kq scene list`, `kq scene transform`, `kq scene remove`, `kq <kind>-add` | `kq_scene_list`, `kq_scene_transform`, `kq_scene_remove`, `kq_<kind>_add` |
-| 3D geometry interchange | `MDL`/`MDX` & `WOK`/`DWK`/`PWK` to ASCII or Wavefront OBJ | `kq cat --format mdl-ascii`, `kq cat --format obj`, `kq model-build`, `kq walkmesh-build` | `kq_cat`, `kq_model_build`, `kq_walkmesh_build` |
+| 3D geometry interchange | `MDL`/`MDX` & `WOK`/`DWK`/`PWK` to ASCII, Wavefront OBJ (export/import), or glTF 2.0 / GLB v2 | `kq cat --format mdl-ascii`, `kq cat --format obj`, `kq cat --format gltf`, `kq cat --format glb`, `kq model-build`, `kq walkmesh-build` | `kq_cat`, `kq_model_build`, `kq_walkmesh_build` |
 | Material & texture pipeline | `TPC`, `TGA`, `DDS`, flipbooks, cubemaps, `TXI` | `kq texture-convert`, `kq flipbook-build`, `kq cubemap-build`, `kq txi-set` | `kq_texture_convert`, `kq_flipbook_build`, `kq_cubemap_build`, `kq_txi_set` |
 | Audio assets | `WAV`, `MP3`, `BMU`, area audio & sound emitters | `kq sound-convert`, `kq area-audio-set`, `kq sound-build` | `kq_sound_convert`, `kq_area_audio_set`, `kq_sound_build` |
 | Dialogue & narrative graph | `DLG` trees, Twine JSON round trips, `JRL` journals, `LIP` | `kq dialogue build`, `kq dialogue twine-*`, `kq journal show/set-end` | `kq_dialogue_build`, `kq_dialogue_twine_*`, `kq_journal_*` |
-| Level layout & room kits | `LYT`, `VIS`, `PTH`, Holocron room kits | `kq layout-build`, `kq layout-check`, `kq path-build`, `kq kit-export`, `kq kit-build` | `kq_layout_build`, `kq_layout_check`, `kq_path_build`, `kq_kit_export`, `kq_kit_build` |
+| Level layout & room kits | `LYT`, `VIS`, `PTH`, `IFO`/`ARE`/`GIT` module scaffolding, Holocron room kits | `kq module-build`, `kq layout-build`, `kq layout-check`, `kq path-build`, `kq kit-export --allow-missing-models`, `kq kit-build --rotate` | `kq_module_build`, `kq_layout_build`, `kq_layout_check`, `kq_path_build`, `kq_kit_export`, `kq_kit_build` |
 | Cooking / packaging | `KEY`/`BIF`, `ERF`/`MOD`/`RIM`/`SAV`, `tslpatchdata` | `kq key-pack`, `kq pack`, `kq unpack`, `kq generate-patch` | `kq_key_pack`, `kq_pack`, `kq_unpack`, `kq_generate_patch` |
 | Clean-room template project | Original playable K1/K2 Sky Study root | `kq init-game`, `kq install-layout` | `kq_init_game`, `kq_install_layout` |
 | Script compile & mod install | External `odynsscomp` & `OdyPatcher` | `kq compile`, `kq mod install` | `kq_compile`, `kq_mod_install` |
 
-## Extracting a Public `odyssey-sdk` Facade Crate
+## Public `odyssey-sdk` Facade Crate
 
-When a GUI SDK application is introduced:
+`crates/odyssey-sdk` now provides the thin, strictly inward public core facade over `kq-index`, `kq-format`, `kq-ncs`, `kq-edit`, `odyssey-formats`, and `aurora-formats`:
 
-1. Add a thin `crates/odyssey-sdk` facade re-exporting stable session, index, document, blueprint, scene, geometry, and safe-write APIs from `kq-index`, `kq-format`, and `kq-edit`.
-2. Keep `kq-cli` and `kq mcp` as peer consumers of `kq-edit`/`odyssey-sdk`; never make the SDK shell out to `kq` for in-process data operations.
+1. `OdysseyProject` exposes cohesive in-process APIs for project opening (`open`), clean-room initialization (`init_clean_room`), resource resolution and reading (`resolve`, `read_resource`), model/walkmesh export (`export_model_obj`, `export_model_gltf`, `export_model_glb`, `export_walkmesh_obj`, `export_walkmesh_gltf`, `export_walkmesh_glb`), scene editing (`list_scene`, `transform_entity`, `remove_entity`), and module scaffolding (`build_module`).
+2. `odyssey-sdk` has zero dependency on `kq-cli` or MCP. CLI (`kq-cli`), `kq mcp`, and future GUI SDK apps remain peer consumers of the shared core and never shell out to `kq` for in-process data operations.
 3. Preserve external process adapters strictly for out-of-process tools (`odynsscomp`, `OdyPatcher`, `reone`) with explicit executable configuration (`KQ_ODYNSSCOMP`, `KQ_ODYPATCHER`).
 4. Keep every mutating SDK API preview-capable (`dry_run`) and non-destructive by default (atomic replace, Override-first targeting, automatic backups).
 
