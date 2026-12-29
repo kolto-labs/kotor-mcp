@@ -408,6 +408,8 @@ fn main() -> ExitCode {
                         include_str!("../../../LICENSE"),
                         "\nDependency license inventory (Cargo-declared expressions)\n\n",
                         include_str!("../DEPENDENCY-LICENSES.txt"),
+                        "\n",
+                        include_str!("../THIRD-PARTY-NOTICES.txt"),
                     )
                     .as_bytes(),
                 )
