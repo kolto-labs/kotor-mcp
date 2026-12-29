@@ -9,8 +9,10 @@ use odyssey_formats::mdl::{
 use std::fs;
 use std::path::Path;
 
+use crate::camera::{camera_row, Camera};
 use crate::creature::{build_blueprint, Blueprint};
 use crate::encounter::point as encounter_point;
+use crate::sound_emitter;
 use crate::trigger::point as trigger_point;
 use crate::walkmesh::{
     ObjectWalkmeshSource, ObjectWalkmeshTriangle, WalkmeshSource, WalkmeshTriangle,
@@ -486,6 +488,62 @@ fn fixture_trigger(geometry: Option<usize>, linked: bool) -> GffStruct {
     entry
 }
 
+fn fixture_waypoint() -> GffStruct {
+    let mut entry = GffStruct::new();
+    entry.type_id = 5;
+    fields(&mut entry, &["Appearance"], F::Byte(1));
+    fields(&mut entry, &["HasMapNote", "MapNoteEnabled"], F::Byte(0));
+    fields(
+        &mut entry,
+        &["Tag", "LinkedTo"],
+        F::ExoString(String::new()),
+    );
+    fields(&mut entry, &["TemplateResRef"], F::ResRef(String::new()));
+    fields(
+        &mut entry,
+        &["LocalizedName", "MapNote", "Description"],
+        F::ExoLocString(ExoLocString::new(u32::MAX)),
+    );
+    fields(
+        &mut entry,
+        &["XPosition", "YPosition", "ZPosition", "XOrientation"],
+        F::Float(0.0),
+    );
+    fields(&mut entry, &["YOrientation"], F::Float(1.0));
+    entry
+}
+
+fn extend_fixture_placements(
+    root: &mut GffStruct,
+    shape: &super::retail_layout::ResourceCardinality,
+    label: &str,
+    make_row: impl Fn() -> GffStruct,
+) {
+    let path = format!("/Root/{label}");
+    let Some(&count) = shape.gff_lists.get(&path) else {
+        return;
+    };
+    let field = root
+        .field_mut(label)
+        .expect("fixture GIT has a native placement list");
+    let F::List(rows) = &mut field.value else {
+        unreachable!("fixture placement field is a list");
+    };
+    rows.extend((rows.len()..count).map(|index| {
+        let prefix = format!("{path}[{index}]/");
+        if shape
+            .gff_fields
+            .range(prefix.clone()..)
+            .next()
+            .is_some_and(|(path, _)| path.starts_with(&prefix))
+        {
+            make_row()
+        } else {
+            GffStruct::new()
+        }
+    }));
+}
+
 pub(super) fn fixture_git(
     game: Game,
     path: &str,
@@ -528,6 +586,41 @@ pub(super) fn fixture_git(
     }
     let mut triggers = Vec::new();
     if let Some(shape) = shape {
+        extend_fixture_placements(&mut file.root, shape, "Door List", || {
+            placed_object(game, "", true)
+        });
+        extend_fixture_placements(&mut file.root, shape, "Placeable List", || {
+            placed_object(game, "", false)
+        });
+        extend_fixture_placements(&mut file.root, shape, "SoundList", || {
+            sound_emitter::placement_row("", [0.0; 3])
+        });
+        extend_fixture_placements(&mut file.root, shape, "WaypointList", fixture_waypoint);
+        if let Some(&count) = shape.gff_lists.get("/Root/CameraList") {
+            let rows = (0..count)
+                .map(|index| {
+                    if !shape
+                        .gff_fields
+                        .contains_key(&format!("/Root/CameraList[{index}]/CameraID"))
+                    {
+                        return GffStruct::new();
+                    }
+                    camera_row(&Camera {
+                        camera_id: 0,
+                        position: [0.0; 3],
+                        orientation: [0.0, 0.0, 0.0, 1.0],
+                        field_of_view: 60.0,
+                        height: 0.0,
+                        pitch: 0.0,
+                        mic_range: None,
+                    })
+                })
+                .collect();
+            file.root
+                .field_mut("CameraList")
+                .expect("fixture GIT has a camera list")
+                .value = F::List(rows);
+        }
         let encounters = &shape.gff_lists;
         if let Some(&count) = encounters.get("/Root/Encounter List") {
             let rows = (0..count)

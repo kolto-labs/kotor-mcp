@@ -22,6 +22,10 @@ pub fn get(doc: &Doc, path: &str) -> Result<Value> {
             path: path.to_string(),
             message: "NCS is opaque; use native or typed export and import".into(),
         }),
+        Doc::Ltr(_) => Err(EditError::TypeMismatch {
+            path: path.to_string(),
+            message: "use `ltr-edit` to change LTR probabilities".into(),
+        }),
         Doc::Lip(_) => Err(EditError::TypeMismatch {
             path: path.to_string(),
             message: "use typed `export` and `import` to work with LIP tracks".into(),
@@ -59,6 +63,10 @@ pub fn set(doc: &mut Doc, path: &str, value: &str, new_type: Option<GffType>) ->
         Doc::Ncs(_) => Err(EditError::TypeMismatch {
             path: path.to_string(),
             message: "NCS is opaque; use native or typed export and import".into(),
+        }),
+        Doc::Ltr(_) => Err(EditError::TypeMismatch {
+            path: path.to_string(),
+            message: "use `ltr-edit` to change LTR probabilities".into(),
         }),
         Doc::Lip(_) => Err(EditError::TypeMismatch {
             path: path.to_string(),
@@ -181,6 +189,10 @@ pub fn unset(doc: &mut Doc, path: &str) -> Result<()> {
             path: path.to_string(),
             message: "NCS is opaque; use native or typed export and import".into(),
         }),
+        Doc::Ltr(_) => Err(EditError::TypeMismatch {
+            path: path.to_string(),
+            message: "use `ltr-edit` to change LTR probabilities".into(),
+        }),
         Doc::Lip(_) => Err(EditError::TypeMismatch {
             path: path.to_string(),
             message: "use typed `export` and `import` to work with LIP tracks".into(),
@@ -214,6 +226,10 @@ pub fn add(doc: &mut Doc, path: &str, payload: Value) -> Result<Value> {
         Doc::Ncs(_) => Err(EditError::TypeMismatch {
             path: path.to_string(),
             message: "NCS is opaque; use native or typed export and import".into(),
+        }),
+        Doc::Ltr(_) => Err(EditError::TypeMismatch {
+            path: path.to_string(),
+            message: "use `ltr-edit` to change LTR probabilities".into(),
         }),
         Doc::Lip(_) => Err(EditError::TypeMismatch {
             path: path.to_string(),

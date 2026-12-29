@@ -36,22 +36,7 @@ pub fn add_camera(area: &mut GffFile, camera: &Camera) -> Result<()> {
         });
     }
 
-    let mut entry = GffStruct::new();
-    entry.type_id = 14;
-    for (name, field) in [
-        ("CameraID", F::Int(camera.camera_id)),
-        ("Position", F::Position(camera.position)),
-        ("Orientation", F::Orientation(camera.orientation)),
-        ("FieldOfView", F::Float(camera.field_of_view)),
-        ("Height", F::Float(camera.height)),
-        ("Pitch", F::Float(camera.pitch)),
-    ] {
-        entry.add_field(GffField::new(name, field));
-    }
-    if let Some(mic_range) = camera.mic_range {
-        entry.add_field(GffField::new("MicRange", F::Float(mic_range)));
-    }
-
+    let entry = camera_row(camera);
     let Some(field) = area.root.field_mut(CAMERA_LIST) else {
         area.root
             .add_field(GffField::new(CAMERA_LIST, F::List(vec![entry])));
@@ -75,6 +60,25 @@ pub fn add_camera(area: &mut GffFile, camera: &Camera) -> Result<()> {
     }
     entries.push(entry);
     Ok(())
+}
+
+pub(crate) fn camera_row(camera: &Camera) -> GffStruct {
+    let mut entry = GffStruct::new();
+    entry.type_id = 14;
+    for (name, field) in [
+        ("CameraID", F::Int(camera.camera_id)),
+        ("Position", F::Position(camera.position)),
+        ("Orientation", F::Orientation(camera.orientation)),
+        ("FieldOfView", F::Float(camera.field_of_view)),
+        ("Height", F::Float(camera.height)),
+        ("Pitch", F::Float(camera.pitch)),
+    ] {
+        entry.add_field(GffField::new(name, field));
+    }
+    if let Some(mic_range) = camera.mic_range {
+        entry.add_field(GffField::new("MicRange", F::Float(mic_range)));
+    }
+    entry
 }
 
 fn list_error(message: &str) -> EditError {
